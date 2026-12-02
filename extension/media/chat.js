@@ -151,7 +151,14 @@
         items.push(w);
       }
       // The mods that reach this agent next turn, your own harness settings included; opens the Applied view.
-      if (msg.mods?.label) {
+      // Rules too long to send are a warning instead, with a button to the Mods list.
+      if (msg.mods?.warning) {
+        const mods = el('span', 'meta-item meta-mods-warning'); mods.id = this.elementId('meta-mods'); mods.title = msg.mods.title;
+        const open = el('button', 'meta-mods-open', 'Open Mods'); open.type = 'button';
+        open.addEventListener('click', () => this.post({ type: 'openMods' }));
+        mods.append(ui.icon('warning', 'xs'), el('span', 'ellipsis', msg.mods.label), open);
+        items.push(mods);
+      } else if (msg.mods?.label) {
         const mods = el('button', 'meta-item meta-mods'); mods.type = 'button'; mods.id = this.elementId('meta-mods');
         mods.append(ui.icon('extensions', 'xs'), el('span', 'ellipsis', msg.mods.label));
         mods.title = msg.mods.title || ''; mods.setAttribute('aria-label', `Mods: ${msg.mods.label}. Open the Applied view`);

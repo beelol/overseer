@@ -27,6 +27,8 @@ The tstack skills are **babysit-pr, council, file-pr, full-send, full-stop, leav
 
 **Compare Mods** is the controlled experiment tool inside the Mods view, rather than a sixth bundled Mod. It runs baseline, Trail Code, RTK and both against isolated copies of the same starting task, retaining results and available telemetry. Its deterministic flows are tested. The authorized real-provider four-arm comparison remains open under AC301; do not infer proven token savings or quality improvements from fixture results.
 
+A turn's rules and style text from all mods together can be up to 128 KiB on Claude Code and Codex, and 32 KiB on other harnesses. Over that limit none of it is sent, and the top of the agent's chat says "Mod rules too long", with a button to Mods. Skills do not count.
+
 Mods can compose, but only supported delivery and transformation paths take effect. Inspect a run's desired and applied Mods to see what actually reached that harness. Each bundled Mod lives in its own repository; Overseer keeps only their pins, in [daemon/src/mods/catalog.json](../daemon/src/mods/catalog.json).
 
 Available and installed cards share fingerprint-qualified support descriptions and skill lists. Previewing a bundled Mod preserves its immutable manifest and fingerprint; installation still leaves it off.
