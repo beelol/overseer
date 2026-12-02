@@ -157,7 +157,7 @@ it counts licences that are not valid or are deprecated SPDX ids.
 | Rust | parking_lot | 0.12.5 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-parking_lot-0.12.5) | [crates.io](https://crates.io/crates/parking_lot/0.12.5) | overseer-tui | ok |
 | Rust | parking_lot_core | 0.9.12 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-parking_lot_core-0.9.12) | [crates.io](https://crates.io/crates/parking_lot_core/0.9.12) | overseer-tui | ok |
 | Rust | percent-encoding | 2.3.2 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-percent-encoding-2.3.2) | [crates.io](https://crates.io/crates/percent-encoding/2.3.2) | overseerd | ok |
-| Rust | pin-project-lite | 0.2.17 | Apache-2.0 OR MIT → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-pin-project-lite-0.2.17) | [crates.io](https://crates.io/crates/pin-project-lite/0.2.17) | overseerd | ok |
+| Rust | pin-project-lite | 0.2.19 | Apache-2.0 OR MIT → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-pin-project-lite-0.2.19) | [crates.io](https://crates.io/crates/pin-project-lite/0.2.19) | overseerd | ok |
 | Rust | pkg-config | 0.3.34 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-pkg-config-0.3.34) | [crates.io](https://crates.io/crates/pkg-config/0.3.34) | overseerd | ok |
 | Rust | poly1305 | 0.9.1 | Apache-2.0 OR MIT → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-poly1305-0.9.1) | [crates.io](https://crates.io/crates/poly1305/0.9.1) | overseerd | ok |
 | Rust | polyval | 0.7.3 | Apache-2.0 OR MIT → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-polyval-0.7.3) | [crates.io](https://crates.io/crates/polyval/0.7.3) | overseerd | ok |
