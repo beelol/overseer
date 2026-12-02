@@ -53,7 +53,7 @@ assert.equal(T.headSummary(why(false)).label, 'Claude Code settings off · Clear
 assert.match(T.headSummary(why(false, { applied: false })).title, /off, not applied on this transport/);
 assert.equal(T.headSummary({ desired: { versions: [], decisions: [] } }), undefined, 'nothing to show for a generic agent with no mods');
 const tooLong = { ...why(true), text_over_limit: { bytes: 35 * 1024 + 1, limit: 32 * 1024 } };
-assert.equal(T.headSummary(tooLong).label, 'Mod rules not sent: too long · Claude Code settings · Clear prose');
+assert.equal(T.headSummary(tooLong).label, 'Mod rules too long');
 assert.match(T.headSummary(tooLong).title, /add up to 36 KB\. This agent takes up to 32 KB, so it gets none of them/);
 assert.equal(T.headSummary(why(true)).warning, false);
 const applied = T.applied(why(true));
@@ -163,12 +163,14 @@ console.log('PASS built-in cards say their files, folder, defaults and how off r
     assert.equal(chip.parentElement.id, 'meta');
     assert.equal(chip.textContent, 'Claude Code settings · Clear prose');
     assert.match(chip.title, /Claude Code settings: on/);
-    assert.ok(!chip.classList.contains('warning'));
     chip.click();
     assert.equal(posts.at(-1).type, 'agentChatAction');
     assert.equal(posts.at(-1).message.type, 'openAppliedMods');
     view.receive({ type: 'run', run: { id: 'r1', harness: 'claude', status: 'done', capabilities: {} }, trusted: true, mods: T.headSummary(tooLong) });
-    assert.ok(w.document.getElementById('agent-chat-meta-mods').classList.contains('warning'), 'mod text left out shows as a warning');
+    const warned = w.document.getElementById('agent-chat-meta-mods');
+    assert.equal(warned.textContent, 'Mod rules too longOpen Mods', 'a warning and its button, no list of mods');
+    warned.querySelector('button').click();
+    assert.equal(posts.at(-1).message.type, 'openMods');
     view.receive({ type: 'run', run: { id: 'r1', harness: 'generic', status: 'done', capabilities: {} }, trusted: true });
     assert.equal(w.document.getElementById('agent-chat-meta-mods'), null, 'no line when nothing reaches the agent');
     console.log('PASS the agent head lists the harness settings like any other mod and opens the Applied view');
