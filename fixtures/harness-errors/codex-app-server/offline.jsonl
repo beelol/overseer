@@ -1,0 +1,5 @@
+{"method":"error","params":{"error":{"message":"Reconnecting... waiting for network","codexErrorInfo":{"responseStreamDisconnected":{"httpStatusCode":null}},"additionalDetails":"Connection failed: redacted","misalignment":null},"willRetry":true,"threadId":"thr-1","turnId":"turn-1"}}
+{"method":"error","params":{"error":{"message":"Reconnecting... 3/5","codexErrorInfo":{"responseStreamDisconnected":{"httpStatusCode":null}},"additionalDetails":"stream disconnected before completion: redacted","misalignment":null},"willRetry":true,"threadId":"thr-1","turnId":"turn-1"}}
+{"method":"warning","params":{"threadId":"thr-1","message":"Falling back from WebSockets to HTTPS transport. redacted"}}
+{"method":"error","params":{"error":{"message":"stream disconnected before completion: redacted","codexErrorInfo":"other","additionalDetails":null,"misalignment":null},"willRetry":false,"threadId":"thr-1","turnId":"turn-1"}}
+{"method":"turn/completed","params":{"threadId":"thr-1","turn":{"id":"turn-1","status":"failed","error":{"message":"stream disconnected before completion: redacted","codexErrorInfo":"other","additionalDetails":null,"misalignment":null}}}}

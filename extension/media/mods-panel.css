@@ -1,0 +1,107 @@
+/* Operate surface: existing tokens, native controls and readable disclosure. */
+#mods { max-width: 900px; margin: 0 auto; padding: var(--ov-space-6); }
+#mods h1 { font-size: var(--ov-font-xxl); margin: 0 0 var(--ov-space-3); }
+#mods h2 { font-size: var(--ov-font-xl); margin: 0 0 var(--ov-space-3); }
+#mods h3 { font-size: var(--ov-font-lg); margin: 0 0 var(--ov-space-2); }
+.mod-section { margin-top: var(--ov-space-8); }
+.mod-row { padding: var(--ov-space-4) 0; border-bottom: 1px solid var(--ov-border); }
+.mod-note { color: var(--ov-muted); max-width: 72ch; margin: var(--ov-space-2) 0; overflow-wrap: anywhere; }
+.mod-state { font-weight: var(--ov-weight-medium); margin: var(--ov-space-2) 0; overflow-wrap: anywhere; }
+.mod-actions { display: flex; flex-wrap: wrap; gap: var(--ov-space-2); margin: var(--ov-space-3) 0; }
+.mod-arm { margin: var(--ov-space-2) 0; }
+.mod-arm-actions { display: inline-flex; margin: 0 0 0 var(--ov-space-2); vertical-align: middle; }
+.mod-facts { display: grid; grid-template-columns: minmax(100px, 160px) minmax(0, 1fr); gap: var(--ov-space-2) var(--ov-space-3); margin: var(--ov-space-3) 0; }
+.mod-facts dt { color: var(--ov-muted); }
+.mod-facts dd { margin: 0; overflow-wrap: anywhere; }
+#mods details { margin: var(--ov-space-3) 0; }
+#mods summary { cursor: pointer; color: var(--ov-link); padding: var(--ov-space-1) 0; }
+.mod-code { white-space: pre-wrap; overflow-wrap: anywhere; padding: var(--ov-space-3); background: var(--ov-raised); border: 1px solid var(--ov-border); border-radius: var(--ov-radius-control); font-family: var(--vscode-editor-font-family); }
+.mod-field { display: flex; flex-direction: column; gap: var(--ov-space-1); margin: var(--ov-space-3) 0; max-width: 600px; }
+.mod-field input, .mod-field select, .mod-field textarea { box-sizing: border-box; padding: var(--ov-space-1) var(--ov-space-2); min-width: 0; width: 100%; max-width: 100%; }
+.mod-field textarea { resize: vertical; font: inherit; }
+.mod-check { flex-direction: row-reverse; justify-content: flex-end; align-items: center; gap: var(--ov-space-2); }
+.mod-binding { margin: var(--ov-space-4) 0; padding-top: var(--ov-space-2); border-top: 1px solid var(--ov-border); }
+.mod-badge { display: inline-block; margin-inline-start: var(--ov-space-2); padding: 0 var(--ov-space-2); border: 1px solid var(--ov-border); border-radius: var(--ov-radius-control); color: var(--ov-muted); font-size: var(--ov-font-sm); font-weight: var(--ov-weight-medium); vertical-align: middle; }
+.mod-folder { margin: var(--ov-space-3) 0; }
+.mod-paths { margin: var(--ov-space-2) 0; padding-inline-start: var(--ov-space-5); }
+.mod-paths li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ov-space-2); margin: var(--ov-space-1) 0; }
+.mod-path { overflow-wrap: anywhere; min-width: 0; font-family: var(--vscode-editor-font-family); font-size: var(--ov-font-sm); }
+.mod-error { color: var(--ov-failed); overflow-wrap: anywhere; }
+#mods [hidden] { display: none; }
+#mods { box-sizing: border-box; min-width: 0; }
+#mods button, #mods select, #mods input { max-width: 100%; }
+@media (max-width: 480px) {
+  #mods { padding: var(--ov-space-3); }
+  /* The inspection column can be ~220px beside the primary chat: labels wrap instead of scrolling sideways. */
+  #mods button { white-space: normal; overflow-wrap: anywhere; text-align: start; }
+  .mod-arm-actions { display: flex; flex-wrap: wrap; margin: var(--ov-space-2) 0 0; }
+  .mod-field { max-width: 100%; }
+  .mod-facts { grid-template-columns: minmax(0, 1fr); } .mod-facts dd { margin-bottom: var(--ov-space-2); }
+}
+
+/* The list (AC-66): a card per mod, like an extensions list without
+   icons. The name prominent, its one line under it, chips bottom left, the switch top right, and a
+   click on the card for its details. Tokens only. */
+#mods { max-width: 960px; }
+.mod-top { display: flex; align-items: flex-start; gap: var(--ov-space-2); margin-bottom: var(--ov-space-5); }
+.mod-titles { min-width: 0; }
+.mod-top h1 { margin: 0 !important; }
+.mod-subtitle { margin: var(--ov-space-1) 0 0; color: var(--ov-muted); font-size: var(--ov-font-sm); }
+.mod-spacer { flex: 1; }
+.mod-menu { position: relative; margin: 0 !important; }
+.mod-menu > summary { list-style: none; display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: var(--ov-radius-control); color: var(--ov-icon) !important; padding: 0 !important; }
+.mod-menu > summary::-webkit-details-marker { display: none; }
+.mod-menu > summary:hover { background: var(--ov-hover); }
+.mod-menu > summary:focus-visible { outline: 1px solid var(--ov-focus); outline-offset: -1px; }
+.mod-menu-items { position: absolute; right: 0; top: calc(100% + 4px); z-index: 30; display: flex; flex-direction: column; min-width: 200px; padding: var(--ov-space-1); background: var(--ov-raised); border: 1px solid var(--ov-border); border-radius: var(--ov-radius-card); box-shadow: var(--ov-shadow); }
+#mods .mod-menu-item { background: none; border: 0; text-align: start; justify-content: flex-start; padding: var(--ov-space-1) var(--ov-space-2); color: var(--ov-text); border-radius: var(--ov-radius-control); }
+#mods .mod-menu-item:hover { background: var(--ov-hover); }
+.mod-group { display: flex; flex-direction: column; gap: var(--ov-space-2); }
+.mod-list { display: flex; flex-direction: column; gap: var(--ov-space-2); }
+#mods .mod-row { padding: 0; border: 1px solid var(--ov-border); border-radius: var(--ov-radius-card); background: var(--ov-raised); transition: border-color var(--ov-motion-fast) var(--ov-ease); }
+#mods .mod-row:hover, #mods .mod-row[data-open="1"] { border-color: var(--ov-border-strong); }
+.mod-line { display: flex; align-items: flex-start; gap: var(--ov-space-2); }
+.mod-head { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: stretch; gap: var(--ov-space-1);
+  padding: var(--ov-space-3) var(--ov-space-2) var(--ov-space-3) var(--ov-space-4); background: none; border: 0; border-radius: var(--ov-radius-card); color: var(--ov-text); font: inherit; text-align: left; cursor: pointer; }
+.mod-head:focus-visible { outline: 1px solid var(--ov-focus); outline-offset: -1px; }
+.mod-text { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.mod-name { font-size: var(--ov-font-lg); font-weight: var(--ov-weight-semibold); line-height: var(--ov-line-tight); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mod-summary { color: var(--ov-muted); font-size: var(--ov-font-md); line-height: var(--ov-line-body); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.mod-foot { display: flex; align-items: center; gap: var(--ov-space-2); margin-top: var(--ov-space-2); min-width: 0; }
+.mod-tags { display: flex; gap: var(--ov-space-1); flex-wrap: wrap; flex: 1; min-width: 0; }
+.mod-tag { padding: 0 var(--ov-space-2); border: 1px solid var(--ov-border); border-radius: var(--ov-radius-pill); color: var(--ov-muted); font-size: var(--ov-font-xs); white-space: nowrap; line-height: 18px; background: var(--ov-bg); }
+.mod-tag.mod-kind { color: var(--ov-text); }
+.mod-tag.mod-on { color: var(--ov-done); border-color: currentColor; }
+.mod-tag.mod-off { color: var(--ov-faint); }
+/* AC-329: a newer commit is waiting for the owner's review. */
+.mod-tag.mod-update { color: var(--ov-waiting); border-color: currentColor; }
+.mod-more { flex: none; display: inline-flex; align-items: center; gap: var(--ov-space-1); color: var(--ov-faint); font-size: var(--ov-font-xs); }
+.mod-head:hover .mod-more { color: var(--ov-link); }
+.mod-chevron { font-size: 12px; transition: transform var(--ov-motion-fast) var(--ov-ease); }
+.mod-row[data-open="1"] .mod-chevron { transform: rotate(90deg); }
+.mod-switch { position: relative; flex: none; width: 30px; height: 18px; padding: 0; margin: var(--ov-space-4) var(--ov-space-4) 0 0; border-radius: var(--ov-radius-pill); border: 1px solid var(--ov-border-strong); background: var(--ov-input-bg); cursor: pointer; }
+.mod-switch-knob { position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--ov-muted); transition: transform var(--ov-motion-fast) var(--ov-ease); }
+.mod-switch[aria-checked="true"] { background: var(--ov-accent-bg); border-color: var(--ov-accent-bg); }
+.mod-switch[aria-checked="true"] .mod-switch-knob { transform: translateX(12px); background: var(--ov-accent-fg); }
+.mod-switch:disabled { opacity: .45; cursor: default; }
+.mod-switch:focus-visible { outline: 1px solid var(--ov-focus); outline-offset: 2px; }
+/* The details: titled parts in two columns where there is room. */
+.mod-body { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: var(--ov-space-1) var(--ov-space-6); padding: var(--ov-space-1) var(--ov-space-4) var(--ov-space-4); border-top: 1px solid var(--ov-border); }
+.mod-body > * { min-width: 0; }
+.mod-body > .mod-note, .mod-body > .mod-actions, .mod-body > #mod-preview, .mod-body > .mod-wide, .mod-body > .mod-warnings { grid-column: 1 / -1; }
+.mod-wide .mod-facts { grid-template-columns: minmax(100px, 200px) minmax(0, 1fr); }
+#mods .mod-sub { font-size: var(--ov-font-xs); color: var(--ov-muted); font-weight: var(--ov-weight-semibold); text-transform: uppercase; letter-spacing: .04em; margin: var(--ov-space-3) 0 var(--ov-space-1); }
+.mod-lead { color: var(--ov-text); }
+.mod-lines { margin: var(--ov-space-1) 0; padding-inline-start: var(--ov-space-5); }
+.mod-lines li { margin: var(--ov-space-1) 0; overflow-wrap: anywhere; }
+#mods .mod-binding { display: flex; align-items: center; gap: var(--ov-space-2); flex-wrap: wrap; margin: var(--ov-space-1) 0; padding: 0; border: 0; }
+#mods .mod-binding .mod-switch { margin: 0; }
+.mod-scope-label { font-size: var(--ov-font-sm); }
+.mod-body .mod-facts { margin: var(--ov-space-1) 0; }
+.mod-footnote { font-size: var(--ov-font-xs); color: var(--ov-faint); margin-top: var(--ov-space-4) !important; }
+.mod-warnings .mod-note { color: var(--ov-waiting); }
+@media (max-width: 640px) {
+  .mod-name, .mod-summary { white-space: normal; }
+  .mod-body { grid-template-columns: minmax(0, 1fr); }
+}
+#mods .mod-row[data-experiment] { padding: var(--ov-space-3) var(--ov-space-4); }

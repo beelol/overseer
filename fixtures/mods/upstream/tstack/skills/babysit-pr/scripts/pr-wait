@@ -1,0 +1,3 @@
+#!/bin/sh
+# Test stand-in helper: prints its usage and exits.
+echo "usage: pr-wait <pr> (test stand-in)"

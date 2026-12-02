@@ -1,0 +1,63 @@
+{
+  "version": 1,
+  "scope": "B01 mapped replacement only after fresh same-run/source/VSIX-bound browser proof plus retained native AgentGrid smoke. Explicit --only=agent-notices and serial diagnostics keep original window.",
+  "producer": "Controlled snapshot/notice payloads exactly as original native test. No real backend diagnostic routing claim. Run identity fixture is not parser qualification.",
+  "oldNativeSha256": "75759710933dab80ac5d0b53abd95411fb439d2b71bb94611afa4642bbfdcd8c",
+  "records": [
+    {
+      "id": "B01-01",
+      "oldSource": "test/ui/scenario-agent-notices.js:18",
+      "oldName": "audit scopes comparison diagnostics to file views",
+      "predicate": "state.scope==='comparison'&&state.visible===['diffs','follow'].includes(mode)",
+      "browser": "actual installed Agent, real view-mode click and controlled snapshot message"
+    },
+    {
+      "id": "B01-02",
+      "oldSource": "test/ui/scenario-agent-notices.js:18",
+      "oldName": "chat scopes comparison diagnostics to file views",
+      "predicate": "state.scope==='comparison'&&state.visible===['diffs','follow'].includes(mode)",
+      "browser": "actual installed Agent, real view-mode click and controlled snapshot message"
+    },
+    {
+      "id": "B01-03",
+      "oldSource": "test/ui/scenario-agent-notices.js:18",
+      "oldName": "diffs scopes comparison diagnostics to file views",
+      "predicate": "state.scope==='comparison'&&state.visible===['diffs','follow'].includes(mode)",
+      "browser": "actual installed Agent, real view-mode click and controlled snapshot message"
+    },
+    {
+      "id": "B01-04",
+      "oldSource": "test/ui/scenario-agent-notices.js:18",
+      "oldName": "follow scopes comparison diagnostics to file views",
+      "predicate": "state.scope==='comparison'&&state.visible===['diffs','follow'].includes(mode)",
+      "browser": "actual installed Agent, real view-mode click and controlled snapshot message"
+    },
+    {
+      "id": "B01-05",
+      "oldSource": "test/ui/scenario-agent-notices.js:23",
+      "oldName": "owner-action errors still appear in Audit",
+      "predicate": "state.scope==='action'&&state.visible&&/requested action/.test(state.text)",
+      "browser": "actual installed Agent, controlled notice/snapshot message"
+    },
+    {
+      "id": "B01-06",
+      "oldSource": "test/ui/scenario-agent-notices.js:24",
+      "oldName": "a comparison snapshot retains the active owner-action error",
+      "predicate": "state.scope==='action'&&state.visible&&/requested action/.test(state.text)",
+      "browser": "actual installed Agent, controlled notice/snapshot message"
+    },
+    {
+      "id": "B01-07",
+      "oldSource": "test/ui/scenario-agent-notices.js:30",
+      "oldName": "the shared grid Audit follows the same diagnostic boundary",
+      "predicate": "tile.mode==='audit'&&tile.scope==='comparison'&&!tile.visible",
+      "browser": "actual installed Agent embedded through shipped SurfacePanel + AgentGrid + Dashboard"
+    }
+  ],
+  "nativeRetained": {
+    "test/ui/scenario-agent-grid.js": "Existing actual installed grid Agent/Audit list readiness and new controlled-comparison smoke preserve native embedding, host-owned frame identity, and rendered notice boundary. Real follow/diffs/editor mutation, resource subscriptions, reconnect/reload/draft checks remain unchanged.",
+    "test/ui/scenario-agent-notices.js": "All seven original predicates remain available for --only=agent-notices and serial diagnosis, and run as native fallback if the required B01 browser stage fails."
+  },
+  "requiredMarker": "Shipped Agent notice contracts B01 PASS (7 predicates, 7 negative oracles, 2 isolated contexts)",
+  "adoption": "Source wiring requires fresh validated receipt before replacing the separate default window. No full release-gate qualification claim."
+}

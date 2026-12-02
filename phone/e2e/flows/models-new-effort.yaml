@@ -1,0 +1,43 @@
+# New agent's effort menu for a Codex account: with no model chosen, the efforts of the account's
+# default model; with a model that takes fewer, that model's own. The scenario names the rows.
+appId: ${APP}
+---
+- runFlow:
+    file: models-new-open.yaml
+    env:
+      ACCOUNT: ${ACCOUNT}
+- tapOn:
+    id: "new.effort"
+    retryTapIfNoChange: true
+- extendedWaitUntil:
+    visible:
+      id: "new.effort.default"
+    timeout: 10000
+- takeScreenshot: models-new-effort-${THEME}
+- assertVisible:
+    id: "new.effort.${DEFAULT_ONLY_EFFORT}"
+# Choosing the default again closes the menu.
+- tapOn:
+    id: "new.effort.default"
+- tapOn:
+    id: "new.model"
+    retryTapIfNoChange: true
+- scrollUntilVisible:
+    element:
+      id: "new.model.${NARROW_MODEL}"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: "new.model.${NARROW_MODEL}"
+- tapOn:
+    id: "new.effort"
+    retryTapIfNoChange: true
+- extendedWaitUntil:
+    visible:
+      id: "new.effort.default"
+    timeout: 10000
+- takeScreenshot: models-new-effort-narrow-${THEME}
+- assertVisible:
+    id: "new.effort.${NARROW_EFFORT}"
+- assertNotVisible:
+    id: "new.effort.${DEFAULT_ONLY_EFFORT}"

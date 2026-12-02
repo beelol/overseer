@@ -1,0 +1,923 @@
+{
+ "ids": {
+  "a_run": "r-20105b54c568",
+  "b_run": "r-b89ced4fae0f",
+  "work_group": "g-644c7823"
+ },
+ "kept": {
+  "audio": {
+   "enabled": true
+  },
+  "events_a": {
+   "events": [
+    {
+     "confidence": "exact",
+     "kind": "task_created",
+     "payload": {
+      "run": {
+       "attention": null,
+       "capabilities": {
+        "account_login": "Claude.ai account via claude auth login (CLAUDE_CONFIG_DIR per profile)",
+        "approvals": "supported (--permission-prompt-tool stdio)",
+        "browser": "Claude in Chrome is installed-capable but site permission, navigation, screenshots and tab isolation remain unqualified",
+        "children": "supported (Agent/Task tool_use ids, parent_tool_use_id nesting, system task_* events)",
+        "effort": "supported (--effort, per turn)",
+        "external_authorization": "unqualified for this exact installed version",
+        "file_activity": "supported (Write/Edit tool inputs)",
+        "follow_up": "supported (--resume <session>)",
+        "images": "supported (stream-json image blocks)",
+        "installed_version": "claude-fixture 0.0.0 (synthetic)",
+        "interrupt": "supported (control_request interrupt, then SIGINT)",
+        "launch": "supported",
+        "model": "supported (--model, per turn)",
+        "native_pending_requests": "unqualified for this exact installed version",
+        "output": "supported",
+        "permission_mode": "supported (--permission-mode: acceptEdits, plan, auto, manual)",
+        "quota": "unknown (error text classification only)",
+        "resume": "supported",
+        "steer": "unsupported (this Claude Code version is not checked for messages mid-turn): queued for after the turn",
+        "transport": "claude -p stream-json (stdin/stdout)",
+        "usage": "supported (result usage)",
+        "verification": "live-verified on macOS with a claude.ai account (Claude Code 2.1.246): edit, permissions, nested subagents, follow-up, interrupt"
+       },
+       "created_ms": 1795928879338,
+       "effort": null,
+       "ended_ms": null,
+       "exit_reason": null,
+       "harness": "claude",
+       "harness_version": "claude-fixture 0.0.0 (synthetic)",
+       "id": "r-20105b54c568",
+       "model": null,
+       "native_id": null,
+       "parent_run_id": null,
+       "process_generation": 0,
+       "profile_id": "system-claude",
+       "relation_confidence": null,
+       "relation_source": null,
+       "status": "queued",
+       "task_id": "t-7be4928bc24a",
+       "title": "Baseline agent",
+       "workspace_id": "w-116b6f3f58ed"
+      },
+      "task": {
+       "archived_ms": null,
+       "created_ms": 1795928878627,
+       "fork_commit": "d6221232e79780766a200fb5b23f279b4e8839f3",
+       "fork_provenance": "detected candidate: merge-base of main and HEAD (d6221232e79780766a200fb5b23f279b4e8839f3); not recorded when the branch was created",
+       "id": "t-7be4928bc24a",
+       "prompt": "say hi",
+       "repo_root": "/OVERSEER_BASELINE_REPO",
+       "start_snapshot": "s-4dd5e5aab94f",
+       "target_ref": null,
+       "title": "Baseline agent",
+       "workspace_id": "w-116b6f3f58ed"
+      },
+      "workspace": {
+       "branch": "main",
+       "common_dir": "/OVERSEER_BASELINE_REPO/.git",
+       "created_ms": 1795928878627,
+       "id": "w-116b6f3f58ed",
+       "initial_dirty": {
+        "branch": "main",
+        "conflicted": [],
+        "head": "d6221232e79780766a200fb5b23f279b4e8839f3",
+        "staged": [],
+        "unsaved_drafts": null,
+        "unstaged": [],
+        "untracked": []
+       },
+       "kind": "current",
+       "owner_run_id": null,
+       "path": "/OVERSEER_BASELINE_REPO",
+       "removed_ms": null,
+       "repo_root": "/OVERSEER_BASELINE_REPO"
+      }
+     },
+     "run_id": "r-20105b54c568",
+     "seq": 5,
+     "source": "daemon",
+     "task_id": "t-7be4928bc24a",
+     "ts": 1795928879393
+    },
+    {
+     "confidence": "exact",
+     "kind": "turn_started",
+     "payload": {
+      "snapshot": "7be1bf9480851c868b957495b6c242fd7154d1ef",
+      "turn": {
+       "ended_ms": null,
+       "id": "u-fd1b3d05854c",
+       "n": 1,
+       "prompt": "say hi",
+       "run_id": "r-20105b54c568",
+       "snapshot_id": "s-d884b985234b",
+       "started_ms": 1795928879766,
+       "status": "running"
+      }
+     },
+     "run_id": "r-20105b54c568",
+     "seq": 7,
+     "source": "daemon",
+     "task_id": "t-7be4928bc24a",
+     "ts": 1795928879767
+    },
+    {
+     "confidence": "exact",
+     "kind": "status",
+     "payload": {
+      "generation": 1,
+      "program": "/OVERSEER_BASELINE_SOURCE/fixtures/fake-harness/claude-fixture.js",
+      "status": "starting"
+     },
+     "run_id": "r-20105b54c568",
+     "seq": 8,
+     "source": "daemon",
+     "task_id": "t-7be4928bc24a",
+     "ts": 1795928880191
+    },
+    {
+     "confidence": "exact",
+     "kind": "mods_applied",
+     "payload": {
+      "snapshot": {
+       "activation": "next_turn",
+       "added_bytes": 0,
+       "added_bytes_scope": "injected_text_only",
+       "applied_fingerprints": [],
+       "binding_snapshot": [
+        {
+         "actor": "default",
+         "changed_ms": 0,
+         "enabled": true,
+         "filters": {
+          "accounts": [],
+          "harnesses": [],
+          "models": []
+         },
+         "fingerprint": "e7b006723739a3684d4f90f12feb8dbae6c64e65824b8c5e111036e34ca2930e",
+         "id": "builtin-claude-settings-all-agents",
+         "locked": false,
+         "mod_id": "claude-settings",
+         "required": false,
+         "scope": {
+          "kind": "all_agents"
+         },
+         "version": "1"
+        },
+        {
+         "actor": "default",
+         "changed_ms": 0,
+         "enabled": true,
+         "filters": {
+          "accounts": [],
+          "harnesses": [],
+          "models": []
+         },
+         "fingerprint": "0e1970b394bdd6a5af058f0337887166c970bf167965b1baa6e85fb191862074",
+         "id": "builtin-codex-settings-all-agents",
+         "locked": false,
+         "mod_id": "codex-settings",
+         "required": false,
+         "scope": {
+          "kind": "all_agents"
+         },
+         "version": "1"
+        },
+        {
+         "actor": "default",
+         "changed_ms": 0,
+         "enabled": true,
+         "filters": {
+          "accounts": [],
+          "harnesses": [],
+          "models": []
+         },
+         "fingerprint": "ee6cb6d72b775b0fb2ba6e5874df084c87198da73a3572c20e492d1f2a7b5aae",
+         "id": "builtin-opencode-settings-all-agents",
+         "locked": false,
+         "mod_id": "opencode-settings",
+         "required": false,
+         "scope": {
+          "kind": "all_agents"
+         },
+         "version": "1"
+        }
+       ],
+       "children": "unknown",
+       "context": {
+        "account_id": null,
+        "harness": "claude",
+        "harness_version": "claude-fixture 0.0.0 (synthetic)",
+        "local_model_selection": false,
+        "model": null,
+        "native_thread_exists": false,
+        "repo_key": "/OVERSEER_BASELINE_REPO/.git",
+        "role": "agent",
+        "run_id": "r-20105b54c568"
+       },
+       "context_delivery": null,
+       "delivery": "none",
+       "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+       "native_skill_catalog_bytes": null,
+       "outcome": "transport_accepted",
+       "outcome_detail": "Existing stdin or supervisor launch accepted the request; model consumption is unverified",
+       "outcome_ms": 1795928880193,
+       "plan": {
+        "decisions": [
+         {
+          "activation": "next_turn",
+          "binding_id": "builtin-claude-settings-all-agents",
+          "children": "unknown",
+          "delivery": "user_settings",
+          "fingerprint": "e7b006723739a3684d4f90f12feb8dbae6c64e65824b8c5e111036e34ca2930e",
+          "mod_id": "claude-settings",
+          "reason": "The harness's own settings load in place, as in the plain CLI; Overseer never copies or writes them",
+          "required": false,
+          "status": "selected"
+         },
+         {
+          "activation": "next_turn",
+          "binding_id": "builtin-claude-settings-overseer",
+          "children": "unknown",
+          "delivery": "unsupported",
+          "fingerprint": "e7b006723739a3684d4f90f12feb8dbae6c64e65824b8c5e111036e34ca2930e",
+          "mod_id": "claude-settings",
+          "reason": "This binding targets another scope",
+          "required": false,
+          "status": "not_in_scope"
+         },
+         {
+          "activation": "next_turn",
+          "binding_id": "builtin-codex-settings-all-agents",
+          "children": "unknown",
+          "delivery": "unsupported",
+          "fingerprint": "0e1970b394bdd6a5af058f0337887166c970bf167965b1baa6e85fb191862074",
+          "mod_id": "codex-settings",
+          "reason": "This built-in mod is for Codex agents",
+          "required": false,
+          "status": "not_for_harness"
+         },
+         {
+          "activation": "next_turn",
+          "binding_id": "builtin-codex-settings-overseer",
+          "children": "unknown",
+          "delivery": "unsupported",
+          "fingerprint": "0e1970b394bdd6a5af058f0337887166c970bf167965b1baa6e85fb191862074",
+          "mod_id": "codex-settings",
+          "reason": "This binding targets another scope",
+          "required": false,
+          "status": "not_in_scope"
+         },
+         {
+          "activation": "next_turn",
+          "binding_id": "builtin-opencode-settings-all-agents",
+          "children": "unknown",
+          "delivery": "unsupported",
+          "fingerprint": "ee6cb6d72b775b0fb2ba6e5874df084c87198da73a3572c20e492d1f2a7b5aae",
+          "mod_id": "opencode-settings",
+          "reason": "This built-in mod is for OpenCode agents",
+          "required": false,
+          "status": "not_for_harness"
+         },
+         {
+          "activation": "next_turn",
+          "binding_id": "builtin-opencode-settings-overseer",
+          "children": "unknown",
+          "delivery": "unsupported",
+          "fingerprint": "ee6cb6d72b775b0fb2ba6e5874df084c87198da73a3572c20e492d1f2a7b5aae",
+          "mod_id": "opencode-settings",
+          "reason": "This binding targets another scope",
+          "required": false,
+          "status": "not_in_scope"
+         }
+        ],
+        "execution_order": [],
+        "revision": 0,
+        "rules_text": "",
+        "style_text": "",
+        "user_settings": {
+         "applied": true,
+         "binding_id": "builtin-claude-settings-all-agents",
+         "enabled": true,
+         "harness": "claude",
+         "mod_id": "claude-settings",
+         "name": "Claude Code settings",
+         "off_route": null,
+         "reason": "The harness's own settings load in place, as in the plain CLI; Overseer never copies or writes them"
+        },
+        "versions": []
+       },
+       "plan_fingerprint": "0776db5a5843f8b0b39e5ac3b958347896800ba36cbebedfd649382f1b29e32d",
+       "planned_fingerprints": [],
+       "run_id": "r-20105b54c568",
+       "text": "",
+       "text_redacted": false,
+       "transport": "claude",
+       "turn_id": "u-fd1b3d05854c"
+      }
+     },
+     "run_id": "r-20105b54c568",
+     "seq": 9,
+     "source": "daemon",
+     "task_id": null,
+     "ts": 1795928880194
+    },
+    {
+     "confidence": "exact",
+     "kind": "status",
+     "payload": {
+      "status": "running",
+      "why": "harness process started"
+     },
+     "run_id": "r-20105b54c568",
+     "seq": 10,
+     "source": "supervisor",
+     "task_id": "t-7be4928bc24a",
+     "ts": 1795928880451
+    },
+    {
+     "confidence": "exact",
+     "kind": "session",
+     "payload": {
+      "native_id": "fixture-session-1"
+     },
+     "run_id": "r-20105b54c568",
+     "seq": 11,
+     "source": "harness",
+     "task_id": "t-7be4928bc24a",
+     "ts": 1795928880452
+    },
+    {
+     "confidence": "exact",
+     "kind": "output",
+     "payload": {
+      "role": "system",
+      "text": "session started (model fixture)"
+     },
+     "run_id": "r-20105b54c568",
+     "seq": 12,
+     "source": "harness",
+     "task_id": "t-7be4928bc24a",
+     "ts": 1795928880453
+    },
+    {
+     "confidence": "exact",
+     "kind": "output",
+     "payload": {
+      "role": "assistant",
+      "text": "done"
+     },
+     "run_id": "r-20105b54c568",
+     "seq": 13,
+     "source": "harness",
+     "task_id": "t-7be4928bc24a",
+     "ts": 1795928880453
+    },
+    {
+     "confidence": "exact",
+     "kind": "usage",
+     "payload": {
+      "num_turns": 1,
+      "total_cost_usd": null,
+      "usage": {
+       "input_tokens": 1,
+       "output_tokens": 1
+      }
+     },
+     "run_id": "r-20105b54c568",
+     "seq": 14,
+     "source": "harness",
+     "task_id": "t-7be4928bc24a",
+     "ts": 1795928880453
+    },
+    {
+     "confidence": "exact",
+     "kind": "turn_done",
+     "payload": {
+      "ok": true,
+      "summary": "done"
+     },
+     "run_id": "r-20105b54c568",
+     "seq": 15,
+     "source": "harness",
+     "task_id": "t-7be4928bc24a",
+     "ts": 1795928880453
+    },
+    {
+     "confidence": "exact",
+     "kind": "status",
+     "payload": {
+      "reason": "turn completed; exit 0",
+      "status": "completed"
+     },
+     "run_id": "r-20105b54c568",
+     "seq": 16,
+     "source": "daemon",
+     "task_id": "t-7be4928bc24a",
+     "ts": 1795928880581
+    }
+   ]
+  },
+  "events_b": {
+   "events": [
+    {
+     "confidence": "exact",
+     "kind": "task_created",
+     "payload": {
+      "run": {
+       "attention": null,
+       "capabilities": {
+        "account_login": "not applicable",
+        "approvals": "unknown",
+        "children": "unknown",
+        "effort": "not applicable",
+        "file_activity": "unknown (filesystem only)",
+        "follow_up": "supported (writes a line to stdin)",
+        "images": "not applicable",
+        "interrupt": "supported (SIGINT)",
+        "launch": "supported",
+        "model": "not applicable",
+        "output": "supported (raw lines)",
+        "permission_mode": "not applicable",
+        "quota": "unknown",
+        "resume": "unsupported",
+        "steer": "unsupported (this agent can't take messages mid-turn): queued for after the turn",
+        "transport": "generic process (stdin/stdout)",
+        "usage": "unknown",
+        "verification": "protocol tests with fixture executables"
+       },
+       "created_ms": 1795928881464,
+       "effort": null,
+       "ended_ms": null,
+       "exit_reason": null,
+       "harness": "generic",
+       "harness_version": null,
+       "id": "r-b89ced4fae0f",
+       "model": null,
+       "native_id": null,
+       "parent_run_id": null,
+       "process_generation": 0,
+       "profile_id": null,
+       "relation_confidence": null,
+       "relation_source": null,
+       "status": "queued",
+       "task_id": "t-0c708e9f78f1",
+       "title": "/bin/echo hello",
+       "workspace_id": "w-0dc69efd256e"
+      },
+      "task": {
+       "archived_ms": null,
+       "created_ms": 1795928881083,
+       "fork_commit": "d6221232e79780766a200fb5b23f279b4e8839f3",
+       "fork_provenance": "detected candidate: merge-base of main and HEAD (d6221232e79780766a200fb5b23f279b4e8839f3); not recorded when the branch was created",
+       "id": "t-0c708e9f78f1",
+       "prompt": "",
+       "repo_root": "/OVERSEER_BASELINE_REPO",
+       "start_snapshot": "s-c8eb9730a375",
+       "target_ref": null,
+       "title": "/bin/echo hello",
+       "workspace_id": "w-0dc69efd256e"
+      },
+      "workspace": {
+       "branch": "main",
+       "common_dir": "/OVERSEER_BASELINE_REPO/.git",
+       "created_ms": 1795928881083,
+       "id": "w-0dc69efd256e",
+       "initial_dirty": {
+        "branch": "main",
+        "conflicted": [],
+        "head": "d6221232e79780766a200fb5b23f279b4e8839f3",
+        "staged": [],
+        "unsaved_drafts": null,
+        "unstaged": [],
+        "untracked": []
+       },
+       "kind": "current",
+       "owner_run_id": null,
+       "path": "/OVERSEER_BASELINE_REPO",
+       "removed_ms": null,
+       "repo_root": "/OVERSEER_BASELINE_REPO"
+      }
+     },
+     "run_id": "r-b89ced4fae0f",
+     "seq": 17,
+     "source": "daemon",
+     "task_id": "t-0c708e9f78f1",
+     "ts": 1795928881465
+    },
+    {
+     "confidence": "exact",
+     "kind": "turn_started",
+     "payload": {
+      "snapshot": "0c67c718a4c4e55c5384f02e55950f384997476d",
+      "turn": {
+       "ended_ms": null,
+       "id": "u-af94e73d73b8",
+       "n": 1,
+       "prompt": "",
+       "run_id": "r-b89ced4fae0f",
+       "snapshot_id": "s-8b8e3fe59560",
+       "started_ms": 1795928881846,
+       "status": "running"
+      }
+     },
+     "run_id": "r-b89ced4fae0f",
+     "seq": 19,
+     "source": "daemon",
+     "task_id": "t-0c708e9f78f1",
+     "ts": 1795928881847
+    },
+    {
+     "confidence": "exact",
+     "kind": "status",
+     "payload": {
+      "generation": 1,
+      "program": "/bin/echo",
+      "status": "starting"
+     },
+     "run_id": "r-b89ced4fae0f",
+     "seq": 20,
+     "source": "daemon",
+     "task_id": "t-0c708e9f78f1",
+     "ts": 1795928881854
+    },
+    {
+     "confidence": "exact",
+     "kind": "mods_applied",
+     "payload": {
+      "snapshot": {
+       "activation": "next_turn",
+       "added_bytes": 0,
+       "added_bytes_scope": "injected_text_only",
+       "applied_fingerprints": [],
+       "binding_snapshot": [
+        {
+         "actor": "default",
+         "changed_ms": 0,
+         "enabled": true,
+         "filters": {
+          "accounts": [],
+          "harnesses": [],
+          "models": []
+         },
+         "fingerprint": "e7b006723739a3684d4f90f12feb8dbae6c64e65824b8c5e111036e34ca2930e",
+         "id": "builtin-claude-settings-all-agents",
+         "locked": false,
+         "mod_id": "claude-settings",
+         "required": false,
+         "scope": {
+          "kind": "all_agents"
+         },
+         "version": "1"
+        },
+        {
+         "actor": "default",
+         "changed_ms": 0,
+         "enabled": true,
+         "filters": {
+          "accounts": [],
+          "harnesses": [],
+          "models": []
+         },
+         "fingerprint": "0e1970b394bdd6a5af058f0337887166c970bf167965b1baa6e85fb191862074",
+         "id": "builtin-codex-settings-all-agents",
+         "locked": false,
+         "mod_id": "codex-settings",
+         "required": false,
+         "scope": {
+          "kind": "all_agents"
+         },
+         "version": "1"
+        },
+        {
+         "actor": "default",
+         "changed_ms": 0,
+         "enabled": true,
+         "filters": {
+          "accounts": [],
+          "harnesses": [],
+          "models": []
+         },
+         "fingerprint": "ee6cb6d72b775b0fb2ba6e5874df084c87198da73a3572c20e492d1f2a7b5aae",
+         "id": "builtin-opencode-settings-all-agents",
+         "locked": false,
+         "mod_id": "opencode-settings",
+         "required": false,
+         "scope": {
+          "kind": "all_agents"
+         },
+         "version": "1"
+        }
+       ],
+       "children": "unknown",
+       "context": {
+        "account_id": null,
+        "harness": "generic",
+        "harness_version": null,
+        "local_model_selection": false,
+        "model": null,
+        "native_thread_exists": false,
+        "repo_key": "/OVERSEER_BASELINE_REPO/.git",
+        "role": "agent",
+        "run_id": "r-b89ced4fae0f"
+       },
+       "context_delivery": null,
+       "delivery": "none",
+       "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+       "native_skill_catalog_bytes": null,
+       "outcome": "transport_accepted",
+       "outcome_detail": "Existing stdin or supervisor launch accepted the request; model consumption is unverified",
+       "outcome_ms": 1795928881855,
+       "plan": {
+        "decisions": [
+         {
+          "activation": "next_turn",
+          "binding_id": "builtin-claude-settings-all-agents",
+          "children": "unknown",
+          "delivery": "unsupported",
+          "fingerprint": "e7b006723739a3684d4f90f12feb8dbae6c64e65824b8c5e111036e34ca2930e",
+          "mod_id": "claude-settings",
+          "reason": "This built-in mod is for Claude Code agents",
+          "required": false,
+          "status": "not_for_harness"
+         },
+         {
+          "activation": "next_turn",
+          "binding_id": "builtin-claude-settings-overseer",
+          "children": "unknown",
+          "delivery": "unsupported",
+          "fingerprint": "e7b006723739a3684d4f90f12feb8dbae6c64e65824b8c5e111036e34ca2930e",
+          "mod_id": "claude-settings",
+          "reason": "This binding targets another scope",
+          "required": false,
+          "status": "not_in_scope"
+         },
+         {
+          "activation": "next_turn",
+          "binding_id": "builtin-codex-settings-all-agents",
+          "children": "unknown",
+          "delivery": "unsupported",
+          "fingerprint": "0e1970b394bdd6a5af058f0337887166c970bf167965b1baa6e85fb191862074",
+          "mod_id": "codex-settings",
+          "reason": "This built-in mod is for Codex agents",
+          "required": false,
+          "status": "not_for_harness"
+         },
+         {
+          "activation": "next_turn",
+          "binding_id": "builtin-codex-settings-overseer",
+          "children": "unknown",
+          "delivery": "unsupported",
+          "fingerprint": "0e1970b394bdd6a5af058f0337887166c970bf167965b1baa6e85fb191862074",
+          "mod_id": "codex-settings",
+          "reason": "This binding targets another scope",
+          "required": false,
+          "status": "not_in_scope"
+         },
+         {
+          "activation": "next_turn",
+          "binding_id": "builtin-opencode-settings-all-agents",
+          "children": "unknown",
+          "delivery": "unsupported",
+          "fingerprint": "ee6cb6d72b775b0fb2ba6e5874df084c87198da73a3572c20e492d1f2a7b5aae",
+          "mod_id": "opencode-settings",
+          "reason": "This built-in mod is for OpenCode agents",
+          "required": false,
+          "status": "not_for_harness"
+         },
+         {
+          "activation": "next_turn",
+          "binding_id": "builtin-opencode-settings-overseer",
+          "children": "unknown",
+          "delivery": "unsupported",
+          "fingerprint": "ee6cb6d72b775b0fb2ba6e5874df084c87198da73a3572c20e492d1f2a7b5aae",
+          "mod_id": "opencode-settings",
+          "reason": "This binding targets another scope",
+          "required": false,
+          "status": "not_in_scope"
+         }
+        ],
+        "execution_order": [],
+        "revision": 0,
+        "rules_text": "",
+        "style_text": "",
+        "versions": []
+       },
+       "plan_fingerprint": "34a348947109aeaa084a2e8ce05363b65caa99c0e49207a5921132522589a51c",
+       "planned_fingerprints": [],
+       "run_id": "r-b89ced4fae0f",
+       "text": "",
+       "text_redacted": false,
+       "transport": "generic",
+       "turn_id": "u-af94e73d73b8"
+      }
+     },
+     "run_id": "r-b89ced4fae0f",
+     "seq": 21,
+     "source": "daemon",
+     "task_id": null,
+     "ts": 1795928881856
+    },
+    {
+     "confidence": "exact",
+     "kind": "status",
+     "payload": {
+      "status": "running",
+      "why": "harness process started"
+     },
+     "run_id": "r-b89ced4fae0f",
+     "seq": 22,
+     "source": "supervisor",
+     "task_id": "t-0c708e9f78f1",
+     "ts": 1795928882113
+    },
+    {
+     "confidence": "exact",
+     "kind": "output",
+     "payload": {
+      "role": "stdout",
+      "text": "hello"
+     },
+     "run_id": "r-b89ced4fae0f",
+     "seq": 23,
+     "source": "harness",
+     "task_id": "t-0c708e9f78f1",
+     "ts": 1795928882114
+    },
+    {
+     "confidence": "exact",
+     "kind": "status",
+     "payload": {
+      "reason": "exit 0",
+      "status": "completed"
+     },
+     "run_id": "r-b89ced4fae0f",
+     "seq": 24,
+     "source": "daemon",
+     "task_id": "t-0c708e9f78f1",
+     "ts": 1795928882118
+    }
+   ]
+  },
+  "groups": {
+   "groups": [
+    {
+     "accounts": [
+      "system-claude",
+      "system-codex",
+      "system-opencode"
+     ],
+     "deletable": false,
+     "enabled": true,
+     "id": "personal",
+     "name": "Personal"
+    },
+    {
+     "accounts": [],
+     "deletable": true,
+     "enabled": true,
+     "id": "g-644c7823",
+     "name": "Work"
+    }
+   ]
+  },
+  "meta_keys": [
+   "agents.max_active",
+   "audio.reactor.enabled",
+   "audio.system_voice",
+   "audio.track",
+   "auto_mode_enabled",
+   "client.presentation.v1",
+   "continuity.settings",
+   "notices.kinds",
+   "schema_version"
+  ],
+  "preferences": {
+   "pins": [
+    "r-20105b54c568"
+   ]
+  },
+  "runs": [
+   {
+    "created_ms": 1795928879338,
+    "effort": null,
+    "ended_ms": 1795928880581,
+    "exit_reason": "turn completed; exit 0",
+    "harness": "claude",
+    "id": "r-20105b54c568",
+    "model": null,
+    "native_id": "fixture-session-1",
+    "permission_mode": {
+     "label": "Auto",
+     "mode": "auto"
+    },
+    "profile_id": "system-claude",
+    "status": "completed",
+    "task_id": "t-7be4928bc24a",
+    "title": "Baseline agent",
+    "workspace_id": "w-116b6f3f58ed"
+   },
+   {
+    "created_ms": 1795928881464,
+    "effort": null,
+    "ended_ms": 1795928882118,
+    "exit_reason": "exit 0",
+    "harness": "generic",
+    "id": "r-b89ced4fae0f",
+    "model": null,
+    "native_id": null,
+    "profile_id": null,
+    "status": "completed",
+    "task_id": "t-0c708e9f78f1",
+    "title": "/bin/echo hello",
+    "workspace_id": "w-0dc69efd256e"
+   }
+  ],
+  "settings": {
+   "defaults": {
+    "allowModelDownloads": false,
+    "allowOllamaInstall": false,
+    "allowUnverifiedModels": false,
+    "allowedLocalModels": null,
+    "contextFloor": 16384,
+    "contextTarget": 65536,
+    "enabled": true,
+    "excludedProfiles": [],
+    "localFallbackEnabled": true,
+    "localHarness": "opencode",
+    "ollamaIdleMinutes": 30,
+    "preferredModels": [],
+    "prefetch": true,
+    "probes": true,
+    "providerOrder": [
+     "openai",
+     "anthropic"
+    ],
+    "ramCeilingPercent": 40,
+    "ramHeadroomGiB": null,
+    "registry": "",
+    "retryCapSeconds": 120,
+    "retryForHours": 36,
+    "stallSeconds": 90
+   },
+   "settings": {
+    "allowModelDownloads": false,
+    "allowOllamaInstall": false,
+    "allowUnverifiedModels": false,
+    "allowedLocalModels": null,
+    "contextFloor": 16384,
+    "contextTarget": 65536,
+    "enabled": true,
+    "excludedProfiles": [],
+    "localFallbackEnabled": true,
+    "localHarness": "opencode",
+    "ollamaIdleMinutes": 30,
+    "preferredModels": [
+     "qwen3:8b"
+    ],
+    "prefetch": true,
+    "probes": true,
+    "providerOrder": [
+     "openai",
+     "anthropic"
+    ],
+    "ramCeilingPercent": 40,
+    "ramHeadroomGiB": null,
+    "registry": "",
+    "retryCapSeconds": 120,
+    "retryForHours": 12,
+    "stallSeconds": 60
+   }
+  },
+  "tasks": [
+   {
+    "archived_ms": null,
+    "created_ms": 1795928878627,
+    "id": "t-7be4928bc24a",
+    "prompt": "say hi",
+    "repo_root": "/OVERSEER_BASELINE_REPO",
+    "start_snapshot": "s-4dd5e5aab94f",
+    "title": "Baseline agent",
+    "workspace_id": "w-116b6f3f58ed"
+   },
+   {
+    "archived_ms": 1795928882189,
+    "created_ms": 1795928881083,
+    "id": "t-0c708e9f78f1",
+    "prompt": "",
+    "repo_root": "/OVERSEER_BASELINE_REPO",
+    "start_snapshot": "s-c8eb9730a375",
+    "title": "/bin/echo hello",
+    "workspace_id": "w-0dc69efd256e"
+   }
+  ]
+ },
+ "relabelled_on_start": {
+  "system-claude": "Claude",
+  "system-codex": "ChatGPT",
+  "system-opencode": "OpenCode"
+ },
+ "rewritten_on_start": [
+  "owed_reports"
+ ]
+}

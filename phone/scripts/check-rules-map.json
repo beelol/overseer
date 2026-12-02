@@ -1,0 +1,59 @@
+{
+  "schema": 1,
+  "base": "a363a89b2452fe9efc87175d794416333046a20e",
+  "entry": "node scripts/check-rules.mjs",
+  "scope": "Only phone/scripts. package.json, lint config/engine/options, initial full lint and production app unchanged.",
+  "execution": {
+    "standalone": "Existing platform/token entry points each still seed their own original probes, invoke the full original npm lint JSON CLI twice, clean their owned roots, print the original result and token motion output.",
+    "combined": "Both inert suite definitions seed disjoint original roots; ONE full original seeded lint result feeds BOTH suites; all owned roots are removed before ONE full clean lint result feeds BOTH original clean-tree checks.",
+    "lintCommand": {
+      "command": "npm",
+      "args": [
+        "run",
+        "lint",
+        "--silent",
+        "--",
+        "--format",
+        "json"
+      ],
+      "cwd": "phone",
+      "encoding": "utf8",
+      "maxBuffer": 67108864
+    },
+    "defaultPipelineAfterParentWiring": "Keep initial full lint. Combined two-pass rule check replaces four repeated lint passes; three total full lint calls instead of five. No narrowed file set, ESLint engine substitution, caches or skipped assertions."
+  },
+  "assertionMap": {
+    "platform": "All six original violations unchanged; outside exact ruleId+severity2+message, package exact ruleId+severity2+message, inside original restricted-rule/platform-message absence:18 original per-file/location predicates. Original seeded nonzero and clean status/error+warning checks preserved.",
+    "token": "All ten original violation files/messages unchanged; exact no-restricted-syntax+severity2+message match, seeded nonzero and clean status/error+warning checks preserved.",
+    "motion": "Original flat()/motionTokens() functions and complete padded token-name/value output retained after clean check."
+  },
+  "lifecycle": {
+    "imports": "Exported definitions and library import do not seed probes, spawn lint, run motion parsing or register signal handlers. Only isMain-selected entry invokes runner.",
+    "cleanup": "Preflight rejects existing paths before creating anything. Tracks only roots successfully created by this invocation; cleanup verifies original directory dev/inode and refuses replacements/symlinks. Cleans every owned root on seeding/lint/predicate error and SIGINT; one active entry point owns one SIGINT listener and removes it on completion.",
+    "errors": "Original spawn errors/invalid JSON and seeded/clean predicate failures remain nonzero. Cleanup errors retained alongside seeded errors. Unknown stale probe roots are never deleted."
+  },
+  "sourceEquivalence": {
+    "check-platform-rule.mjs": {
+      "violationsByteEqual": true,
+      "seededPredicatesByteEqual": true,
+      "violationsSha256": "ae15aabed91f26617b3db99b60088ec51fa8e7ee7418c65dda33851ee4f9b02e",
+      "seededPredicatesSha256": "9316efcbc032c9ab2f8671ad6992ba7388631616dab4f895d479bacefb5e3eb8"
+    },
+    "check-token-rule.mjs": {
+      "violationsByteEqual": true,
+      "seededPredicatesByteEqual": true,
+      "violationsSha256": "3daabc19291dbcdd7ddf6f07bb7035e020b9b0984bccbab0bbe6d251337abc31",
+      "seededPredicatesSha256": "b37338dfe3936058c22e23cb7f13762834d05860e47874f4a142808b55d99f6d"
+    },
+    "motionFunctionsByteEqual": true
+  },
+  "qualificationPending": [
+    "Run combined entry with actual existing npm lint twice; observe all18platform location and10token predicates plus complete motion output and both original clean assertions.",
+    "Run both standalone entry points once to establish their original two-pass behavior still works.",
+    "Import definitions/combined entry as libraries: expect zero lint spawns, probes and new signal listeners.",
+    "Exercise interrupted seeded lint, invalid JSON/spawn failure, partial seeding, stale unowned path and replaced-root cleanup boundaries in disposable fixtures; verify no leftover owned probes/no deletion of foreign probes.",
+    "Verify parent package wiring keeps initial full lint and switches only rule-script duplication; then time actual phone check/full gate."
+  ],
+  "executedChecks": [],
+  "limits": "SOURCE ONLY. No tests, syntax commands, lint, builds, apps, daemons, paid calls, Actions or subagents run. No timing/green qualification claim."
+}

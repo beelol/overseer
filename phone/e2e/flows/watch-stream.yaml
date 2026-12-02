@@ -1,0 +1,12 @@
+# An agent's conversation is open while it writes: every line that arrives is timed by the app.
+appId: ${APP}
+---
+- launchApp:
+    stopApp: true
+- runFlow: to-agents.yaml
+- runFlow: open-agent.yaml
+- extendedWaitUntil:
+    visible:
+      id: "agent.list"
+    timeout: 30000
+- takeScreenshot: stream-watched

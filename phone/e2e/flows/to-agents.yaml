@@ -1,0 +1,32 @@
+# From Overseer, the first screen, to the agents list: the Agents button at the top right.
+appId: ${APP}
+---
+- extendedWaitUntil:
+    visible:
+      id: "overseer.screen"
+    timeout: 30000
+# On a cold start the door opens over Overseer first: a tap during the opening goes to the door.
+- extendedWaitUntil:
+    notVisible:
+      id: "door"
+    timeout: 10000
+# On Android the app's own banner sits over the header, where the Agents button is. One that waits
+# for the owner is put away, as the owner would; news goes by itself.
+- runFlow:
+    when:
+      visible:
+        id: "notification.banner.dismiss"
+    commands:
+      - tapOn:
+          id: "notification.banner.dismiss"
+- extendedWaitUntil:
+    notVisible:
+      id: "notification.banner"
+    timeout: 8000
+- tapOn:
+    id: "overseer.agents"
+    retryTapIfNoChange: true
+- extendedWaitUntil:
+    visible:
+      id: "agents.screen"
+    timeout: 30000

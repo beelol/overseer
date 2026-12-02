@@ -1,0 +1,21 @@
+# A new agent, started from the phone.
+appId: ${APP}
+---
+- launchApp:
+    stopApp: true
+- runFlow: to-agents.yaml
+- tapOn:
+    id: "agents.new"
+- extendedWaitUntil:
+    visible:
+      id: "new.task"
+    timeout: 30000
+- tapOn:
+    id: "new.task"
+- inputText: ${TASK}
+- tapOn:
+    id: "new.start"
+- extendedWaitUntil:
+    visible:
+      id: "agent.list"
+    timeout: 30000

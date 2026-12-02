@@ -1,0 +1,3 @@
+{"method":"turn/started","params":{"threadId":"$THREAD","turn":{"id":"$TURN"}}}
+{"method":"error","params":{"error":{"message":"unexpected status 503 Service Unavailable: redacted","codexErrorInfo":{"httpConnectionFailed":{"httpStatusCode":503}},"additionalDetails":null,"misalignment":null},"willRetry":false,"threadId":"$THREAD","turnId":"$TURN"}}
+{"method":"turn/completed","params":{"threadId":"$THREAD","turn":{"id":"$TURN","status":"failed","error":{"message":"unexpected status 503 Service Unavailable: redacted","codexErrorInfo":{"httpConnectionFailed":{"httpStatusCode":503}},"additionalDetails":null,"misalignment":null}}}}

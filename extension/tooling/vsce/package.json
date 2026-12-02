@@ -1,0 +1,16 @@
+{
+  "name": "branch-diff-local-build",
+  "version": "1.0.0",
+  "license": "MIT OR Apache-2.0",
+  "private": true,
+  "description": "Locked packaging tools; excluded from the extension VSIX.",
+  "devDependencies": {
+    "@vscode/vsce": "3.9.2",
+    "yauzl": "3.4.0",
+    "yazl": "2.5.1"
+  },
+  "overrides": {
+    "glob": "14.0.6",
+    "minimatch": "11.0.8"
+  }
+}

@@ -1,0 +1,68 @@
+# A conversation's model and effort menus: those of the agent's own account. A Claude Code agent
+# offers its account's models and efforts with each message; a Codex agent, as in the Mac's chat,
+# no model with a message, and the efforts of its account's default model.
+appId: ${APP}
+---
+- launchApp:
+    stopApp: true
+- runFlow: to-agents.yaml
+- runFlow:
+    file: open-agent.yaml
+    env:
+      RUN: ${CLAUDE_RUN}
+- extendedWaitUntil:
+    visible:
+      id: "agent.composer.model"
+    timeout: 30000
+- tapOn:
+    id: "agent.composer.model"
+    retryTapIfNoChange: true
+- extendedWaitUntil:
+    visible:
+      id: "agent.composer.model.default"
+    timeout: 10000
+- takeScreenshot: models-chat-model-${THEME}
+- assertVisible:
+    id: "agent.composer.model.${CLAUDE_FIRST}"
+- assertVisible:
+    id: "agent.composer.model.${CLAUDE_LAST}"
+# Choosing the default again closes the menu.
+- tapOn:
+    id: "agent.composer.model.default"
+- tapOn:
+    id: "agent.composer.effort"
+    retryTapIfNoChange: true
+- extendedWaitUntil:
+    visible:
+      id: "agent.composer.effort.default"
+    timeout: 10000
+- takeScreenshot: models-chat-effort-${THEME}
+- assertVisible:
+    id: "agent.composer.effort.${CLAUDE_EFFORT}"
+- tapOn:
+    id: "agent.composer.effort.default"
+# The Codex agent.
+- launchApp:
+    stopApp: true
+- runFlow: to-agents.yaml
+- runFlow:
+    file: open-agent.yaml
+    env:
+      RUN: ${CODEX_RUN}
+- extendedWaitUntil:
+    visible:
+      id: "agent.composer.text"
+    timeout: 30000
+- takeScreenshot: models-chat-codex-${THEME}
+- assertNotVisible:
+    id: "agent.composer.model"
+- tapOn:
+    id: "agent.composer.effort"
+    retryTapIfNoChange: true
+- extendedWaitUntil:
+    visible:
+      id: "agent.composer.effort.default"
+    timeout: 10000
+- takeScreenshot: models-chat-codex-effort-${THEME}
+- assertVisible:
+    id: "agent.composer.effort.${DEFAULT_ONLY_EFFORT}"

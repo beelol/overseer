@@ -1,0 +1,246 @@
+[
+ {
+  "id": "caveman",
+  "repo": "github.com/beelol/overseer-mod-caveman",
+  "ref": "v5",
+  "commit": "62f72cdadb548f7e1743e38ac4863d7a0c014997",
+  "fingerprint": "9ab03ac44265ac35ed3f50758dffdb843af86953a2e85d290daf3f406eda80b4",
+  "files": [
+   {
+    "bytes": 891,
+    "path": ".sources.lock",
+    "sha256": "ec671cbc9de0661b7a7d962590f0202af6046818ea3d476c7e18b9e6251d92a4"
+   },
+   {
+    "bytes": 11358,
+    "path": ".sources/caveman/LICENSE",
+    "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+   },
+   {
+    "bytes": 2285,
+    "path": ".sources/caveman/NOTICE",
+    "sha256": "20112dc6e62e91da4f03c29fd10cfa41743a9c526389fdf1396c3649c18216fc"
+   },
+   {
+    "bytes": 4678,
+    "path": ".sources/caveman/skills/caveman/SKILL.md",
+    "sha256": "415d43518f2b1a9498c15a445d4657117b129ee5e81b19454ce348439cc6672b"
+   },
+   {
+    "bytes": 705,
+    "path": "mod.toml",
+    "sha256": "93613de37c03fc5fd765be3de80d4e95deeaf9c54efa72d524494e4e1eb2ec3b"
+   }
+  ]
+ },
+ {
+  "id": "clear-prose",
+  "repo": "github.com/beelol/overseer-mod-clear-prose",
+  "ref": "v3",
+  "commit": "fab4e5f6ff6e7d320a91c163a13a923d7d1641f6",
+  "fingerprint": "0eeaa4d13c0b94da531bdfc2019226c8e7884c33a513f3c2fedcc6c9b82db4bd",
+  "files": [
+   {
+    "bytes": 32,
+    "path": ".sources.lock",
+    "sha256": "eab519cbae270cf06cb5e5f55b13e899c9c472f974414efe51bbdf0c686d7b39"
+   },
+   {
+    "bytes": 316,
+    "path": "mod.toml",
+    "sha256": "c7655700d519125f72508c95cdc15d39dbf9f5b8ca211b21dfc9b2db969e885d"
+   },
+   {
+    "bytes": 2100,
+    "path": "style.md",
+    "sha256": "4b20d597836b4d199a82e0fe34f7cf8e8a4e2b9ac1b7a2d4216bad507fb9dc28"
+   }
+  ]
+ },
+ {
+  "id": "less-tool-noise",
+  "repo": "github.com/beelol/overseer-mod-less-tool-noise",
+  "ref": "v3",
+  "commit": "52e461ed509a0d6f2f66eab82a5ef6430870d36b",
+  "fingerprint": "d2d009a77360e1be5b962d75c0bd1e5d4735747cb5804881183ef20d69e06034",
+  "files": [
+   {
+    "bytes": 709,
+    "path": ".sources.lock",
+    "sha256": "9d6a3426228d8acd80d5a2a0d4dfae4cfbed49c7cd399cdc6aa72407a52ff8e6"
+   },
+   {
+    "bytes": 8507616,
+    "path": ".sources/rtk/rtk",
+    "sha256": "02866e65968c0359b19495a5dc2d3ec643a1553fdd1c83c0ad33a8ad33bac3c9"
+   },
+   {
+    "bytes": 750,
+    "path": "mod.toml",
+    "sha256": "6fb68de994edd96060e6313092b2dba9879357bce8ab46bc751aa7585b37a596"
+   }
+  ]
+ },
+ {
+  "id": "overtune",
+  "repo": "github.com/beelol/overseer-mod-overtune",
+  "ref": "v8",
+  "commit": "079d8e0bf8684d9e9c2d80b5814a208f608e09b7",
+  "fingerprint": "6fecbdfff46c3766b62aa481d24eb2a984f1185ee011f8a9425596dd8e3a3a5b",
+  "files": [
+   {
+    "bytes": 433,
+    "path": ".sources.lock",
+    "sha256": "ddf12887585f9e21d5e64cfe0ac8be641743b9c834547db1fc3196133e567308"
+   },
+   {
+    "bytes": 21181,
+    "path": ".sources/overtune/AGENTS.md",
+    "sha256": "d89380051e1e18b113d5c0a5d153afe2295b6c7a049d2579062eddeadd36d626"
+   },
+   {
+    "bytes": 826,
+    "path": "mod.toml",
+    "sha256": "999e0d94793a75ccd205964c4ffb121f109f9e286abdc3f2bfb1e200e79c2279"
+   },
+   {
+    "bytes": 234,
+    "path": "overtune-acknowledgment.md",
+    "sha256": "f661274c440a7bd799a978ce174e0666fe5acc9547c9dba88ae6de662978a31d"
+   }
+  ]
+ },
+ {
+  "id": "trail-code",
+  "repo": "github.com/beelol/overseer-mod-trail-code",
+  "ref": "v2.0.3",
+  "commit": "3744c2a07cb331326710769f4a1497d1328b2831",
+  "fingerprint": "67e860d306a84ac872d039612b081433c90149bdc56d2c3f8d76e85cf9bf2145",
+  "files": [
+   {
+    "bytes": 685,
+    "path": ".sources.lock",
+    "sha256": "e0a8c311b3097461d21b4b7181b1fb09be6001c14f49f6b22004c4d152e378c5"
+   },
+   {
+    "bytes": 53068959,
+    "path": ".sources/node/node-v24.22.2-darwin-arm64.tar.gz",
+    "sha256": "aa9549349e47dffaa42dcf95d6e06ade8c4bdafc980979883b88767670df385a"
+   },
+   {
+    "bytes": 4614,
+    "path": "context.mjs",
+    "sha256": "4b3ce939eee547e673ca0b61cf82d4a975848f7acb5a0c7bba30470cc6d9eac5"
+   },
+   {
+    "bytes": 1693,
+    "path": "mod.toml",
+    "sha256": "7f6a569a1b6756a70bfc1a8499d2753054a6c9e8a7806cf5cbb0f78c44992f30"
+   },
+   {
+    "bytes": 536,
+    "path": "pnpm-audit.json",
+    "sha256": "44a325f582f56ffd743a53ae6c43a17b29aa4bd725c922fef366b5d53c4bcda8"
+   },
+   {
+    "bytes": 13272,
+    "path": "pnpm-lock.yaml",
+    "sha256": "952c1e10c0e379677202eb985a021b4e8cebe70da671b4a7f279e58545e7de22"
+   }
+  ]
+ },
+ {
+  "id": "tstack",
+  "repo": "github.com/beelol/overseer-mod-tstack",
+  "ref": "v3",
+  "commit": "257cb30d2fc184406ef3b4bf25c14b6566cbc16b",
+  "fingerprint": "464c88a091b7c2f1c702f163568d66c10a25289e0454143fe8fced10729e34d5",
+  "files": [
+   {
+    "bytes": 4064,
+    "path": ".sources.lock",
+    "sha256": "49316296c0773295c7bd3ad9cfe3cc91a3b16caaa6e8b07bed7c9c2b8acff1fd"
+   },
+   {
+    "bytes": 1068,
+    "path": ".sources/tstack/LICENSE",
+    "sha256": "8095f9a9f97d074131f6a2ce09b952d12c18b36f09f4e5df0517c4e64e82c851"
+   },
+   {
+    "bytes": 5299,
+    "path": ".sources/tstack/skills/babysit-pr/SKILL.md",
+    "sha256": "fbe43ba3ab76a466a88ef8b46dca1b41fb8101347d24a396903849865173a6ac"
+   },
+   {
+    "bytes": 24724,
+    "path": ".sources/tstack/skills/babysit-pr/scripts/pr-wait",
+    "sha256": "90393f85b95b78bff1b039744bdfb09dc88ff2b430e1c3df687ee6f449c97214"
+   },
+   {
+    "bytes": 2163,
+    "path": ".sources/tstack/skills/council/SKILL.md",
+    "sha256": "598fb2c7cdd48ddd9643cb22999e1b624c357aa6579aa0af0e7268ae16a8a164"
+   },
+   {
+    "bytes": 2269,
+    "path": ".sources/tstack/skills/file-pr/SKILL.md",
+    "sha256": "174a7ae52e3b9d17f2bd0eaf0a11a89d744d1249164ecbdb0e642359eee75b1b"
+   },
+   {
+    "bytes": 5395,
+    "path": ".sources/tstack/skills/full-send/SKILL.md",
+    "sha256": "ba585e47cd901506b0e2de13025b0e39bc02462c136cf27491ad3efbdfe66020"
+   },
+   {
+    "bytes": 205,
+    "path": ".sources/tstack/skills/full-send/agents/openai.yaml",
+    "sha256": "8a1e8ce04a774a8a2e469cecf5e45a9cec4d3438b4c587cf166c2f78206390d2"
+   },
+   {
+    "bytes": 2209,
+    "path": ".sources/tstack/skills/full-stop/SKILL.md",
+    "sha256": "091dcabfcba73e009ddb8e32c498a993a6bb60f8c223d3e21e917f4e52ab9939"
+   },
+   {
+    "bytes": 184,
+    "path": ".sources/tstack/skills/full-stop/agents/openai.yaml",
+    "sha256": "6029e872a883aa06aad3426ab58289df016e4b0d23485719c71152603fec7d35"
+   },
+   {
+    "bytes": 1600,
+    "path": ".sources/tstack/skills/leaving-pr-comments/SKILL.md",
+    "sha256": "1d110343022d0514c101dd942286cce10d6b9f5bd5b899f5a0530620d34cd295"
+   },
+   {
+    "bytes": 198,
+    "path": ".sources/tstack/skills/leaving-pr-comments/agents/openai.yaml",
+    "sha256": "f89fa0d9ae1c3e973b3e9ecb50549faee62fd1a0e59973bade68802c74183fdb"
+   },
+   {
+    "bytes": 4520,
+    "path": ".sources/tstack/skills/modernize/SKILL.md",
+    "sha256": "6172d774c46f535367086da90db1b0aaaaac969ed05ff040444f9afa9a6b1552"
+   },
+   {
+    "bytes": 263,
+    "path": ".sources/tstack/skills/modernize/agents/openai.yaml",
+    "sha256": "6675e91e10f2b264fe1a027072f6d9f46299f781011e248a5ba075fc1f764e09"
+   },
+   {
+    "bytes": 5127,
+    "path": ".sources/tstack/skills/sol-loop/SKILL.md",
+    "sha256": "1db1eb4c4a156ee666070e9a12623d520cd1bd9b19c3fc21003fe5a440ba0b10"
+   },
+   {
+    "bytes": 2064,
+    "path": ".sources/tstack/skills/takeover/SKILL.md",
+    "sha256": "9f00a7c67bf82603af2e80f56e9ce63f1516a1b4339365b79cf786d9d9055465"
+   },
+   {
+    "bytes": 397,
+    "path": "mod.toml",
+    "sha256": "f1d31c4819168ae1a9a21b8b19dea188f854d3caed54a17f493ed4a4886463d5"
+   }
+  ]
+ }
+]

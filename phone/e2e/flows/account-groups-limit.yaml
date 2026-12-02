@@ -1,0 +1,46 @@
+# The usage-limit card on the phone (AC-313, AC-320): Retry and one "Continue on <next account>",
+# whose chevron opens the task's allowed set in the Accounts screen's own tree, a checkbox on each
+# group and account and no on or off words.
+appId: ${APP}
+---
+- launchApp:
+    stopApp: true
+- runFlow: to-agents.yaml
+- tapOn:
+    text: "${TASK}"
+    retryTapIfNoChange: true
+- scrollUntilVisible:
+    element:
+      id: ".*\\.limit\\.continue"
+    direction: DOWN
+    centerElement: true
+    timeout: 30000
+- assertVisible:
+    id: ".*\\.limit\\.continue"
+    text: "Continue on ${NEXT_LABEL}"
+- assertVisible:
+    id: ".*\\.limit\\.retry"
+- waitForAnimationToEnd:
+    timeout: 3000
+- takeScreenshot: phone-limit-card-${THEME}
+- tapOn:
+    id: ".*\\.limit\\.continue\\.more"
+- extendedWaitUntil:
+    visible:
+      id: ".*\\.limit\\.accounts\\.group\\.${WORK}\\.check"
+    timeout: 10000
+- assertVisible:
+    id: ".*\\.limit\\.accounts\\.check\\.${NEXT}"
+- assertVisible:
+    id: ".*\\.limit\\.accounts\\.check\\.${OFF_ACCOUNT}"
+- assertNotVisible:
+    text: "Off"
+- assertNotVisible:
+    text: "On"
+- assertNotVisible:
+    text: "Work accounts"
+- waitForAnimationToEnd:
+    timeout: 3000
+- takeScreenshot: phone-limit-select-${THEME}
+- tapOn:
+    id: ".*\\.limit\\.accounts\\.close"

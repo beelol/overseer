@@ -1,0 +1,18 @@
+lockfileVersion: '9.0'
+
+importers:
+
+  .:
+    dependencies:
+      '@nanonets/graft':
+        specifier: 0.21.1
+        version: 0.21.1
+
+packages:
+
+  '@nanonets/graft@0.21.1':
+    resolution: {integrity: sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==}
+
+snapshots:
+
+  '@nanonets/graft@0.21.1': {}

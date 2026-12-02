@@ -1,0 +1,23 @@
+schema_version = 2
+id = "format-on-edit"
+name = "Format JSON on edit (example)"
+version = "1.0.0"
+summary = "Example: a Claude Code PostToolUse hook that pretty-prints a JSON file after the agent writes or edits it."
+source = "github.com/beelol/overseer/fixtures/mods/format-on-edit"
+
+[[hooks.before_launch]]
+action = "write_file"
+harness = ["claude"]
+file = "format.js"
+name = "format.js"
+
+[[hooks.before_launch]]
+action = "write_file"
+harness = ["claude"]
+file = "settings.json"
+name = "settings.json"
+
+[[hooks.before_launch]]
+action = "add_args"
+harness = ["claude"]
+args = ["--settings", "${file:settings.json}"]

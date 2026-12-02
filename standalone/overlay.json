@@ -1,0 +1,9 @@
+{
+  "maxPatchsets": 3,
+  "allowedPatchsets": ["first-paint-bootstrap", "native-window-coordinator", "overseer-first-surface"],
+  "upstreamSourcePatches": [],
+  "nativeEntrypoint": "package.json",
+  "nativeDirectory": "overseer-native/",
+  "forbiddenAreas": ["editor", "git", "terminal", "language", "debug", "extensionHost"],
+  "rule": "Stop on upstream entrypoint drift or a fourth/unrelated patch. No conflict auto-resolution."
+}

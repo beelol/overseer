@@ -1,0 +1,5 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": { "modules": ["OverseerInstanceModule"] },
+  "android": { "modules": ["expo.modules.overseerinstance.OverseerInstanceModule"] }
+}

@@ -1,0 +1,13 @@
+# The Mac set Accept edits while the app was closed: the app that opens again (its stored state
+# still says Ask first) shows the mode as it is now, once it is connected.
+appId: ${APP}
+---
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: "overseer.permission"
+      text: ".*Accept edits.*"
+    timeout: 30000
+- waitForAnimationToEnd:
+    timeout: 5000
+- takeScreenshot: reopened-accept-edits-${THEME}

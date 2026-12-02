@@ -1,0 +1,22 @@
+{
+  "id": "redhat.vscode-yaml",
+  "version": "2.0.0",
+  "preRelease": false,
+  "license": "MIT",
+  "engines": {
+    "npm": ">=7.0.0",
+    "vscode": "^1.91.0"
+  },
+  "source": "https://open-vsx.org/api/redhat/vscode-yaml/2.0.0/file/redhat.vscode-yaml-2.0.0.vsix",
+  "sha256Source": "https://open-vsx.org/api/redhat/vscode-yaml/2.0.0/file/redhat.vscode-yaml-2.0.0.sha256",
+  "sha256": "4bba62ccda962b720dcb0829e85cf4109c94e86653dcd39fd7500c3687ad8c60",
+  "bytes": 1104200,
+  "manifestSha256": "9f7df480f93266e498a8333f5c196f81b34237bd6d44eaf33546835bd6e938cf",
+  "licenseSha256": "2a6ebc3c5b441f0aef19c5190d17f5bfc1ab4f729db49fabb2db7d10bd9a6146",
+  "installed": false,
+  "executed": false,
+  "primaryReadme": "https://open-vsx.org/api/redhat/vscode-yaml/2.0.0/file/readme.md",
+  "manifestSource": "https://open-vsx.org/api/redhat/vscode-yaml/2.0.0/file/package.json",
+  "licenseSource": "https://open-vsx.org/api/redhat/vscode-yaml/2.0.0/file/LICENSE.txt",
+  "qualification": "provenance only; no install/activation/completion/diagnostics qualification yet"
+}

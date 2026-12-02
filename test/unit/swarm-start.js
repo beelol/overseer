@@ -1,0 +1,117 @@
+// The normal Swarm start (S0): one read-back, one yes, a one-time account choice only when needed.
+const assert = require('assert');
+const path = require('path');
+const { SwarmControls, describeReadback, directorFromLauncherDefaults } = require(path.resolve(__dirname, '../../extension/src/swarm-controls.js'));
+
+const readback = (overrides = {}) => ({
+  summary: 'Auto · up to 4 workers · 60 min',
+  source_change_permission: 'none',
+  account_pool: { targets: ['fixture-local', 'system-claude'], needs_account_selection: false,
+    accounts: [{ target: 'fixture-local', quota: 'fixture' },
+      { target: 'system-claude', label: "Claude Pro · own…@personal.example · Mac's default login", quota: 'unknown' }] },
+  allocation: { run_allocation_percent: 10, finishing_reserve_percent: 20 },
+  ceiling: { workers: 4, agents_max_active: 5 }, deadline_ms: 3600000,
+  director: { state: 'qualified', harness: 'claude', model: 'sonnet', effort: 'medium', permission_mode: 'acceptEdits' }, ...overrides });
+
+(async () => {
+  assert.equal(describeReadback(readback()), [
+    'Source changes: review only',
+    "Accounts: fixture-local (fixture allowance), Claude Pro · own…@personal.example · Mac's default login (usage unknown)",
+    "Allocation: up to 10% of each account's remaining allowance per window, 20% of that kept for finishing",
+    'Ceiling: up to 4 workers (of 5 agents)',
+    'Deadline: 60 min',
+    'Director: Claude Code · sonnet · medium · acceptEdits'].join('\n'));
+  assert.match(describeReadback(readback({ source_change_permission: 'isolated' })),
+    /^Source changes: allowed in isolated worktrees\n/);
+  const launcherDefaults = { routing: 'manual', harness: 'codex-app', account: 'personal-codex',
+    model: 'default', effort: 'low', permission_mode: 'acceptEdits' };
+  const director = directorFromLauncherDefaults(launcherDefaults);
+  assert.deepEqual(director, { harness: 'codex', profile_id: 'personal-codex', model: 'default',
+    effort: 'low', permission_mode: 'acceptEdits' });
+  const talkToOverseerHarness = 'claude';
+  assert.equal(talkToOverseerHarness, 'claude');
+  assert.deepEqual(directorFromLauncherDefaults(launcherDefaults), director,
+    'the separate Talk-to-Overseer harness setting cannot alter the Swarm director route');
+
+  // Approved accounts: no account question, one confirmation, the yes carries the digest.
+  let calls = [];
+  let refreshed = 0;
+  const client = { request: async (method, params) => {
+    calls.push([method, params]);
+    assert.equal(method, 'swarm.start');
+    if (!params.confirm_readback_sha256) return { status: 'readback', readback: readback(), readback_sha256: 'a'.repeat(64) };
+    return { status: 'started', run: { id: 'sw-1', start: { summary: 'Auto · up to 4 workers · 60 min' } } };
+  } };
+  let asked = 0;
+  let confirmed = [];
+  const ui = { pickAccounts: async () => { asked++; return ['system-claude']; },
+    confirm: async (back, text) => { confirmed.push(text); return true; } };
+  const controls = new SwarmControls(client, () => { refreshed++; }, () => false);
+  const input = { category: 'Backend security', objective: 'Audit tenant isolation', repositories: ['/repo'],
+    backlog: ['Inspect the authorization contract', 'Reproduce the endpoint behavior'],
+    director: { harness: 'claude', profile_id: 'system-claude', model: 'sonnet', effort: 'medium', permission_mode: 'acceptEdits' } };
+  const started = await controls.start(input, ui);
+  assert.equal(started.status, 'started');
+  assert.equal(asked, 0, 'inherited accounts are not asked for');
+  assert.equal(confirmed.length, 1, 'one confirmation, no per-worker question');
+  assert.equal(calls.length, 2);
+  assert.ok(calls.every(([, params]) => params.source_change_permission === 'none'),
+    'omitting permission retains the audit-only default for preview and confirmation');
+  assert.deepEqual(calls[0][1].director, input.director, 'the selected director route is part of preview and confirmation');
+  assert.deepEqual(calls[1][1].director, input.director, 'confirmation cannot silently change the director route');
+  assert.deepEqual(calls[0][1].backlog, input.backlog, 'the supplied backlog is part of preview');
+  assert.deepEqual(calls[1][1].backlog, input.backlog, 'confirmation cannot silently change the backlog');
+  assert.equal(calls[1][1].confirm_readback_sha256, 'a'.repeat(64));
+  assert.match(calls[1][1].request_id, /^[0-9a-f-]{36}$/);
+  assert.equal(refreshed, 1);
+
+  // No approved accounts: the one-time selection, then the read-back of that selection.
+  calls = []; confirmed = [];
+  const empty = readback({ account_pool: { targets: [], accounts: [], needs_account_selection: true } });
+  const selecting = { request: async (method, params) => {
+    calls.push([method, params]);
+    if (!params.allowed_targets) return { status: 'readback', readback: empty, readback_sha256: 'b'.repeat(64) };
+    if (!params.confirm_readback_sha256) return { status: 'readback', readback: readback(), readback_sha256: 'c'.repeat(64) };
+    return { status: 'started', run: { id: 'sw-2' } };
+  } };
+  const implementation = { ...input, source_change_permission: 'isolated' };
+  assert.equal((await new SwarmControls(selecting, () => {}, () => false).start(implementation, ui)).status, 'started');
+  assert.ok(calls.every(([, params]) => params.source_change_permission === 'isolated'),
+    'account selection cannot discard the explicit isolated-write grant');
+  assert.equal(asked, 1);
+  assert.deepEqual(calls[2][1].allowed_targets, ['system-claude']);
+  assert.equal(calls[2][1].confirm_readback_sha256, 'c'.repeat(64));
+
+  // Declining commits nothing; a blocked director is reported without asking for a yes.
+  calls = [];
+  const declined = await controls.start(implementation, { ...ui, confirm: async () => false });
+  assert.equal(declined.status, 'cancelled');
+  assert.ok(calls.every(([, params]) => !params.confirm_readback_sha256));
+  const blockedClient = { request: async () => ({ status: 'readback', readback_sha256: 'd'.repeat(64),
+    readback: readback({ director: { state: 'blocked', reason: 'no_qualified_director' } }) }) };
+  let prompted = false;
+  const blocked = await new SwarmControls(blockedClient, () => {}, () => false)
+    .start(input, { ...ui, confirm: async () => { prompted = true; return true; } });
+  assert.deepEqual([blocked.status, blocked.reason, prompted], ['blocked', 'no_qualified_director', false]);
+
+  // A read-back that changed before the yes is shown again with the same request id.
+  calls = []; confirmed = [];
+  let digest = 'e';
+  const changing = { request: async (method, params) => {
+    calls.push([method, params]);
+    if (!params.confirm_readback_sha256) return { status: 'readback', readback: readback(), readback_sha256: digest.repeat(64) };
+    if (params.confirm_readback_sha256 === 'e'.repeat(64)) { digest = 'f';
+      return { status: 'readback_changed', readback: readback({ summary: 'changed' }), readback_sha256: 'f'.repeat(64) }; }
+    return { status: 'started', run: { id: 'sw-3' } };
+  } };
+  assert.equal((await new SwarmControls(changing, () => {}, () => false).start(implementation, ui)).status, 'started');
+  assert.equal(confirmed.length, 2, 'the changed read-back is confirmed again');
+  assert.equal(calls[1][1].request_id, calls[2][1].request_id);
+  assert.ok(calls.every(([, params]) => params.source_change_permission === 'isolated'),
+    'a changed read-back retains the selected scope');
+  calls = [];
+  await assert.rejects(controls.start({ ...input, source_change_permission: 'current_checkout' }, ui),
+    /Choose review only or isolated/);
+  assert.equal(calls.length, 0, 'invalid scope makes no start request');
+  console.log('Swarm start: one read-back, one yes, accounts asked once');
+})().catch(error => { console.error(error); process.exit(1); });

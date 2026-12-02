@@ -1,0 +1,885 @@
+//! The `gemini` harness (docs/rfcs/gemini-harness.md): Google's Gemini CLI driven over the Agent
+//! Client Protocol (`gemini --acp`, JSON-RPC 2.0, one JSON object per line on stdio).
+//!
+//! A run's supervisor starts `overseerd gemini-bridge <gemini> [gemini args…] --`, one process
+//! per turn like every other harness. The bridge starts `gemini --acp`, acts as the ACP client
+//! (initialize, session/new or session/load, session/set_mode, session/prompt), and speaks the
+//! same small line protocol with the daemon as the opencode-serve bridge:
+//!
+//! - standard input, one JSON object per line: `{"op":"start",…}` first, then
+//!   `{"op":"permission","id":…,"reply":"once"|"always"|"reject"}` and `{"op":"abort"}`;
+//! - standard output, one JSON object per line with a `b` field (`ready`, `session`, `running`,
+//!   `delta`, `text`, `tool`, `permission`, `context`, `usage`, `signin`, `error`, `note`,
+//!   `turn_done`), which `parse` turns into the daemon's normalized events.
+//!
+//! The bridge never offers ACP file-system or terminal capabilities: Gemini reads and writes the
+//! worktree itself, as every other harness does. It never sends `yolo`: bypass is not a mode
+//! Overseer has, and any argument that would set it is refused before Gemini starts.
+
+use crate::adapters::Norm;
+use anyhow::{anyhow, bail, Context, Result};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, HashMap};
+use std::io::{BufRead, BufReader, Write};
+use std::path::Path;
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+pub const HARNESS: &str = "gemini";
+pub const PROVIDER: &str = "google";
+
+// ------------------------------------------------------------------ permission modes
+
+/// Overseer's modes, by the names every adapter uses, so a handoff keeps its mode as it is.
+pub const MODES: &[&str] = &["plan", "manual", "acceptEdits", "auto"];
+pub const DEFAULT_MODE: &str = "manual";
+
+/// Gemini CLI's approval mode for an Overseer mode (Gemini's `ApprovalMode` ids, as ACP's
+/// `session/set_mode` takes them). Gemini has no classifier-based Auto, so Auto runs as Accept
+/// edits, which is stricter, and says so. Nothing maps to `yolo`.
+pub fn approval_mode(mode: &str) -> Result<&'static str> {
+    Ok(match mode {
+        "plan" => "plan",
+        "manual" => "default",
+        "acceptEdits" | "auto" => "autoEdit",
+        other => bail!("{HARNESS} does not take permission mode {other:?} (choose {})", MODES.join(", ")),
+    })
+}
+
+/// The same mode as Gemini CLI's `--approval-mode` flag spells it.
+fn approval_flag(mode: &str) -> Result<&'static str> {
+    Ok(match approval_mode(mode)? {
+        "autoEdit" => "auto_edit",
+        other => other,
+    })
+}
+
+/// What the owner is told about a mode that Gemini cannot run exactly.
+pub fn mode_note(mode: &str) -> Option<&'static str> {
+    (mode == "auto").then_some("Gemini has no Auto mode: this turn runs as Accept edits, so commands still ask first.")
+}
+
+/// The mode a run of another harness keeps on Gemini, never looser: Codex's sandboxes become
+/// Plan or Accept edits; Auto stays Auto (and runs as Accept edits).
+pub fn carried_mode(from_harness: &str, mode: Option<&str>) -> &'static str {
+    match (from_harness, mode) {
+        (_, Some("plan")) | (_, Some("read-only")) => "plan",
+        (_, Some("acceptEdits")) | (_, Some("workspace-write")) => "acceptEdits",
+        (_, Some("auto")) => "auto",
+        (_, Some("manual")) => "manual",
+        ("codex", None) | ("codex-app", None) => "acceptEdits",
+        _ => DEFAULT_MODE,
+    }
+}
+
+/// Gemini arguments that would loosen or replace what the bridge sets: bypass, another
+/// approval mode, or a second protocol. Refused, whoever adds them (a task's extra arguments
+/// or a mod's `add_args`).
+pub fn forbidden_arg(arg: &str) -> bool {
+    let a = arg.to_ascii_lowercase();
+    let name = a.split('=').next().unwrap_or(&a);
+    matches!(name, "-y" | "--yolo" | "--approval-mode" | "--acp" | "--experimental-acp" | "-p" | "--prompt" | "-i" | "--prompt-interactive" | "--allowed-tools" | "--resume" | "-r")
+        || a.contains("yolo")
+}
+
+// ------------------------------------------------------------------ what the daemon sends
+
+pub fn start_line(prompt: &str, model: Option<&str>, mode: &str, session: Option<&str>) -> String {
+    format!("{}\n", json!({"op": "start", "prompt": prompt, "model": model, "mode": mode, "session": session}))
+}
+
+/// `always`: the owner chose the request's "Allow for this session" offer.
+pub fn permission_line(request_id: &str, allow: bool, always: bool) -> String {
+    let reply = match (allow, always) {
+        (true, true) => "always",
+        (true, false) => "once",
+        _ => "reject",
+    };
+    format!("{}\n", json!({"op": "permission", "id": request_id, "reply": reply}))
+}
+
+pub fn abort_line() -> String {
+    format!("{}\n", json!({"op": "abort"}))
+}
+
+/// The pieces of a launch that differ from other harnesses: the program is `overseerd` itself,
+/// and Gemini's own arguments end at `--`, so extra arguments land before it.
+pub fn launch_parts(gemini: &Path, prompt: &str, model: Option<&str>, mode: Option<&str>, session: Option<&str>) -> Result<(String, Vec<String>, String)> {
+    let mode = mode.unwrap_or(DEFAULT_MODE);
+    approval_mode(mode)?;
+    let exe = std::env::current_exe()?.display().to_string();
+    Ok((exe, vec!["gemini-bridge".into(), gemini.display().to_string(), "--".into()], start_line(prompt, model, mode, session)))
+}
+
+// ------------------------------------------------------------------ bridge lines to normalized events
+
+fn text(v: &Value) -> String {
+    v.as_str().unwrap_or_default().to_string()
+}
+
+fn clip(s: &str, max: usize) -> String {
+    crate::adapters::truncate(s, max)
+}
+
+/// The words of an ACP tool-call content list: text blocks, and the path of each diff.
+fn content_text(content: &Value) -> String {
+    let mut out = Vec::new();
+    for c in content.as_array().into_iter().flatten() {
+        match c["type"].as_str() {
+            Some("content") => {
+                if let Some(t) = c["content"]["text"].as_str() {
+                    out.push(t.to_string());
+                }
+            }
+            Some("diff") => out.push(format!("diff {}", text(&c["path"]))),
+            _ => {}
+        }
+    }
+    out.join("\n")
+}
+
+fn diff_of(content: &Value) -> Option<(String, String)> {
+    content.as_array()?.iter().find(|c| c["type"] == "diff").map(|c| {
+        let old = c["oldText"].as_str().unwrap_or_default();
+        let new = c["newText"].as_str().unwrap_or_default();
+        let mut diff = String::new();
+        for l in old.lines() {
+            diff.push_str(&format!("-{l}\n"));
+        }
+        for l in new.lines() {
+            diff.push_str(&format!("+{l}\n"));
+        }
+        (text(&c["path"]), diff)
+    })
+}
+
+/// The name a permission request is shown and matched by: `edit` for a file edit (so Accept edits
+/// covers it, as for every harness), `command: …` for a shell command, else the kind and title.
+pub fn permission_title(kind: &str, title: &str) -> String {
+    match kind {
+        "edit" | "delete" | "move" => "edit".to_string(),
+        "execute" => format!("command: {}", clip(title, 200)),
+        "" => clip(title, 200),
+        other => format!("{other}: {}", clip(title, 200)),
+    }
+}
+
+/// One line of the bridge's output as the daemon's normalized events.
+pub fn parse(v: &Value) -> Vec<Norm> {
+    match v["b"].as_str().unwrap_or_default() {
+        "ready" => vec![Norm::Ignored],
+        "session" => vec![Norm::Session(text(&v["id"]))],
+        "running" => vec![Norm::Running],
+        "delta" => vec![Norm::TextDelta(clip(&text(&v["text"]), 16384))],
+        "text" => vec![Norm::TextBlockStart, Norm::Text { role: text(&v["role"]), text: clip(&text(&v["text"]), 16384) }],
+        "tool" => {
+            let (name, status, id) = (text(&v["name"]), text(&v["status"]), text(&v["id"]));
+            let mut out = Vec::new();
+            if status == "completed" {
+                if let Some(paths) = v["paths"].as_array().filter(|p| !p.is_empty()) {
+                    out.push(Norm::FileChange { paths: paths.iter().filter_map(|p| p.as_str().map(str::to_string)).collect(), kind: text(&v["kind"]), confidence: "tool-input" });
+                }
+            }
+            if status == "pending" || status == "in_progress" || status.is_empty() {
+                out.push(Norm::Tool { name: name.clone(), id: Some(id.clone()), summary: clip(&format!("{} [{}]", v["input"], if status.is_empty() { "pending" } else { &status }), 1000) });
+            }
+            let output = v["output"].as_str().map(|o| clip(o, 8192));
+            out.push(Norm::ToolDetail { id, input: Some(v["input"].clone()).filter(|i| !i.is_null()), output, status: Some(status.clone()).filter(|s| !s.is_empty()), is_error: status == "failed", exit_code: None });
+            out
+        }
+        "permission" => {
+            let always = v["always"].as_str().map(|label| json!({"label": label}));
+            vec![Norm::Permission {
+                request_id: text(&v["id"]),
+                tool: permission_title(&text(&v["kind"]), &text(&v["title"])),
+                input: json!({"title": v["title"], "kind": v["kind"], "detail": v["detail"], "path": v["path"], "diff": v["diff"], "call": v["call"]}),
+                always,
+            }]
+        }
+        "context" => vec![Norm::Context(json!({"used": v["used"], "window": v["window"]}))],
+        "usage" => vec![Norm::Usage(json!({"tokens": v["tokens"], "model": v["model"], "models": v["models"]}))],
+        "signin" => vec![
+            Norm::Text { role: "system".into(), text: clip(&text(&v["text"]), 2000) },
+            Norm::Error { class: "auth".into(), message: clip(&text(&v["message"]), 2000), semantic_authority: true },
+        ],
+        "error" => vec![Norm::Error { class: text(&v["class"]), message: clip(&text(&v["message"]), 2000), semantic_authority: true }],
+        "note" => vec![Norm::Text { role: "system".into(), text: clip(&text(&v["text"]), 2000) }],
+        "turn_done" => vec![Norm::TurnDone { ok: v["ok"] == true, summary: v["summary"].as_str().map(|s| clip(s, 300)) }],
+        _ => vec![Norm::Unparsed(clip(&v.to_string(), 4000))],
+    }
+}
+
+// ------------------------------------------------------------------ ACP messages to bridge lines
+
+/// A JSON-RPC error from Gemini as an Overseer error class. ACP's `auth_required` (-32000) is a
+/// sign-in; 429 is the account's limit (a usage limit when Gemini says it is a quota).
+pub fn error_class(code: i64, message: &str) -> &'static str {
+    if code == -32000 {
+        return "auth";
+    }
+    let class = crate::bridge_words::classify(message);
+    let m = message.to_ascii_lowercase();
+    if m.contains("resource_exhausted") || m.contains("quota") {
+        return "quota";
+    }
+    if code == 429 && class != "quota" {
+        return "rate_limit";
+    }
+    class
+}
+
+pub const SIGN_IN: &str = "Gemini is not signed in for this account. In Overseer, open Accounts, choose this Gemini account and Sign in: a terminal opens Gemini in the account's own folder. Choose \"Sign in with Google\" with a Gemini Code Assist Standard or Enterprise account (set GOOGLE_CLOUD_PROJECT in that folder's .gemini/.env), or Vertex AI. Then start this task again.";
+
+/// What the bridge remembers of a turn while it follows Gemini's updates.
+#[derive(Default)]
+pub struct Turn {
+    /// The reply being written, sent as one `text` line when something else begins.
+    reply: String,
+    /// Tool call id → (title, kind), so an update can name its tool.
+    tools: HashMap<String, (String, String)>,
+    pub model: Option<String>,
+    /// Updates are dropped while `session/load` replays the conversation.
+    pub replaying: bool,
+}
+
+impl Turn {
+    /// The reply written so far, as a finished `text` line.
+    pub fn flush(&mut self) -> Vec<Value> {
+        if self.reply.trim().is_empty() {
+            self.reply.clear();
+            return Vec::new();
+        }
+        let t = std::mem::take(&mut self.reply);
+        vec![json!({"b": "text", "role": "assistant", "text": t})]
+    }
+
+    /// One `session/update` notification's `update` as zero or more lines for the daemon.
+    pub fn update(&mut self, u: &Value) -> Vec<Value> {
+        if self.replaying {
+            return Vec::new();
+        }
+        let kind = u["sessionUpdate"].as_str().unwrap_or_default();
+        match kind {
+            "agent_message_chunk" => {
+                let t = u["content"]["text"].as_str().unwrap_or_default();
+                if t.is_empty() {
+                    return Vec::new();
+                }
+                self.reply.push_str(t);
+                vec![json!({"b": "delta", "text": t})]
+            }
+            "tool_call" => {
+                let mut out = self.flush();
+                let id = text(&u["toolCallId"]);
+                let title = text(&u["title"]);
+                let tkind = text(&u["kind"]);
+                self.tools.insert(id.clone(), (title.clone(), tkind.clone()));
+                let status = u["status"].as_str().unwrap_or("pending");
+                out.push(self.tool_line(&id, status, u));
+                out
+            }
+            "tool_call_update" => {
+                let id = text(&u["toolCallId"]);
+                if let Some(t) = u["title"].as_str() {
+                    if let Some(entry) = self.tools.get_mut(&id) {
+                        entry.0 = t.to_string();
+                    }
+                }
+                let Some(status) = u["status"].as_str() else { return Vec::new() };
+                if status != "completed" && status != "failed" {
+                    return Vec::new();
+                }
+                vec![self.tool_line(&id, status, u)]
+            }
+            "usage_update" => vec![json!({"b": "context", "used": u["used"], "window": u["size"]})],
+            "current_mode_update" => {
+                let id = text(&u["currentModeId"]);
+                if id == "yolo" {
+                    // Never reached through Overseer; said plainly if Gemini reports it anyway.
+                    vec![json!({"b": "note", "text": "Gemini reports YOLO mode, which Overseer never sets; the bridge stops this turn."})]
+                } else {
+                    Vec::new()
+                }
+            }
+            // Thoughts, plans, the commands list and the user's own words are not output.
+            _ => Vec::new(),
+        }
+    }
+
+    fn tool_line(&self, id: &str, status: &str, u: &Value) -> Value {
+        let (title, tkind) = self.tools.get(id).cloned().unwrap_or_default();
+        let paths: Vec<String> = if status == "completed" && matches!(tkind.as_str(), "edit" | "delete" | "move") {
+            let mut p: Vec<String> = u["content"].as_array().into_iter().flatten().filter(|c| c["type"] == "diff").filter_map(|c| c["path"].as_str().map(str::to_string)).collect();
+            if p.is_empty() {
+                p = u["locations"].as_array().into_iter().flatten().filter_map(|l| l["path"].as_str().map(str::to_string)).collect();
+            }
+            p
+        } else {
+            Vec::new()
+        };
+        let output = content_text(&u["content"]);
+        let mut line = json!({"b": "tool", "id": id, "name": if title.is_empty() { tkind.clone() } else { title.clone() }, "kind": tkind, "status": status,
+            "input": {"title": title, "kind": tkind, "locations": u["locations"]}, "paths": paths});
+        if !output.is_empty() && status != "pending" {
+            line["output"] = json!(output);
+        }
+        line
+    }
+}
+
+/// A `session/request_permission` request as a `permission` line. `id` is the JSON-RPC id, as
+/// text, that the owner's answer names.
+pub fn permission_request(id: &str, params: &Value) -> Value {
+    let call = &params["toolCall"];
+    let options = params["options"].as_array().cloned().unwrap_or_default();
+    let always = options.iter().find(|o| o["kind"] == "allow_always" && o["optionId"] == "proceed_always").or_else(|| options.iter().find(|o| o["kind"] == "allow_always"))
+        .and_then(|o| o["name"].as_str()).map(str::to_string);
+    let (path, diff) = match diff_of(&call["content"]) {
+        Some((p, d)) => (Some(p), Some(clip(&d, 8192))),
+        None => (call["locations"][0]["path"].as_str().map(str::to_string), None),
+    };
+    json!({"b": "permission", "id": id, "title": call["title"], "kind": call["kind"], "detail": clip(&content_text(&call["content"]), 4000),
+           "path": path, "diff": diff, "call": call["toolCallId"], "always": always})
+}
+
+/// The option the owner's answer picks among the offered ones: allow once, allow for this
+/// session, or reject once. None when Gemini offered no such option.
+pub fn chosen_option(options: &[Value], reply: &str) -> Option<String> {
+    let kind = match reply {
+        "always" => "allow_always",
+        "once" => "allow_once",
+        _ => "reject_once",
+    };
+    let pick = |k: &str| options.iter().find(|o| o["kind"] == k && (k != "allow_always" || o["optionId"] == "proceed_always"))
+        .or_else(|| options.iter().find(|o| o["kind"] == k)).and_then(|o| o["optionId"].as_str()).map(str::to_string);
+    pick(kind).or_else(|| if reply == "always" { pick("allow_once") } else if reply != "once" { pick("reject_always") } else { None })
+}
+
+/// Usage of a finished prompt (ACP `PromptResponse.usage`, Gemini's `_meta.quota.model_usage`).
+pub fn usage_line(result: &Value, model: Option<&str>) -> Option<Value> {
+    let u = &result["usage"];
+    if !u.is_object() {
+        return None;
+    }
+    let models: Vec<Value> = result["_meta"]["quota"]["model_usage"].as_array().cloned().unwrap_or_default();
+    let model = model.map(str::to_string).or_else(|| models.first().and_then(|m| m["model"].as_str()).map(str::to_string));
+    Some(json!({"b": "usage", "model": model, "models": models,
+        "tokens": {"input": u["inputTokens"], "output": u["outputTokens"], "cached": u["cachedReadTokens"], "thought": u["thoughtTokens"], "total": u["totalTokens"]}}))
+}
+
+/// The end of a prompt as a `turn_done` line.
+pub fn done_line(stop: &str) -> Value {
+    match stop {
+        "end_turn" => json!({"b": "turn_done", "ok": true}),
+        "cancelled" => json!({"b": "turn_done", "ok": false, "summary": "interrupted"}),
+        "max_tokens" => json!({"b": "turn_done", "ok": false, "summary": "Gemini stopped: the context window is full"}),
+        "max_turn_requests" => json!({"b": "turn_done", "ok": false, "summary": "Gemini stopped: too many steps in one turn, or a loop"}),
+        "refusal" => json!({"b": "turn_done", "ok": false, "summary": "Gemini refused to continue"}),
+        other => json!({"b": "turn_done", "ok": false, "summary": format!("Gemini stopped: {other}")}),
+    }
+}
+
+// ------------------------------------------------------------------ the bridge process
+
+enum Msg {
+    Agent(Value),
+    AgentClosed,
+    Op(Value),
+    StdinClosed,
+}
+
+fn say(line: &Value) {
+    let mut out = std::io::stdout().lock();
+    let _ = writeln!(out, "{line}");
+    let _ = out.flush();
+}
+
+static STOP: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn on_signal(_: libc::c_int) {
+    STOP.store(true, Ordering::SeqCst);
+}
+
+struct Agent {
+    child: Child,
+    stdin: ChildStdin,
+    next: i64,
+}
+
+impl Agent {
+    fn send(&mut self, v: &Value) -> Result<()> {
+        writeln!(self.stdin, "{v}").context("Gemini closed its input")?;
+        self.stdin.flush()?;
+        Ok(())
+    }
+
+    fn request(&mut self, method: &str, params: Value) -> Result<i64> {
+        self.next += 1;
+        let id = self.next;
+        self.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))?;
+        Ok(id)
+    }
+
+    fn notify(&mut self, method: &str, params: Value) -> Result<()> {
+        self.send(&json!({"jsonrpc": "2.0", "method": method, "params": params}))
+    }
+
+    fn reply(&mut self, id: &Value, result: Value) -> Result<()> {
+        self.send(&json!({"jsonrpc": "2.0", "id": id, "result": result}))
+    }
+
+    fn refuse(&mut self, id: &Value, code: i64, message: &str) -> Result<()> {
+        self.send(&json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}}))
+    }
+
+    fn stop(&mut self) {
+        unsafe {
+            libc::kill(self.child.id() as i32, libc::SIGTERM);
+        }
+        let until = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < until {
+            if matches!(self.child.try_wait(), Ok(Some(_))) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// What a request of Overseer's came back with.
+enum Answer {
+    Result(Value),
+    Error(i64, String),
+}
+
+struct Bridge {
+    agent: Agent,
+    rx: mpsc::Receiver<Msg>,
+    turn: Turn,
+    /// Permission requests waiting on the owner: JSON-RPC id (as text) → (id, options).
+    waiting: BTreeMap<String, (Value, Vec<Value>)>,
+    session: String,
+    aborted: bool,
+}
+
+impl Bridge {
+    /// Handles everything that arrives until the answer to request `id`.
+    fn wait_for(&mut self, id: i64, timeout: Option<Duration>) -> Result<Answer> {
+        let until = timeout.map(|t| Instant::now() + t);
+        loop {
+            if STOP.load(Ordering::SeqCst) && !self.aborted {
+                self.abort()?;
+            }
+            let msg = match self.rx.recv_timeout(Duration::from_millis(200)) {
+                Ok(m) => m,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if until.is_some_and(|u| Instant::now() > u) {
+                        bail!("Gemini did not answer in time");
+                    }
+                    continue;
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => bail!("Gemini stopped"),
+            };
+            match msg {
+                Msg::Agent(v) => {
+                    if v.get("method").is_some() {
+                        self.from_agent(&v)?;
+                    } else if v["id"].as_i64() == Some(id) {
+                        if let Some(e) = v.get("error").filter(|e| !e.is_null()) {
+                            let message = e["message"].as_str().unwrap_or("Gemini failed").to_string();
+                            let detail = e["data"]["details"].as_str().or(e["data"].as_str()).map(|d| format!(": {d}")).unwrap_or_default();
+                            return Ok(Answer::Error(e["code"].as_i64().unwrap_or(0), format!("{message}{detail}")));
+                        }
+                        return Ok(Answer::Result(v["result"].clone()));
+                    }
+                }
+                Msg::AgentClosed => bail!("Gemini exited before it answered"),
+                Msg::Op(op) => self.from_daemon(&op)?,
+                Msg::StdinClosed => {
+                    if !self.aborted {
+                        self.abort()?;
+                    }
+                }
+            }
+        }
+    }
+
+    fn from_agent(&mut self, v: &Value) -> Result<()> {
+        let method = v["method"].as_str().unwrap_or_default();
+        match (method, v.get("id")) {
+            ("session/update", None) => {
+                for line in self.turn.update(&v["params"]["update"]) {
+                    say(&line);
+                }
+            }
+            ("session/request_permission", Some(id)) => {
+                let key = match id { Value::String(s) => s.clone(), other => other.to_string() };
+                let options = v["params"]["options"].as_array().cloned().unwrap_or_default();
+                for line in self.turn.flush() {
+                    say(&line);
+                }
+                if self.aborted {
+                    self.agent.reply(id, json!({"outcome": {"outcome": "cancelled"}}))?;
+                    return Ok(());
+                }
+                self.waiting.insert(key.clone(), (id.clone(), options));
+                say(&permission_request(&key, &v["params"]));
+            }
+            (_, Some(id)) => {
+                // File system, terminal or anything newer: not offered, so refused at once and said.
+                self.agent.refuse(id, -32601, &format!("Overseer does not offer {method}"))?;
+                say(&json!({"b": "note", "text": format!("Gemini asked Overseer for {method}, which Overseer does not offer; it was refused.")}));
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn from_daemon(&mut self, op: &Value) -> Result<()> {
+        match op["op"].as_str() {
+            Some("permission") => {
+                let key = text(&op["id"]);
+                let Some((id, options)) = self.waiting.remove(&key) else { return Ok(()) };
+                let reply = op["reply"].as_str().unwrap_or("reject");
+                match chosen_option(&options, reply) {
+                    Some(option) => self.agent.reply(&id, json!({"outcome": {"outcome": "selected", "optionId": option}}))?,
+                    None => self.agent.reply(&id, json!({"outcome": {"outcome": "cancelled"}}))?,
+                }
+            }
+            Some("abort") => self.abort()?,
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn abort(&mut self) -> Result<()> {
+        self.aborted = true;
+        // Every request still waiting is answered first, so nothing in Gemini is left hanging.
+        for (_, (id, _)) in std::mem::take(&mut self.waiting) {
+            let _ = self.agent.reply(&id, json!({"outcome": {"outcome": "cancelled"}}));
+        }
+        if !self.session.is_empty() {
+            let session = self.session.clone();
+            let _ = self.agent.notify("session/cancel", json!({"sessionId": session}));
+        }
+        Ok(())
+    }
+
+    /// An error answer as the bridge's last lines.
+    fn failed(&mut self, code: i64, message: &str) {
+        for line in self.turn.flush() {
+            say(&line);
+        }
+        let class = error_class(code, message);
+        if class == "auth" {
+            say(&json!({"b": "signin", "text": SIGN_IN, "message": format!("Gemini needs a sign-in: {message}")}));
+        } else {
+            say(&json!({"b": "error", "class": class, "message": message, "code": code}));
+        }
+        say(&json!({"b": "turn_done", "ok": false, "summary": clip(message, 300)}));
+    }
+}
+
+/// `overseerd gemini-bridge <gemini> [gemini args…] --`. Exit code 0 when the turn ended (well or
+/// badly) and was reported; 1 when the bridge itself could not do its work.
+pub fn main(args: &[String]) -> i32 {
+    match bridge(args) {
+        Ok(()) => 0,
+        Err(e) => {
+            say(&json!({"b": "error", "class": "other", "message": format!("{e:#}")}));
+            say(&json!({"b": "turn_done", "ok": false, "summary": format!("{e}")}));
+            1
+        }
+    }
+}
+
+fn follow_stdin(tx: mpsc::Sender<Msg>, first: mpsc::Sender<Value>) {
+    std::thread::spawn(move || {
+        let mut started = false;
+        for line in std::io::stdin().lock().lines().map_while(|l| l.ok()) {
+            let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
+            if !started && v["op"] == "start" {
+                started = true;
+                let _ = first.send(v);
+            } else if tx.send(Msg::Op(v)).is_err() {
+                return;
+            }
+        }
+        let _ = tx.send(Msg::StdinClosed);
+    });
+}
+
+fn bridge(args: &[String]) -> Result<()> {
+    let program = args.first().ok_or_else(|| anyhow!("usage: overseerd gemini-bridge <gemini> [gemini args…] --"))?;
+    let extra: Vec<String> = args[1..].iter().take_while(|a| *a != "--").cloned().collect();
+    if let Some(a) = extra.iter().find(|a| forbidden_arg(a)) {
+        bail!("the Gemini argument {a} is not allowed: Overseer sets Gemini's protocol and approval mode itself, and never bypass");
+    }
+    unsafe {
+        libc::signal(libc::SIGINT, on_signal as *const () as libc::sighandler_t);
+        libc::signal(libc::SIGTERM, on_signal as *const () as libc::sighandler_t);
+    }
+    let (tx, rx) = mpsc::channel::<Msg>();
+    let (first_tx, first_rx) = mpsc::channel::<Value>();
+    follow_stdin(tx.clone(), first_tx);
+    let start = first_rx.recv_timeout(Duration::from_secs(30)).map_err(|_| anyhow!("no start request arrived on standard input"))?;
+    let prompt = text(&start["prompt"]);
+    if prompt.is_empty() {
+        bail!("the start request needs a prompt");
+    }
+    let mode = start["mode"].as_str().unwrap_or(DEFAULT_MODE).to_string();
+    let approval = approval_mode(&mode)?;
+    let model = start["model"].as_str().filter(|m| !m.is_empty()).map(str::to_string);
+    let cwd = std::env::current_dir()?;
+
+    let mut cmd = Command::new(program);
+    cmd.arg("--acp").args(["--approval-mode", approval_flag(&mode)?]);
+    if let Some(m) = &model {
+        cmd.args(["--model", m]);
+    }
+    cmd.args(&extra).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit());
+    let mut child = cmd.spawn().with_context(|| format!("could not start Gemini CLI ({program})"))?;
+    let stdin = child.stdin.take().ok_or_else(|| anyhow!("no input to Gemini"))?;
+    let stdout = child.stdout.take().ok_or_else(|| anyhow!("no output from Gemini"))?;
+    {
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(|l| l.ok()) {
+                match serde_json::from_str::<Value>(&line) {
+                    Ok(v) => {
+                        if tx.send(Msg::Agent(v)).is_err() {
+                            return;
+                        }
+                    }
+                    // Anything that is not protocol goes to the error stream, as Gemini's own logs do.
+                    Err(_) => eprintln!("{line}"),
+                }
+            }
+            let _ = tx.send(Msg::AgentClosed);
+        });
+    }
+    drop(tx);
+    let mut b = Bridge { agent: Agent { child, stdin, next: 0 }, rx, turn: Turn { model: model.clone(), ..Default::default() }, waiting: BTreeMap::new(), session: String::new(), aborted: false };
+    let outcome = run_turn(&mut b, &prompt, &mode, approval, start["session"].as_str().filter(|s| !s.is_empty()), &cwd);
+    b.agent.stop();
+    outcome
+}
+
+fn run_turn(b: &mut Bridge, prompt: &str, mode: &str, approval: &str, session: Option<&str>, cwd: &Path) -> Result<()> {
+    let init = b.agent.request("initialize", json!({"protocolVersion": 1,
+        "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false},
+        "clientInfo": {"name": "overseer", "title": "Overseer", "version": env!("CARGO_PKG_VERSION")}}))?;
+    let info = match b.wait_for(init, Some(Duration::from_secs(60)))? {
+        Answer::Result(r) => r,
+        Answer::Error(code, m) => {
+            b.failed(code, &format!("Gemini did not start its protocol: {m}"));
+            return Ok(());
+        }
+    };
+    say(&json!({"b": "ready", "version": info["agentInfo"]["version"], "protocol": info["protocolVersion"], "mode": mode, "approval": approval, "model": b.turn.model}));
+    let cwd = cwd.display().to_string();
+    let session_id = match session {
+        Some(id) => {
+            if info["agentCapabilities"]["loadSession"] != true {
+                b.failed(0, "this Gemini CLI cannot load an earlier session, so the conversation cannot continue");
+                return Ok(());
+            }
+            b.turn.replaying = true;
+            let req = b.agent.request("session/load", json!({"sessionId": id, "cwd": cwd, "mcpServers": []}))?;
+            let answer = b.wait_for(req, Some(Duration::from_secs(120)))?;
+            b.turn.replaying = false;
+            match answer {
+                Answer::Result(_) => id.to_string(),
+                Answer::Error(code, m) => {
+                    b.failed(code, &format!("Gemini could not load session {id}: {m}"));
+                    return Ok(());
+                }
+            }
+        }
+        None => {
+            let req = b.agent.request("session/new", json!({"cwd": cwd, "mcpServers": []}))?;
+            match b.wait_for(req, Some(Duration::from_secs(120)))? {
+                Answer::Result(r) => {
+                    let id = text(&r["sessionId"]);
+                    if id.is_empty() {
+                        bail!("Gemini started a session without an id");
+                    }
+                    id
+                }
+                Answer::Error(code, m) => {
+                    b.failed(code, &m);
+                    return Ok(());
+                }
+            }
+        }
+    };
+    b.session = session_id.clone();
+    say(&json!({"b": "session", "id": session_id}));
+    let req = b.agent.request("session/set_mode", json!({"sessionId": session_id, "modeId": approval}))?;
+    let mut stricter = None;
+    if let Answer::Error(code, m) = b.wait_for(req, Some(Duration::from_secs(30)))? {
+        // Gemini keeps a folder it does not trust in its default mode. Asking first is stricter,
+        // so the turn goes on that way and says so; anything else stops the turn.
+        let fallback = if approval != "default" { Some(b.agent.request("session/set_mode", json!({"sessionId": session_id, "modeId": "default"}))?) } else { None };
+        match fallback.map(|req| b.wait_for(req, Some(Duration::from_secs(30)))).transpose()? {
+            Some(Answer::Result(_)) => stricter = Some(m),
+            _ => {
+                b.failed(code, &format!("Gemini did not take the {approval} approval mode: {m}"));
+                return Ok(());
+            }
+        }
+    }
+    if let Some(why) = stricter {
+        say(&json!({"b": "note", "text": format!("Gemini would not run this turn in {approval} ({why}), so it asks Overseer before every edit and command; Overseer answers only what this task's mode allows.")}));
+    } else if let Some(note) = mode_note(mode) {
+        say(&json!({"b": "note", "text": note}));
+    }
+    say(&json!({"b": "running"}));
+    let req = b.agent.request("session/prompt", json!({"sessionId": session_id, "prompt": [{"type": "text", "text": prompt}]}))?;
+    match b.wait_for(req, None)? {
+        Answer::Result(r) => {
+            for line in b.turn.flush() {
+                say(&line);
+            }
+            if let Some(u) = usage_line(&r, b.turn.model.as_deref()) {
+                say(&u);
+            }
+            let stop = r["stopReason"].as_str().unwrap_or("end_turn");
+            say(&done_line(if b.aborted && stop == "end_turn" { "cancelled" } else { stop }));
+        }
+        Answer::Error(code, m) => b.failed(code, &m),
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_mode_maps_to_a_gemini_approval_mode_and_none_to_yolo() {
+        assert_eq!(approval_mode("manual").unwrap(), "default");
+        assert_eq!(approval_mode("acceptEdits").unwrap(), "autoEdit");
+        assert_eq!(approval_mode("auto").unwrap(), "autoEdit");
+        assert_eq!(approval_mode("plan").unwrap(), "plan");
+        assert!(approval_mode("bypassPermissions").is_err() && approval_mode("yolo").is_err());
+        assert_eq!(approval_flag("acceptEdits").unwrap(), "auto_edit");
+        assert!(mode_note("auto").unwrap().contains("Accept edits") && mode_note("manual").is_none());
+        for m in MODES {
+            assert_ne!(approval_mode(m).unwrap(), "yolo");
+        }
+    }
+
+    #[test]
+    fn bypass_and_protocol_arguments_are_refused() {
+        for a in ["--yolo", "-y", "--approval-mode=yolo", "--approval-mode", "--acp", "--experimental-acp", "-p", "--resume", "--YOLO"] {
+            assert!(forbidden_arg(a), "{a}");
+        }
+        for a in ["--sandbox", "--include-directories", "src", "--debug"] {
+            assert!(!forbidden_arg(a), "{a}");
+        }
+    }
+
+    #[test]
+    fn a_mode_carried_to_gemini_is_never_looser() {
+        assert_eq!(carried_mode("claude", Some("plan")), "plan");
+        assert_eq!(carried_mode("codex", Some("read-only")), "plan");
+        assert_eq!(carried_mode("codex", None), "acceptEdits");
+        assert_eq!(carried_mode("claude", Some("auto")), "auto");
+        assert_eq!(carried_mode("claude", Some("bypassPermissions")), "manual");
+        assert_eq!(carried_mode("opencode-serve", None), "manual");
+    }
+
+    #[test]
+    fn the_owner_s_answer_picks_the_offered_option() {
+        // Gemini CLI 0.71's options for a shell command (acpUtils.ts toPermissionOptions).
+        let options = vec![
+            json!({"optionId": "proceed_always", "name": "Allow for this session", "kind": "allow_always"}),
+            json!({"optionId": "proceed_once", "name": "Allow", "kind": "allow_once"}),
+            json!({"optionId": "cancel", "name": "Reject", "kind": "reject_once"}),
+        ];
+        assert_eq!(chosen_option(&options, "once").as_deref(), Some("proceed_once"));
+        assert_eq!(chosen_option(&options, "always").as_deref(), Some("proceed_always"));
+        assert_eq!(chosen_option(&options, "reject").as_deref(), Some("cancel"));
+        // A question (ask_user) offers no Always: Always falls back to once.
+        let ask = &options[1..];
+        assert_eq!(chosen_option(ask, "always").as_deref(), Some("proceed_once"));
+    }
+
+    #[test]
+    fn errors_become_overseer_classes() {
+        assert_eq!(error_class(-32000, "Authentication required"), "auth");
+        assert_eq!(error_class(429, "Rate limit exceeded. Try again later."), "rate_limit");
+        assert_eq!(error_class(429, "RESOURCE_EXHAUSTED: Quota exceeded for quota metric 'Gemini Code Assist requests per day'"), "quota");
+        assert_eq!(error_class(500, "connect ECONNREFUSED 127.0.0.1:443"), "network");
+    }
+
+    #[test]
+    fn updates_become_a_conversation() {
+        let mut t = Turn::default();
+        let mut lines = Vec::new();
+        for u in [
+            json!({"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "hmm"}}),
+            json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "I will "}}),
+            json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "write it."}}),
+            json!({"sessionUpdate": "tool_call", "toolCallId": "w1", "status": "pending", "title": "Write a.txt", "kind": "edit", "content": [{"type": "diff", "path": "/w/a.txt", "oldText": null, "newText": "hi"}], "locations": [{"path": "/w/a.txt"}]}),
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": "w1", "status": "in_progress"}),
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": "w1", "status": "completed", "content": [{"type": "diff", "path": "/w/a.txt", "oldText": null, "newText": "hi"}]}),
+            json!({"sessionUpdate": "usage_update", "used": 1200, "size": 1048576}),
+            json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "done"}}),
+        ] {
+            lines.extend(t.update(&u));
+        }
+        lines.extend(t.flush());
+        let kinds: Vec<String> = lines.iter().map(|l| format!("{} {}", l["b"].as_str().unwrap(), l["status"].as_str().or(l["text"].as_str()).unwrap_or(""))).collect();
+        assert_eq!(kinds, ["delta I will ", "delta write it.", "text I will write it.", "tool pending", "tool completed", "context ", "delta done", "text done"]);
+        let norms: Vec<Norm> = lines.iter().flat_map(parse).collect();
+        assert!(norms.contains(&Norm::FileChange { paths: vec!["/w/a.txt".into()], kind: "edit".into(), confidence: "tool-input" }));
+        assert!(norms.iter().any(|n| matches!(n, Norm::Context(v) if v["window"] == 1048576)));
+        assert!(norms.contains(&Norm::Text { role: "assistant".into(), text: "done".into() }));
+    }
+
+    #[test]
+    fn a_replayed_session_is_not_output_again() {
+        let mut t = Turn { replaying: true, ..Default::default() };
+        assert!(t.update(&json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "old"}})).is_empty());
+        assert!(t.flush().is_empty());
+    }
+
+    #[test]
+    fn a_permission_request_names_what_it_asks() {
+        let params = json!({"sessionId": "s", "options": [
+            {"optionId": "proceed_always", "name": "Allow for this session", "kind": "allow_always"},
+            {"optionId": "proceed_once", "name": "Allow", "kind": "allow_once"},
+            {"optionId": "cancel", "name": "Reject", "kind": "reject_once"}],
+            "toolCall": {"toolCallId": "c1", "status": "pending", "title": "ls -la", "kind": "execute", "content": [], "locations": []}});
+        let line = permission_request("7", &params);
+        let norms = parse(&line);
+        let Norm::Permission { request_id, tool, always, .. } = &norms[0] else { panic!("{norms:?}") };
+        assert_eq!((request_id.as_str(), tool.as_str()), ("7", "command: ls -la"));
+        assert_eq!(always.as_ref().unwrap()["label"], "Allow for this session");
+        let edit = json!({"options": [], "toolCall": {"toolCallId": "c2", "title": "Edit a.txt", "kind": "edit", "content": [{"type": "diff", "path": "/w/a.txt", "oldText": "a", "newText": "b"}]}});
+        let line = permission_request("8", &edit);
+        assert_eq!(line["path"], "/w/a.txt");
+        assert_eq!(line["diff"], "-a\n+b\n");
+        let Norm::Permission { tool, .. } = &parse(&line)[0] else { panic!() };
+        assert_eq!(tool, "edit");
+        assert_eq!(permission_line("8", true, false), "{\"id\":\"8\",\"op\":\"permission\",\"reply\":\"once\"}\n");
+    }
+
+    #[test]
+    fn usage_and_the_end_of_a_turn() {
+        let r = json!({"stopReason": "end_turn", "usage": {"inputTokens": 10, "outputTokens": 5, "totalTokens": 15},
+            "_meta": {"quota": {"model_usage": [{"model": "gemini-3-pro", "token_count": {"input_tokens": 10, "output_tokens": 5}}]}}});
+        let u = usage_line(&r, None).unwrap();
+        assert_eq!((u["model"].as_str(), u["tokens"]["total"].as_i64()), (Some("gemini-3-pro"), Some(15)));
+        assert_eq!(parse(&done_line("end_turn")), vec![Norm::TurnDone { ok: true, summary: None }]);
+        assert_eq!(parse(&done_line("cancelled")), vec![Norm::TurnDone { ok: false, summary: Some("interrupted".into()) }]);
+        let signin = parse(&json!({"b": "signin", "text": SIGN_IN, "message": "Gemini needs a sign-in: Authentication required"}));
+        assert!(matches!(&signin[1], Norm::Error { class, .. } if class == "auth"));
+    }
+}

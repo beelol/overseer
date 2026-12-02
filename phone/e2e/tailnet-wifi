@@ -1,0 +1,314 @@
+#!/usr/bin/env python3
+"""Pair a physical iPhone in Overseer Dev and verify a task and a chat reply over Tailscale."""
+
+import argparse
+from contextlib import closing
+import ipaddress
+import json
+import os
+from pathlib import Path
+import plistlib
+import secrets
+import shutil
+import signal
+import socket
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+
+REPO = Path(__file__).resolve().parents[2]
+TAILNET = ipaddress.IPv4Network("100.64.0.0/10")
+DEV_BUNDLE_ID = "com.beelol.overseer.dev"
+
+
+def tailnet_ip(value):
+    address = ipaddress.IPv4Address(value)
+    if address not in TAILNET:
+        raise ValueError(f"{address} is outside the Tailscale IPv4 range")
+    return str(address)
+
+
+def ctl(path, method, params=None):
+    with socket.socket(socket.AF_UNIX) as connection:
+        connection.settimeout(8)
+        connection.connect(str(path))
+        connection.sendall((json.dumps(dict(id=1, method=method, params=params or {})) + "\n").encode())
+        with connection.makefile("rb") as stream:
+            reply = json.loads(stream.readline())
+    if "error" in reply:
+        raise RuntimeError(f"{method}: {reply['error']}")
+    return reply["result"]
+
+
+def wait_for(description, check, seconds=240):
+    until = time.monotonic() + seconds
+    while time.monotonic() < until:
+        observed = check()
+        if observed:
+            return observed
+        time.sleep(.3)
+    raise RuntimeError(f"Timed out waiting for {description}.")
+
+
+def in_session(status, device_id, address):
+    return any(d["id"] == device_id and d["connected"] and d["platform"] == "ios"
+               and d["address"] == address for d in status["devices"])
+
+
+def tailnet_listener(status, expected_mac):
+    addresses = status["addresses"]
+    return (status.get("mode") == "tailnet" and status["enabled"] and len(addresses) == 1
+            and ipaddress.ip_address(addresses[0]) in TAILNET
+            and (expected_mac is None or expected_mac == addresses[0])
+            and not status["settings"]["allow"])
+
+
+def paired_iphone(status, expected_phone):
+    for device in status["devices"]:
+        if (device["connected"] and device["platform"] == "ios"
+                and device["address"] and ipaddress.ip_address(device["address"]) in TAILNET
+                and (expected_phone is None or device["address"] == expected_phone)):
+            return device
+
+
+def standalone_binary(app):
+    contents = app / "Contents"
+    with (contents / "Info.plist").open("rb") as plist:
+        info = plistlib.load(plist)
+    if info.get("CFBundleIdentifier") != DEV_BUNDLE_ID:
+        raise ValueError("--app must point to an Overseer Dev application bundle.")
+    # A physical phone uses the standard protocol identity. The shared build runs it
+    # inside the lab's private HOME. Named dev instances only accept pinned simulators.
+    config = contents / "Resources/app/overseer-native/connection.json"
+    if json.loads(config.read_text()).get("mode") != "shared":
+        raise ValueError("Physical phones require an Overseer Dev build with --connection shared.")
+    launcher = contents / "MacOS" / info["CFBundleExecutable"]
+    # A hot-reload bundle's wrapper adds the owner's live checkout. Select only this
+    # feature checkout when launching the very same standalone executable.
+    binary = launcher.with_name(launcher.name + ".bin")
+    return binary if binary.is_file() else launcher
+
+
+def phone_created_run(database, device_id, prompt, repo):
+    # The gateway saves the actual task.create reply for the authenticated device.
+    # A Mac-created task with the same text cannot produce this receipt.
+    with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
+        rows = db.execute("SELECT reply FROM remote_requests "
+                          "WHERE device_id = ? AND method = 'task.create' AND reply IS NOT NULL", (device_id,))
+        for (reply,) in rows:
+            result = json.loads(reply).get("result", {})
+            task = result.get("task", {})
+            if task.get("prompt") == prompt and Path(task["repo_root"]).resolve() == repo.resolve():
+                return result["run"]["id"]
+
+
+def phone_sent_message(database, device_id, text):
+    with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
+        rows = db.execute("SELECT reply FROM remote_requests "
+                          "WHERE device_id=? AND method='overseer.send' AND reply IS NOT NULL", (device_id,))
+        for (reply,) in rows:
+            result = json.loads(reply).get("result", {})
+            msg = result.get("message", {})
+            if msg.get("surface") == "phone" and msg.get("text") == text and msg.get("id"):
+                return result
+
+
+def stop_group(child):
+    if child is None:
+        return
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(child.pid, sig)
+        except ProcessLookupError:
+            break
+        try:
+            child.wait(timeout=3)
+            break
+        except subprocess.TimeoutExpired:
+            continue
+    child.wait()
+
+
+def test(root, binary, app_binary, phone, mac, node, record, bundled):
+    system_home, profile = root / "user", root / "profile"
+    data = system_home / "Library/Application Support/Overseer"
+    repo, endpoint = root / "Phone Wi-Fi test", data / "run" / "overseerd.sock"
+    for directory in (system_home, data, repo, profile / "User"):
+        directory.mkdir(parents=True, exist_ok=True)
+    # Only this throwaway profile, daemon and fixture can see the lab's local control socket.
+    env = {k: v for k, v in os.environ.items() if k in ("PATH", "TMPDIR", "LANG", "LC_ALL", "USER", "LOGNAME")}
+    env.update(HOME=str(system_home), PATH=str(node.parent) + os.pathsep + env["PATH"],
+               VSCODE_CLI="1", OVERSEER_GATEWAY_PORT="0",
+               OVERSEER_TEST_SYSTEM_HOME=str(system_home), OVERSEER_TEST_PUSH_DIR=str(root / "push"),
+               OVERSEER_CLAUDE_PATH=str(REPO / "fixtures/fake-harness/claude-fixture.js"),
+               OVERSEER_CODEX_PATH="/nonexistent/disabled", OVERSEER_OPENCODE_PATH="/nonexistent/disabled",
+               CLAUDE_FIXTURE_NO_MCP="1", OVERSEER_TEST_FLAGSHIP_DEFAULTS="off",
+               OVERSEER_HARNESS_ENV_PASSTHROUGH="CLAUDE_FIXTURE_MODE_FILE,CLAUDE_FIXTURE_NO_MCP",
+               CLAUDE_FIXTURE_MODE_FILE=str(root / "fixture-mode"))
+    selected_socket = subprocess.check_output([binary, "socket-path"], env=env, text=True).strip()
+    if Path(selected_socket).resolve() != endpoint.resolve():
+        raise RuntimeError("The standalone window and daemon must share the temporary home's socket.")
+    (root / "fixture-mode").write_text("echo")
+    (repo / "README.md").write_text("# Phone Wi-Fi test\n")
+    (profile / "User/settings.json").write_text(json.dumps({
+        "overseer.daemonPath": str(binary), "window.title": "Overseer Dev phone test",
+        "workbench.startupEditor": "none", "telemetry.telemetryLevel": "off",
+        "extensions.autoUpdate": False, "update.mode": "none",
+    }))
+    for args in (["init", "-q", "-b", "main"], ["add", "README.md"], ["-c", "user.name=Wi-Fi test", "-c",
+                 "user.email=fixture@example.invalid", "commit", "-qm", "Fixture"]):
+        subprocess.run(["git", *args], cwd=repo, env=env, check=True)
+
+    daemon = window = device_id = None
+    with (root / "startup.log").open("w+") as log:
+        def launch(args):
+            return subprocess.Popen(args, cwd=repo, env=env, stdin=subprocess.DEVNULL,
+                                    stdout=log, stderr=log, start_new_session=True)
+
+        def status():
+            if window is not None and window.poll() is not None:
+                raise RuntimeError("The test Mac window closed.")
+            return ctl(endpoint, "gateway.status")
+
+        try:
+            daemon = launch([str(binary), "serve"])
+
+            def started():
+                if daemon.poll() is not None:
+                    log.seek(0)
+                    raise RuntimeError("The test daemon exited. " + log.read()[-1000:].strip())
+                try:
+                    return ctl(endpoint, "hello")
+                except (FileNotFoundError, ConnectionRefusedError):
+                    return False
+
+            hello = wait_for("the private daemon", started, 15)
+            if hello["pid"] != daemon.pid or Path(hello["data_dir"]).resolve() != data.resolve() or hello.get("instance"):
+                raise RuntimeError("The listener does not belong to this phone lab.")
+            first = status()
+            if first.get("mode") != "off" or first["enabled"] or first["devices"]:
+                raise RuntimeError("Expected a fresh daemon before opening standalone Overseer.")
+            print("Opening the phone test in Overseer Dev…", flush=True)
+            window = launch([str(app_binary), "--use-mock-keychain", "--new-window", "--user-data-dir", str(profile), "--shared-data-dir",
+                             str(root / "shared"), "--extensions-dir", str(root / "extensions"),
+                             *([] if bundled else ["--extensionDevelopmentPath=" + str(REPO / "extension")]), "--skip-welcome",
+                             "--skip-release-notes", str(repo)])
+            def window_connected():
+                status()
+                return ctl(endpoint, "daemon.clients")["ui"] > 0
+
+            wait_for("Overseer Dev to connect to the private daemon", window_connected, 45)
+            wait_for("standalone to enable its Tailnet listener automatically",
+                     lambda: tailnet_listener(status(), mac), 50)
+            record("listening", build=hello.get("build"), app="Overseer Dev", tailnet_only=True)
+            print("In the Overseer Dev phone test window, trust the test folder if asked.\n"
+                  "Open More options (…) beside Send → Phone Access → Pair a Phone. Scan the QR in Overseer Remote and approve on the Mac.\n"
+                  "Keep Tailscale connected on both devices.", flush=True)
+            device = wait_for("an iPhone paired over the Tailnet",
+                              lambda: paired_iphone(status(), phone))
+            device_id, phone = device["id"], device["address"]
+            record("paired", platform="ios")
+            marker = secrets.token_hex(3)
+            ctl(endpoint, "task.create", {"repo": str(repo), "harness": "claude", "prompt": "show the test fixture",
+                                         "title": "Wi-Fi check " + marker})
+            print("In Overseer Remote, read the suffix on the new “Wi-Fi check” agent. "
+                  "Use New Agent to send “Wi-Fi reply SUFFIX” to the test repository using Claude.", flush=True)
+            run = wait_for("a task sent by the paired iPhone", lambda: phone_created_run(
+                data / "overseer.sqlite", device_id, "Wi-Fi reply " + marker, repo))
+            chat = ctl(endpoint, "overseer.session")["id"]
+            agent = "Missing" + marker
+            message = f"Tell {agent} to report in."
+            print(f'On the iPhone, open Talk to Overseer and send "{message}".', flush=True)
+            sent = wait_for("the iPhone's chat message", lambda: phone_sent_message(
+                data / "overseer.sqlite", device_id, message))
+            if not sent.get("run_id"):
+                raise RuntimeError("The phone's chat message did not reach the fixture harness.")
+
+            def desktop_reply():
+                history = ctl(endpoint, "overseer.session")
+                if history["id"] != chat:
+                    raise RuntimeError("Standalone switched conversations during the test.")
+                if sent["message"] not in history["messages"]:
+                    return None
+                return next((m for m in history["messages"] if m["source"] == "overseer"
+                             and m["seq"] > sent["message"]["seq"]
+                             and m["text"] == f"I could not find an agent called {agent}."), None)
+
+            reply = wait_for("the fixture's answer in standalone chat", desktop_reply)
+            print('On the iPhone, send "What did I miss? " followed by the exact answer shown in chat.',
+                  flush=True)
+            wait_for("the reply text read back from the iPhone", lambda: phone_sent_message(
+                data / "overseer.sqlite", device_id, "What did I miss? " + reply["text"]))
+            current = status()
+            if not tailnet_listener(current, mac) or not in_session(current, device_id, phone):
+                raise RuntimeError("The authenticated Tailnet session was lost.")
+            record("passed", platform="ios", agent_read_back=True, phone_created_run=bool(run),
+                   chat_replied=True, exact_chat_readback=True)
+            print("PASS: standalone enabled Tailnet access, paired the iPhone and answered its chat.", flush=True)
+        finally:
+            if device_id:
+                try:
+                    ctl(endpoint, "gateway.device_revoke", {"id": device_id})
+                    time.sleep(.5)
+                except (OSError, RuntimeError, ValueError):
+                    pass
+            stop_group(window)
+            if daemon is not None and daemon.poll() is None:
+                try:
+                    ctl(endpoint, "daemon.stop_all")
+                    daemon.wait(timeout=4)
+                except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired):
+                    pass
+            stop_group(daemon)
+
+
+def run(args, record):
+    candidates = [args.binary] if args.binary else [REPO / "target/debug/overseerd", REPO / "target/wifi-test/debug/overseerd"]
+    if args.bundled and not args.binary:
+        bundled_bin = args.app / "Contents/Resources/app/extensions/overseer/bin"
+        candidates = list(bundled_bin.glob("overseerd-darwin-*"))
+    binary = next((p.resolve() for p in candidates if p.is_file()), None)
+    if not binary:
+        raise RuntimeError("Build overseerd with cargo build -p overseerd or specify --binary.")
+    app_binary = standalone_binary(args.app)
+    node = shutil.which("node") or str(Path.home() / ".local/share/mise/installs/node/latest/bin/node")
+    if not Path(node).is_file():
+        raise RuntimeError("Node is required for the fixture agent. Add Node to PATH.")
+    with tempfile.TemporaryDirectory(prefix="ovs-wifi-", dir="/tmp") as root:
+        test(Path(root), binary, app_binary, args.phone, args.mac, Path(node), record, args.bundled)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("phone", nargs="?", type=tailnet_ip, help="require this iPhone Tailscale IPv4 (default: use the iPhone approved on the Mac)")
+    parser.add_argument("--mac", type=tailnet_ip, help="require this Mac Tailscale IPv4 (default: use the daemon's listening address)")
+    parser.add_argument("--app", type=Path, default=Path.home() / "Applications/standalone-overseer-next/Overseer Dev.app",
+                        help="path to the standalone Overseer Dev bundle")
+    parser.add_argument("--bundled", action="store_true", help="use the extension and daemon packaged in the selected Overseer Dev build")
+    parser.add_argument("--binary", type=Path, help="overseerd built from this branch")
+    args = parser.parse_args()
+    reports = REPO / "target/wifi-test/results"
+    reports.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", prefix="phone-app-", suffix=".jsonl", dir=reports, delete=False) as report:
+        def record(stage, **facts):
+            print(json.dumps(dict(stage=stage, time=time.time(), **facts)), file=report, flush=True)
+
+        record("starting")
+        print("Starting the standalone phone test. Connect Tailscale on both devices.", flush=True)
+        try:
+            run(args, record)
+        except BaseException as error:
+            record("stopped", reason=str(error))
+            raise
+
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
+    try:
+        main()
+    except (KeyboardInterrupt, EOFError):
+        sys.exit("Wi-Fi phone test stopped.")
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+        sys.exit(str(error))

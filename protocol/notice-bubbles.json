@@ -1,0 +1,15 @@
+{
+  "about": "Which Notice kinds reach Overseer's own chat (`routed`, a route pick, stays in the agent's chat). One table for the daemon (daemon/src/overseer/bubbling.rs reads this file) and the extension (extension/media/notice-model.js BUBBLES, kept equal by test/unit/notice-model.js). A kind that bubbles reaches Overseer's chat for a task Overseer started, and for a task the owner started once the owner asked Overseer about that agent.",
+  "bubbles": {
+    "permission": true,
+    "question": true,
+    "failed": true,
+    "stopped": true,
+    "finished": true,
+    "out_of_usage": true,
+    "limit": false,
+    "switched": false,
+    "routed": false,
+    "compacted": false
+  }
+}

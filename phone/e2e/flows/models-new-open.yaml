@@ -1,0 +1,35 @@
+# The New agent form with Codex and one of its accounts chosen: where the model and effort menus
+# of that account are opened from. Used by the model menu flows.
+appId: ${APP}
+---
+- launchApp:
+    stopApp: true
+- runFlow: to-agents.yaml
+- tapOn:
+    id: "agents.new"
+- extendedWaitUntil:
+    visible:
+      id: "new.agent"
+    timeout: 30000
+- tapOn:
+    id: "new.agent"
+    retryTapIfNoChange: true
+- extendedWaitUntil:
+    visible:
+      id: "new.agent.codex"
+    timeout: 10000
+- tapOn:
+    id: "new.agent.codex"
+- tapOn:
+    id: "new.account"
+    retryTapIfNoChange: true
+- extendedWaitUntil:
+    visible:
+      id: "new.account.${ACCOUNT}"
+    timeout: 10000
+- tapOn:
+    id: "new.account.${ACCOUNT}"
+- extendedWaitUntil:
+    visible:
+      id: "new.model"
+    timeout: 10000

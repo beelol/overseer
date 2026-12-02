@@ -1,0 +1,51 @@
+# Then the Mac sets Ask first: New agent, still open, shows it with nothing reloaded; a task
+# started from the phone runs in it and says so in its header; Overseer's composer shows the same
+# mode in its select.
+appId: ${APP}
+---
+- extendedWaitUntil:
+    visible:
+      id: "new.mode"
+      text: ".*Ask first.*"
+    timeout: 15000
+- waitForAnimationToEnd:
+    timeout: 5000
+- takeScreenshot: new-mac-set-ask-first-${THEME}
+- tapOn:
+    id: "new.task"
+- inputText: ${TASK}
+- tapOn:
+    id: "new.start"
+- extendedWaitUntil:
+    visible:
+      id: "agent.subtitle"
+      # The mode leads the header, whole on its first line.
+      text: "Ask first · .*"
+    timeout: 30000
+- waitForAnimationToEnd:
+    timeout: 5000
+- takeScreenshot: task-header-${THEME}
+- tapOn:
+    id: "agent.back"
+- extendedWaitUntil:
+    visible:
+      id: "agents.screen"
+    timeout: 15000
+- tapOn:
+    id: "agents.back"
+- extendedWaitUntil:
+    visible:
+      id: "overseer.permission"
+      text: ".*Ask first.*"
+    timeout: 30000
+- tapOn:
+    id: "overseer.permission"
+- extendedWaitUntil:
+    visible:
+      id: "overseer.permission.sheet.manual"
+    timeout: 10000
+- waitForAnimationToEnd:
+    timeout: 5000
+- takeScreenshot: overseer-select-open-${THEME}
+- tapOn:
+    id: "overseer.permission.sheet.close"

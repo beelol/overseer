@@ -1,0 +1,67 @@
+# Account groups on the phone (AC-320): the grouped tree, and Work switched off from the phone.
+appId: ${APP}
+---
+- launchApp:
+    stopApp: true
+- runFlow: to-agents.yaml
+- tapOn:
+    id: "agents.menu"
+    retryTapIfNoChange: true
+- tapOn:
+    id: "agents.menu.accounts"
+- extendedWaitUntil:
+    visible:
+      id: "accounts.group.${WORK}.check"
+    timeout: 30000
+- assertVisible:
+    id: "accounts.provider.personal.openai"
+- assertVisible:
+    id: "accounts.provider.${WORK}.anthropic"
+# A checkbox on each group and account, as on the Mac: no "Work accounts" switch row and no on or
+# off words beside them.
+- assertNotVisible:
+    text: "Work accounts"
+- assertNotVisible:
+    text: "On"
+- assertNotVisible:
+    text: "Off"
+- takeScreenshot: account-groups-on
+- tapOn:
+    id: "accounts.group.${WORK}.check"
+- scrollUntilVisible:
+    element:
+      id: "accounts.group.${WORK}.note"
+    direction: DOWN
+    timeout: 15000
+# AC-324: the account's own checkbox, and a move out of a group that is off, with the confirm.
+- scrollUntilVisible:
+    element:
+      id: "accounts.check.${ACCOUNT}"
+    direction: DOWN
+    centerElement: true
+    timeout: 15000
+- tapOn:
+    id: "accounts.check.${ACCOUNT}"
+# Unchecked, the account says nothing more: no "Off" beside its checkbox.
+- assertNotVisible:
+    text: "Off"
+- assertNotVisible:
+    text: "On"
+- takeScreenshot: account-groups-account-unchecked
+- scrollUntilVisible:
+    element:
+      id: "accounts.move.open.${ACCOUNT}"
+    direction: DOWN
+    centerElement: true
+    timeout: 15000
+- tapOn:
+    id: "accounts.move.open.${ACCOUNT}"
+- tapOn:
+    id: "accounts.move.personal"
+- extendedWaitUntil:
+    visible:
+      id: "accounts.moveConfirm.yes"
+    timeout: 10000
+- takeScreenshot: account-groups-move-confirm
+- tapOn:
+    id: "accounts.moveConfirm.yes"

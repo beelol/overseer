@@ -1,0 +1,87 @@
+/* Continuity (Gate L): waiting and back-online cards, transition notes, the first-use notice and
+   the local models' badges. Theme tokens only. */
+.status.st-waiting_for_connection, .status.st-waiting_for_memory { color: var(--ov-waiting); }
+.status.st-handed_off { color: var(--ov-muted); }
+
+.cont-note { display: flex; align-items: baseline; gap: 6px; font-size: var(--ov-font-sm); color: var(--ov-muted); overflow-wrap: anywhere; }
+.cont-note .codicon { flex: none; font-size: 14px; position: relative; top: 2px; }
+.cont-note strong { color: var(--ov-text); font-weight: var(--ov-weight-medium); }
+.cont-note .link { margin-left: 2px; }
+
+.cont-card { display: flex; flex-direction: column; gap: var(--ov-space-2); padding: var(--ov-space-3) var(--ov-space-4); border-radius: var(--ov-radius-card); border: 1px solid var(--ov-border-strong); background: var(--ov-raised); margin-top: var(--ov-space-2); }
+.cont-card[hidden] { display: none; }
+.cont-head { display: flex; align-items: center; gap: var(--ov-space-2); font-weight: var(--ov-weight-medium); min-width: 0; }
+.cont-head .codicon { flex: none; color: var(--ov-waiting); }
+.cont-card.back .cont-head .codicon { color: var(--ov-done); }
+.cont-line { color: var(--ov-text); overflow-wrap: anywhere; }
+.cont-why { color: var(--ov-muted); font-size: var(--ov-font-sm); overflow-wrap: anywhere; }
+.cont-foot { color: var(--ov-muted); font-size: var(--ov-font-sm); }
+.cont-actions { display: flex; flex-wrap: wrap; gap: var(--ov-space-2); }
+.cont-progress { height: 3px; border-radius: 2px; background: var(--ov-border); overflow: hidden; }
+.cont-progress > span { display: block; height: 100%; background: var(--ov-running); transition: width var(--ov-motion-slow) var(--ov-ease); }
+
+/* The grid's tiles have less room: one line and the actions. */
+.tile .cont-card { padding: var(--ov-space-2) var(--ov-space-3); gap: 6px; }
+.tile .cont-card .cont-why, .tile .cont-card .cont-foot { display: none; }
+
+/* First-use notice: the label and dismiss action share a centered, padded row.
+   Settings live in the top layer so opening them never moves the composer. */
+.cont-notice { display: inline-flex; flex: none; align-items: center; margin: 0; }
+.cont-notice button.cont-head { display: inline-flex; align-items: center; gap: var(--ov-space-2); height: 32px; box-sizing: border-box; padding: 0 var(--ov-space-3); border: 1px solid var(--ov-border); border-radius: var(--ov-radius-pill); background: var(--ov-raised); color: var(--ov-text); font: inherit; font-size: var(--ov-font-sm); line-height: var(--ov-line-tight); cursor: pointer; }
+.cont-mark { flex: none; width: 14px; height: 14px; background: var(--ov-brand-gradient); mask: url(continuity-loops.svg) center / contain no-repeat; }
+.cont-title { white-space: nowrap; }
+.cont-notice .cont-head .cont-chevron { color: var(--ov-muted); transition: transform var(--ov-motion-slow) var(--ov-ease); }
+.cont-notice .cont-head[aria-expanded="true"] .cont-chevron { transform: rotate(180deg); }
+.cont-popover { position: fixed; inset: auto; margin: 0; box-sizing: border-box; width: min(400px, calc(100vw - 16px)); max-height: calc(100vh - 16px); overflow-y: auto; padding: var(--ov-space-4); border: 1px solid var(--ov-border-strong); border-radius: var(--ov-radius-card); background: var(--ov-raised); color: var(--ov-text); text-align: left; font: inherit; }
+.cont-popover:popover-open { display: flex; flex-direction: column; gap: var(--ov-space-4); }
+.cont-popover-head { display: flex; align-items: center; justify-content: space-between; gap: var(--ov-space-3); }
+.cont-popover-head strong { font-weight: var(--ov-weight-semibold); }
+.cont-switches { display: flex; flex-direction: column; gap: var(--ov-space-4); }
+.cont-switch { display: flex; align-items: center; justify-content: space-between; gap: var(--ov-space-4); min-width: 0; }
+.cont-switch-copy { display: flex; flex-direction: column; gap: var(--ov-space-1); min-width: 0; }
+.cont-switch .name { font-weight: var(--ov-weight-medium); }
+.cont-switch .detail { color: var(--ov-muted); font-size: var(--ov-font-sm); overflow-wrap: anywhere; }
+.cont-local-models { max-height: 190px; overflow-y: auto; display: flex; flex-direction: column; gap: var(--ov-space-1); padding-left: var(--ov-space-2); }
+.cont-local-model { display: flex; align-items: flex-start; gap: var(--ov-space-3); padding: var(--ov-space-2); border-radius: var(--ov-radius-control); cursor: pointer; min-width: 0; }
+.cont-local-model:hover { background: var(--ov-hover); }
+.cont-local-model input { flex: none; margin: 2px 0 0; accent-color: var(--ov-accent); }
+.cont-local-model-copy { display: flex; flex-direction: column; gap: var(--ov-space-1); min-width: 0; }
+.cont-local-model-copy .name { font-weight: var(--ov-weight-medium); overflow-wrap: anywhere; }
+.cont-local-model-copy .detail { color: var(--ov-muted); font-size: var(--ov-font-sm); overflow-wrap: anywhere; }
+.cont-toggle { display: inline-flex; align-items: center; flex: none; width: 36px; height: 22px; padding: 2px; border: 1px solid var(--ov-border-strong); border-radius: var(--ov-radius-pill); background: var(--ov-hover); cursor: pointer; }
+.cont-toggle-thumb { width: 16px; height: 16px; border-radius: var(--ov-radius-pill); background: var(--ov-text); }
+.cont-toggle[aria-checked="true"] { background: var(--ov-accent); }
+.cont-toggle[aria-checked="true"] .cont-toggle-thumb { margin-left: auto; background: var(--ov-accent-fg); }
+.cont-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* Offline line above the composer. */
+.cont-banner { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; font-size: var(--ov-font-sm); color: var(--ov-waiting); margin-bottom: var(--ov-space-2); text-align: left; }
+.cont-banner[hidden] { display: none; }
+
+/* Fit badges: in menus, tiles and chips. */
+.cont-badge { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: var(--ov-radius-pill); border: 1px solid var(--ov-border); font-size: var(--ov-font-xs); color: var(--ov-muted); white-space: nowrap; }
+.cont-badge.ok { color: var(--ov-done); border-color: var(--ov-done); }
+.cont-badge.tight { color: var(--ov-waiting); border-color: var(--ov-waiting); }
+.cont-badge.no { color: var(--ov-failed); border-color: var(--ov-failed); }
+.cont-badge.mark { border-style: dashed; }
+.menu-item .cont-badge { margin-left: 6px; }
+.tile .cont-badges { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+
+/* The handoff prompt, folded behind one line in the successor's chat. */
+.msg.user .cont-fold { font-size: var(--ov-font-sm); }
+.msg.user .cont-fold > summary { color: var(--ov-muted); cursor: pointer; list-style: revert; }
+.msg.user .cont-fold > .text { margin-top: var(--ov-space-2); white-space: pre-wrap; }
+.cont-banner > span { display: inline-flex; align-items: center; gap: 6px; }
+.cont-banner .cont-download { color: var(--ov-muted); }
+
+/* The routing control shares Continuity's dimensions and brand accent. */
+.auto-routing-mark { flex: none; width: 14px; height: 14px; background: var(--ov-brand-gradient); mask: url(auto-routing.svg) center / contain no-repeat; }
+.auto-accounts { max-height: 190px; overflow-y: auto; display: flex; flex-direction: column; gap: var(--ov-space-2); }
+.auto-account { display: flex; align-items: center; gap: var(--ov-space-3); padding: var(--ov-space-2); border-radius: var(--ov-radius-control); cursor: pointer; }
+.auto-account:hover { background: var(--ov-hover); }
+.auto-account input { flex: none; margin: 0; accent-color: var(--ov-accent); }
+.auto-account-copy { min-width: 0; display: flex; flex-direction: column; gap: var(--ov-space-1); overflow-wrap: anywhere; }
+.auto-account-copy .detail, .auto-account-hint { color: var(--ov-muted); font-size: var(--ov-font-sm); margin: 0; }
+
+/* The "Use" chip's accounts icon, in the brand gradient like the Continuity and Auto routing marks. */
+.chip .codicon.use-mark { background: var(--ov-brand-gradient); -webkit-background-clip: text; background-clip: text; color: transparent; }

@@ -1,0 +1,14 @@
+{
+  "contract": "AC72/73/305",
+  "original": "scenario-arrangement.js at 0b402071efbc9b5391d077c32bca81d4eae1e905",
+  "migrations": [
+    {"from": "Fresh composer alone in one group", "to": "Useful empty inspection in center, composer on right"},
+    {"from": "Direct agent without changes has chat alone", "to": "Exact direct Agent inspection in center before edits, same primary chat on right"},
+    {"from": "First edit creates/moves review within 500ms", "to": "Deliberately selected Follow displays actual changed-file glyph within 500ms, without relocating primary"},
+    {"from": "Closing review recenters primary in one group", "to": "Closing inspection leaves useful empty center and retained primary on right"},
+    {"from": "Subsequent direct launch preserves one group", "to": "Subsequent direct launch preserves deliberately closed inspection and right primary"},
+    {"from": "Resolved account must be written to local chat.account even with daemon preferences support", "to": "Actual primary resolves exact system-claude before and after reload; shared daemon authority does not require redundant local settings writes"}
+  ],
+  "retained": ["real fixture permission approval shortcut", "real file bytes and daemon event timings", "non-preview primary tab", "managed no-edit Agent opens Audit", "managed switching preserves direct conversation identity", "wide split", "actual closed-to-open Open Review", "reload identity/layout", "no unrelated settings changes", "checked isolated cleanup"],
+  "limits": "Migration is not release qualification until both current packaged hosts pass. Original failed runs and source are retained. Other Verify clauses remain open."
+}

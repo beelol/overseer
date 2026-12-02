@@ -1,0 +1,16 @@
+body { margin: 0; }
+.empty-state { min-height: 100vh; box-sizing: border-box; }
+.empty-state h1 { margin: 0; color: var(--vscode-foreground); font-size: var(--ov-font-xxl); font-weight: var(--ov-weight-semibold); }
+.empty-state p { margin: 0; max-width: var(--ov-chat-column); line-height: var(--ov-line-body); }
+.inspection-actions { display: flex; flex-wrap: wrap; gap: var(--ov-space-3); justify-content: center; margin-top: var(--ov-space-3); }
+/* AC-66: the empty Agent view New Agent opens (standalone). The Agent view's head and tabs, nothing yet. */
+.new-agent { display: flex; flex-direction: column; min-height: 100vh; }
+.new-agent-head { display: flex; align-items: center; gap: var(--ov-space-2); height: 44px; padding: 0 var(--ov-space-3) 0 var(--ov-space-4); border-bottom: 1px solid var(--ov-border); }
+.new-agent-title { font-size: var(--ov-font-lg); font-weight: var(--ov-weight-semibold); }
+.new-agent-spacer { flex: 1; }
+.new-agent-row { display: flex; align-items: center; padding: var(--ov-space-2) var(--ov-space-4); border-bottom: 1px solid var(--ov-border); }
+#view-mode { display: inline-flex; align-items: stretch; height: 28px; padding: 2px; gap: 2px; border-radius: var(--ov-radius-control); background: var(--ov-input-bg); border: 1px solid var(--ov-border); }
+#view-mode .seg { display: inline-flex; align-items: center; gap: 5px; padding: 0 9px; border: 0; border-radius: calc(var(--ov-radius-control) - 2px); font: inherit; font-size: var(--ov-font-sm); color: var(--ov-faint); background: transparent; }
+#view-mode .seg .codicon { font-size: 13px; }
+.new-agent-empty { flex: 1; min-height: 0; }
+.new-agent-empty h1 { font-size: var(--ov-font-xl); }

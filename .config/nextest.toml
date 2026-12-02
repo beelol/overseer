@@ -1,0 +1,226 @@
+# Parallel capture on macOS requires the sibling-pipe inheritance fix (#3553).
+# https://nexte.st/changelog/#09145-2026-09-16
+# https://github.com/nextest-rs/nextest/pull/3553
+# Required (not merely recommended): older runners can misreport thread-only tests as leaking.
+nextest-version = { required = "0.9.145" }
+
+[test-groups]
+# Audio fixtures share machine resources. Most terminal fixtures use a
+# private daemon and an off-screen buffer, so allow a few to run together.
+native-fixtures = { max-threads = 1 }
+terminal-fixtures = { max-threads = 3 }
+large-terminal-fixtures = { max-threads = 4 }
+# These eight prioritized scenarios launch substantial private daemon work.
+# Keep their early scheduling, but reserve capacity for lighter checks
+# within the selected global worker ceiling
+# while the extension units and packaging also run on this Mac.
+heavy-fixtures = { max-threads = 3 }
+# Preserve explicit in-binary Rust test locks across Nextest's separate processes.
+goal-fixtures = { max-threads = 1 }
+brain-fixtures = { max-threads = 1 }
+mod-reference-fixtures = { max-threads = 1 }
+profile-probe-fixtures = { max-threads = 1 }
+
+[profile.default]
+# This is a post-exit stdout/stderr drain allowance, not a test/product deadline.
+# Cargo imposed no 100ms drain gate. Keep long-lived writers failing at 500ms;
+# the release process census independently requires zero live owned processes.
+leak-timeout = { period = "500ms", result = "fail" }
+
+[[profile.default.overrides]]
+filter = 'package(overseer-listener) | binary(audio_twelve) | (package(overseer-tui) & (binary(audio) | test(=t35_voice_mode_in_the_terminal)))'
+test-group = 'native-fixtures'
+
+# These paging journeys now seed twenty completed tiles while retaining their
+# live transition. Keep the existing conservative four-slot charge until a
+# complete qualification measures their new footprint alongside other lanes.
+[[profile.default.overrides]]
+filter = 'package(overseer-tui) & binary(interact) & (test(=t02_pages_newest_first) | test(=t04_keyboard_navigation_help_and_mouse))'
+test-group = 'large-terminal-fixtures'
+threads-required = 4
+
+[[profile.default.overrides]]
+filter = 'package(overseer-tui) - (binary(audio) | test(=t35_voice_mode_in_the_terminal))'
+test-group = 'terminal-fixtures'
+
+# These two terminal acceptance checks assert wall-clock redraw latency.
+# Keep their original budgets and reserve the Rust workers during sampling.
+[[profile.default.overrides]]
+filter = 'package(overseer-tui) & (test(=t10_nine_busy_agents_stay_responsive) | test(=t30_follow_in_the_review))'
+threads-required = 'num-test-threads'
+priority = -20
+
+# The real 100-round permission race was still running long after most of
+# the short daemon checks. Start it early so it can overlap the normal queue.
+[[profile.default.overrides]]
+filter = 'binary(gateway) & test(=ac125_two_surfaces_answering_one_request_give_one_answer)'
+priority = 20
+test-group = 'heavy-fixtures'
+
+# These private daemon scenarios have long event windows. Start them while
+# independent tests are available to fill the other workers.
+[[profile.default.overrides]]
+filter = 'package(overseerd) & ((binary(overseer) & (test(=ac189_overseer_keeps_agents_on_task) | test(=ac193_one_agent_watches_another) | test(=ac200_what_agents_say_is_data))) | (binary(netsim) & test(=ac83_a_simulated_wifi_toggle_is_seen_through_the_real_probes)))'
+priority = 10
+test-group = 'heavy-fixtures'
+
+# The measured native Swarm cases occupied the tail of the ordinary queue.
+# Start these exact long cases early; retain all isolation and concurrency rules.
+[[profile.default.overrides]]
+filter = 'package(overseerd) & binary(swarm_native) & (test(=native_claude_workers_audit_read_only_and_a_source_change_fails_the_attempt) | test(=selected_codex_director_is_blocked_before_launch_without_worker_metadata) | test(=verification_tests::native_npm_preparation_stop_daemon_loss_and_deadline_never_execute_or_replay_check))'
+priority = 8
+
+# This burst exercises forty agents inside one test. Like the retained32-worker
+# Swarm and16-agent scan checks, it needs the whole host-resource lane rather
+# than one ordinary fixture slot. Keep its actual100events and timing assertions.
+[[profile.default.overrides]]
+filter = 'package(overseerd) & binary(=voice) & test(=ac172_an_attention_cue_waits_for_the_thought_and_nothing_overlaps)'
+threads-required = 'num-test-threads'
+priority = -20
+
+# Start only the observed long private fixtures early. Putting the entire
+# serialized native group first leaves most workers idle during startup.
+[[profile.default.overrides]]
+filter = 'package(overseerd) & binary(voice) & (test(=ac165_the_three_answers_over_fifty_requests) | test(=ac172_an_attention_cue_waits_for_the_thought_and_nothing_overlaps) | test(=ac173_twenty_requests_with_the_listener_writing_nothing_and_connecting_nowhere))'
+priority = 15
+test-group = 'heavy-fixtures'
+
+# These checks launch up to 32 real workers or time a scan with 16 live agents.
+# Other Rust fixtures must yield their slots so these checks can measure the
+# workload they create within the original deadlines.
+[[profile.default.overrides]]
+filter = '(binary(swarm_runtime) & (test(=explicit_ceiling_runs_thirty_two_supervised_workers) | test(=hundred_supervised_jobs_run_their_checks_through_thirty_two_workers))) | (package(overseerd) & binary(overseer) & test(=ac192_sixteen_agents_in_a_large_repository))'
+threads-required = 'num-test-threads'
+priority = -20
+
+# These sandbox fixtures distinguish normal completion or output limits from
+# timeout. Preserve their real budgets and prevent competing Rust fixtures
+# from making healthy subprocesses look like timeouts.
+[[profile.default.overrides]]
+filter = 'binary(mods_runner) & (test(=runner_empty_success_is_distinct_from_failure_and_invalid_text) | test(=runner_executes_opened_source_after_parent_path_replacement) | test(=runner_blocked_stdin_and_separate_floods_are_bounded) | test(=runner_executes_private_readonly_stage_distinct_from_scratch))'
+threads-required = 'num-test-threads'
+priority = -20
+
+# SWARM-26 compares real serial and parallel wall time. Other test processes
+# can change either sample independently, so reserve the Rust lane for both.
+[[profile.default.overrides]]
+filter = 'binary(swarm_evaluation) & test(=local_parallel_pair_finishes_faster_at_equal_fixture_acceptance)'
+threads-required = 'num-test-threads'
+priority = -20
+
+# Routing inference distinguishes malformed output from a real five-second
+# classifier deadline. Its real child launches must not compete with the
+# ordinary Rust/UI fixtures while those unchanged classifications are sampled.
+[[profile.default.overrides]]
+filter = 'package(overseerd) & binary(auto_inference) & (test(=one_bounded_inference_call_supplies_requirements_and_cannot_claim_route_authority) | test(=unsafe_unavailable_or_over_budget_inference_pauses_without_worker_or_retry))'
+threads-required = 'num-test-threads'
+priority = -20
+
+# This real eight-turn command/permission journey retains its 20-second
+# observation deadline. It passed alone in 6.74s after expiring amid the full
+# native/phone/Rust load. Reserve the existing exclusive lane, without retries.
+[[profile.default.overrides]]
+filter = 'package(overseerd) & binary(=goals) & test(=ac224_no_progress_counts_three_real_continuations_not_initial_check)'
+threads-required = 'num-test-threads'
+priority = -20
+test-group = 'goal-fixtures'
+
+# These real CLI fixtures share process-startup capacity and assert the original
+# five-second metadata deadline. Serialize only their fixture bursts, retaining
+# that deadline and the global Rust pool for all unrelated cases.
+[[profile.default.overrides]]
+filter = 'package(overseerd) & binary(=protocol) & test(/^opencode_profile_probe_(deadline_covers_version_auth_and_releases_gate|defers_during_active_run_without_losing_last_status|failure_preserves_last_observation|queued_launch_defers_without_waiting_for_metadata_gate|serializes_with_first_launch)$/)'
+test-group = 'profile-probe-fixtures'
+
+# GOALS_TEST_LOCK serialized daemon/fixture deadlines in Cargo's shared process.
+[[profile.default.overrides]]
+filter = 'package(overseerd) & binary(=goals)'
+test-group = 'goal-fixtures'
+
+# overseer_brain::heavy() excludes only its seven process-heavy acceptance cases.
+[[profile.default.overrides]]
+filter = '''
+package(overseerd) & binary(=overseer_brain) & (
+  test(=ac237_named_harness_model_and_account_start_there) |
+  test(=ac107_talk_to_overseer_starts_on_the_exact_selected_account) |
+  test(=ac237_an_unnamed_start_follows_the_route_pick) |
+  test(=ac239_stuck_failed_and_limited_agents_come_back_to_overseer) |
+  test(=ac238_overseer_checks_finished_work_and_offers_the_next_step) |
+  test(=ac248_a_question_at_the_daily_cap_is_kept) |
+  test(=ac231_agents_start_with_what_overseer_knows) |
+  test(=b5_the_limit_card_says_when_it_resets_and_acts_in_place)
+)
+'''
+test-group = 'brain-fixtures'
+
+# ISOLATION_LOCK guards nested daemon/helper labs in this library test module.
+[[profile.default.overrides]]
+filter = 'package(overseerd) & binary(=overseerd) & test(/^mods::references::tests::/)'
+test-group = 'mod-reference-fixtures'
+
+# These private fixture labs share only host process/CPU load.
+# Same-source six-case comparison: 80.437s at two slots, 54.766s at three.
+# Complete release qualification remains required; no assertion or deadline changes.
+# Each consumes one of three shared heavy slots within the unchanged global cap.
+# Native assertions and observation windows are unchanged; qualification is pending.
+# Keep this AFTER exclusive overrides: AC192 retains num-test-threads globally.
+# https://nexte.st/docs/configuration/test-groups/#comparison-with-threads-required
+[[profile.default.overrides]]
+filter = '''
+package(overseerd) & binary(=overseer) & (
+  test(=ac183_digest_carries_reports_check_ins_holds_guardrails_and_watches) |
+  test(=ac192_conflicts_between_agents_in_flight) |
+  test(=ac192_sixteen_agents_in_a_large_repository) |
+  test(=ac192_area_lines_and_card_actions) |
+  test(=ac192_auto_settles_a_same_lines_conflict_without_a_model_turn) |
+  test(=ac181_the_session_loop_catches_up_after_falling_behind) |
+  test(=ac185_actions_have_classes_and_cards) |
+  test(=ac186_levels_decide_how_steer_actions_happen) |
+  test(=ac187_holds_and_guardrails) |
+  test(=ac188_redirect_and_the_queue) |
+  test(=ac188_redirect_card_is_picked_up_through_the_channel) |
+  test(=ac189_overseer_keeps_agents_on_task) |
+  test(=ac190_briefing_and_channel) |
+  test(=ac190_a_question_waits_for_overseers_first_turn_and_survives_start_fresh) |
+  test(=ac190_rally_asks_only_where_the_digests_cannot_answer) |
+  test(=ac191_context_passed_between_agents) |
+  test(=ac193_one_agent_watches_another) |
+  test(=ac193_a_queued_briefing_keeps_a_named_watcher_busy) |
+  test(=ac194_a_watch_that_checks) |
+  test(=ac196_a_denied_permission_is_never_worked_around) |
+  test(=ac197_without_a_model_the_daemon_half_keeps_working) |
+  test(=ac200_what_agents_say_is_data) |
+  test(=ac198_quiet_and_bounded) |
+  test(=ac198_one_turn_is_at_most_twenty_items_and_32_kib) |
+  test(=ac191_a_large_diff_is_also_a_branch_and_commit) |
+  test(=ac200_no_credential_in_overseer_s_traffic) |
+  test(=ac185_confirm_actions_permission_merge_back_and_pull_request) |
+  test(=ac187_a_held_agent_starts_no_turn_from_a_watch) |
+  test(=an_end_read_after_the_next_turn_is_still_reported) |
+  test(=b3_a_proposal_done_by_hand_closes_itself)
+)
+'''
+test-group = 'heavy-fixtures'
+threads-required = 1
+
+# The overlap runner uses this profile's default filter for exclusive Rust checks.
+# These five cases keep their real subprocess assertions and original deadlines.
+# Exact-binary controls isolate Nextest's inner output capture, not host load.
+# test-all runs only these five with inherited stdio, after normal timing checks.
+[profile.release-exclusive]
+default-filter = '''
+(package(overseer-tui) & (test(=t10_nine_busy_agents_stay_responsive) | test(=t30_follow_in_the_review))) |
+((binary(swarm_runtime) & (test(=explicit_ceiling_runs_thirty_two_supervised_workers) | test(=hundred_supervised_jobs_run_their_checks_through_thirty_two_workers))) | (package(overseerd) & binary(overseer) & test(=ac192_sixteen_agents_in_a_large_repository))) |
+(binary(mods_runner) & (test(=runner_empty_success_is_distinct_from_failure_and_invalid_text) | test(=runner_executes_opened_source_after_parent_path_replacement) | test(=runner_blocked_stdin_and_separate_floods_are_bounded) | test(=runner_executes_private_readonly_stage_distinct_from_scratch))) |
+(binary(swarm_evaluation) & test(=local_parallel_pair_finishes_faster_at_equal_fixture_acceptance)) |
+(package(overseerd) & binary(auto_inference) & (test(=one_bounded_inference_call_supplies_requirements_and_cannot_claim_route_authority) | test(=unsafe_unavailable_or_over_budget_inference_pauses_without_worker_or_retry))) |
+(package(overseerd) & binary(=goals) & test(=ac224_no_progress_counts_three_real_continuations_not_initial_check)) |
+(package(overseerd) & binary(=voice) & test(=ac172_an_attention_cue_waits_for_the_thought_and_nothing_overlaps)) |
+(package(overseerd) & binary(=overseerd) & (
+  test(=mods::references::tests::confirmed_program_reinstall_has_new_turn_authority_and_never_revives_old_capture) |
+  test(=mods::references::tests::confirmed_reference_requires_actual_open_turn_and_captured_enabled_binding) |
+  test(=mods::references::tests::confirmed_remove_defers_exact_held_bytes_and_refuses_new_acquisition) |
+  test(=swarm::native::tests::director_help_probe_drains_large_output_while_process_runs) |
+  test(=swarm::native::tests::director_help_probe_keeps_flags_beside_non_utf8_noise)
+))
+'''

@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+"""Fail when a release artifact is a test build: one that reads OVERSEER_TEST_* hooks.
+
+  scripts/release/test-hooks-check PATH ...
+
+A release daemon is built without debug assertions and without the `test-hooks` feature, so the
+names of its OVERSEER_TEST_* hooks are compiled out (daemon/src/test_hooks.rs): any daemon binary
+that still carries the text "OVERSEER_TEST_" is a test or debug build. A test VSIX also carries
+extension/bin/test-hooks, the marker that lets the extension read its own hooks
+(extension/src/test-hooks.js). PATH is a daemon binary, a VSIX (or any zip), or a folder such as an
+.app bundle; zips inside folders are opened too. A PATH that is a symbolic link (an installed
+daemon often is one) is checked as the file or folder it points to. Prints one line per finding
+and a summary.
+"""
+import os
+import sys
+import zipfile
+
+NEEDLE = b'OVERSEER_TEST_'
+MARKER = 'bin/test-hooks'
+
+
+def daemon_name(name):
+    return os.path.basename(name).startswith('overseerd')
+
+
+def check_zip(label, source, findings, counts):
+    with zipfile.ZipFile(source) as z:
+        for info in z.infolist():
+            name = info.filename
+            if name.endswith('/' + MARKER) or name == MARKER:
+                findings.append(f'{label}!{name}: the test-build marker')
+            elif daemon_name(name) and not info.is_dir():
+                counts['daemons'] += 1
+                if NEEDLE in z.read(info):
+                    findings.append(f'{label}!{name}: a daemon that reads OVERSEER_TEST_* hooks')
+
+
+def check_file(path, findings, counts, real=None):
+    """`real` is given for a PATH named on the command line: the file it is once links are resolved."""
+    real = real or path
+    if path.endswith(('.vsix', '.zip')) and zipfile.is_zipfile(real):
+        check_zip(path, real, findings, counts)
+    elif path.replace(os.sep, '/').endswith('/' + MARKER):
+        findings.append(f'{path}: the test-build marker')
+    elif (daemon_name(path) or daemon_name(real)) and os.path.isfile(real) and not os.path.islink(real):
+        counts['daemons'] += 1
+        with open(real, 'rb') as f:
+            if NEEDLE in f.read():
+                findings.append(f'{path}: a daemon that reads OVERSEER_TEST_* hooks')
+
+
+def main(paths):
+    if not paths:
+        print(__doc__.strip(), file=sys.stderr)
+        return 2
+    findings, counts = [], {'daemons': 0}
+    for path in paths:
+        if os.path.isdir(path):
+            for top, dirs, files in os.walk(path):
+                for name in files:
+                    check_file(os.path.join(top, name), findings, counts)
+        elif os.path.exists(path):
+            check_file(path, findings, counts, os.path.realpath(path))
+        else:
+            findings.append(f'{path}: missing')
+    for line in findings:
+        print(line)
+    print(f'test-hooks: {counts["daemons"]} daemon binaries, {len(findings)} findings')
+    return 1 if findings else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

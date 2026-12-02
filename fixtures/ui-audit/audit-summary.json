@@ -1,0 +1,53 @@
+{
+ "about": "The audit scenario's measurements of the Gate J UI: what the Gate K text budget is compared with (AC-81, test/ui/scenario-audit.js).",
+ "summary": {
+  "dashboard": {
+   "chars": 1360,
+   "longRuns": [],
+   "overflow": 0,
+   "unnamed": []
+  },
+  "agents": {
+   "chars": 238,
+   "longRuns": [],
+   "overflow": 0,
+   "unnamed": []
+  },
+  "chat": {
+   "chars": 1063,
+   "longRuns": [],
+   "overflow": 0,
+   "unnamed": []
+  },
+  "files": {
+   "chars": 59,
+   "longRuns": [],
+   "overflow": 0,
+   "unnamed": []
+  },
+  "review": {
+   "chars": 175,
+   "longRuns": [],
+   "overflow": 0,
+   "unnamed": []
+  },
+  "grid": {
+   "chars": 993,
+   "longRuns": [],
+   "overflow": 0,
+   "unnamed": []
+  },
+  "new-agent": {
+   "chars": 133,
+   "longRuns": [],
+   "overflow": 0,
+   "unnamed": []
+  },
+  "accounts": {
+   "chars": 189,
+   "longRuns": [],
+   "overflow": 0,
+   "unnamed": []
+  }
+ }
+}

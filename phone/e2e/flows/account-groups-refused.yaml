@@ -1,0 +1,35 @@
+# Work is off now (turned off on the Mac): the picker dims the Work account with "Work is off", and
+# a new task the phone asks for on it is refused by the daemon, with its words (AC-312, AC-320).
+appId: ${APP}
+---
+- tapOn:
+    id: "new.account"
+- extendedWaitUntil:
+    visible:
+      id: "new.account.${ACCOUNT}"
+      text: ".*Work is off.*"
+    timeout: 15000
+- takeScreenshot: account-groups-picker-work-off
+- tapOn:
+    id: "new.account.${ACCOUNT}"
+- extendedWaitUntil:
+    visible:
+      id: "new.account.${ACCOUNT}"
+    timeout: 5000
+- tapOn:
+    id: "new.account.close"
+    optional: true
+- tapOn:
+    id: "new.task"
+- inputText: ${TASK}
+- tapOn:
+    text: "Continue"
+    optional: true
+- tapOn:
+    id: "new.start"
+- extendedWaitUntil:
+    visible:
+      id: "new.error"
+      text: ".*Not allowed to use this account: Work · ${ACCOUNT_NAME} is off.*"
+    timeout: 20000
+- takeScreenshot: account-groups-new-task-refused

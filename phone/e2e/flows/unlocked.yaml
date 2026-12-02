@@ -1,0 +1,10 @@
+# Unlocked: the cover is gone and Overseer, the first screen, is there.
+appId: ${APP}
+---
+- extendedWaitUntil:
+    notVisible:
+      id: "lock.screen"
+    timeout: 30000
+- assertVisible:
+    id: "overseer.screen"
+- takeScreenshot: unlocked

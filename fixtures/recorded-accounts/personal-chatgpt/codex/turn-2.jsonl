@@ -1,0 +1,4 @@
+{"type":"thread.started","thread_id":"{{SESSION}}"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"I have loaded the provided context and will use it for this task.\n\nOK"}}
+{"type":"turn.completed","usage":{"input_tokens":39083,"cached_input_tokens":27392,"cache_write_input_tokens":0,"output_tokens":48,"reasoning_output_tokens":0}}

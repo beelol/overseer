@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "captured_at": "2026-10-26",
+  "codex": {
+    "version": "codex-cli 0.164.0-alpha.11.1",
+    "binary_sha256": "a04752e4d46a4d89e53e6f61c59c5349a638c8ce172ffbf391fd482b4d902a4e",
+    "requests": {
+      "account/chatgptAuthTokens/refresh": "machine",
+      "applyPatchApproval": "owner",
+      "attestation/generate": "machine",
+      "currentTime/read": "machine",
+      "execCommandApproval": "owner",
+      "item/commandExecution/requestApproval": "owner",
+      "item/fileChange/requestApproval": "owner",
+      "item/permissions/requestApproval": "owner",
+      "item/tool/call": "machine",
+      "item/tool/requestUserInput": "owner",
+      "mcpServer/elicitation/request": "owner"
+    }
+  },
+  "claude": {
+    "version": "2.1.306 (Claude Code)",
+    "binary_sha256": "b5d795b7760032d79954b55a9cd1876dcf3a8dc9608fd6bb9f618593f69fd44b",
+    "requests": {
+      "can_use_tool": "owner",
+      "elicitation": "owner",
+      "hook_callback": "machine",
+      "host_auth_token_refresh": "machine",
+      "mcp_message": "machine",
+      "oauth_token_refresh": "machine",
+      "register_device_hooks": "machine",
+      "remote_control_work_secret": "machine",
+      "request_user_dialog": "unsupported_owner",
+      "upload_device_hook_template": "machine"
+    }
+  }
+}

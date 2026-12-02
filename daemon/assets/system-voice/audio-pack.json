@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "id": "system",
+  "label": "System voice",
+  "description": "Speech from this Mac's own voices: each alert is said aloud. No audio file is shipped or kept.",
+  "voice": "This Mac's default voice",
+  "engine": "system-speech",
+  "lines": {
+    "agent_started": "Agent started.",
+    "agent_complete": "Agent complete.",
+    "agent_permission_required": "Agent needs permission.",
+    "agent_reply_required": "Agent needs a reply.",
+    "agent_sign_in_required": "Agent needs you to sign in.",
+    "agent_cannot_continue": "Agent cannot continue.",
+    "agent_failed": "Agent failed.",
+    "agent_stopped_unexpectedly": "Agent stopped unexpectedly.",
+    "agents_need_attention": "Several agents need attention.",
+    "swarm_initiated": "Swarm initiated.",
+    "swarm_complete": "Swarm complete.",
+    "swarm_needs_attention": "Swarm needs attention."
+  }
+}

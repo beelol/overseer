@@ -1,0 +1,11 @@
+# The Mac turned Work back on: the phone's checkbox follows (AC-320).
+appId: ${APP}
+---
+- extendedWaitUntil:
+    visible:
+      id: "accounts.group.${WORK}.check"
+    timeout: 15000
+- extendedWaitUntil:
+    notVisible:
+      id: "accounts.group.${WORK}.note"
+    timeout: 15000

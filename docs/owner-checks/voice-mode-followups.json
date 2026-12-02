@@ -1,0 +1,103 @@
+{
+  "name": "voice-mode-followups",
+  "title": "Voice Mode: the owner's follow-up checks",
+  "gate": "R",
+  "criteria": ["AC-162", "AC-163", "AC-164", "AC-177", "AC-216", "AC-218", "AC-220", "AC-222", "AC-223"],
+  "source": "docs/rfcs/voice-mode.md#the-owners-follow-up-checks",
+  "ref": "main",
+  "ref_note": "The noise filter, the other-audio setting, the voice settings and the follow-up window are on main once their pull requests merge.",
+  "minutes": 20,
+  "prepare": {
+    "app": true,
+    "owner_logins": true,
+    "owner_logins_note": "Steps 6, 8, 9 and 10 need Overseer to answer aloud: real model turns with the owner's logins, within AGENTS.md's paid-turn rules (one attempt per step).",
+    "scratch_repo": true,
+    "fixture_agents": [
+      { "title": "Tidy the README", "mode": "nested", "prompt": "tidy the README" },
+      { "title": "Add a changelog entry", "mode": "permission", "prompt": "add a changelog entry" }
+    ],
+    "app_note": "Overseer Dev (just dev's app, built with just dev-rebuild) opens pinned to this check's dev daemon; quit any other Overseer Dev first. Have a video ready to play on the speakers (step 5) and Wispr Flow running (step 7)."
+  },
+  "steps": [
+    {
+      "id": "1",
+      "criteria": ["AC-163"],
+      "title": "Turn it on",
+      "do": "In Overseer Dev press Voice in the conversation's header (or ⌘⌥⇧V). If macOS asks for the microphone, read the prompt, then Allow.",
+      "watch": "The prompt names Overseer Listener. With no prompt, the permission was given in the first check (2026-09-28).",
+      "record": "What did the microphone prompt say (or was there none), and is Voice Mode listening?"
+    },
+    {
+      "id": "2",
+      "criteria": ["AC-218"],
+      "title": "The voice",
+      "do": "Open the voice settings (the gear in the voice strip). See the voice Overseer picked by itself, press Preview, choose another and press Preview again. Keep the one you like.",
+      "watch": "The best installed voice is first; Preview says a line in the chosen voice.",
+      "record": "Which voice, and is it Right or Needs work?"
+    },
+    {
+      "id": "3",
+      "criteria": ["AC-222", "AC-177"],
+      "title": "Noise filtered",
+      "do": "With Filter out noise on, without talking: cough, clear your throat, tap the desk, then type for ten seconds. Then talk normally for a few seconds.",
+      "watch": "The star stays at rest for every noise, and grows and swings with your voice.",
+      "record": "Did any noise move the star, and did it follow your voice?"
+    },
+    {
+      "id": "4",
+      "criteria": ["AC-222"],
+      "title": "Noise not filtered",
+      "do": "Turn Filter out noise off in the voice settings, then cough and tap the desk again. Turn it back on.",
+      "watch": "With the filter off the star moves for every sound.",
+      "record": "Did the star move for the cough and the taps with the filter off?"
+    },
+    {
+      "id": "5",
+      "criteria": ["AC-223", "AC-164"],
+      "title": "A video keeps its volume",
+      "do": "Play a video on the speakers and work normally for ten minutes (typing, moving) with Voice Mode on, without talking to Overseer.",
+      "watch": "The video never gets quieter; no request is made and nothing interrupts you.",
+      "record": "Did the video's volume change, and was there any request or interruption?"
+    },
+    {
+      "id": "6",
+      "criteria": ["AC-223"],
+      "title": "Lowered only when asked",
+      "do": "Turn on Lower other audio while Overseer speaks and, with the video playing, say \"Overseer, what's running?\". Then turn it off and ask again.",
+      "watch": "With it on the video is quieter only while Overseer answers; with it off the video stays at full volume.",
+      "record": "Was the video quieter while Overseer spoke with the setting on, and not with it off?"
+    },
+    {
+      "id": "7",
+      "criteria": ["AC-220"],
+      "title": "Dictation is not a call",
+      "do": "With Wispr Flow running, dictate a sentence into another app.",
+      "watch": "The voice strip stays Listening, never Paused for a call.",
+      "record": "What did the strip say while Wispr Flow listened?"
+    },
+    {
+      "id": "8",
+      "criteria": ["AC-162"],
+      "title": "Echo with a cue",
+      "do": "On speakers, with Audio Mode on, say \"Overseer, what's running?\" and let a cue play while it answers (an agent finishing, or a cue preview from Voice Pack).",
+      "watch": "Neither Overseer's voice nor the cue comes back as a request.",
+      "record": "Did Overseer's voice or the cue become a request?"
+    },
+    {
+      "id": "9",
+      "criteria": ["AC-216"],
+      "title": "A follow-up",
+      "do": "Say \"Overseer, what is everyone doing?\". Right after it answers, say a follow-up without its name, such as \"stop the first one\".",
+      "watch": "The follow-up is taken in context: Overseer acts on the agent its answer named.",
+      "record": "Was the follow-up taken, and in the context of the answer?"
+    },
+    {
+      "id": "10",
+      "criteria": ["AC-163"],
+      "title": "The app closed",
+      "do": "Quit Overseer Dev (⌘Q in it; not your installed Overseer) and say \"Overseer, what's running?\".",
+      "watch": "It answers aloud with the app closed: the dev daemon keeps Voice Mode.",
+      "record": "Did it answer aloud with Overseer Dev closed?"
+    }
+  ]
+}

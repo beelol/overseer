@@ -1,0 +1,29 @@
+# Account groups in the phone's pickers (AC-313, AC-320): New Agent's account picker, with Work on,
+# picks the Work account, and the form waits there (the scenario turns Work off on the Mac next).
+# The task's words are typed last, so the keyboard never covers the rows being picked.
+appId: ${APP}
+---
+- launchApp:
+    stopApp: true
+- runFlow: to-agents.yaml
+- tapOn:
+    id: "agents.new"
+- extendedWaitUntil:
+    visible:
+      id: "new.agent"
+    timeout: 30000
+- tapOn:
+    id: "new.agent"
+- tapOn:
+    id: "new.agent.claude"
+- tapOn:
+    id: "new.account"
+- extendedWaitUntil:
+    visible:
+      id: "new.account.${ACCOUNT}"
+    timeout: 10000
+- tapOn:
+    id: "new.account.${ACCOUNT}"
+- assertVisible:
+    id: "new.account"
+    text: ".*${ACCOUNT_NAME}.*"

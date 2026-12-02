@@ -1,0 +1,17 @@
+{
+  "license": "MIT",
+  "source": "https://github.com/microsoft/vscode/tree/2b94421bf39e49f283e3d47b7b9a7f4e518cb0b5",
+  "codeOssCommit": "2b94421bf39e49f283e3d47b7b9a7f4e518cb0b5",
+  "baseArchiveSha256": "b31ca09d8187dd48e077c13ca39b01af234582fe8f5015a918e3c985cc76427e",
+  "compiledPath": "out/vs/code/electron-utility/sharedProcess/sharedProcessMain.js",
+  "compiledSha256": "76f0a03151e786be1ff408852f08e986a79835123c36122d0b08f4dd865cee2d",
+  "methodSha256": "7984a4211353672b3fea2d94ec10b2bb89d152af0ea57f9f8b549398321f2d43",
+  "method": "async scanExtensionsFromProfileResource(e,t,r){let o=await this.extensionsProfileScannerService.scanProfileExtensions(e,r.profileScanOptions);if(!o.length)return[];let s=await Promise.all(o.map(async a=>{if(t(a)){let l=new Ta(a.location,r.mtime,r.applicationExtensionslocation,r.applicationExtensionslocationMtime,r.profile,r.profileScanOptions,r.type,r.validate,r.productVersion,r.productDate,r.productCommit,r.devMode,r.language,r.translations);return this.scanExtension(l,a)}return null}));return jo(s)}",
+  "licenseText": "MIT License\n\nCopyright (c) 2018-present The VSCodium contributors\nCopyright (c) 2018-present Peter Squicciarini\nCopyright (c) 2015-present Microsoft Corporation\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n",
+  "legacyDriverSource": "0b247f325d1077b25be8820825ba85829c65be67",
+  "legacyObserverCopy": "const probe=path.join(s.extensions,'overseer-fixture.native-editor-proof-0.0.1');assert(!fs.existsSync(probe));fs.cpSync(path.resolve(__dirname,'../../fixtures/native-editor-proof'),probe,{recursive:true});",
+  "uriSerializer": "toJSON(){let e={$mid:1};return this._fsPath&&(e.fsPath=this._fsPath,e._sep=mP),this._formatted&&(e.external=this._formatted),this.path&&(e.path=this.path),this.scheme&&(e.scheme=this.scheme),this.authority&&(e.authority=this.authority),this.query&&(e.query=this.query),this.fragment&&(e.fragment=this.fragment),e}",
+  "uriSchema": "function DN(i){if(!i)return!1;let n=i;return typeof n?.path==\"string\"&&typeof n?.scheme==\"string\"}",
+  "uriSerializerSha256": "0456f5d274115ce567cd084aa3c48a544d6539e521c5cb76019adbb7350534ee",
+  "uriSchemaSha256": "90011b7cf369d2243d756d4aaf8d851f1dc3fb24e8c508be53ad80850a16da41"
+}

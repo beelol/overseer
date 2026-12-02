@@ -1,0 +1,7 @@
+{
+  "driverSource": "137ec85ca850d8090eec1ebf360fecc77e421251",
+  "undo": "await cdp.key('z',{meta:true});await model('edit.txt',original);",
+  "observedPartial": "beta one\nbeta",
+  "original": "alpha one\nalpha two",
+  "edited": "beta one\nbeta two"
+}

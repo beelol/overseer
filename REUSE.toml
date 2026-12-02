@@ -1,0 +1,165 @@
+version = 1
+SPDX-PackageName = "Overseer"
+SPDX-PackageSupplier = "STATION 42 INTERACTIVE LLC"
+SPDX-PackageDownloadLocation = "https://github.com/beelol/overseer"
+
+# The licence and copyright of every file in the repository, checked by `reuse lint`
+# (scripts/release/licenses). When several annotations match a file, the last one wins.
+#
+# 1. Overseer's own source, documents and tests. Pictures, fonts and sounds in the folders that
+#    ship are deliberately not matched here, nor are vendored files: each is listed below with its
+#    licence, so a new one fails `reuse lint` until someone records where it came from.
+[[annotations]]
+path = [
+  "*", ".agents/**", ".config/**", ".github/**", "crates/**", "docs/**", "fixtures/**",
+  "protocol/**", "scripts/**", "site/**", "standalone/**", "test/**", "tui/**", "voice/**",
+  "daemon/*", "daemon/src/**", "daemon/tests/**", "daemon/examples/**", "daemon/harness-pins/**",
+  "daemon/assets/reactor/*.json", "daemon/assets/reactor/*.md", "daemon/assets/system-voice/*.json",
+  "phone/*", "phone/app/**", "phone/core/**", "phone/design/**", "phone/docs/**", "phone/e2e/**",
+  "phone/integration/**", "phone/model/**", "phone/modules/**", "phone/plugins/**",
+  "phone/protocol/**", "phone/scripts/**", "phone/src/**",
+  "extension/*", "extension/src/**", "extension/design/*", "extension/listener/**",
+  "extension/menubar/**", "extension/notifier/*.js", "extension/notifier/*.plist",
+  "extension/notifier/*.swift", "extension/scripts/**", "extension/themes/**",
+  "extension/tooling/**", "extension/branch-diff/scripts/**", "extension/branch-diff/tooling/**",
+  "extension/media/*.js", "extension/media/*.css",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "STATION 42 INTERACTIVE LLC"
+SPDX-License-Identifier = "MIT OR Apache-2.0"
+
+# 2. Overseer's own pictures, icons, fonts and sounds that ship (the mark: docs/design/brand.md;
+#    the tones: original oscillator synthesis, daemon/assets/reactor/manifest.json).
+[[annotations]]
+path = [
+  "extension/media/overseer-app-icon.png", "extension/media/overseer-logo.png",
+  "extension/media/overseer-mark.woff", "extension/media/overseer.svg",
+  "extension/media/auto-routing.svg", "extension/media/continuity-loops.svg",
+  "extension/media/voice/overseer-logo-core.png", "extension/media/voice/overseer-logo-flat.png",
+  "extension/media/voice/overseer-logo-star.png", "extension/media/voice/overseer-logo-swooshes.png",
+  "phone/assets/android-icon-foreground.png", "phone/assets/android-icon-monochrome.png",
+  "phone/assets/header-mark-dark.png", "phone/assets/header-mark-light.png", "phone/assets/icon.png",
+  "phone/assets/launch-mark-dark.png", "phone/assets/launch-mark-light.png",
+  "phone/assets/overseer-mark.png",
+  "daemon/assets/reactor/*.mp3",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "STATION 42 INTERACTIVE LLC"
+SPDX-License-Identifier = "MIT OR Apache-2.0"
+
+# 3. Third-party files, unmodified unless noted. Accepting a licence that the Rust and npm allow
+#    lists do not contain is the owner's decision, recorded here: the owner accepted Codicons' CC-BY-4.0.
+
+# Codicons 0.0.46-24 (@vscode/codicons, https://github.com/microsoft/vscode-codicons): the icon
+# font is CC-BY-4.0, its CSS is MIT.
+[[annotations]]
+path = [
+  "extension/media/vendor/codicons/codicon.ttf", "phone/assets/fonts/codicon.ttf",
+  "extension/media/vendor/licenses/codicons-LICENSE-CC-BY-4.0.txt",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "Microsoft Corporation"
+SPDX-License-Identifier = "CC-BY-4.0"
+
+[[annotations]]
+path = ["extension/media/vendor/codicons/codicon.css", "extension/media/vendor/licenses/codicons-LICENSE-CODE-MIT.txt"]
+precedence = "override"
+SPDX-FileCopyrightText = "Microsoft Corporation"
+SPDX-License-Identifier = "MIT"
+
+# marked 14.0.0 (https://github.com/markedjs/marked). phone/model/src/marked-lexer.ts is its
+# lexer, adapted for the phone.
+[[annotations]]
+path = [
+  "extension/media/vendor/marked.umd.js", "extension/media/vendor/licenses/marked-LICENSE.md",
+  "phone/model/licenses/marked-LICENSE.md",
+]
+precedence = "override"
+SPDX-FileCopyrightText = ["2018+ MarkedJS (https://github.com/markedjs/)", "2011-2018 Christopher Jeffrey (https://github.com/chjj/)"]
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "phone/model/src/marked-lexer.ts"
+precedence = "override"
+SPDX-FileCopyrightText = ["2018+ MarkedJS (https://github.com/markedjs/)", "2011-2018 Christopher Jeffrey (https://github.com/chjj/)", "STATION 42 INTERACTIVE LLC"]
+SPDX-License-Identifier = "MIT"
+
+# DOMPurify 3.4.17 (https://github.com/cure53/DOMPurify); its build includes regenerator-runtime.
+[[annotations]]
+path = ["extension/media/vendor/purify.min.js", "extension/media/vendor/licenses/dompurify-LICENSE.txt"]
+precedence = "override"
+SPDX-FileCopyrightText = ["Cure53 and other contributors", "2014-present Facebook, Inc. (regenerator-runtime)"]
+SPDX-License-Identifier = "(MPL-2.0 OR Apache-2.0) AND MIT"
+
+# highlight.js 11.12.0, common languages (@highlightjs/cdn-assets, https://github.com/highlightjs/highlight.js).
+[[annotations]]
+path = ["extension/media/vendor/highlight.min.js", "extension/media/vendor/licenses/highlight.js-LICENSE.txt"]
+precedence = "override"
+SPDX-FileCopyrightText = ["2006 Ivan Sagalaev", "2006-2026 Josh Goebel and other contributors"]
+SPDX-License-Identifier = "BSD-3-Clause"
+
+# toqr 0.1.1 (https://github.com/kitten/toqr), dist/toqr.js of the npm package.
+[[annotations]]
+path = ["extension/media/vendor/toqr.js", "extension/media/vendor/licenses/toqr-LICENSE.md"]
+precedence = "override"
+SPDX-FileCopyrightText = ["Phil Pluckthun", "650 Industries, Inc. (aka Expo)"]
+SPDX-License-Identifier = "MIT"
+
+# Product logos from Simple Icons 16.32.0 (https://github.com/simple-icons/simple-icons). The
+# marks stay their owners' trademarks and are used only to name the product (extension/NOTICE.md).
+[[annotations]]
+path = [
+  "extension/media/logos/anthropic-*.svg", "extension/media/logos/claude-*.svg",
+  "extension/media/logos/claudecode-*.svg", "extension/media/logos/github-*.svg",
+  "extension/media/logos/opencode-*.svg",
+  "extension/design/logo-sources/anthropic.svg", "extension/design/logo-sources/claude.svg",
+  "extension/design/logo-sources/claudecode.svg", "extension/design/logo-sources/github.svg",
+  "extension/design/logo-sources/opencode.svg",
+  "extension/media/vendor/licenses/simple-icons-LICENSE.md",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "Simple Icons Collaborators"
+SPDX-License-Identifier = "CC0-1.0"
+
+# Product logos from LobeHub Icons 1.95.1 (@lobehub/icons-static-svg, https://github.com/lobehub/lobe-icons).
+[[annotations]]
+path = [
+  "extension/media/logos/codex-*.svg", "extension/media/logos/openai-*.svg",
+  "extension/design/logo-sources/codex.svg", "extension/design/logo-sources/openai.svg",
+  "extension/media/vendor/licenses/lobehub-icons-LICENSE.txt",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "2023 LobeHub"
+SPDX-License-Identifier = "MIT"
+
+# Overseer's logo module, with the Simple Icons and LobeHub paths built in (extension/design/build-logos.js).
+[[annotations]]
+path = "extension/media/logos.js"
+precedence = "override"
+SPDX-FileCopyrightText = ["STATION 42 INTERACTIVE LLC", "Simple Icons Collaborators", "2023 LobeHub"]
+SPDX-License-Identifier = "(MIT OR Apache-2.0) AND CC0-1.0 AND MIT"
+
+# The review UI, derived from Branch Diff (Local) (https://github.com/beelol/branch-diff), a fork of
+# Branch Diff View; the full notice is extension/branch-diff/LICENSE, the changes extension/NOTICE.md.
+[[annotations]]
+path = "extension/branch-diff/review/**"
+precedence = "override"
+SPDX-FileCopyrightText = ["2026 Artem Kotov", "2026 the Branch Diff (Local) authors (extension/branch-diff/LICENSE)", "STATION 42 INTERACTIVE LLC"]
+SPDX-License-Identifier = "MIT"
+
+# Codex's model/list at the pinned version, derived from openai/codex's bundled catalog
+# (codex-rs/models-manager/models.json at rust-v0.165.0-alpha.1.2; fixtures/codex-models/README.md).
+[[annotations]]
+path = "fixtures/codex-models/model-list-*.json"
+precedence = "override"
+SPDX-FileCopyrightText = "OpenAI"
+SPDX-License-Identifier = "Apache-2.0"
+
+# The daemon's answers to auto.models.list that it shares with the phone app: written by the
+# daemon's own test from the Codex model/list above (its model names, display names and efforts)
+# and from Claude Code's documented aliases (daemon/route-models.json).
+[[annotations]]
+path = "protocol/vectors/models.json"
+precedence = "override"
+SPDX-FileCopyrightText = ["OpenAI", "STATION 42 INTERACTIVE LLC"]
+SPDX-License-Identifier = "Apache-2.0"

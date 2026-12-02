@@ -1,0 +1,23 @@
+schema_version = 2
+id = "mcp-echo"
+name = "MCP echo (example)"
+version = "1.0.0"
+summary = "Example: adds one local MCP server with an echo tool to Claude Code."
+source = "github.com/beelol/overseer/fixtures/mods/mcp-echo"
+
+[[hooks.before_launch]]
+action = "write_file"
+harness = ["claude"]
+file = "server.js"
+name = "server.js"
+
+[[hooks.before_launch]]
+action = "write_file"
+harness = ["claude"]
+file = "mcp.json"
+name = "mcp.json"
+
+[[hooks.before_launch]]
+action = "add_args"
+harness = ["claude"]
+args = ["--mcp-config", "${file:mcp.json}"]

@@ -1,0 +1,665 @@
+#!/usr/bin/env node
+// scripts/deploy: the one path from dev to production (Gate T, AC-214; docs/rfcs/dev-instance.md).
+// Run `scripts/deploy --help` for everything; the help text below is the whole manual.
+'use strict';
+const fs = require('fs');
+const net = require('net');
+const os = require('os');
+const path = require('path');
+const cp = require('child_process');
+
+const SELF_REPO = path.resolve(__dirname, '..');
+const HOME = os.homedir();
+const FLAGS = {
+  '--yes': 'bool', '--ref': 'value', '--repo': 'value', '--no-fetch': 'bool', '--vsix': 'value', '--wait': 'value', '--no-wait': 'bool',
+  '--auto': 'value', '--verified-main': 'value', '--poll': 'value', '--status': 'bool', '--rollback': 'bool', '--rollback-receipt': 'value', '--json': 'bool',
+  '--skip-notifier-registration': 'bool', '--skip-menubar': 'bool', '--no-app': 'bool', '--app-archive': 'value', '--help': 'bool', '-h': 'bool',
+  '--finish-staged': 'value',
+};
+
+const HELP = `scripts/deploy: install a build of main as the owner's Overseer (production). Gate T, AC-214.
+
+Automatic updates: --auto on|off|status (--repo PATH selects the source repository on enable).
+
+Deploy is the only path from dev to production: a pull request is merged to main, then this
+builds main and installs it. It is run by the owner, or by an agent only when the owner asked
+for it in that conversation. It asks before changing anything (--yes answers for you).
+
+USAGE
+  scripts/deploy [--yes] [--ref REF] [--no-fetch] [--repo PATH] [--vsix FILE]
+                 [--wait MINUTES | --no-wait] [--poll SECONDS]
+                 [--no-app | --app-archive VSCODIUM.zip]
+  scripts/deploy --rollback [--yes] [--wait MINUTES | --no-wait]
+  scripts/deploy --status [--json]
+  scripts/deploy --verified-main SHA [--yes] [--repo PATH] [--no-wait]
+  scripts/deploy --help
+
+WHAT IT DOES
+  Checks for active runs before building, then checks again before installation. An unreadable
+  active-run response stops the deploy; only an absent or stopped daemon counts as not running.
+  1. Build: fetches origin/main in the checkout (--repo, default the one this script is in;
+     --no-fetch skips it; --ref picks another ref or commit) and builds it in its own clone
+     under ${path.join('~', path.relative(HOME, cacheDir()))} (never in your checkout): the release daemon
+     and the TUI (cargo), stamped with the commit, the notifier, listener and menu-bar apps, and
+     the VSIX. --vsix FILE deploys a VSIX that is already built instead (its bundled copies).
+  2. Waits for quiet: the production daemon is restarted only when no runs are active. With
+     runs active it checks every --poll seconds (30) for up to --wait minutes (60), or with
+     --no-wait stops at once, changes nothing and says how many runs are active.
+     Run by one of production's own agents (Overseer gives each agent process OVERSEER_RUN_ID and
+     OVERSEER_RUN_TOKEN), that agent's own run is not counted: the build is staged in the home,
+     the deploy ends at once, and the production daemon starts the install itself right after
+     that run's turn ends (when no other run is active, for up to --wait minutes), so the
+     agent's conversation carries on on the new build. Its output: deploys/after-turn.log.
+  3. Installs production into its own home, ${path.join('~', path.relative(HOME, path.join(dataDir(), 'bin')))}: the daemon and
+     its helpers are copied, whole, into a new folder under versions/, then the daemon is stopped
+     (daemon.shutdown), current/ is switched to the new folder in one step, and the new daemon is
+     started once from bin/overseerd-${process.platform}-${process.arch}. The previous versions stay (for --rollback); if
+     the new daemon does not answer, current/ goes back to the previous one. The notifier is
+     registered with macOS. Production is the standalone Overseer app.
+     On macOS, Overseer's menu-bar item (AC-262) is copied to a fixed place in the data folder
+     (${path.join('~', path.relative(HOME, path.join(dataDir(), 'menubar')))}), registered as a login item and started;
+     the old one is quit first. It is only a display: it never starts or stops agents on its own.
+     Then ~/Applications/Overseer.app is rebuilt from this build (standalone/shell.js install) from
+     the pinned VSCodium archive: --app-archive FILE, else the first of $OVERSEER_VSCODIUM_ARCHIVE,
+     the deploy cache's vscodium/ folder and ~/.cache/overseer-closeout/inputs (never downloaded).
+     When the app is open and no runs are active it is asked to quit (never killed), rebuilt, and
+     opened again; with runs active, or when it does not quit within a minute, it is left as it is
+     and the deploy says why (--no-app skips the app).
+  4. Records: each deploy (commit, time, the VSIX and version folder kept) in deploys/:
+     ${path.join('~', path.relative(HOME, dataDir()), 'deploys/history.json')}
+  Your data (agents, history, settings) and logins are never touched.
+
+  --verified-main SHA  require exact origin/main and successful manual verification before
+                       building and again before installation; never starts a GitHub job
+  --rollback   deploys the previous recorded version the same way (it waits for quiet too).
+  --status     what is deployed, what is installed, and what the running daemon reports.
+
+FOR TESTS ONLY (a temporary production: run with HOME set to a temporary folder)
+  --skip-notifier-registration               do not register the notifier with macOS
+  --skip-menubar                             copy the menu-bar item, but neither register it as
+                                             a login item nor start it
+  HOME decides the production data folder and socket.
+`;
+
+// ------------------------------------------------------------------ helpers
+
+class Usage extends Error {}
+const die = (msg, code = 1, kind) => { const e = new Error(msg); e.exitCode = code; if (kind) e.code = kind; throw e; };
+const exists = p => { try { fs.accessSync(p); return true; } catch { return false; } };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+function dataDir() { return process.platform === 'darwin' ? path.join(HOME, 'Library/Application Support/Overseer') : path.join(process.env.XDG_DATA_HOME || path.join(HOME, '.local/share'), 'overseer'); }
+function cacheDir() { return process.env.OVERSEER_DEPLOY_CACHE ? path.resolve(process.env.OVERSEER_DEPLOY_CACHE) : process.platform === 'darwin' ? path.join(HOME, 'Library/Caches/overseer-deploy') : path.join(process.env.XDG_CACHE_HOME || path.join(HOME, '.cache'), 'overseer-deploy'); }
+const deploysDir = () => path.join(dataDir(), 'deploys');
+const historyFile = () => path.join(deploysDir(), 'history.json');
+
+/** Production's environment: nothing that points at another Overseer (AC-212). */
+function cleanEnv(extra = {}) {
+  const env = {};
+  // CARGO_TARGET_DIR would send the build's binary outside the clone, where the packaging step never looks.
+  for (const [k, v] of Object.entries(process.env)) if (!k.startsWith('OVERSEER_') && k !== 'OVERSEERD' && k !== 'CARGO_TARGET_DIR') env[k] = v;
+  return Object.assign(env, extra);
+}
+
+function parse(argv) {
+  const o = { _: [] };
+  for (let k = 0; k < argv.length; k++) {
+    const a = argv[k];
+    if (a.startsWith('-')) {
+      if (!(a in FLAGS)) throw new Usage(`unknown option ${a} (see scripts/deploy --help)`);
+      if (FLAGS[a] === 'value') { const v = argv[++k]; if (v === undefined) throw new Usage(`${a} needs a value`); o[a] = v; } else o[a] = true;
+    } else o._.push(a);
+  }
+  if (o._.length) throw new Usage(`unexpected ${o._[0]} (see scripts/deploy --help)`);
+  return o;
+}
+
+function run(cmd, args, opts = {}) {
+  const r = cp.spawnSync(cmd, args, { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, env: cleanEnv(), ...opts });
+  if (r.status !== 0) die(`${cmd} ${args.join(' ')} failed:\n${(r.stdout || '') + (r.stderr || '')}`.trim());
+  return (r.stdout || '').trim();
+}
+const loud = (cmd, args, opts = {}) => { const r = cp.spawnSync(cmd, args, { stdio: ['ignore', process.stderr, process.stderr], env: cleanEnv(), ...opts }); if (r.status !== 0) die(`${cmd} ${args.join(' ')} failed`); };
+const say = msg => process.stderr.write(msg + '\n');
+
+function call(socket, method, params = {}, ms = 30000) {
+  return new Promise((resolve, reject) => {
+    const s = net.createConnection(socket); let buf = '';
+    const timer = setTimeout(() => { s.destroy(); reject(new Error(`${method}: no answer`)); }, ms);
+    s.setEncoding('utf8');
+    s.on('connect', () => s.write(JSON.stringify({ id: 1, method, params }) + '\n'));
+    s.on('data', d => { buf += d; const k = buf.indexOf('\n'); if (k < 0) return; clearTimeout(timer); s.destroy(); const m = JSON.parse(buf.slice(0, k)); m.error ? reject(new Error(m.error.message)) : resolve(m.result); });
+    s.on('error', e => { clearTimeout(timer); reject(e); });
+  });
+}
+const alive = pid => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+
+function readHistory() { try { return JSON.parse(fs.readFileSync(historyFile(), 'utf8')); } catch { return []; } }
+function writeHistory(h) { fs.mkdirSync(deploysDir(), { recursive: true }); fs.writeFileSync(historyFile(), JSON.stringify(h, null, 2) + '\n'); }
+
+const daemonName = `overseerd-${process.platform}-${process.arch}`;
+
+// Production's own home: the daemon and its native helpers, beside the data and outside any app or
+// extension, so VS Code and the Overseer app can both be replaced while it runs. bin/versions/<id>/
+// holds each deployed build whole; bin/current points at one of them; bin/<name> are stable links
+// through current/ (the daemon finds its helpers beside itself).
+const HELPERS = ['Overseer Notifier.app', 'Overseer Listener.app', 'Overseer Menu.app', 'overseer-tui'];
+const homeBin = () => path.join(dataDir(), 'bin');
+const versionsDir = () => path.join(homeBin(), 'versions');
+const homeDaemon = () => path.join(homeBin(), daemonName);
+const lexists = p => { try { fs.lstatSync(p); return true; } catch { return false; } };
+function currentVersion() { try { return path.basename(fs.readlinkSync(path.join(homeBin(), 'current'))); } catch { return null; } }
+/** Replaces (or creates) a symbolic link in one rename, so nothing ever sees it missing. */
+function relink(link, target) {
+  let have = null; try { have = fs.readlinkSync(link); } catch {}
+  if (have === target) return;
+  if (have === null && lexists(link)) die(`${link} is not a link; move it away first`);
+  const temp = `${link}.${process.pid}.link`;
+  fs.rmSync(temp, { force: true });
+  fs.symlinkSync(target, temp);
+  fs.renameSync(temp, link);
+}
+/** Points production at a version folder: current/ first, then the stable links through it. */
+function point(version) {
+  relink(path.join(homeBin(), 'current'), path.join('versions', version));
+  for (const name of [daemonName, ...HELPERS]) relink(path.join(homeBin(), name), path.join('current', name));
+}
+/** With no version to go back to (the first deploy into the home failed): no production home. */
+function unpoint() { for (const name of ['current', daemonName, ...HELPERS]) { try { if (fs.lstatSync(path.join(homeBin(), name)).isSymbolicLink()) fs.unlinkSync(path.join(homeBin(), name)); } catch {} } }
+
+/**
+ * Copies a build's daemon and helpers, whole, into a new folder under versions/ (staged under a
+ * hidden name, then renamed: nothing ever points at a half-written folder). From the build's own
+ * outputs (a tar of them); a VSIX deployed by itself (--vsix, or a rollback to a build from before
+ * production had a home) gives its bundled copies.
+ */
+function stageVersion(artifact, build) {
+  fs.mkdirSync(versionsDir(), { recursive: true });
+  const id = `${new Date().toISOString().replace(/[:.]/g, '-')}-${build || 'unknown'}`;
+  const stage = fs.mkdtempSync(path.join(versionsDir(), '.stage-'));
+  try {
+    if (artifact.binaries) run('tar', ['-xf', artifact.binaries, '-C', stage]);
+    else {
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ovs-deploy-bin-'));
+      try {
+        run('unzip', ['-q', '-o', artifact.vsix, 'extension/bin/*', '-d', tmp]);
+        const from = path.join(tmp, 'extension/bin');
+        for (const name of fs.readdirSync(from)) if (name === daemonName || HELPERS.includes(name)) fs.renameSync(path.join(from, name), path.join(stage, name));
+        for (const app of HELPERS.filter(n => n.endsWith('.app') && exists(path.join(stage, n)))) {
+          const macos = path.join(stage, app, 'Contents/MacOS');
+          for (const exe of fs.readdirSync(macos)) fs.chmodSync(path.join(macos, exe), 0o755);
+        }
+      } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+    }
+    const bin = path.join(stage, daemonName);
+    if (!exists(bin)) die(`the build has no daemon (${daemonName})`);
+    fs.chmodSync(bin, 0o755);
+    fs.renameSync(stage, path.join(versionsDir(), id));
+  } finally { fs.rmSync(stage, { recursive: true, force: true }); }
+  return id;
+}
+
+/** Keeps the three newest version folders and the ones named (the running one and the one before). */
+function prune(keep) {
+  let all = [];
+  try { all = fs.readdirSync(versionsDir()).filter(n => !n.startsWith('.')).sort(); } catch { return; }
+  const recent = new Set(all.slice(-3));
+  for (const n of all) if (!recent.has(n) && !keep.has(n)) fs.rmSync(path.join(versionsDir(), n), { recursive: true, force: true });
+}
+
+function vsixInfo(vsix) {
+  const pkg = JSON.parse(run('unzip', ['-p', vsix, 'extension/package.json']));
+  return { id: `${pkg.publisher}.${pkg.name}`.toLowerCase(), version: pkg.version };
+}
+/** The daemon inside a VSIX says which commit it was built from. */
+function vsixBuild(vsix) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ovs-deploy-'));
+  try {
+    run('unzip', ['-q', '-o', vsix, `extension/bin/${daemonName}`, '-d', dir]);
+    const bin = path.join(dir, 'extension/bin', daemonName);
+    fs.chmodSync(bin, 0o755);
+    const v = run(bin, ['version']);
+    return (v.match(/build ([^)\s]+)/) || [])[1] || null;
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+
+async function production(o) {
+  // The standard socket, as the installed daemon names it (never a dev one: clean environment).
+  const hist = readHistory();
+  // Production's home; only its daemon can say where the standard socket is.
+  const bin = exists(homeDaemon()) ? homeDaemon() : null;
+  const socket = bin ? run(bin, ['socket-path']) : null;
+  let hello = null;
+  if (socket) { try { hello = await call(socket, 'hello', {}, 3000); } catch {} }
+  if (hello?.instance) die(`the daemon at ${socket} reports dev daemon ${hello.instance}; deploy only ever touches production`);
+  return { bin, socket, hello, current: hist[hist.length - 1] || null, installed: bin ? run(bin, ['version']) : null };
+}
+
+// ------------------------------------------------------------------ steps
+
+function buildFromMain(o) {
+  const repo = path.resolve(o['--repo'] || SELF_REPO);
+  const ref = o['--ref'] || 'origin/main';
+  // The verified path already fetched main immediately before this build.
+  if (!o['--no-fetch'] && !o['--verified-main']) { say(`fetching origin main in ${repo}`); run('git', ['-C', repo, 'fetch', '-q', 'origin', 'main']); }
+  const commit = run('git', ['-C', repo, 'rev-parse', '--verify', `${ref}^{commit}`]);
+  const build = path.join(cacheDir(), 'build');
+  if (!exists(path.join(build, '.git'))) { fs.mkdirSync(build, { recursive: true }); run('git', ['init', '-q', build]); }
+  run('git', ['-C', build, 'fetch', '-q', '--update-shallow', repo, `+${commit}:refs/deploy/target`]);
+  if (run('git', ['-C', build, 'rev-parse', '--verify', 'refs/deploy/target']) !== commit) {
+    die('private build cache did not fetch the requested deployment commit');
+  }
+  run('git', ['-C', build, 'checkout', '-q', '--force', '--detach', 'refs/deploy/target']);
+  run('git', ['-C', build, 'clean', '-q', '-ffdx', '-e', 'target/', '-e', 'node_modules/']);
+  const buildArtifact = commands => {
+    say(`building ${commit.slice(0, 12)} (${ref}) in ${build}`);
+    const step = (command, args) => { commands.push({ command, args }); loud(command, args, { cwd: build }); };
+    step('npm', ['ci', '--silent', '--prefix', 'extension/tooling/vsce', '--ignore-scripts']);
+    step('npm', ['ci', '--silent', '--prefix', 'extension/branch-diff/tooling/review', '--ignore-scripts']);
+    step(process.execPath, ['extension/scripts/package.js']);
+    const dir = path.join(build, 'extension');
+    const artifact = fs.readdirSync(dir).filter(f => f.endsWith('.vsix')).map(f => path.join(dir, f)).sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0];
+    if (!artifact) die('the build made no VSIX');
+    return artifact;
+  };
+  // Production's binaries straight from their own build outputs (cargo's target/ and the helpers'
+  // build scripts), never from the VSIX or extension/bin: one tar of the folder production runs from.
+  const buildBinaries = commands => {
+    const out = path.join(cacheDir(), 'production-bin'), tar = path.join(cacheDir(), 'production-bin.tar');
+    fs.rmSync(out, { recursive: true, force: true }); fs.rmSync(tar, { force: true }); fs.mkdirSync(out, { recursive: true });
+    const stamp = commit.slice(0, 12); // what the packager stamps a clean checkout with
+    const step = (command, args, env) => { commands.push({ command, args }); loud(command, args, { cwd: build, env: cleanEnv(env) }); };
+    // No personal paths in the binaries (AC-330): the home and Cargo folders are remapped.
+    const { releaseRustEnv } = require('./release/rustflags');
+    step('cargo', ['build', '--release', '-p', 'overseerd'], { ...releaseRustEnv(), OVERSEER_BUILD_COMMIT: stamp });
+    step('cargo', ['build', '--release', '-p', 'overseer-tui'], releaseRustEnv());
+    fs.copyFileSync(path.join(build, 'target/release/overseerd'), path.join(out, daemonName));
+    fs.copyFileSync(path.join(build, 'target/release/overseer-tui'), path.join(out, 'overseer-tui'));
+    for (const f of [daemonName, 'overseer-tui']) fs.chmodSync(path.join(out, f), 0o755);
+    if (process.platform === 'darwin') for (const helper of ['notifier', 'listener', 'menubar']) step(process.execPath, [`extension/${helper}/build.js`, '--out', out]);
+    const v = run(path.join(out, daemonName), ['version']);
+    if ((v.match(/build ([^)\s]+)/) || [])[1] !== stamp) die(`the built daemon reports ${v}, expected build ${stamp}`);
+    run('tar', ['-cf', tar, '-C', out, '.']);
+    fs.rmSync(out, { recursive: true, force: true });
+    return tar;
+  };
+  let vsix, binaries;
+  // Deliberately opt-in for the isolated release fixture. The updater's normal
+  // build path is unchanged; cached artifacts never bypass install/lease checks.
+  if (process.env.OVERSEER_TEST_DEPLOY_BUILD_CACHE === '1' && HOME !== os.userInfo().homedir && o['--skip-notifier-registration'] && o['--skip-menubar']) {
+    const cached = require('./deploy-build-cache');
+    const input = cached.identity(build, cleanEnv());
+    ({ vsix, binaries } = cached.build({ root: path.join(cacheDir(), 'exact-builds'), input,
+      produce: commands => {
+        const artifact = buildArtifact(commands);
+        commands.push({ command: 'unzip', args: ['-tqq', artifact] });
+        run('unzip', ['-tqq', artifact]);
+        if (vsixInfo(artifact).id !== 'beelol.overseer' || vsixBuild(artifact) !== commit.slice(0, 12)) die('deployment build artifact identity did not match its exact source');
+        const tar = buildBinaries(commands);
+        if (cached.digest(cached.identity(build, cleanEnv())) !== cached.digest(input)) die('deployment build inputs changed; no cache entry qualified');
+        return { vsix: artifact, binaries: tar };
+      }, note: record => say('deploy build receipt ' + JSON.stringify(record)) }));
+  } else { const commands = []; vsix = buildArtifact(commands); binaries = buildBinaries(commands); }
+  return { vsix, binaries, ref, commit, source: build };
+}
+
+function verifiedMain(o) {
+  if (!o['--verified-main']) return null;
+  const repo = path.resolve(o['--repo'] || SELF_REPO);
+  const { verifyMain, githubRepository } = require('./deploy-verify');
+  return verifyMain({ repo, commit: o['--verified-main'], githubRepo: githubRepository(repo) });
+}
+
+/** Keeps the VSIX in deploys/ (for rollbacks). */
+function keep(vsix, build) {
+  fs.mkdirSync(deploysDir(), { recursive: true });
+  const kept = path.join(deploysDir(), `overseer-${build || 'unknown'}-${new Date().toISOString().replace(/[:.]/g, '-')}.vsix`);
+  fs.copyFileSync(vsix, kept);
+  return kept;
+}
+
+async function confirm(o, what) {
+  if (o['--yes']) return;
+  if (!process.stdin.isTTY) die(`${what}: this changes the owner's installed Overseer. Run it yourself, or pass --yes when the owner asked for it.`, 2);
+  process.stderr.write(`${what}? [y/N] `);
+  const answer = await new Promise(r => { process.stdin.setEncoding('utf8'); process.stdin.once('data', d => r(String(d).trim())); });
+  process.stdin.pause();
+  if (!/^y(es)?$/i.test(answer)) die('not deployed', 2);
+}
+
+/**
+ * The run this deploy was started from, when one of production's agents runs it: Overseer gives each
+ * agent process its run id and a token for that process. Only the production daemon can say whether
+ * they are its own (a dev daemon's run, or a stale token, is no asking run there).
+ */
+function askingRun() {
+  const run = process.env.OVERSEER_RUN_ID, token = process.env.OVERSEER_RUN_TOKEN;
+  return run && token ? { asking_run: run, asking_token: token } : null;
+}
+
+/** Waits until the production daemon has no active runs (or it is not running), the asking run aside. */
+async function quiet(o, socket, asking = null) {
+  if (!socket) return;
+  const minutes = o['--no-wait'] ? 0 : Number(o['--wait'] || 60);
+  const poll = Math.max(1, Number(o['--poll'] || 30)) * 1000;
+  const until = Date.now() + minutes * 60000;
+  for (let said = false; ; said = true) {
+    let active = [];
+    try { active = await call(socket, 'run.active', { for_deploy: true, ...(asking || {}) }, 10000); } catch (error) {
+      if (error.code === 'ENOENT' || error.code === 'ECONNREFUSED') return;
+      die(`could not determine active runs on the installed Overseer: ${error.message}; nothing was changed`, 1, 'production_state_unavailable');
+    }
+    if (!Array.isArray(active)) die('invalid active-run response from the installed Overseer; nothing was changed', 1, 'production_state_unavailable');
+    if (!active.length) return;
+    if (o['--no-wait'] || Date.now() > until) die(`${active.length} run${active.length === 1 ? ' is' : 's are'} active on the installed Overseer; nothing was changed. Deploy again when they finish (or with --wait MINUTES).`, 3);
+    if (!said) say(`${active.length} run${active.length === 1 ? ' is' : 's are'} active; waiting for quiet (checking every ${poll / 1000} s, up to ${minutes} min)`);
+    await sleep(poll);
+  }
+}
+
+/**
+ * Installs production into its home and restarts the daemon once (or starts it when it was not
+ * running). artifact: { vsix, binaries? (a tar of the build's outputs), version? (a kept version folder) }.
+ */
+async function install(o, artifact, expect) {
+  const vsix = artifact.vsix;
+  const info = vsixInfo(vsix);
+  const before = await production(o);
+  await quiet(o, before.socket);
+  const verification = verifiedMain(o);
+  let lease = null;
+  if (before.socket) {
+    try { lease = await require('./deploy-lease').prepare(before.socket); }
+    catch (error) { if (!['ENOENT','ECONNREFUSED'].includes(error.code)) throw error; }
+  }
+  let committed = false;
+  const previous = currentVersion();
+  let switched = false, answered = false;
+  try {
+    // Staged while the old daemon still runs: nothing it uses is touched.
+    const version = artifact.version && exists(path.join(versionsDir(), artifact.version, daemonName)) ? artifact.version : stageVersion(artifact, expect);
+    const dir = path.join(versionsDir(), version);
+    const staged = path.join(dir, daemonName);
+    const socket = run(staged, ['socket-path']);
+    let old = null;
+    try { old = await call(socket, 'hello', {}, 3000); } catch {}
+    if (lease && (!old || socket !== before.socket)) die('the production daemon became unavailable during installation', 1, 'production_state_unavailable');
+    if (old) {
+      if (!lease) die('the production daemon offers no deploy lease; nothing was changed', 1, 'production_state_unavailable');
+      if (old.pid !== lease.hello.pid) die('the production daemon changed during installation', 1, 'production_state_unavailable');
+      await lease.commit(); committed = true;
+      for (let k = 0; k < 150 && alive(old.pid); k++) await sleep(100);
+      if (alive(old.pid)) die(`the old daemon (pid ${old.pid}) did not stop; nothing else was changed`);
+    }
+    point(version); switched = true;
+    const notifier = path.join(dir, 'Overseer Notifier.app');
+    if (process.platform === 'darwin' && exists(notifier) && !o['--skip-notifier-registration']) {
+      run('/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister', ['-f', notifier]);
+    }
+    // The production daemon never runs inside the checkout the deploy was started from: test cleanup
+    // treats processes whose working directory is a worktree as its own leftovers.
+    const bin = homeDaemon();
+    const child = cp.spawn(bin, ['serve'], { cwd: os.homedir(), env: cleanEnv({OVERSEER_DEPLOY_FD:'3'}), detached: true,
+      stdio: ['ignore','ignore','ignore',o.installFd] });
+    child.unref();
+    let hello = null;
+    for (let k = 0; k < 150 && !hello; k++) { try { hello = await call(socket, 'hello', {}, 1000); } catch { await sleep(100); } }
+    if (!hello) {
+      // Production is never left down: back to the previous version in the home.
+      // menubar.json is only rewritten after the new daemon answers, so it still names that daemon.
+      try { previous ? point(previous) : unpoint(); } catch {}
+      switched = false;
+      const back = previous ? homeDaemon() : null;
+      let restored = null;
+      if (old && back && exists(back)) {
+        // The new daemon may still be starting: never run two daemons on one socket.
+        try { process.kill(child.pid, 'SIGTERM'); } catch {}
+        for (let k = 0; k < 50 && alive(child.pid); k++) await sleep(100);
+        cp.spawn(back, ['serve'], { cwd: os.homedir(), env: cleanEnv(), detached: true, stdio: 'ignore' }).unref();
+        for (let k = 0; k < 150 && !restored; k++) { try { restored = await call(socket, 'hello', {}, 1000); } catch { await sleep(100); } }
+      }
+      // A version that never answered is not kept (a reused, earlier-good one is).
+      if (version !== artifact.version && !alive(child.pid)) fs.rmSync(dir, { recursive: true, force: true });
+      die(`the new daemon did not answer at ${socket}; production ${previous ? `points at the previous version (${previous}) again` : 'stays where it was found'}${restored ? `, and that daemon was started again from ${back} (pid ${restored.pid})` : old ? `, but the previous daemon (${back}) did not answer either: start Overseer to bring it back` : ''}`);
+    }
+    answered = true;
+    if (expect && hello.build !== expect) die(`the running daemon reports build ${hello.build}, expected ${expect}`);
+    const menubar = installMenubar(o, dir, bin, socket);
+    prune(new Set([version, previous].filter(Boolean)));
+    return { socket, info, hello, restarted: !!old, previousPid: old?.pid || null, menubar, verification, version, daemon: bin };
+  } finally {
+    if (switched && !answered) { try { previous ? point(previous) : unpoint(); } catch {} }
+    if (lease) { if (!committed) { try { await lease.cancel(); } catch {} } lease.close(); }
+  }
+}
+
+/**
+ * ~/Applications/Overseer.app rebuilt from this build (standalone/shell.js install, from the build's
+ * own clone), from the pinned VSCodium archive (scripts/vscodium-archive.js; never downloaded).
+ * An open app is asked to quit only while production has no active runs, never killed; once it has
+ * quit it is rebuilt and opened again. Production is already running when this happens; a failure
+ * here never undoes the deploy.
+ */
+const APP_BUNDLE_ID = 'com.beelol.overseer.desktop';
+const ownersHome = () => { try { return fs.realpathSync(HOME) === fs.realpathSync(os.userInfo().homedir); } catch { return false; } };
+/**
+ * Quit and open for the app. In the owner's own home: AppleScript's quit (the app saves and closes as
+ * if quit from its menu) and `open`. In any other HOME (the deploy tests) the owner's app must never be
+ * addressed by its bundle id: only $OVERSEER_TEST_APP_CONTROL (`<it> quit|open <app>`) is used.
+ */
+function appControl(action, app) {
+  const hook = process.env.OVERSEER_TEST_APP_CONTROL;
+  if (!ownersHome()) return hook ? cp.spawnSync(hook, [action, app], { stdio: 'ignore', timeout: 30000 }).status === 0 : false;
+  const r = action === 'quit'
+    ? cp.spawnSync('/usr/bin/osascript', ['-e', `tell application id "${APP_BUNDLE_ID}" to quit`], { stdio: 'ignore', timeout: 30000 })
+    : cp.spawnSync('/usr/bin/open', [app], { stdio: 'ignore', timeout: 30000 });
+  return r.status === 0;
+}
+async function refreshApp(o, artifact, socket) {
+  if (process.platform !== 'darwin') return null;
+  if (o['--no-app']) return { status: 'skipped', reason: '--no-app' };
+  if (!artifact.source) return { status: 'skipped', reason: 'only a deploy built from source rebuilds the app' };
+  let reopen = false;
+  const to = path.join(HOME, 'Applications/Overseer.app');
+  try {
+    if (!exists(path.join(artifact.source, 'standalone/shell.js'))) return { status: 'skipped', reason: 'this build has no standalone/shell.js' };
+    const shell = require(path.join(artifact.source, 'standalone/shell.js'));
+    // The finder from the build's own clone (the automatic updater's runner holds only the deploy scripts).
+    const finder = path.join(artifact.source, 'scripts/vscodium-archive.js');
+    const found = exists(finder) ? require(finder).find({ explicit: o['--app-archive'], home: HOME, deployCache: cacheDir(), pin: shell.base })
+      : (file => ({ archive: exists(file) ? file : null, searched: [file] }))(o['--app-archive'] ? path.resolve(o['--app-archive']) : path.join(cacheDir(), 'vscodium', path.basename(shell.base.url)));
+    if (!found.archive) return { status: 'skipped', reason: `no VSCodium archive at ${found.searched.join(' or ')} (pass --app-archive FILE; sha256 ${shell.base.sha256})` };
+    const running = () => cp.spawnSync('ps', ['-axo', 'command='], { encoding: 'utf8' }).stdout.split('\n').some(line => line.includes(to + '/Contents/'));
+    if (running()) {
+      // Runs can start after the install's quiet check: ask production again, right before quitting.
+      let active = null;
+      try { active = socket ? await call(socket, 'run.active', { for_deploy: true }, 10000) : []; } catch {}
+      if (!Array.isArray(active)) return { status: 'skipped', reason: `${to} is open and production's active runs could not be read; it was left as it is` };
+      if (active.length) return { status: 'skipped', reason: `${to} is open and ${active.length} run${active.length === 1 ? ' is' : 's are'} active; it was left as it is (deploy again when they finish)` };
+      say(`asking ${to} to quit so it can be rebuilt`);
+      if (!appControl('quit', to)) return { status: 'skipped', reason: `${to} is open and could not be asked to quit; it was left as it is` };
+      reopen = true;
+      for (let k = 0; k < 600 && running(); k++) await sleep(100);
+      if (running()) return { status: 'skipped', reason: `${to} did not quit within a minute; it was left as it is` };
+    }
+    say(`rebuilding ${to}`);
+    const app = shell.install({ archive: found.archive, vsix: artifact.vsix }).installedApp;
+    // LaunchServices keeps the old bundle's icon until the app is registered again (#595's icon showed late).
+    cp.spawnSync('/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister', ['-f', app]);
+    return { status: 'installed', app, ...(reopen ? { reopened: true } : {}) };
+  } catch (error) { return { status: 'failed', reason: error.message }; }
+  finally {
+    // Back as the owner had it: the rebuilt app, or the old one when the rebuild failed.
+    if (reopen && !(cp.spawnSync('ps', ['-axo', 'command='], { encoding: 'utf8' }).stdout.split('\n').some(line => line.includes(to + '/Contents/')))) {
+      if (!appControl('open', to)) say(`could not open ${to} again; open it yourself`);
+    }
+  }
+}
+
+/**
+ * Overseer's item in the menu bar (AC-262): the deployed version's Overseer Menu.app copied to
+ * <data folder>/menubar (a path that stays the same across versions, for the login item), with its
+ * menubar.json naming production's daemon in its home; then registered as a login item and started.
+ * Tests pass --skip-menubar: the copy only, nothing registered or started.
+ */
+function installMenubar(o, dir, bin, socket) {
+  const src = path.join(dir, 'Overseer Menu.app');
+  if (process.platform !== 'darwin' || !exists(src)) return null;
+  const home = path.join(dataDir(), 'menubar');
+  const app = path.join(home, 'Overseer Menu.app');
+  const exe = path.join(app, 'Contents/MacOS/overseer-menu');
+  const running = cp.spawnSync('pgrep', ['-f', exe], { encoding: 'utf8' }).stdout.split('\n').map(Number).filter(Boolean);
+  for (const pid of running) { try { process.kill(pid, 'SIGTERM'); } catch {} }
+  fs.mkdirSync(home, { recursive: true });
+  fs.rmSync(app, { recursive: true, force: true });
+  fs.cpSync(src, app, { recursive: true });
+  fs.writeFileSync(path.join(home, 'menubar.json'), JSON.stringify({ daemon: bin, socket }, null, 2) + '\n');
+  if (o['--skip-menubar']) return { app, registered: false, started: false };
+  let registered = false;
+  const reg = cp.spawnSync(exe, ['--login-item', 'on'], { encoding: 'utf8' });
+  if (reg.status === 0) registered = reg.stdout.trim();
+  else say(`the menu-bar item was not registered as a login item: ${(reg.stderr || reg.stdout).trim()} (System Settings › General › Login Items)`);
+  const started = cp.spawnSync('open', ['-g', app], { encoding: 'utf8' }).status === 0;
+  return { app, registered, started };
+}
+
+// ------------------------------------------------------------------ commands
+
+async function deploy(o) {
+  const asking = askingRun();
+  // Avoid a costly build while busy; recheck below because work may start during it.
+  await quiet(o, (await production(o)).socket, asking);
+  verifiedMain(o);
+  const artifact = o['--vsix'] ? { vsix: path.resolve(o['--vsix']), ref: null, commit: null } : buildFromMain(o);
+  const build = vsixBuild(artifact.vsix);
+  if (o['--verified-main'] && (!build || build.length < 12 || !o['--verified-main'].startsWith(build))) die('verified deployment artifact build mismatch');
+  const hist = readHistory();
+  const current = hist[hist.length - 1];
+  const socket = (await production(o)).socket;
+  await quiet(o, socket, asking); // --no-wait: nothing is kept or changed
+  await confirm(o, `Deploy build ${build || 'unknown'}${artifact.ref ? ` (${artifact.ref})` : ''} to the installed Overseer${current ? `, replacing ${current.build}` : ''}`);
+  const kept = keep(artifact.vsix, build);
+  let version;
+  if (asking && socket) {
+    // Staged now, installed by the production daemon once the asking run's turn has ended.
+    version = stageVersion({ vsix: kept, binaries: artifact.binaries }, build);
+    const ticket = path.join(deploysDir(), 'after-turn.json');
+    const flags = Object.fromEntries(FINISH_FLAGS.filter(f => o[f] !== undefined).map(f => [f, o[f]]));
+    fs.writeFileSync(ticket, JSON.stringify({ vsix: kept, version, build, commit: artifact.commit, ref: artifact.ref, source: artifact.source || null, flags }, null, 2) + '\n', { mode: 0o600 });
+    const minutes = o['--no-wait'] ? 0 : Number(o['--wait'] || 60);
+    const reply = await call(socket, 'daemon.deploy.after_turn', { ...asking, program: process.execPath, args: [__filename, '--finish-staged', ticket], wait_minutes: minutes }, 10000);
+    if (reply?.scheduled === true) {
+      const log = path.join(deploysDir(), 'after-turn.log');
+      const out = { scheduled: true, build, run_id: reply.run_id, home_version: version, log };
+      console.log(o['--json'] ? JSON.stringify(out, null, 2) : `Staged build ${build} (${version}). The installed Overseer restarts onto it right after this run's turn ends (run ${reply.run_id}), once no other run is active; this conversation carries on on the new build. The install's output: ${log}.`);
+      return;
+    }
+    fs.rmSync(ticket, { force: true }); // the asking run has ended already: installed now
+  }
+  const done = await install(o, { vsix: kept, binaries: artifact.binaries, version }, build);
+  const entry = { build, commit: artifact.commit, ref: artifact.ref, time: new Date().toISOString(), vsix: path.relative(dataDir(), kept), version: done.info.version, home_version: done.version, previous: current ? hist.length - 1 : null, pid: done.hello.pid, ...(done.verification ? { verification: done.verification } : {}) };
+  writeHistory([...hist, entry]);
+  done.app = await refreshApp(o, { ...artifact, vsix: kept }, done.socket);
+  report(o, entry, done);
+}
+
+// What the install after the asking run's turn keeps from the deploy that staged it.
+const FINISH_FLAGS = ['--verified-main', '--repo', '--skip-notifier-registration', '--skip-menubar', '--no-app', '--app-archive', '--json'];
+
+/** The production daemon runs this once the asking run's turn has ended and no run is active. */
+async function finishStaged(o) {
+  const file = path.resolve(o['--finish-staged']);
+  if (path.dirname(file) !== deploysDir()) die(`${file} is not a deploy's staged install`);
+  const ticket = JSON.parse(fs.readFileSync(file, 'utf8'));
+  fs.rmSync(file, { force: true });
+  for (const flag of FINISH_FLAGS) if (ticket.flags?.[flag] !== undefined) o[flag] = ticket.flags[flag];
+  // The daemon started this when nothing was active: a run started since stops it, it never waits.
+  o['--no-wait'] = true; o['--yes'] = true;
+  const hist = readHistory();
+  const current = hist[hist.length - 1];
+  say(`${new Date().toISOString()} installing staged build ${ticket.build} (${ticket.version})`);
+  const done = await install(o, { vsix: ticket.vsix, version: ticket.version }, ticket.build);
+  const entry = { build: ticket.build, commit: ticket.commit, ref: ticket.ref, time: new Date().toISOString(), vsix: path.relative(dataDir(), ticket.vsix), version: done.info.version, home_version: done.version, previous: current ? hist.length - 1 : null, pid: done.hello.pid, after_turn: true, ...(done.verification ? { verification: done.verification } : {}) };
+  writeHistory([...hist, entry]);
+  done.app = await refreshApp(o, { vsix: ticket.vsix, source: ticket.source }, done.socket);
+  report(o, entry, done);
+}
+
+async function rollback(o) {
+  const hist = readHistory();
+  const current = hist[hist.length - 1];
+  if (!current || current.previous === null || current.previous === undefined) die('no previous deploy to roll back to');
+  const target = hist[current.previous];
+  if (o['--rollback-receipt']) {
+    const receipt = require('crypto').createHash('sha256').update(JSON.stringify([current, target])).digest('hex');
+    if (receipt !== o['--rollback-receipt']) die('deployment changed since this notification; nothing was changed', 1, 'deployment_changed');
+  }
+  // A build deployed before production had its own home has no version folder.
+  if (!target.home_version) die(`build ${target.build} was deployed before production had its own home; it cannot be rolled back to`);
+  const vsix = path.join(dataDir(), target.vsix);
+  if (!exists(vsix)) die(`the kept VSIX of build ${target.build} is missing (${vsix})`);
+  await quiet(o, (await production(o)).socket);
+  await confirm(o, `Roll the installed Overseer back from build ${current.build} to build ${target.build}`);
+  // Its kept version folder.
+  const done = await install(o, { vsix, version: target.home_version }, target.build);
+  const entry = { ...target, time: new Date().toISOString(), rollback_of: current.build, home_version: done.version, previous: target.previous ?? null, pid: done.hello.pid };
+  writeHistory([...hist, entry]);
+  report(o, entry, done);
+}
+
+function report(o, entry, done) {
+  const menu = done.menubar ? ` Menu-bar item ${done.menubar.started ? 'started' : 'copied'}${done.menubar.registered ? ` (login item: ${done.menubar.registered})` : ''}.` : '';
+  const app = done.app ? ` Overseer.app: ${done.app.status === 'installed' ? `rebuilt (${done.app.app})${done.app.reopened ? ', quit and opened again' : ''}` : `${done.app.status}, ${done.app.reason}`}.` : '';
+  const text = `Deployed build ${entry.build}${entry.rollback_of ? ` (rolled back from ${entry.rollback_of})` : ''}: production runs from ${done.daemon} (version ${done.version}); daemon ${done.restarted ? `restarted (pid ${done.previousPid} → ${done.hello.pid})` : `started (pid ${done.hello.pid})`}. Extension ${done.info.id} ${done.info.version}.${menu}${app} Recorded in ${historyFile()}.`;
+  console.log(o['--json'] ? JSON.stringify({ ...entry, restarted: done.restarted, previous_pid: done.previousPid, daemon: done.daemon, app: done.app || null }, null, 2) : text);
+}
+
+async function status(o) {
+  const p = await production(o);
+  const hist = readHistory();
+  const out = { deployed: p.current, deploys: hist.length, installed: p.installed, daemon: p.bin || null, home_version: currentVersion(), running: p.hello ? { pid: p.hello.pid, build: p.hello.build || null } : null, socket: p.socket, history: historyFile() };
+  console.log(o['--json'] ? JSON.stringify(out, null, 2) : [
+    `Deployed:  ${p.current ? `build ${p.current.build} at ${p.current.time}${p.current.rollback_of ? ` (rollback from ${p.current.rollback_of})` : ''}` : 'nothing recorded yet'}`,
+    `Installed: ${p.installed ? `${p.installed} at ${p.bin}` : 'no production daemon found'}`,
+    `Running:   ${p.hello ? `pid ${p.hello.pid}, build ${p.hello.build || 'not stamped'}` : 'no daemon answering'}${p.socket ? ` (${p.socket})` : ''}`,
+    `History:   ${hist.length} deploy${hist.length === 1 ? '' : 's'} in ${historyFile()}`,
+  ].join('\n'));
+}
+
+async function main(argv) {
+  const o = parse(argv);
+  if (o['--help'] || o['-h']) { process.stdout.write(HELP); return; }
+  if (o['--auto']) {
+    if (!['on','off','status'].includes(o['--auto']) || Object.keys(o).some(key=>!['_','--auto','--repo','--yes','--json'].includes(key))) throw new Usage('--auto takes on, off or status and cannot combine with installation flags');
+    const job = require('./deploy-auto-job');
+    const result = o['--auto']==='on' ? job.install({repo:path.resolve(o['--repo']||SELF_REPO)}) : o['--auto']==='off' ? job.remove() : job.status();
+    console.log(o['--json'] ? JSON.stringify(result,null,2) : `Automatic updates ${result.enabled?'on (checks every five minutes)':'off'}.`);
+    return;
+  }
+  if (o['--rollback-receipt'] && (!o['--rollback'] || !/^[a-f0-9]{64}$/.test(o['--rollback-receipt']))) throw new Usage('--rollback-receipt requires rollback and a valid receipt');
+  if (o['--wait'] && !(Number(o['--wait']) >= 0)) throw new Usage('--wait takes minutes');
+  if (o['--no-app'] && o['--app-archive']) throw new Usage('--no-app and --app-archive cannot be combined');
+  if (o['--status']) return status(o);
+  if (o['--verified-main']) {
+    if (!/^[a-f0-9]{40}$/.test(o['--verified-main']) || o['--vsix'] || o['--rollback'] || (o['--ref'] && o['--ref'] !== o['--verified-main'])) throw new Usage('--verified-main requires an exact commit and cannot change its artifact or ref');
+    o['--ref'] = o['--verified-main'];
+  }
+  const lockDir = deploysDir();
+  fs.mkdirSync(lockDir, { recursive: true, mode: 0o700 });
+  const release = require('./deploy-lock').acquire(path.join(lockDir, 'install.lock'));
+  if (!release) die('another deployment is running; nothing was changed', 4);
+  o.installFd = release.fd;
+  try {
+    if (o['--finish-staged']) return await finishStaged(o);
+    if (o['--rollback']) return await rollback(o);
+    return await deploy(o);
+  } finally { release(); }
+}
+
+if (require.main === module) {
+  main(process.argv.slice(2)).catch(e => {
+    if (process.argv.includes('--json')) console.error(JSON.stringify({ error: { code: e.code || (e instanceof Usage ? 'usage' : 'deploy_failed'), message: e.message } }));
+    else console.error(`scripts/deploy: ${e.message}`);
+    process.exit(e instanceof Usage ? 2 : e.exitCode || 1);
+  });
+}
+module.exports = { FLAGS, HELP };

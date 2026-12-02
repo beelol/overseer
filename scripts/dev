@@ -1,0 +1,1076 @@
+#!/usr/bin/env node
+// scripts/dev: dev daemons of Overseer beside the installed one (Gate T, docs/rfcs/dev-instance.md).
+// Run `scripts/dev --help` for everything; the help text below is the whole manual.
+'use strict';
+const fs = require('fs');
+const net = require('net');
+const os = require('os');
+const path = require('path');
+const cp = require('child_process');
+
+const SELF_REPO = path.resolve(__dirname, '..');
+const HOME = os.homedir();
+const DEV_ROOT = path.resolve(process.env.OVERSEER_DEV_ROOT || path.join(HOME, '.overseer-dev'));
+const MARKER = 'overseer-dev-instance'; // next to dev binaries: marks them dev (AC-212)
+const FIRST_PORT = 47900; // production's gateway uses 47810
+// Overseer Dev's own notifier (--notifier), one for every dev daemon: macOS keys its notification
+// switch and history on the bundle id, so one registered copy keeps them across instances.
+const DEV_NOTIFIER_DIR = path.join(DEV_ROOT, 'notifier');
+const DEV_NOTIFIER_APP = path.join(DEV_NOTIFIER_DIR, 'Overseer Dev Notifier.app');
+const DEV_NOTIFIER_ID = 'com.beelol.overseer.notifier.dev';
+const LSREGISTER = '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister';
+
+const COMMANDS = {
+  up: 'build from a checkout and start a dev daemon (or say it is already running)',
+  down: 'stop its phone app, agents and daemon, then its VS Code windows and TUI',
+  status: 'what runs, where, from which commit',
+  list: 'every instance under the dev root',
+  logs: "print the daemon's log (-f follows it)",
+  ctl: "send one request to the instance's daemon and print the answer",
+  env: 'print shell lines that point dev tools at the instance',
+  tui: "run the instance's own TUI against it",
+  phone: 'build and open a phone simulator pinned to this instance',
+  clean: 'down, then remove the instance folder (--all: every instance)',
+  test: "run a gate's owner check, guided, in a dev daemon (docs/owner-checks)",
+  help: 'this text',
+};
+const FLAGS = {
+  '--name': 'value', '--repo': 'value', '--release': 'bool', '--no-build': 'bool', '--restart': 'bool',
+  '--owner-logins': 'bool', '--vault': 'bool', '--mdns': 'bool', '--json': 'bool', '--keep-clients': 'bool', '--follow': 'bool',
+  '-f': 'bool', '--dry-run': 'bool', '--platform': 'value', '--all': 'bool',
+  '--list': 'bool', '--start': 'bool', '--record': 'value', '--skip': 'value', '--finish': 'bool', '--ref': 'value',
+  '--no-fetch': 'bool', '--file': 'value', '--evidence': 'value', '--status': 'bool', '--no-menubar': 'bool', '--menubar': 'bool',
+  '--notifier': 'bool',
+  '--help': 'bool', '-h': 'bool',
+};
+
+const HELP = `scripts/dev: the dev daemons feature: developer versions of Overseer beside the installed one (Gate T).
+
+A dev daemon (one instance) is an overseerd built from a checkout, with its own data folder, socket,
+gateway port, VS Code profile and extensions folder. Several run side by side, each with a name.
+The installed Overseer (production) is never touched and never sees them: production ignores
+OVERSEER_HOME/OVERSEER_SOCKET/OVERSEER_INSTANCE and refuses anything marked dev (AC-212).
+
+USAGE
+  scripts/dev up     --name NAME [--repo PATH] [--release] [--no-build] [--restart]
+                     [--owner-logins | --vault] [--mdns] [--notifier] [--json]
+      Builds overseerd and overseer-tui in the checkout (cargo build; --release for an
+      optimised build; --no-build uses what target/ already has), copies them into the
+      instance folder with the dev marker, starts the daemon as dev-NAME and prints where
+      everything is and the next commands. The checkout is the one this script is in, or
+      --repo (any Overseer checkout or worktree; remembered for later ups). On a running
+      instance it changes nothing; --restart rebuilds and restarts it (its agents keep
+      running and are reattached; pinned VS Code windows reconnect).
+      --notifier (macOS; kept by later ups until clean) posts real Mac notifications through
+      Overseer Dev's own notifier instead of writing notifications.log; just dev uses it. See
+      NOTIFICATIONS below.
+  scripts/dev down   --name NAME [--keep-clients]
+      Stops its recorded phone simulator app and runner, its agents and daemon, then its VS Code windows and TUI
+      (--keep-clients leaves them open, waiting for the next up), then anything still
+      running from its folder.
+  scripts/dev status --name NAME [--json]     running or stopped, pid, socket, repo, commit, port
+  scripts/dev list   [--json]                 every instance under the dev root
+  scripts/dev logs   --name NAME [-f|--follow]
+  scripts/dev ctl    --name NAME METHOD [JSON]  for example: ctl --name a state
+                     ctl --name a task.create '{"repo":"/path","harness":"claude","prompt":"hi"}'
+  scripts/dev env    --name NAME              eval "$(scripts/dev env --name a)" for dev tools
+  scripts/dev tui    --name NAME [--dry-run]  the instance's TUI; refuses a stopped instance
+  scripts/dev phone  --name NAME --platform ios|android [--dry-run]
+      Turns phone access on for this instance only, reads its actual gateway fingerprint,
+      then builds and opens the debug simulator app pinned to this exact instance, address,
+      port and key. --dry-run prints that command and pin without opening a simulator.
+  scripts/dev clean  --name NAME | --all      down, then delete the instance folder(s)
+  scripts/dev test   --list                   the owner checks gates list (docs/owner-checks/*.json)
+  scripts/dev test   CHECK --start [--ref REF] [--no-fetch] [--repo PATH] [--no-build]
+                     CHECK --record "WHAT THE OWNER SAID OR SAW" | --skip "WHY"
+                     CHECK --status | --finish [--evidence DIR]
+      Guided owner tests (AC-215). When the owner asks for an owner check ("let's start the
+      voice mode test"), run it with this. --start builds the check's branch (its "ref", or
+      --ref; --repo uses a checkout as it is) into a dev daemon named check-CHECK, prepares
+      what the check needs (a scratch repository, fixture agents, an isolated dev VS Code on
+      the right view) and prints step 1. Tell the owner the step, then --record their answer
+      or what they saw (or --skip with the reason): the next step is printed. --finish writes
+      the evidence (record.md and record.json under
+      docs/verification/evidence/owner-checks/CHECK/<date>/, or --evidence DIR) and cleans the
+      dev daemon up. In a terminal, "scripts/dev test CHECK" walks through it by itself.
+      --file PATH runs a check file from elsewhere (tests).
+  scripts/dev help | --help | -h
+
+WHERE THINGS ARE
+  Dev root: ${DEV_ROOT}
+      (~/.overseer-dev, or OVERSEER_DEV_ROOT; never inside the installed Overseer's folder)
+  Instance NAME: <dev root>/NAME/
+      instance.json  what up recorded      home/  its data folder (OVERSEER_HOME)
+      overseerd.sock its socket             bin/   its overseerd and overseer-tui (marked dev)
+      daemon.out     the daemon's output    vscode/profile, vscode/extensions
+      notifications.log  what it would have notified: time, title, body, the click's URL, the TUI command a
+                         click runs when the app is closed (never the Overseer notifier; not with --notifier)
+  NAME: lower-case letters, digits and hyphens (up to 32); the daemon runs as dev-NAME.
+  Gateway: each instance gets its own port from ${FIRST_PORT} up (production uses 47810); mDNS
+      is off unless --mdns, and then only as _overseer-dev._tcp, never _overseer._tcp.
+  Menu bar (macOS, AC-262): up also starts the instance's own Overseer item in the menu bar,
+      the icon with a "!" (hover: "Dev daemon: dev-NAME"), built from the checkout. Choosing an
+      agent there opens it in the instance's VS Code; Start Overseer runs up --no-build. down
+      and clean quit it. --no-menubar (or OVERSEER_DEV_MENUBAR=off) leaves it out; under
+      scripts/test-all it is left out unless --menubar.
+
+NOTIFICATIONS
+  By default a dev daemon posts nothing: it writes notifications.log. With --notifier it posts
+  real Mac notifications through ${DEV_ROOT}/notifier/Overseer Dev Notifier.app, built from the
+  checkout (extension/notifier/build.js --variant dev, rebuilt only when it changed) and
+  registered with LaunchServices: bundle id com.beelol.overseer.notifier.dev, shown as
+  "Overseer Dev", with its own switch and history in System Settings > Notifications. Its
+  clicks open only Overseer Dev (overseer-dev-app:); production's notifier opens only
+  the installed Overseer, and the daemons refuse each other's notifier. The first post asks
+  macOS for permission ("Overseer Dev" would like to send notifications): that click is the
+  owner's. Under scripts/test-all --notifier is ignored (the log is written instead), unless a
+  test names a stand-in notifier (OVERSEER_DEV_NOTIFIER_APP). clean --all unregisters and
+  removes the dev notifier; production's notifier is never touched.
+
+LOGINS AND PAID TURNS
+  By default an instance has no logins: Claude is the repository's fixture harness, Codex and
+  OpenCode are off, the desktop logins point at an empty folder, Ollama at a closed port, and
+  Continuity's network probes are off. --owner-logins (per instance, shown by status) uses the
+  real harnesses with the owner's logins from the folders it is given, and only those: set
+  CLAUDE_CONFIG_DIR and/or CODEX_HOME. A harness without a folder is off, and the Mac's default
+  login (~/.claude, ~/.codex) is never used. Paid turns then follow AGENTS.md (ChatGPT:
+  gpt-6-luna at low effort; Claude: haiku, light use). Nothing here signs in or out.
+  --vault gives the instance its own account vault instead, like production's but separate from
+  it and from every other instance: real harnesses, empty default logins inside the instance
+  (Claude, Codex, and OpenCode's config, data and auth under logins/opencode), and accounts
+  added in the app stored in the instance's data. A restart keeps the vault; clean removes it.
+
+RULES
+  Never touch the installed (production) daemon, its data, the owner's VS Code, logins or
+  keychain; this script never does. Clean up: scripts/dev clean --name NAME (or --all) when
+  done leaves no process, socket or folder. Production changes only through a deploy, run
+  by the owner or by an agent the owner asked.
+`;
+
+// ------------------------------------------------------------------ small helpers
+
+class Usage extends Error {}
+const die = (msg, code = 1) => { const e = new Error(msg); e.exitCode = code; throw e; };
+const exists = p => { try { fs.accessSync(p); return true; } catch { return false; } };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const shq = s => `'${String(s).replace(/'/g, `'\\''`)}'`;
+
+/** A path as the file system sees it, for paths that may not exist yet. */
+function real(p) {
+  p = path.resolve(p);
+  try { return fs.realpathSync(p); } catch { const parent = path.dirname(p); return parent === p ? p : path.join(real(parent), path.basename(p)); }
+}
+const inside = (child, parent) => { const rel = path.relative(parent, child); return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel)); };
+
+function standardDataDir() {
+  if (process.platform === 'darwin') return path.join(HOME, 'Library/Application Support/Overseer');
+  return path.join(process.env.XDG_DATA_HOME || path.join(HOME, '.local/share'), 'overseer');
+}
+function standardSocket() {
+  const run = process.platform === 'linux' && process.env.XDG_RUNTIME_DIR ? path.join(process.env.XDG_RUNTIME_DIR, 'overseer') : path.join(standardDataDir(), 'run');
+  return path.join(run, 'overseerd.sock');
+}
+const fallbackSocketDir = () => `/tmp/overseer-${process.getuid()}`;
+
+function parse(argv) {
+  const opts = { _: [] };
+  for (let k = 0; k < argv.length; k++) {
+    const a = argv[k];
+    if (a.startsWith('-') && !/^-?\d/.test(a.slice(1))) {
+      const [key, inline] = a.includes('=') ? [a.slice(0, a.indexOf('=')), a.slice(a.indexOf('=') + 1)] : [a, undefined];
+      if (!(key in FLAGS)) throw new Usage(`unknown option ${key} (see scripts/dev --help)`);
+      if (FLAGS[key] === 'value') {
+        const v = inline !== undefined ? inline : argv[++k];
+        if (v === undefined) throw new Usage(`${key} needs a value`);
+        opts[key] = v;
+      } else opts[key] = true;
+    } else opts._.push(a);
+  }
+  return opts;
+}
+
+function instance(name) {
+  if (!name) throw new Usage('--name NAME is required (see scripts/dev --help)');
+  if (!/^[a-z0-9][a-z0-9-]{0,31}$/.test(name)) die(`invalid name ${JSON.stringify(name)}: lower-case letters, digits and hyphens, up to 32, starting with a letter or digit`);
+  const dir = path.join(DEV_ROOT, name);
+  const bin = path.join(dir, 'bin');
+  return {
+    name, id: `dev-${name}`, dir, bin, home: path.join(dir, 'home'), socket: path.join(dir, 'overseerd.sock'),
+    meta: path.join(dir, 'instance.json'), out: path.join(dir, 'daemon.out'), system: path.join(dir, 'system'),
+    profile: path.join(dir, 'vscode/profile'), extensions: path.join(dir, 'vscode/extensions'),
+    daemon: path.join(bin, 'overseerd'), tui: path.join(bin, 'overseer-tui'), notifications: path.join(dir, 'notifications.log'),
+  };
+}
+
+/** The script's own refusals: nothing it makes may be production's. */
+function guard(i) {
+  const std = real(standardDataDir());
+  if (inside(real(DEV_ROOT), std)) die(`the dev root ${DEV_ROOT} is inside the installed Overseer's folder ${std}; choose another OVERSEER_DEV_ROOT`);
+  if (inside(std, real(DEV_ROOT))) die(`the dev root ${DEV_ROOT} contains the installed Overseer's folder ${std}; choose another OVERSEER_DEV_ROOT`);
+  const sock = real(i.socket);
+  if (sock === real(standardSocket())) die(`refusing the installed Overseer's socket ${standardSocket()}`);
+  if (inside(sock, real(fallbackSocketDir()))) die(`refusing a socket in the installed Overseer's socket folder ${fallbackSocketDir()}`);
+  if (Buffer.byteLength(i.socket) > 100) die(`the socket path ${i.socket} is over 100 bytes (a Unix socket limit); set a shorter OVERSEER_DEV_ROOT`);
+}
+
+function readMeta(i) { try { return JSON.parse(fs.readFileSync(i.meta, 'utf8')); } catch { return null; } }
+function writeMeta(i, meta) { fs.writeFileSync(i.meta, JSON.stringify(meta, null, 2) + '\n'); }
+
+function call(socket, method, params = {}, ms = 30000) {
+  return new Promise((resolve, reject) => {
+    const s = net.createConnection(socket);
+    let buf = '';
+    const timer = setTimeout(() => { s.destroy(); reject(new Error(`${method}: no answer in ${ms} ms`)); }, ms);
+    s.setEncoding('utf8');
+    s.on('connect', () => s.write(JSON.stringify({ id: 1, method, params }) + '\n'));
+    s.on('data', d => {
+      buf += d; const k = buf.indexOf('\n'); if (k < 0) return;
+      clearTimeout(timer); s.destroy();
+      const msg = JSON.parse(buf.slice(0, k));
+      if (msg.error) reject(new Error(msg.error.message || msg.error.code)); else resolve(msg.result);
+    });
+    s.on('error', e => { clearTimeout(timer); reject(e); });
+  });
+}
+
+const alive = pid => { if (!pid) return false; try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+const commandOf = pid => cp.spawnSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8' }).stdout.trim();
+/** Processes whose command line contains `text` (never this one). */
+function pidsWith(text) {
+  const out = cp.spawnSync('pgrep', ['-f', text], { encoding: 'utf8' }).stdout;
+  return out.split('\n').map(Number).filter(p => p && p !== process.pid && p !== process.ppid);
+}
+async function killAll(pids) {
+  for (const p of pids) { try { process.kill(p, 'SIGTERM'); } catch {} }
+  for (let k = 0; k < 50 && pids.some(alive); k++) await sleep(100);
+  for (const p of pids.filter(alive)) { try { process.kill(p, 'SIGKILL'); } catch {} }
+}
+
+const processGroupAlive = pid => {
+  if (!pid || process.platform === 'win32') return false;
+  try { process.kill(-pid, 0); return true; } catch (error) { return error.code === 'EPERM'; }
+};
+
+/** Ends a detached phone runner and every child it owns, even if its JS event loop is blocked. */
+async function killPhoneProcessTree(pid, signal = 'SIGTERM') {
+  if (!pid) return;
+  if (process.platform === 'win32') { await killAll([pid]); return; }
+  try { process.kill(-pid, signal); } catch {}
+  for (let k = 0; k < 30 && processGroupAlive(pid); k++) await sleep(100);
+  if (processGroupAlive(pid)) {
+    try { process.kill(-pid, 'SIGKILL'); } catch {}
+    for (let k = 0; k < 10 && processGroupAlive(pid); k++) await sleep(100);
+  }
+}
+
+async function state(i) {
+  const meta = readMeta(i);
+  if (!meta) return null;
+  let hello = null;
+  if (exists(i.socket)) { try { hello = await call(i.socket, 'hello', {}, 3000); } catch {} }
+  const running = !!hello && hello.instance === i.id;
+  return { ...meta, running, pid: running ? hello.pid : null, version: hello?.version ?? null };
+}
+
+function git(repo, ...args) { const r = cp.spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8' }); return r.status === 0 ? r.stdout.trim() : ''; }
+
+function checkRepo(repo) {
+  if (!exists(path.join(repo, 'daemon/Cargo.toml')) || !exists(path.join(repo, 'tui/Cargo.toml')) || !exists(path.join(repo, 'extension/package.json'))) die(`${repo} is not an Overseer checkout (no daemon/, tui/ and extension/)`);
+}
+
+function build(repo, release) {
+  // A dev daemon is never shipped: even its release build keeps the OVERSEER_TEST_* hooks (daemon/src/test_hooks.rs).
+  const args = ['build', '-p', 'overseerd', '-p', 'overseer-tui', ...(release ? ['--release', '--features', 'overseerd/test-hooks'] : [])];
+  process.stderr.write(`building in ${repo}: cargo ${args.join(' ')}\n`);
+  const r = cp.spawnSync('cargo', args, { cwd: repo, stdio: ['ignore', process.stderr, process.stderr] });
+  if (r.status !== 0) die(`cargo build failed in ${repo}`);
+}
+const targetDir = (repo, release) => path.join(process.env.CARGO_TARGET_DIR ? path.resolve(repo, process.env.CARGO_TARGET_DIR) : path.join(repo, 'target'), release ? 'release' : 'debug');
+
+/** Copies by rename, so a running daemon or supervisor keeps its own file. */
+function install(src, dest, mode = 0o755) {
+  const tmp = `${dest}.tmp-${process.pid}`;
+  fs.copyFileSync(src, tmp); fs.chmodSync(tmp, mode); fs.renameSync(tmp, dest);
+}
+
+function portFree(port) {
+  return new Promise(resolve => { const s = net.createServer(); s.once('error', () => resolve(false)); s.listen(port, '0.0.0.0', () => s.close(() => resolve(true))); });
+}
+async function pickPort(i) {
+  const taken = new Set();
+  for (const name of names()) { if (name !== i.name) { const m = readMeta(instance(name)); if (m?.port) taken.add(m.port); } }
+  for (let p = FIRST_PORT; p < FIRST_PORT + 500; p++) if (!taken.has(p) && await portFree(p)) return p;
+  die('no free gateway port from ' + FIRST_PORT);
+}
+
+function names() {
+  try { return fs.readdirSync(DEV_ROOT).filter(n => exists(path.join(DEV_ROOT, n, 'instance.json'))).sort(); } catch { return []; }
+}
+
+/** The login folders an instance with the owner's logins may use (AC-221), and what stands for a harness without one. */
+const LOGIN_KEYS = ['CLAUDE_CONFIG_DIR', 'CODEX_HOME'];
+const NO_LOGIN = '/nonexistent/dev-instance-without-a-chosen-login';
+
+/** The instance daemon's environment: nothing inherited that points at another Overseer. */
+function daemonEnv(i, meta) {
+  const env = {};
+  for (const [k, v] of Object.entries(process.env)) if (!k.startsWith('OVERSEER_') && k !== 'OVERSEERD') env[k] = v;
+  Object.assign(env, {
+    OVERSEER_INSTANCE: i.id, OVERSEER_HOME: i.home, OVERSEER_SOCKET: i.socket,
+    OVERSEER_GATEWAY_PORT: String(meta.port), OVERSEER_NOTIFY_COMMAND: path.join(i.bin, 'notify'),
+  });
+  // --notifier: real Mac notifications through Overseer Dev's notifier instead of notifications.log.
+  if (meta.notifier?.app) {
+    delete env.OVERSEER_NOTIFY_COMMAND;
+    env.OVERSEER_NOTIFIER_APP = meta.notifier.app;
+    if (meta.notifier.stand_in) env.OVERSEER_TEST_NOTIFIER_DIRECT = '1'; // a test's stand-in runs directly, never through LaunchServices
+  }
+  if (!meta.mdns) env.OVERSEER_GATEWAY_MDNS = 'off';
+  // Owner logins from chosen folders only (AC-221): the daemon passes exactly CLAUDE_CONFIG_DIR and
+  // CODEX_HOME to its harnesses (and reads the accounts there); a harness whose folder was not given
+  // is off, so nothing falls back to the Mac's default login (~/.claude, ~/.codex, OpenCode's).
+  if (meta.logins === 'owner') {
+    const dirs = meta.login_dirs || {};
+    for (const k of LOGIN_KEYS) { if (dirs[k]) env[k] = dirs[k]; else delete env[k]; }
+    env.OVERSEER_HARNESS_ENV_PASSTHROUGH = LOGIN_KEYS.filter(k => dirs[k]).join(',');
+    // The pinned agent tools (daemon/harness-pins.json) come from the standard Overseer's verified
+    // install, read only: a dev daemon never downloads them again nor runs the Mac's own copies.
+    env.OVERSEER_HARNESS_FROM_STANDARD = '1';
+    if (!dirs.CLAUDE_CONFIG_DIR) env.OVERSEER_CLAUDE_PATH = NO_LOGIN;
+    if (!dirs.CODEX_HOME) env.OVERSEER_CODEX_PATH = NO_LOGIN;
+    // OpenCode keeps its config, data and auth under one folder of the instance's vault (its
+    // HOME and XDG folders, set by the daemon for its desktop login). --owner-logins has no
+    // OpenCode folder to give, so OpenCode stays off there rather than share production's.
+    if (meta.vault && dirs.OPENCODE_HOME) env.OVERSEER_OPENCODE_HOME = dirs.OPENCODE_HOME;
+    else env.OVERSEER_OPENCODE_PATH = NO_LOGIN;
+  }
+  if (meta.logins !== 'owner') {
+    Object.assign(env, {
+      OVERSEER_CLAUDE_PATH: path.join(i.bin, 'claude-fixture.js'),
+      OVERSEER_CODEX_PATH: '/nonexistent/dev-instance-without-owner-logins',
+      OVERSEER_OPENCODE_PATH: '/nonexistent/dev-instance-without-owner-logins',
+      OVERSEER_SYSTEM_HOME: i.system,
+      OVERSEER_OLLAMA_URL: 'http://127.0.0.1:9',
+      OVERSEER_CONTINUITY_PROBES: 'off',
+      OVERSEER_HARNESS_ENV_PASSTHROUGH: 'CLAUDE_FIXTURE_MODE_FILE,FIXTURE_SLOW_MS',
+      CLAUDE_FIXTURE_MODE_FILE: path.join(i.dir, 'fixture-mode'),
+      FIXTURE_SLOW_MS: '200',
+    });
+  }
+  return env;
+}
+
+/** What dev tools (the dev TUI, scripts) need to reach the instance. */
+function clientEnv(i) {
+  const env = {};
+  // Simulator/emulator selectors are tool inputs, not Overseer instance state.
+  // Preserve them so isolated tests can name disposable devices without exposing
+  // any owner daemon/home/socket variable to the child.
+  const phoneToolEnv = new Set(['OVERSEER_IOS_SIMULATOR', 'OVERSEER_ANDROID_AVD', 'OVERSEER_ANDROID_SERIAL', 'OVERSEER_ANDROID_QUALIFICATION_ROOT', 'OVERSEER_ANDROID_PREBUILT_RECEIPT']);
+  for (const [k, v] of Object.entries(process.env)) {
+    if ((!k.startsWith('OVERSEER_') && k !== 'OVERSEERD') || phoneToolEnv.has(k)) env[k] = v;
+  }
+  return Object.assign(env, { OVERSEER_INSTANCE: i.id, OVERSEER_HOME: i.home, OVERSEER_SOCKET: i.socket, OVERSEERD: i.daemon });
+}
+
+/**
+ * The owner's login folders for --owner-logins (AC-221): CLAUDE_CONFIG_DIR and CODEX_HOME from the
+ * environment (an --restart keeps the ones it was started with). Without either, nothing starts:
+ * a dev Overseer never falls back to the Mac's default login.
+ */
+function loginDirs(old) {
+  const dirs = {};
+  for (const k of LOGIN_KEYS) {
+    const v = process.env[k] || old?.login_dirs?.[k];
+    if (!v) continue;
+    if (!exists(v) || !fs.statSync(v).isDirectory()) die(`${k}=${v} is not a folder`);
+    dirs[k] = real(v);
+  }
+  if (!Object.keys(dirs).length) die('--owner-logins uses only the login folders it is given: set CLAUDE_CONFIG_DIR and/or CODEX_HOME to them (a harness without one is off; the Mac\'s default login is never used)');
+  return dirs;
+}
+
+/**
+ * --vault: the instance's own account vault, like production's but separate from it and from every
+ * other instance. Real harnesses; the default logins are empty folders inside the instance (Claude's
+ * keychain entry is named from its folder, Codex keeps auth.json there, OpenCode its config, data
+ * and auth.json under logins/opencode), and accounts added in the app are profiles in the
+ * instance's data. Nothing reads ~/.claude, ~/.codex, OpenCode's own folders or production's accounts.
+ */
+function loginsFor(o, i, old) {
+  if (o['--vault'] || (!o['--owner-logins'] && old?.vault)) {
+    const login_dirs = {};
+    for (const [k, dir] of [['CLAUDE_CONFIG_DIR', 'claude'], ['CODEX_HOME', 'codex'], ['OPENCODE_HOME', 'opencode']]) {
+      login_dirs[k] = path.join(i.dir, 'logins', dir);
+      fs.mkdirSync(login_dirs[k], { recursive: true, mode: 0o700 });
+    }
+    return { logins: 'owner', vault: true, login_dirs };
+  }
+  if (o['--owner-logins']) return { logins: 'owner', login_dirs: loginDirs(old) };
+  return { logins: 'fixture' };
+}
+
+async function startDaemon(i, meta) {
+  fs.rmSync(i.socket, { force: true });
+  const out = fs.openSync(i.out, 'a');
+  const child = cp.spawn(i.daemon, ['serve'], { env: daemonEnv(i, meta), cwd: i.dir, detached: true, stdio: ['ignore', out, out] });
+  let exited = null;
+  child.on('exit', code => { exited = code; });
+  child.unref();
+  fs.closeSync(out);
+  for (let k = 0; k < 150; k++) {
+    if (exited !== null) break;
+    try { const h = await call(i.socket, 'hello', {}, 1000); if (h.instance === i.id) return h; } catch {}
+    await sleep(100);
+  }
+  const tail = (() => { try { return fs.readFileSync(i.out, 'utf8').trim().split('\n').slice(-8).join('\n'); } catch { return ''; } })();
+  die(`dev daemon ${i.id} did not start${exited !== null ? ` (exit ${exited})` : ''}. Its output:\n${tail}`);
+}
+
+async function stopDaemon(i, method) {
+  const st = await state(i);
+  if (!st?.running) return false;
+  const pid = st.pid;
+  try { await call(i.socket, method, {}, 60000); } catch {}
+  for (let k = 0; k < 150 && alive(pid); k++) await sleep(100);
+  if (alive(pid) && commandOf(pid).includes(i.dir)) await killAll([pid]);
+  fs.rmSync(i.socket, { force: true });
+  return true;
+}
+
+let QUIET = false; // guided tests call up and code themselves and print their own summary
+function print(obj, json, text) { if (!QUIET) console.log(json ? JSON.stringify(obj, null, 2) : text); }
+
+function describe(st, i) {
+  const lines = [
+    `Dev daemon ${i.id} is ${st.running ? 'running' : 'stopped'}.`,
+    `  repo      ${st.repo} (commit ${st.commit || 'unknown'}${st.dirty ? ', with uncommitted changes' : ''}${st.release ? ', release build' : ''})`,
+    `  daemon    ${st.running ? `pid ${st.pid}, ` : ''}socket ${st.socket}`,
+    `  data      ${st.home}`,
+    `  gateway   port ${st.port} (mDNS ${st.mdns ? 'on, as _overseer-dev._tcp' : 'off'})`,
+    `  notices   ${st.notifier?.app ? `real Mac notifications, as Overseer Dev (${st.notifier.app}); clicks open Overseer Dev` : `none posted: written to ${path.join(i.dir, 'notifications.log')}`}`,
+    `  logins    ${st.vault ? `its own vault (--vault): accounts are added in the app; default logins in ${path.join(i.dir, 'logins')}` : st.logins === 'owner' ? `the owner's (--owner-logins), only from ${LOGIN_KEYS.filter(k => st.login_dirs?.[k]).map(k => `${k}=${st.login_dirs[k]}`).join(', ') || 'no folder'}: paid turns follow AGENTS.md` : 'none: Claude fixture harness; Codex and OpenCode off'}`,
+  ];
+  lines.push('Next:',
+    `  scripts/dev ctl --name ${i.name} state`,
+    `  scripts/dev tui --name ${i.name}`,
+    `  scripts/dev logs --name ${i.name}`,
+    `  scripts/dev clean --name ${i.name}    (when done: stops everything, removes the folder)`);
+  return lines.join('\n');
+}
+
+// ------------------------------------------------------------------ commands
+
+async function up(o) {
+  const i = instance(o['--name']);
+  guard(i);
+  const old = readMeta(i);
+  const repo = real(o['--repo'] || old?.repo || SELF_REPO);
+  checkRepo(repo);
+  const release = !!o['--release'];
+  const before = await state(i);
+  if (before?.running && !o['--restart']) {
+    print({ ...before, already_running: true }, o['--json'], `Already running (scripts/dev up --name ${i.name} --restart rebuilds and restarts it).\n` + describe(before, i));
+    return;
+  }
+  if (!o['--no-build']) build(repo, release);
+  const from = targetDir(repo, release);
+  for (const b of ['overseerd', 'overseer-tui']) if (!exists(path.join(from, b))) die(`${path.join(from, b)} is missing: build it (drop --no-build)`);
+  if (before?.running) await stopDaemon(i, 'daemon.shutdown'); // --restart: agents keep running, reattached next
+  for (const d of [i.dir, i.bin, i.system]) fs.mkdirSync(d, { recursive: true });
+  fs.mkdirSync(i.home, { recursive: true, mode: 0o700 });
+  install(path.join(from, 'overseerd'), i.daemon);
+  install(path.join(from, 'overseer-tui'), i.tui);
+  install(path.join(repo, 'fixtures/fake-harness/claude-fixture.js'), path.join(i.bin, 'claude-fixture.js'));
+  // Voice Mode's listener (Gate R): the daemon looks for it next to itself, so each instance gets
+  // the checkout's own Overseer Listener.app (built here unless --no-build).
+  if (process.platform === 'darwin') {
+    const app = path.join(repo, 'extension/bin/Overseer Listener.app');
+    if (!o['--no-build']) {
+      const r = cp.spawnSync(process.execPath, ['extension/listener/build.js'], { cwd: repo, stdio: ['ignore', process.stderr, process.stderr] });
+      if (r.status !== 0) die(`the listener build failed in ${repo} (node extension/listener/build.js)`);
+    }
+    if (exists(app)) {
+      fs.rmSync(path.join(i.bin, 'Overseer Listener.app'), { recursive: true, force: true });
+      fs.cpSync(app, path.join(i.bin, 'Overseer Listener.app'), { recursive: true });
+    }
+  }
+  const menubar = menubarWanted(o) && menubarInstall(o, repo, i);
+  const notifier = notifierFor(o, repo, old);
+  fs.writeFileSync(path.join(i.bin, MARKER), i.id + '\n');
+  fs.writeFileSync(path.join(i.bin, 'notify'), `#!/bin/sh\nprintf '%s\\t%s\\t%s\\t%s\\t%s\\n' "$(date '+%Y-%m-%dT%H:%M:%S')" "$1" "$2" "$3" "$4" >> ${shq(i.notifications)}\n`);
+  fs.chmodSync(path.join(i.bin, 'notify'), 0o755);
+  const meta = {
+    name: i.name, instance: i.id, repo, commit: git(repo, 'rev-parse', '--short', 'HEAD'), branch: git(repo, 'rev-parse', '--abbrev-ref', 'HEAD'),
+    dirty: git(repo, 'status', '--porcelain').length > 0, release, built: new Date().toISOString(),
+    socket: i.socket, home: i.home, bin: i.bin, port: old?.port || await pickPort(i),
+    mdns: !!o['--mdns'], notifier,
+    ...loginsFor(o, i, old), code: old?.code,
+    ...(old?.phone ? { phone: old.phone } : {}),
+  };
+  writeMeta(i, meta);
+  const hello = await startDaemon(i, meta);
+  if (menubar) menubarStart(i);
+  const st = { ...meta, running: true, pid: hello.pid, version: hello.version };
+  print(st, o['--json'], describe(st, i));
+}
+
+/**
+ * --notifier (kept by later ups until clean): Overseer Dev's notifier, built from the checkout when it
+ * changed and registered with LaunchServices, or null (the daemon then writes notifications.log).
+ * Only the dev copy is ever built, registered or named here; production's notifier is never touched.
+ */
+function notifierFor(o, repo, old) {
+  if (!o['--notifier'] && !old?.notifier) return null;
+  const say = m => process.stderr.write(`notifications: ${m}; writing notifications.log instead\n`);
+  if (process.platform !== 'darwin') { say('real notifications are macOS only'); return null; }
+  const standIn = process.env.OVERSEER_DEV_NOTIFIER_APP;
+  if (standIn) {
+    if (!process.env.OVERSEER_TEST_RUN) die('OVERSEER_DEV_NOTIFIER_APP is for tests (scripts/test-all) only');
+    return { app: real(standIn), stand_in: true };
+  }
+  if (process.env.OVERSEER_TEST_RUN) { say('a test run posts nothing visible'); return null; }
+  const script = path.join(repo, 'extension/notifier/build.js');
+  if (!exists(script) || !fs.readFileSync(script, 'utf8').includes("'--variant'")) { say(`${repo} has no dev notifier (extension/notifier/build.js --variant dev)`); return null; }
+  if (!o['--no-build'] || !exists(DEV_NOTIFIER_APP)) {
+    fs.mkdirSync(DEV_NOTIFIER_DIR, { recursive: true });
+    const r = cp.spawnSync(process.execPath, [script, '--variant', 'dev', '--out', DEV_NOTIFIER_DIR, '--if-changed'], { cwd: repo, stdio: ['ignore', process.stderr, process.stderr] });
+    if (r.status !== 0) { say(`the dev notifier did not build in ${repo}`); return null; }
+  }
+  let plist = '';
+  try { plist = fs.readFileSync(path.join(DEV_NOTIFIER_APP, 'Contents/Info.plist'), 'utf8'); } catch {}
+  if (!plist.includes(`<string>${DEV_NOTIFIER_ID}</string>`)) { say(`${DEV_NOTIFIER_APP} is not Overseer Dev's notifier`); return null; }
+  cp.spawnSync(LSREGISTER, ['-f', DEV_NOTIFIER_APP], { stdio: 'ignore' });
+  return { app: DEV_NOTIFIER_APP };
+}
+
+/** clean --all: unregister and remove Overseer Dev's notifier (never production's). */
+function removeDevNotifier() {
+  if (!exists(DEV_NOTIFIER_DIR)) return;
+  if (process.platform === 'darwin' && exists(DEV_NOTIFIER_APP)) cp.spawnSync(LSREGISTER, ['-u', DEV_NOTIFIER_APP], { stdio: 'ignore' });
+  fs.rmSync(DEV_NOTIFIER_DIR, { recursive: true, force: true });
+}
+
+/** The instance's item in the menu bar (AC-262): wanted on macOS unless turned off (tests leave it out). */
+function menubarWanted(o) {
+  if (process.platform !== 'darwin' || o['--no-menubar'] || process.env.OVERSEER_DEV_MENUBAR === 'off') return false;
+  return !!o['--menubar'] || !process.env.OVERSEER_TEST_RUN;
+}
+const menubarApp = i => path.join(i.bin, 'Overseer Menu.app');
+/** Builds (unless --no-build) and copies the checkout's Overseer Menu.app next to the instance's daemon, with its menubar.json. */
+function menubarInstall(o, repo, i) {
+  const built = path.join(repo, 'extension/bin/Overseer Menu.app');
+  if (!o['--no-build'] || !exists(built)) {
+    const r = cp.spawnSync(process.execPath, ['extension/menubar/build.js'], { cwd: repo, stdio: ['ignore', process.stderr, process.stderr], env: { ...process.env, OVERSEER_MENUBAR_ARCH: 'host' } });
+    if (r.status !== 0) { process.stderr.write(`the menu-bar item did not build in ${repo} (node extension/menubar/build.js); going on without it\n`); return false; }
+  }
+  if (pidsWith(menubarApp(i)).length) return true; // running: an up --no-build from its own Start Overseer
+  fs.rmSync(menubarApp(i), { recursive: true, force: true });
+  fs.cpSync(built, menubarApp(i), { recursive: true });
+  fs.writeFileSync(path.join(i.bin, 'menubar.json'), JSON.stringify({
+    socket: i.socket, instance: i.id, daemon: i.daemon,
+    start: [process.execPath, path.join(SELF_REPO, 'scripts/dev'), 'up', '--name', i.name, '--no-build'],
+  }, null, 2) + '\n');
+  return true;
+}
+function menubarStart(i) {
+  const bin = path.join(menubarApp(i), 'Contents/MacOS/overseer-menu');
+  if (!exists(bin) || pidsWith(menubarApp(i)).length) return;
+  const child = cp.spawn(bin, [], { detached: true, stdio: 'ignore', env: clientEnv(i) });
+  child.unref();
+}
+
+async function down(o, i = instance(o['--name'])) {
+  if (!readMeta(i)) die(`no dev daemon ${i.name} under ${DEV_ROOT}`);
+  let phoneStopped = false;
+  let stopped = false;
+  // Shutdown owns both platform boundaries. A launch therefore either completes before
+  // shutdown (and is stopped here) or validates after shutdown (and is refused).
+  await withAllPhonePlatformLocks(async () => {
+    const meta = readMeta(i);
+    if (meta?.phone) phoneStopped = await stopPhoneUnlocked(i, meta);
+    stopped = await stopDaemon(i, 'daemon.stop_all');
+  });
+  const left = pidsWith(i.dir + path.sep).filter(p => { const c = commandOf(p); return !(o['--keep-clients'] && (c.includes(path.join(i.dir, 'vscode')) || c.includes(i.tui))); });
+  await killAll(left);
+  if (!o['--keep-clients']) fs.rmSync(path.join(i.profile, 'DevToolsActivePort'), { force: true });
+  if (!o['--quiet']) console.log(`Dev daemon ${i.id}: ${stopped ? 'stopped' : 'was not running'}${phoneStopped ? '; its phone simulator app closed' : ''}${left.length ? `; ${left.length} process${left.length === 1 ? '' : 'es'} from its folder ended` : ''}${o['--keep-clients'] ? '; its VS Code and TUI stay open, waiting for the next up' : ''}.`);
+}
+
+/** Stops only the phone runner and simulator app recorded by this instance. */
+async function stopPhoneUnlocked(i, meta = readMeta(i)) {
+  const phone = meta?.phone;
+  if (!phone) return false;
+  const expected = path.join(phone.repo, 'phone', 'scripts', `run-${phone.platform}.mjs`);
+  if (!['ios', 'android'].includes(phone.platform) || real(phone.runner) !== real(expected)) {
+    die(`refusing invalid phone ownership metadata for ${i.id}`);
+  }
+  if (phone.pid && alive(phone.pid)) {
+    const command = commandOf(phone.pid);
+    if (!command.includes(phone.runner)) die(`refusing to stop pid ${phone.pid}: it is no longer ${phone.runner}`);
+  }
+  if (phone.process_group === phone.pid) await killPhoneProcessTree(phone.pid);
+  else if (phone.pid && alive(phone.pid)) await killAll([phone.pid]);
+  let stopEnv=clientEnv(i);
+  if(phone.androidQualification){
+    if(phone.platform!=='android')die('refusing Android target on another phone platform');
+    const {qualificationEnvironment}=await import(require('url').pathToFileURL(path.join(phone.repo,'phone/scripts/lib/android-target.mjs')).href);
+    stopEnv={...stopEnv,...phone.androidQualification};
+    if(!qualificationEnvironment(stopEnv))die('recorded private Android target is unavailable; no default fallback');
+  }
+  const stopped = cp.spawnSync(process.execPath, [phone.runner, '--stop'], {
+    cwd: path.join(phone.repo, 'phone'),
+    env: stopEnv,
+    encoding: 'utf8',
+  });
+  if (stopped.error || stopped.status !== 0) {
+    die(`phone simulator cleanup failed for ${i.id}: ${stopped.error?.message || stopped.stderr || `exit ${stopped.status}`}`);
+  }
+  const latest = readMeta(i);
+  if (latest?.phone?.started === phone.started) {
+    delete latest.phone;
+    writeMeta(i, latest);
+  }
+  return true;
+}
+
+/** Serialises ownership transfer for the one app and Metro port a platform simulator uses. */
+async function withPhonePlatformLock(platform, work) {
+  fs.mkdirSync(DEV_ROOT, { recursive: true, mode: 0o700 });
+  const lock = path.join(DEV_ROOT, `.phone-${platform}.lock`);
+  const token = `${process.pid}-${Date.now()}`;
+  const candidate = `${lock}.${token}.candidate`;
+  fs.writeFileSync(candidate, JSON.stringify({ pid: process.pid, token }) + '\n', { flag: 'wx', mode: 0o600 });
+  let held = false;
+  try {
+    for (let attempt = 0; attempt < 200 && !held;) {
+      try {
+        // link(2) publishes the already-complete inode without a visible empty-file window.
+        fs.linkSync(candidate, lock);
+        held = true;
+      } catch (error) {
+        if (error.code !== 'EEXIST') throw error;
+        let owner = null;
+        try { owner = JSON.parse(fs.readFileSync(lock, 'utf8')); } catch (readError) {
+          // The owner released the lock between our link and this read: it is free, not stale.
+          if (readError.code === 'ENOENT') continue;
+        }
+        if (!owner?.pid || !alive(owner.pid)) {
+          // Never unlink by pathname after observing a dead owner: another waiter can replace
+          // that path between our read and unlink, which would admit two platform owners.
+          die(`stale phone ${platform} ownership lock at ${lock}; remove it only after confirming no scripts/dev phone/down/clean command is running`);
+        }
+        attempt++;
+        await sleep(50);
+      }
+    }
+    if (!held) die(`phone ${platform} ownership is busy`);
+    return await work();
+  } finally {
+    if (held) {
+      try {
+        const owner = JSON.parse(fs.readFileSync(lock, 'utf8'));
+        if (owner.token === token) fs.unlinkSync(lock);
+      } catch {}
+    }
+    fs.rmSync(candidate, { force: true });
+  }
+}
+
+/** Shutdown takes the platform locks in one fixed order so no phone launch can cross it. */
+const withAllPhonePlatformLocks = work => withPhonePlatformLock('ios', () => withPhonePlatformLock('android', work));
+
+async function status(o) {
+  const i = instance(o['--name']);
+  const st = await state(i);
+  if (!st) die(`no dev daemon ${i.name} under ${DEV_ROOT} (scripts/dev up --name ${i.name})`);
+  print(st, o['--json'], describe(st, i));
+}
+
+async function list(o) {
+  const all = [];
+  for (const name of names()) all.push(await state(instance(name)));
+  print(all, o['--json'], all.length ? all.map(s => `${s.running ? 'running' : 'stopped'}  ${s.instance.padEnd(20)} pid ${String(s.pid || '-').padEnd(7)} port ${s.port}  ${s.repo} @ ${s.commit}`).join('\n') : `no dev daemons under ${DEV_ROOT}`);
+}
+
+function logs(o) {
+  const i = instance(o['--name']);
+  const files = [path.join(i.home, 'overseerd.log'), i.out].filter(exists);
+  if (!files.length) die(`no logs yet for ${i.id}`);
+  if (o['-f'] || o['--follow']) { cp.spawnSync('tail', ['-n', '40', '-F', ...files], { stdio: 'inherit' }); return; }
+  for (const f of files) { console.log(`==> ${f} <==`); console.log(fs.readFileSync(f, 'utf8').split('\n').slice(-60).join('\n')); }
+}
+
+async function ctl(o) {
+  const i = instance(o['--name']);
+  const [method, params] = o._.slice(1);
+  if (!method) throw new Usage('ctl needs a METHOD, for example: scripts/dev ctl --name a state');
+  let p = {};
+  if (params) { try { p = JSON.parse(params); } catch { die(`the parameters must be JSON: ${params}`); } }
+  const st = await state(i);
+  if (!st?.running) die(`dev daemon ${i.id} is not running (scripts/dev up --name ${i.name})`);
+  console.log(JSON.stringify(await call(i.socket, method, p), null, 2));
+}
+
+function env(o) {
+  const i = instance(o['--name']);
+  if (!readMeta(i)) die(`no dev daemon ${i.name} under ${DEV_ROOT}`);
+  console.log(`# dev daemon ${i.id}: for dev tools only (the installed extension and TUI ignore these, AC-212)`);
+  for (const [k, v] of Object.entries({ OVERSEER_INSTANCE: i.id, OVERSEER_HOME: i.home, OVERSEER_SOCKET: i.socket, OVERSEERD: i.daemon })) console.log(`export ${k}=${shq(v)}`);
+}
+
+async function tui(o) {
+  const i = instance(o['--name']);
+  const st = await state(i);
+  if (!st?.running) die(`dev daemon ${i.id} is not running (scripts/dev up --name ${i.name}); the TUI would start a daemon of its own`);
+  const command = [i.tui, '--daemon', i.daemon];
+  if (o['--dry-run']) { console.log(JSON.stringify({ command, env: { OVERSEER_INSTANCE: i.id, OVERSEER_HOME: i.home, OVERSEER_SOCKET: i.socket } }, null, 2)); return; }
+  const r = cp.spawnSync(command[0], command.slice(1), { stdio: 'inherit', env: clientEnv(i) });
+  process.exitCode = r.status ?? 1;
+}
+
+async function phoneLaunchPlan(i, platform) {
+  const st = await state(i);
+  if (!st) die(`no dev daemon ${i.name} under ${DEV_ROOT}`);
+  if (!st.running) die(`dev daemon ${i.id} is not running (scripts/dev up --name ${i.name}); no simulator was opened`);
+  const hello = await call(i.socket, 'hello', {}, 3000);
+  if (hello.instance !== i.id) die(`daemon at ${i.socket} reports ${hello.instance || 'standard'}, expected ${i.id}; no simulator was opened`);
+  let gateway = await call(i.socket, 'gateway.status', {}, 3000);
+  if (!gateway.enabled) gateway = await call(i.socket, 'gateway.enable', { port: st.port }, 10000);
+  if (!gateway.enabled || gateway.port !== st.port || !/^[0-9a-f]{16}$/.test(gateway.fingerprint || '')) {
+    die(`dev daemon ${i.id} did not expose its expected gateway at port ${st.port}`);
+  }
+  const pin = Object.freeze({ instance: i.id, host: platform === 'ios' ? '127.0.0.1' : '10.0.2.2', port: gateway.port, fingerprint: gateway.fingerprint });
+  const runner = path.join(st.repo, 'phone', 'scripts', `run-${platform}.mjs`);
+  if (!exists(runner)) die(`${st.repo} has no phone ${platform} runner`);
+  const command = [process.execPath, runner, '--fresh-metro', '--instance', pin.instance, '--host', pin.host, '--port', String(pin.port), '--fingerprint', pin.fingerprint];
+  return { st, pin, runner, command };
+}
+
+async function phone(o) {
+  const i = instance(o['--name']);
+  const platform = o['--platform'];
+  if (!platform) throw new Usage('--platform is required: ios or android');
+  if (!['ios', 'android'].includes(platform)) throw new Usage('--platform is ios or android');
+  if (o['--dry-run']) {
+    const { st, pin, command } = await phoneLaunchPlan(i, platform);
+    console.log(JSON.stringify({ command, pin, repo: st.repo, socket: i.socket }, null, 2));
+    return;
+  }
+  const launched = await withPhonePlatformLock(platform, async () => {
+    // Validate only after this command owns the platform. A concurrent down owns both
+    // platform locks, so it cannot stop the daemon between this check and the launch.
+    const { st, runner, command } = await phoneLaunchPlan(i, platform);
+    // One bundle and one Metro port exist per platform. Transfer their authority before launch,
+    // clearing the old instance's metadata so a later `down` cannot stop the new owner's app.
+    for (const name of names()) {
+      const owner = instance(name);
+      const owned = readMeta(owner);
+      if (owned?.phone?.platform === platform) await stopPhoneUnlocked(owner, owned);
+    }
+    const grouped = process.platform !== 'win32';
+    const launchEnv=clientEnv(i);
+    let androidQualification;
+    if(platform==='android'&&(launchEnv.OVERSEER_ANDROID_QUALIFICATION_ROOT||launchEnv.OVERSEER_ANDROID_SERIAL)){
+      const {qualificationEnvironment}=await import(require('url').pathToFileURL(path.join(st.repo,'phone/scripts/lib/android-target.mjs')).href);
+      androidQualification=qualificationEnvironment(launchEnv);
+    }
+    const child = cp.spawn(command[0], command.slice(1), { cwd: path.join(st.repo, 'phone'), env: launchEnv, stdio: 'inherit', detached: grouped });
+    const relay = signal => {
+      try { process.kill(grouped ? -child.pid : child.pid, signal); } catch {}
+    };
+    const result = new Promise(resolve => {
+      const done = value => {
+        process.off('SIGINT', relayInt);
+        process.off('SIGTERM', relayTerm);
+        resolve(value);
+      };
+      const relayInt = () => relay('SIGINT');
+      const relayTerm = () => relay('SIGTERM');
+      process.on('SIGINT', relayInt);
+      process.on('SIGTERM', relayTerm);
+      child.once('error', error => done({ error, code: null, signal: null }));
+      child.once('exit', (code, signal) => done({ error: null, code, signal }));
+    });
+    if (!child.pid) {
+      const failed = await result;
+      die(`phone runner did not start${failed.error ? `: ${failed.error.message}` : ''}`);
+    }
+    const started = new Date().toISOString();
+    const meta = readMeta(i);
+    meta.phone = { platform, runner, repo: st.repo, pid: child.pid, process_group: grouped ? child.pid : null, started, ...(androidQualification?{androidQualification}:{}) };
+    writeMeta(i, meta);
+    return { child, started, result };
+  });
+  const { child, started } = launched;
+  const result = await launched.result;
+  if (launched.child.pid && process.platform !== 'win32') await killPhoneProcessTree(launched.child.pid);
+  const latest = readMeta(i);
+  if (latest?.phone?.started === started && latest.phone.pid === child.pid) {
+    latest.phone.pid = null;
+    writeMeta(i, latest);
+  }
+  if (result.error) die(`phone runner could not start: ${result.error.message}`);
+  if (result.code !== 0) die(`phone runner exited with ${result.code ?? result.signal}`);
+}
+
+async function clean(o) {
+  const all = o['--all'];
+  if (!all && !o['--name']) throw new Usage('clean needs --name NAME or --all');
+  const targets = all ? names().map(instance) : [instance(o['--name'])];
+  for (const i of targets) {
+    if (readMeta(i)) await down({ ...o, '--keep-clients': false, '--quiet': true }, i);
+    require('./dev-app-instance').unregister(i.dir); // its Overseer Dev copy (just dev), if any
+    fs.rmSync(i.dir, { recursive: true, force: true });
+    if (!QUIET) console.log(`Dev daemon ${i.id}: stopped and removed (${i.dir}).`);
+  }
+  if (all) { removeDevNotifier(); try { fs.rmdirSync(DEV_ROOT); } catch {} }
+  if (all && !targets.length) console.log(`no dev daemons under ${DEV_ROOT}`);
+}
+
+// ------------------------------------------------------------------ guided owner tests (AC-215)
+
+const CHECKS = path.join(SELF_REPO, 'docs/owner-checks');
+
+/** What is wrong with an owner-check file (empty when nothing is). */
+function checkProblems(c) {
+  const bad = [];
+  if (!c || typeof c !== 'object') return ['not a JSON object'];
+  if (!/^[a-z0-9][a-z0-9-]{0,24}$/.test(c.name || '')) bad.push('name: lower-case letters, digits and hyphens, up to 25');
+  for (const k of ['title', 'gate', 'ref', 'source']) if (typeof c[k] !== 'string' || !c[k]) bad.push(`${k}: a non-empty string`);
+  if (!Array.isArray(c.criteria) || !c.criteria.length || !c.criteria.every(x => /^AC-\d{2,3}$/.test(x))) bad.push('criteria: a list of AC-NN');
+  if (!c.prepare || typeof c.prepare !== 'object') bad.push('prepare: an object');
+  if (!Array.isArray(c.steps) || !c.steps.length) bad.push('steps: a non-empty list');
+  const ids = new Set();
+  (c.steps || []).forEach((s, k) => {
+    for (const f of ['id', 'title', 'do', 'record']) if (typeof s[f] !== 'string' || !s[f]) bad.push(`steps[${k}].${f}: a non-empty string`);
+    if (!Array.isArray(s.criteria) || !s.criteria.every(x => /^AC-\d{2,3}$/.test(x))) bad.push(`steps[${k}].criteria: a list of AC-NN`);
+    if (ids.has(s.id)) bad.push(`steps[${k}].id ${s.id} repeats`);
+    ids.add(s.id);
+  });
+  return bad;
+}
+
+function checkNames() { try { return fs.readdirSync(CHECKS).filter(f => f.endsWith('.json')).map(f => f.slice(0, -5)).sort(); } catch { return []; } }
+
+function loadCheck(name, file) {
+  const f = file ? path.resolve(file) : path.join(CHECKS, `${name}.json`);
+  if (!exists(f)) die(`no owner check ${name} (scripts/dev test --list)`);
+  let c;
+  try { c = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { die(`${f}: ${e.message}`); }
+  const bad = checkProblems(c);
+  if (bad.length) die(`${f} is not a valid owner check:\n  ${bad.join('\n  ')}`);
+  return { ...c, file: f };
+}
+
+const checkState = i => path.join(i.dir, 'check.json');
+function readCheckState(i) { try { return JSON.parse(fs.readFileSync(checkState(i), 'utf8')); } catch { return null; } }
+function writeCheckState(i, s) { fs.writeFileSync(checkState(i), JSON.stringify(s, null, 2) + '\n'); }
+
+function stepText(c, s) {
+  if (s.step >= c.steps.length) return `All ${c.steps.length} steps of "${c.title}" are recorded. Finish: scripts/dev test ${c.name} --finish`;
+  const st = c.steps[s.step];
+  return [
+    `Step ${s.step + 1} of ${c.steps.length}: ${st.title}${st.criteria.length ? ` (${st.criteria.join(', ')})` : ''}`,
+    `  Do:     ${st.do}`,
+    ...(st.watch ? [`  Watch:  ${st.watch}`] : []),
+    `  Record: ${st.record}`,
+    `Then: scripts/dev test ${c.name} --record "<what the owner said or saw>"   (or --skip "<why>")`,
+  ].join('\n');
+}
+
+/** The check's ref, built in its own clone inside the dev daemon's folder. */
+function checkoutRef(i, ref, o) {
+  const src = path.join(i.dir, 'src');
+  const branch = ref.replace(/^origin\//, '');
+  if (!o['--no-fetch']) cp.spawnSync('git', ['-C', SELF_REPO, 'fetch', '-q', 'origin', branch], { stdio: 'ignore' });
+  const commit = [`origin/${branch}`, ref].map(r => git(SELF_REPO, 'rev-parse', '--verify', '-q', `${r}^{commit}`)).find(Boolean);
+  if (!commit) die(`cannot find ${ref} (as origin/${branch} or ${ref}) in ${SELF_REPO}`);
+  fs.mkdirSync(src, { recursive: true });
+  if (!exists(path.join(src, '.git'))) cp.execFileSync('git', ['init', '-q', src]);
+  cp.execFileSync('git', ['-C', src, 'fetch', '-q', SELF_REPO, `+${commit}:refs/check/target`]);
+  cp.execFileSync('git', ['-C', src, 'checkout', '-q', '--force', '--detach', 'refs/check/target']);
+  return { src, commit };
+}
+
+function scratchRepo(dir) {
+  fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+  const g = (...a) => cp.execFileSync('git', a, { cwd: dir, stdio: 'ignore' });
+  g('init', '-q', '-b', 'main'); g('config', 'user.name', 'Owner Check'); g('config', 'user.email', 'owner-check@example.invalid'); g('config', 'commit.gpgsign', 'false');
+  fs.writeFileSync(path.join(dir, 'README.md'), '# scratch\n\nA scratch repository for an owner check.\n');
+  fs.writeFileSync(path.join(dir, 'src/cart.js'), 'export function total(items) {\n  return items.reduce((sum, item) => sum + item.price, 0);\n}\n');
+  g('add', '.'); g('commit', '-q', '-m', 'base');
+  return dir;
+}
+
+async function prepareAgents(i, c, scratch) {
+  const made = [];
+  for (const a of c.prepare.fixture_agents || []) {
+    let created;
+    if (c.prepare.owner_logins) {
+      // With the owner's logins the Claude harness is the real one: stand-in agents never spend a turn.
+      created = await call(i.socket, 'task.create', { repo: scratch, harness: 'generic', program: '/bin/sh', args: ['-c', `echo ${JSON.stringify(a.prompt || a.title)}; sleep 7200`], prompt: '', title: a.title });
+    } else {
+      fs.writeFileSync(path.join(i.dir, 'fixture-mode'), a.mode || 'nested');
+      created = await call(i.socket, 'task.create', { repo: scratch, harness: 'claude', prompt: a.prompt || a.title, title: a.title });
+      for (let k = 0; k < 100; k++) { // the fixture reads its mode when it starts
+        const run = (await call(i.socket, 'state')).runs.find(r => r.id === created.run.id);
+        if (run && !['queued', 'starting'].includes(run.status)) break;
+        await sleep(100);
+      }
+    }
+    made.push({ title: a.title, run: created.run.id });
+  }
+  return made;
+}
+
+// Overseer Dev (`just dev`'s app) for an owner check that asks for the app (prepare.app): the check's
+// own copy ("Overseer Dev ! check-NAME", scripts/dev-app-instance.js) on the check's checkout, pinned to
+// its dev daemon the way scripts/dev-app pins it (extension/src/standalone.js standaloneDevPin), without
+// dev-app's watcher, so quitting the app leaves the daemon running (a step may ask for that). --finish
+// quits it again; clean removes it with the instance.
+const DEV_APP = path.resolve(process.env.OVERSEER_DEV_APP || path.join(HOME, 'Applications/standalone-overseer-next/Overseer Dev.app'));
+function openDevApp(i, repo) {
+  if (!exists(DEV_APP)) die(`${DEV_APP} is not built (just dev-rebuild builds it)`);
+  const devApp = require('./dev-app-instance');
+  const inst = devApp.instanceApp({ base: DEV_APP, dir: i.dir, name: i.name, repo, live: false });
+  if (devApp.appPids(inst.app).length) die(`${inst.label} is already open: quit it first, then start the check again`);
+  const env = {};
+  for (const [k, v] of Object.entries(process.env)) if (!k.startsWith('OVERSEER_') && k !== 'OVERSEERD') env[k] = v;
+  Object.assign(env, {
+    OVERSEER_DEV_APP_SOCKET: i.socket, OVERSEER_DEV_APP_INSTANCE: i.id, OVERSEER_DEV_APP_DAEMON: i.daemon,
+    OVERSEER_INSTANCE: i.id, OVERSEER_HOME: i.home, OVERSEER_SOCKET: i.socket, OVERSEERD: i.daemon,
+  });
+  const log = fs.openSync(path.join(i.dir, 'dev-app.log'), 'a');
+  const child = cp.spawn(inst.exe, [], { detached: true, stdio: ['ignore', log, log], env });
+  child.unref(); fs.closeSync(log);
+  return { app: inst.app, pid: child.pid };
+}
+function quitDevApp(opened) {
+  if (!opened?.pid || !alive(opened.pid)) return;
+  // Only the app this check opened (its own process, still running from the app bundle).
+  if (pidsWith(path.join(opened.app, 'Contents/MacOS') + '/').includes(opened.pid)) { try { process.kill(opened.pid, 'SIGTERM'); } catch {} }
+}
+
+async function testStart(o, c) {
+  // VS Code is retired (AGENTS.md "Standalone only"): a check that still asks for it cannot start.
+  if (c.prepare?.app && !exists(DEV_APP)) die(`${DEV_APP} is not built (just dev-rebuild builds it)`);
+  if (c.prepare?.vscode) die(`the ${c.name} check asks for a dev VS Code, which is retired; it needs porting to the standalone app on a dev daemon (just dev)`);
+  const i = instance(`check-${c.name}`);
+  guard(i);
+  if (readCheckState(i)) die(`the ${c.name} check is already started: scripts/dev test ${c.name} --status (or --finish)`);
+  fs.mkdirSync(i.dir, { recursive: true });
+  const ref = o['--ref'] || c.ref;
+  let repo, commit;
+  if (o['--repo'] || ref === 'self') { repo = real(o['--repo'] || SELF_REPO); commit = git(repo, 'rev-parse', '--short=12', 'HEAD'); }
+  else { const got = checkoutRef(i, ref, o); repo = got.src; commit = got.commit.slice(0, 12); }
+  const state = { check: c.name, file: c.file, title: c.title, gate: c.gate, criteria: c.criteria, ref, commit, repo, instance: i.id, started: new Date().toISOString(), step: 0, answers: [] };
+  writeCheckState(i, state);
+  QUIET = true;
+  try {
+    process.stderr.write(`starting dev daemon ${i.id} from ${ref} (${commit})\n`);
+    await up({ '--name': i.name, '--repo': repo, '--no-build': o['--no-build'], '--owner-logins': !!c.prepare.owner_logins, '--json': true, _: [] });
+    const scratch = c.prepare.scratch_repo ? scratchRepo(path.join(i.dir, 'scratch')) : null;
+    state.prepared = { scratch, agents: await prepareAgents(i, c, scratch || repo) };
+    if (c.prepare.app) { require('./dev-app-instance').prepareExtension(repo, { noBuild: o['--no-build'] }); state.prepared.app = openDevApp(i, repo); }
+  } finally { QUIET = false; writeCheckState(i, state); }
+  console.log(`Owner check "${c.title}" (Gate ${c.gate}) is ready in dev daemon ${i.id}, built from ${ref} (${commit}).`);
+  if (state.prepared.scratch) console.log(`Scratch repository: ${state.prepared.scratch}`);
+  if (state.prepared.agents.length) console.log(`Agents: ${state.prepared.agents.map(a => a.title).join(', ')}`);
+  if (state.prepared.app) console.log(`Overseer Dev: open, pinned to ${i.id} (quitting it leaves the dev daemon running; --finish quits it)`);
+  console.log('\n' + stepText(c, state));
+}
+
+function testAnswer(o, c, status, text) {
+  const i = instance(`check-${c.name}`);
+  const state = readCheckState(i);
+  if (!state) die(`the ${c.name} check is not started: scripts/dev test ${c.name} --start`);
+  if (state.step >= c.steps.length) die(`every step is recorded: scripts/dev test ${c.name} --finish`);
+  const st = c.steps[state.step];
+  state.answers.push({ id: st.id, title: st.title, criteria: st.criteria, status, text, time: new Date().toISOString() });
+  state.step++;
+  writeCheckState(i, state);
+  console.log(`${status === 'recorded' ? 'Recorded' : 'Skipped'} step ${st.id} (${st.title}).\n\n` + stepText(c, state));
+}
+
+function evidenceMarkdown(c, s, finished) {
+  const lines = [`# Owner check: ${c.title}`, '', `- Gate: ${c.gate}; criteria: ${c.criteria.join(', ')}`, `- Built from: ${s.ref} (${s.commit}) in dev daemon ${s.instance}`,
+    `- Source: ${c.source}`, `- Started: ${s.started}; finished: ${finished}`, `- Run with: scripts/dev test ${c.name} (AC-215)`, ''];
+  for (const st of c.steps) {
+    const a = s.answers.find(x => x.id === st.id);
+    lines.push(`## ${st.id}. ${st.title}${st.criteria.length ? ` (${st.criteria.join(', ')})` : ''}`, '', `- Asked: ${st.record}`,
+      a ? `- ${a.status === 'recorded' ? 'Answer' : 'Skipped'} (${a.time}): ${a.text}` : '- Not reached.', '');
+  }
+  return lines.join('\n');
+}
+
+async function testFinish(o, c) {
+  const i = instance(`check-${c.name}`);
+  const state = readCheckState(i);
+  if (!state) die(`the ${c.name} check is not started`);
+  const finished = new Date().toISOString();
+  const dir = o['--evidence'] ? path.resolve(o['--evidence']) : path.join(SELF_REPO, 'docs/verification/evidence/owner-checks', c.name, finished.slice(0, 16).replace(/[:T]/g, '-'));
+  fs.mkdirSync(dir, { recursive: true });
+  const record = { ...state, finished, steps: c.steps.map(st => ({ ...st, answer: state.answers.find(a => a.id === st.id) || null })) };
+  fs.writeFileSync(path.join(dir, 'record.json'), JSON.stringify(record, null, 2) + '\n');
+  fs.writeFileSync(path.join(dir, 'record.md'), evidenceMarkdown(c, state, finished));
+  quitDevApp(state.prepared?.app);
+  QUIET = true;
+  try { await clean({ '--name': i.name, _: [] }); } finally { QUIET = false; }
+  const done = state.answers.filter(a => a.status === 'recorded').length;
+  console.log(`Owner check "${c.title}": ${done} of ${c.steps.length} steps recorded${state.answers.length > done ? `, ${state.answers.length - done} skipped` : ''}. Evidence: ${dir}\nDev daemon ${i.id} stopped and removed.`);
+}
+
+async function guided(o) {
+  if (o['--list']) {
+    const all = checkNames().map(n => loadCheck(n));
+    print(all.map(c => ({ name: c.name, title: c.title, gate: c.gate, steps: c.steps.length, ref: c.ref })), o['--json'],
+      all.length ? all.map(c => `${c.name.padEnd(16)} Gate ${c.gate}  ${String(c.steps.length).padStart(2)} steps  from ${c.ref}  ${c.title}`).join('\n') : 'no owner checks yet');
+    return;
+  }
+  const name = o._[1];
+  if (!name) throw new Usage('test needs a CHECK name (scripts/dev test --list)');
+  const c = loadCheck(name, o['--file']);
+  if (o['--start']) return testStart(o, c);
+  if (o['--record'] !== undefined) return testAnswer(o, c, 'recorded', o['--record']);
+  if (o['--skip'] !== undefined) return testAnswer(o, c, 'skipped', o['--skip']);
+  if (o['--finish']) return testFinish(o, c);
+  if (o['--status']) {
+    const s = readCheckState(instance(`check-${c.name}`));
+    if (!s) die(`the ${c.name} check is not started: scripts/dev test ${c.name} --start`);
+    console.log(`Owner check "${c.title}" in ${s.instance}, from ${s.ref} (${s.commit}), started ${s.started}.\n\n` + stepText(c, s));
+    return;
+  }
+  if (!process.stdin.isTTY) throw new Usage(`in a terminal "scripts/dev test ${name}" walks through the check; from an agent use --start, --record, --skip, --status and --finish`);
+  await testStart(o, c);
+  const rl = require('readline').createInterface({ input: process.stdin, output: process.stdout });
+  const ask = q => new Promise(r => rl.question(q, r));
+  const i = instance(`check-${c.name}`);
+  while (readCheckState(i).step < c.steps.length) {
+    const answer = (await ask('\nYour answer (or "skip: why", or "stop" to finish now): ')).trim();
+    if (answer === 'stop') break;
+    const m = answer.match(/^skip:\s*(.*)$/i);
+    testAnswer(o, c, m ? 'skipped' : 'recorded', m ? m[1] : answer);
+  }
+  rl.close();
+  await testFinish(o, c);
+}
+
+async function main(argv) {
+  const o = parse(argv);
+  const cmd = o._[0];
+  if (!cmd || cmd === 'help' || o['--help'] || o['-h']) { process.stdout.write(HELP); return; }
+  const run = { up, down, status, list, logs, ctl, env, tui, phone, clean, test: guided }[cmd];
+  if (!run) throw new Usage(`unknown command ${cmd} (see scripts/dev --help)`);
+  await run(o);
+}
+
+if (require.main === module) {
+  main(process.argv.slice(2)).catch(e => {
+    if (e instanceof Usage) { console.error(`scripts/dev: ${e.message}`); process.exit(2); }
+    console.error(`scripts/dev: ${e.message}`);
+    process.exit(e.exitCode || 1);
+  });
+}
+
+module.exports = { COMMANDS, FLAGS, HELP, parse, checkProblems, withPhonePlatformLock, daemonEnv, loginsFor };

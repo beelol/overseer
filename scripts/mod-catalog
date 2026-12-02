@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+"""Print the catalog entry of each mod folder (a checkout of its repository at its tag).
+
+Usage: scripts/mod-catalog REPO@REF=FOLDER [...] > daemon/src/mods/catalog.json
+
+The daemon only lists catalog mods; it downloads each one from its repository when it is turned
+on and refuses it unless the commit and the fingerprint below match. The fingerprint is the
+daemon's own (`Bundle::from_bytes`): every file, sorted by path, framed by its length. Only pins
+are printed: no mod content (not even mod.toml) goes into Overseer's repository.
+"""
+import hashlib, json, os, subprocess, sys, tomllib
+from pathlib import Path
+
+
+def files(folder):
+    listed = subprocess.run(["git", "-C", folder, "ls-files", "-z"], check=True, capture_output=True).stdout
+    return sorted(p for p in listed.decode().split("\0") if p)
+
+
+def entry(spec):
+    source, folder = spec.split("=", 1)
+    repo, ref = source.rsplit("@", 1)
+    commit = subprocess.run(["git", "-C", folder, "rev-parse", f"{ref}^{{commit}}"], check=True, capture_output=True, text=True).stdout.strip()
+    manifest = (Path(folder) / "mod.toml").read_text()
+    if tomllib.loads(manifest).get("schema_version") == 3:
+        # A recipe: the daemon resolves it (only the files it uses, and its sources) at that commit.
+        binary = os.environ.get("OVERSEERD", str(Path(__file__).resolve().parent.parent / "target/debug/overseerd"))
+        lock = json.loads(subprocess.run([binary, "mod-lock", f"{repo}@{commit}"], check=True, capture_output=True, text=True).stdout)
+        return {"id": lock["id"], "repo": repo, "ref": ref, "commit": commit, "fingerprint": lock["fingerprint"],
+                "files": lock["files"]}
+    digest, listing = hashlib.sha256(), []
+    for path in files(folder):
+        data = (Path(folder) / path).read_bytes()
+        name = path.encode()
+        digest.update(len(name).to_bytes(8, "big") + name + len(data).to_bytes(8, "big") + data)
+        listing.append({"path": path, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()})
+    manifest = (Path(folder) / "mod.toml").read_text()
+    return {"id": tomllib.loads(manifest)["id"], "repo": repo, "ref": ref, "commit": commit,
+            "fingerprint": digest.hexdigest(), "files": listing}
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 2:
+        sys.exit(__doc__)
+    print(json.dumps([entry(a) for a in sys.argv[1:]], indent=1))

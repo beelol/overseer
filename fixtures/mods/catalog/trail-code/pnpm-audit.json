@@ -1,0 +1,22 @@
+{
+  "lock_sha256": "e24ac0f6b8f1b3fc40219cfc46e9c0a7dae7ac819d4ec19b8ed5dd3f0ccd1f43",
+  "pnpm": "12.24.0",
+  "audited": "2026-01-01T00:00:00Z",
+  "command": "test stand-in",
+  "report": {
+    "advisories": {},
+    "metadata": {
+      "vulnerabilities": {
+        "info": 0,
+        "low": 0,
+        "moderate": 0,
+        "high": 0,
+        "critical": 0
+      },
+      "dependencies": 1,
+      "devDependencies": 0,
+      "optionalDependencies": 0,
+      "totalDependencies": 1
+    }
+  }
+}

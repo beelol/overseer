@@ -1,0 +1,48 @@
+# The one usage-limit card when no account the agent may use is available (AC-313),
+# as on the Mac: "No allowed account is available", when the limit resets, and four choices, waiting
+# for the reset first; "Run it now on another account" opens the Accounts screen's own tree with
+# the accounts outside the agent's groups too.
+appId: ${APP}
+---
+- launchApp:
+    stopApp: true
+- runFlow: to-agents.yaml
+- tapOn:
+    text: "${TASK}"
+    retryTapIfNoChange: true
+- scrollUntilVisible:
+    element:
+      id: ".*\\.limit\\.choice\\.local"
+    direction: DOWN
+    centerElement: true
+    timeout: 30000
+- assertVisible: "No allowed account is available"
+- assertVisible:
+    id: ".*\\.limit\\.reset"
+- assertVisible:
+    id: ".*\\.limit\\.choice\\.wait"
+- assertVisible:
+    id: ".*\\.limit\\.choice\\.now"
+- assertVisible:
+    id: ".*\\.limit\\.choice\\.group"
+- assertVisible: "Use a local model, On this computer, with Ollama"
+- assertNotVisible:
+    id: ".*\\.limit\\.retry"
+- assertNotVisible: "Waiting for account allowance"
+- waitForAnimationToEnd:
+    timeout: 3000
+- takeScreenshot: phone-limit-none-free-${THEME}
+- tapOn:
+    id: ".*\\.limit\\.choice\\.now"
+- extendedWaitUntil:
+    visible:
+      id: ".*\\.limit\\.accounts\\.${OUTSIDE}"
+    timeout: 10000
+- assertVisible: ".*, not allowed yet"
+- assertNotVisible:
+    text: "Off"
+- waitForAnimationToEnd:
+    timeout: 3000
+- takeScreenshot: phone-limit-none-free-select-${THEME}
+- tapOn:
+    id: ".*\\.limit\\.accounts\\.close"

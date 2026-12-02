@@ -1,0 +1,32 @@
+{
+  "about": "Route picking's reasons in the owner's words (docs/rfcs/auto-mode.md), one table for the daemon (daemon/src/overseer/session.rs reads this file for Overseer's own chat) and the extension (extension/media/notice-model.js ROUTE_WORDS, kept equal by test/unit/notice-model.js, for the Notice card a pick shows in the agent's chat). `reasons`: a decision's `reason`; `fallback`: one this table does not name; `basis`: what decided between eligible routes of the chosen tier, when the decision records it; `caveats`: the uncertainty a reason adds after a basis; `tiers`: the unit's capability tier; `work`: the unit's task class.",
+  "reasons": {
+    "eligible_task_suitable_default": "the recommended default for this kind of work, with allowance left",
+    "cold_start_allowance_unknown": "the recommended default for this kind of work; how much allowance is left is not known yet",
+    "cold_start_consumption_unknown": "the recommended default for this kind of work; how much it will use is not known yet",
+    "comparable_complete_draw_lower": "it uses the least of your allowance for work like this",
+    "no_eligible_route": "no signed-in account fits",
+    "estimated_draw_exceeds_allowance": "the work would use more than the allowance left",
+    "admission_conflict": "its account is busy",
+    "endpoint_recovery_in_progress": "its account is busy"
+  },
+  "fallback": "the best fit it found",
+  "basis": {
+    "lowest_rate_in_tier": "the cheapest fit"
+  },
+  "caveats": {
+    "cold_start_allowance_unknown": "how much allowance is left is not known yet",
+    "cold_start_consumption_unknown": "how much it will use is not known yet"
+  },
+  "tiers": {
+    "light": "a bounded check",
+    "general": "everyday work",
+    "frontier": "demanding work"
+  },
+  "work": {
+    "browser_check": "the browser check",
+    "routine_edit": "the edit",
+    "difficult_diagnosis": "the diagnosis",
+    "general": "the subtask"
+  }
+}

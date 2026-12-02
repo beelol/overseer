@@ -1,0 +1,13 @@
+#!/bin/sh
+# Puts Overseer's pinned pnpm release (12.24.0 for Apple silicon) where daemon/tests/mods_build.rs
+# reads it, checked against its pinned SHA-256. The tests themselves never reach the network.
+set -eu
+want=ea91160035f953190935084d392f0ae43f7a34eb27de5d447fa3485c57f97a64
+dir="$(cd "$(dirname "$0")/.." && pwd)/target/test-fixtures"
+out="$dir/pnpm-12.24.0-darwin-arm64.tar.gz"
+if [ -f "$out" ] && [ "$(shasum -a 256 "$out" | cut -d' ' -f1)" = "$want" ]; then exit 0; fi
+mkdir -p "$dir"
+curl -fsSL --proto '=https' -o "$out.part" https://github.com/pnpm/pnpm/releases/download/v12.24.0/pnpm-darwin-arm64.tar.gz
+got="$(shasum -a 256 "$out.part" | cut -d' ' -f1)"
+if [ "$got" != "$want" ]; then rm -f "$out.part"; echo "pnpm 12.24.0: SHA-256 $got is not the pinned $want" >&2; exit 1; fi
+mv "$out.part" "$out"

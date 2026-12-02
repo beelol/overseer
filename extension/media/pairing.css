@@ -1,0 +1,100 @@
+/* The Phone Access window (AC-116, AC-117, AC-119, AC-307): tokens only. One column: whether
+   phones can connect, addresses asking to be allowed, Pair a Phone, then the paired phones. */
+body { background: var(--ov-bg); }
+.pair { max-width: 640px; margin: 0 auto; padding: var(--ov-space-8) var(--ov-space-6) var(--ov-space-8); }
+h1 { margin: 0; font-size: var(--ov-font-xxl); font-weight: var(--ov-weight-semibold); letter-spacing: -.01em; }
+.mac { margin: var(--ov-space-1) 0 var(--ov-space-5); color: var(--ov-muted); min-height: 1.3em; }
+.sec { display: flex; align-items: baseline; gap: var(--ov-space-2); margin: 0 0 var(--ov-space-3); font-size: var(--ov-font-sm); font-weight: var(--ov-weight-medium); color: var(--ov-muted); }
+.sec .count { color: var(--ov-faint); font-variant-numeric: tabular-nums; }
+section { margin: 0 0 var(--ov-space-6); }
+p { margin: 0; }
+.card { border-radius: var(--ov-radius-card); border: 1px solid var(--ov-border); background: var(--ov-raised); }
+
+/* Whether phones can connect: a dot, what it means, and the one switch. */
+.access { display: flex; align-items: center; gap: var(--ov-space-3); padding: var(--ov-space-3) var(--ov-space-4); }
+.access .dot { flex: none; width: 8px; height: 8px; border-radius: var(--ov-radius-pill); background: var(--ov-faint); }
+.access[data-state="on"] .dot { background: var(--ov-done); }
+.access[data-state="waiting"] .dot { background: var(--ov-waiting); }
+.access-text { flex: 1; min-width: 0; }
+.access-title { font-weight: var(--ov-weight-medium); }
+.access-detail { margin-top: 2px; color: var(--ov-muted); font-size: var(--ov-font-sm); overflow-wrap: anywhere; }
+.access .btn { flex: none; }
+
+/* A phone on Tailscale asking for its address to be allowed (AC-307). */
+.requests { display: grid; gap: var(--ov-space-2); }
+.request { display: flex; align-items: center; gap: var(--ov-space-3); padding: var(--ov-space-3) var(--ov-space-4); border-color: var(--ov-waiting); }
+.request > .codicon { flex: none; color: var(--ov-waiting); }
+.request-text { flex: 1; min-width: 0; }
+.request-title { font-weight: var(--ov-weight-medium); overflow-wrap: anywhere; }
+.request-detail { margin-top: 2px; color: var(--ov-muted); font-size: var(--ov-font-sm); }
+.request .btn { flex: none; }
+
+/* Pair a Phone: before a code, the code, and how it ended. */
+.idle { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ov-space-3) var(--ov-space-4); padding: var(--ov-space-4); }
+.idle-text { flex: 1; min-width: 220px; color: var(--ov-muted); }
+.idle .btn { flex: none; height: 32px; padding: 0 var(--ov-space-4); }
+
+.open { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ov-space-6); margin: 0 0 var(--ov-space-5); }
+/* A QR code reads best dark on light. In dark themes the paper takes the text colour and the ink
+   the background colour, so the code is dark on light in every theme, from the theme's own colours. */
+.qr { --qr-paper: var(--ov-bg); --qr-ink: var(--ov-text); flex: none; width: min(264px, 100%); aspect-ratio: 1; border-radius: var(--ov-radius-card); overflow: hidden; border: 1px solid var(--ov-border); }
+body.vscode-dark .qr, body.vscode-high-contrast:not(.vscode-high-contrast-light) .qr { --qr-paper: var(--ov-text); --qr-ink: var(--ov-bg); }
+.qr svg { display: block; width: 100%; height: 100%; }
+.qr-paper { fill: var(--qr-paper); }
+.qr-ink { fill: var(--qr-ink); }
+
+.how { flex: 1; min-width: 220px; }
+.steps { margin: 0; padding: 0; list-style: none; counter-reset: step; display: grid; gap: var(--ov-space-3); font-size: var(--ov-font-lg); line-height: var(--ov-line-tight); }
+.steps li { counter-increment: step; display: flex; align-items: baseline; gap: var(--ov-space-3); }
+.steps li::before { content: counter(step); flex: none; width: 22px; height: 22px; border-radius: var(--ov-radius-pill); display: inline-flex; align-items: center; justify-content: center;
+  background: var(--ov-accent-soft); color: var(--ov-text); font-size: var(--ov-font-sm); font-weight: var(--ov-weight-semibold); border: 1px solid var(--ov-hc-border); }
+.left { margin: var(--ov-space-5) 0 0; color: var(--ov-muted); font-variant-numeric: tabular-nums; min-height: 1.3em; }
+
+.typed .sec { margin-bottom: var(--ov-space-2); }
+.code-row { display: flex; align-items: flex-start; gap: var(--ov-space-3); }
+/* The groups are inline boxes with a gap, so selecting and copying gives the code with nothing added. */
+.code { flex: 1; min-width: 0; display: block; padding: var(--ov-space-3); border-radius: var(--ov-radius-card); border: 1px solid var(--ov-border); background: var(--ov-code-bg);
+  font-family: var(--ov-mono); font-size: var(--ov-font-md); line-height: 1.7; color: var(--ov-text); user-select: all; -webkit-user-select: all; cursor: text; }
+.code .group { display: inline-block; margin-right: var(--ov-space-2); white-space: nowrap; }
+.code-row .btn { flex: none; margin-top: var(--ov-space-1); }
+
+.over { padding: var(--ov-space-5); }
+.over-text { margin: 0 0 var(--ov-space-4); font-size: var(--ov-font-lg); }
+.actions { display: flex; flex-wrap: wrap; gap: var(--ov-space-2); }
+.actions .btn { height: 32px; padding: 0 var(--ov-space-4); }
+[data-phase="waiting"] .over-text { margin: 0; }
+[data-phase="waiting"] .actions { display: none; }
+
+/* The paired phones (AC-119): one card each, its details, its scope and its two actions. */
+.empty { padding: var(--ov-space-4); border-radius: var(--ov-radius-card); border: 1px dashed var(--ov-border); color: var(--ov-muted); }
+.device-list { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--ov-space-3); }
+.device { padding: var(--ov-space-4); }
+.device-head { display: flex; align-items: center; gap: var(--ov-space-3); flex-wrap: wrap; }
+.device-icon { flex: none; width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--ov-radius-control); background: var(--ov-raised-2); color: var(--ov-icon); border: 1px solid var(--ov-hc-border); }
+.device[data-connected="1"] .device-icon { color: var(--ov-done); }
+.device-who { flex: 1; min-width: 160px; }
+.device-name { font-size: var(--ov-font-lg); font-weight: var(--ov-weight-semibold); overflow-wrap: anywhere; }
+.device-sub { margin-top: 2px; display: flex; align-items: center; flex-wrap: wrap; color: var(--ov-muted); font-size: var(--ov-font-sm); }
+.presence-dot { width: 6px; height: 6px; margin-right: 6px; border-radius: var(--ov-radius-pill); background: var(--ov-faint); }
+.device[data-connected="1"] .presence-dot { background: var(--ov-done); }
+.device[data-connected="1"] .presence { color: var(--ov-text); }
+.sep { white-space: pre; }
+.rename-input { width: 100%; height: 30px; padding: 0 var(--ov-space-2); font-size: var(--ov-font-lg); font-weight: var(--ov-weight-semibold); }
+.rename-input[aria-invalid="true"] { border-color: var(--ov-failed); }
+.rename-hint { margin-top: var(--ov-space-1); color: var(--ov-muted); font-size: var(--ov-font-xs); }
+
+/* Scope: two choices side by side; the chosen one is raised. */
+.scope { flex: none; display: inline-flex; padding: 2px; gap: 2px; border-radius: var(--ov-radius-control); border: 1px solid var(--ov-border); background: var(--ov-raised-2); }
+.scope-option { height: 24px; padding: 0 var(--ov-space-3); border-radius: var(--ov-radius-control); color: var(--ov-muted); font-size: var(--ov-font-sm); font-weight: var(--ov-weight-medium); white-space: nowrap;
+  transition: background var(--ov-motion-fast) var(--ov-ease), color var(--ov-motion-fast) var(--ov-ease); }
+.scope-option:hover { color: var(--ov-text); background: var(--ov-hover); }
+.scope-option[aria-checked="true"] { color: var(--ov-text); background: var(--ov-accent-soft); border-color: var(--ov-hc-active); }
+
+.details { margin: var(--ov-space-4) 0 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--ov-space-2) var(--ov-space-5); }
+.detail { display: flex; gap: var(--ov-space-3); min-width: 0; font-size: var(--ov-font-sm); }
+.detail dt { flex: none; width: 72px; color: var(--ov-muted); }
+.detail dd { margin: 0; min-width: 0; color: var(--ov-text); overflow-wrap: anywhere; }
+.detail dd.mono { font-family: var(--ov-mono); }
+.device-actions { margin-top: var(--ov-space-4); display: flex; flex-wrap: wrap; gap: var(--ov-space-2); }
+.btn.danger { color: var(--ov-failed); }
+.btn.danger:hover:not(:disabled) { border-color: var(--ov-failed); }

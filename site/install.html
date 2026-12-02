@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Install Overseer</title>
+  <meta name="description" content="How the Overseer Mac app is built and installed from source. The public source repository is coming soon.">
+  <link rel="icon" type="image/png" href="assets/brand/overseer-app-icon-128.png">
+  <link rel="stylesheet" href="assets/tokens.css">
+  <link rel="stylesheet" href="assets/site.css">
+</head>
+<body class="lit">
+  <a class="skip" href="#main">Skip to the content</a>
+  <header class="site-head">
+    <div class="wrap">
+      <a class="brand" href="./" aria-label="Overseer home"><img src="assets/brand/overseer-logo-256.png" alt="" width="28" height="28">Overseer</a>
+      <nav class="site-nav" aria-label="Site">
+        <a href="./#tour">Tour</a>
+        <a href="./#status">Status</a>
+        <a href="install.html" aria-current="page">Install</a>
+        <a href="licence.html">Licence</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <div class="wrap narrow">
+      <div class="page-head">
+        <h1>Install Overseer</h1>
+        <p>Overseer is built from source, and its public source repository is coming soon. These are the steps that will build the daemon and the app, and put <code>Overseer.app</code> in your Applications folder.</p>
+      </div>
+
+      <div class="prose">
+        <p class="note"><strong>Coming soon:</strong> the public source repository and a signed, notarized download. Until the repository is published these steps cannot be followed; they show what you will run once it is.</p>
+
+        <h3>What you need</h3>
+        <ul>
+          <li>A Mac with Apple silicon.</li>
+          <li>Rust with <code>cargo</code>, Node 24, Git and the Xcode command-line tools.</li>
+          <li><a href="https://github.com/casey/just">just</a>, for the development commands.</li>
+          <li>The agent programs you want to use, installed and signed in: Claude Code, Codex, OpenCode. Overseer uses their own logins and never asks for API keys.</li>
+        </ul>
+      </div>
+
+      <ol class="steps">
+        <li>
+          <div>
+            <h3>Get the source <em class="tag">Coming soon</em></h3>
+            <p>The source repository is not published yet. When it is, its address will be on this page: clone it and change into its folder.</p>
+            <pre><code>cd overseer</code></pre>
+          </div>
+        </li>
+        <li>
+          <div>
+            <h3>Download VSCodium once</h3>
+            <p>The Mac app is built on VSCodium, the open-source build of the VS Code editor. Download the archive pinned in <code>standalone/base.json</code>; the build checks its SHA-256 before using it.</p>
+            <pre><code>curl -LO https://github.com/VSCodium/vscodium/releases/download/1.143.17183/VSCodium-darwin-arm64-1.143.17183.zip</code></pre>
+          </div>
+        </li>
+        <li>
+          <div>
+            <h3>Build the daemon and the app's code</h3>
+            <p>This builds <code>overseerd</code> in release mode and packs it with the app's Overseer code into one package.</p>
+            <pre><code>npm ci --prefix extension/branch-diff/tooling/review --ignore-scripts
+npm ci --prefix extension/tooling/vsce --ignore-scripts
+node extension/scripts/package.js</code></pre>
+          </div>
+        </li>
+        <li>
+          <div>
+            <h3>Install the app</h3>
+            <p>This builds <code>~/Applications/Overseer.app</code> from the archive and the package.</p>
+            <pre><code>node scripts/standalone install \
+  --archive "$PWD/VSCodium-darwin-arm64-1.143.17183.zip" \
+  --vsix "$PWD/extension/overseer-0.1.0.vsix"</code></pre>
+          </div>
+        </li>
+        <li>
+          <div>
+            <h3>Open it and start an agent</h3>
+            <p>Open Overseer, add an account and start an agent with <kbd>⌥⌘N</kbd>. The app starts the daemon when it needs it. Quitting the app leaves the daemon and its agents running.</p>
+          </div>
+        </li>
+      </ol>
+
+      <div class="prose">
+        <h3>The terminal app</h3>
+        <p>The terminal app reads the same daemon. Press <kbd>?</kbd> in it for every key.</p>
+        <pre><code>cargo build --release -p overseer-tui
+target/release/overseer-tui</code></pre>
+
+        <h3>Updating</h3>
+        <p><code>scripts/deploy</code> builds the latest source in its own clone, waits until no agents are running, installs the new daemon and rebuilds the app. <code>scripts/deploy --rollback</code> returns to the previous build.</p>
+
+        <h3>Where your data lives</h3>
+        <p>Overseer keeps its data in <code>~/Library/Application Support/Overseer</code>. Worktrees are removed only when you choose <strong>Clean Up Worktree</strong> on an agent.</p>
+      </div>
+    </div>
+  </main>
+
+  <footer class="site-foot">
+    <div class="wrap">
+      <a class="brand" href="./"><img src="assets/brand/overseer-logo-256.png" alt="" width="22" height="22">Overseer</a>
+      <span>Free and open source under MIT or Apache-2.0, at your option.</span>
+      <nav aria-label="Footer">
+        <a href="install.html">Install</a>
+        <a href="licence.html">Licence</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>

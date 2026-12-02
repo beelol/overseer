@@ -1,0 +1,15 @@
+const assert=require('assert'),{summarize}=require('../standalone/network-log');
+const product={extensionsGallery:{serviceUrl:'https://open-vsx.org/vscode/gallery',controlUrl:'https://raw.githubusercontent.com/EclipseFdn/open-vsx.org/master/extension-control.json'}};
+const sample={events:[{params:{url:'https://open-vsx.org/vscode/gallery?token=private',headers:['Authorization: private']}},{params:{url:product.extensionsGallery.controlUrl}},{params:{url:'http://127.0.0.1:321/local'}}]};
+const summary=summarize(sample,product);assert.equal(summary.unexpected.length,0);assert(!JSON.stringify(summary).includes('private'));assert(summary.scope.includes('does not observe Node'));
+for(const url of ['https://dc.services.visualstudio.com/v2/track','https://raw.githubusercontent.com/unrelated/path'])assert.equal(summarize({events:[{params:{url}}]},product).unexpected.length,1);
+assert.equal(summarize({events:[{params:{url:product.extensionsGallery.serviceUrl,hostname:'telemetry.example.test'}}]},product).unexpected[0].hostname,'telemetry.example.test');
+assert.throws(()=>summarize({events:[]},product),/actual Chromium/);assert.throws(()=>summarize({events:[{params:{headers:['private']}}]},product),/empty destination/);
+console.log('Network destination metadata sanitization, configured origins and empty-proof refusal PASS');
+const redirected={events:[{source:{id:7},params:{url:product.extensionsGallery.serviceUrl+'/asset'}},{source:{id:7},params:{location:'https://content.example.test/exact.png?private=secret'}},{source:{id:8},params:{url:'https://content.example.test/exact.png',hostname:'content.example.test'}}]};
+assert.equal(summarize(redirected,product).unexpected.length,0);
+assert.deepEqual(summarize(redirected,product).observedGalleryRedirects,['https://content.example.test/exact.png']);
+assert(!JSON.stringify(summarize(redirected,product)).includes('secret'));
+assert(summarize({events:[...redirected.events,{params:{url:'https://content.example.test/other.png'}}]},product).unexpected.length);
+assert(summarize({events:[redirected.events[0],{source:{id:999},params:{location:'https://content.example.test/exact.png'}},redirected.events[2]]},product).unexpected.length);
+console.log('Only exact HTTPS asset redirects proven by the configured gallery request are allowed PASS');

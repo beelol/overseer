@@ -1,0 +1,24 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    dependencies:
+      '@anthropic-ai/claude-code-darwin-x64':
+        specifier: 2.1.311
+        version: 2.1.311
+
+packages:
+
+  '@anthropic-ai/claude-code-darwin-x64@2.1.311':
+    resolution: {integrity: sha512-DEMAnoIk6qVaZ7r+o/QsFH532HOO9c6I+0mE2WuTygq5H8Gr7jgzpK7HVB6d1xzAuliu6MEw32G+oo//gYuvqw==}
+    cpu: [x64]
+    os: [darwin]
+
+snapshots:
+
+  '@anthropic-ai/claude-code-darwin-x64@2.1.311': {}

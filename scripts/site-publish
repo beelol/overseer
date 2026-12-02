@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# Puts the website (site/) into a local clone of its public repository, ready to commit and push.
+#
+#   scripts/site-publish CLONE
+#
+# CLONE is a Git work tree: a clone of the public repository, or a new `git init` folder before the
+# repository exists. The script
+#   1. builds site/ (node site/build.js) and stops if that changed a file: only committed pages,
+#      pictures and generated files are published;
+#   2. writes the tree to publish to a temporary folder (node site/build.js --out, which runs the
+#      site's check first): the site as it is served, LICENSE-MIT and LICENSE-APACHE, REUSE.toml with
+#      LICENSES/, a README and .nojekyll;
+#   3. scans that tree and stops on any finding: scripts/release/leak-scan --ocr (personal data and the
+#      private terms, in the files and in the text of the pictures), gitleaks (secrets) and reuse lint
+#      (every file has its licence);
+#   4. makes CLONE's files exactly that tree (rsync --delete; .git is left alone) and prints its status.
+# It never commits or pushes: publishing is the owner's decision each time. Read the status, then
+# commit and push from CLONE. A commit there is public together with its author, so the script ends
+# by printing the name and address Git would sign it with in CLONE.
+#
+# Needs node, python3, tesseract and ImageMagick (leak-scan --ocr), gitleaks, uvx (reuse), rsync and git.
+set -euo pipefail
+
+REUSE=6.3.0 # the version scripts/release/licenses runs
+MARK='# The Overseer website' # the first line of the public repository's README (site/build.js)
+
+[ $# -eq 1 ] || { sed -n '2,21p' "$0" >&2; exit 2; }
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+for tool in node python3 tesseract magick gitleaks uvx rsync git; do
+  command -v "$tool" >/dev/null || { echo "site-publish: needs $tool" >&2; exit 2; }
+done
+
+# The clone: a work tree of its own, either still empty or already holding the published site.
+[ -d "$1" ] || { echo "site-publish: $1 is not a folder" >&2; exit 2; }
+clone=$(cd "$1" && pwd -P)
+[ "$(git -C "$clone" rev-parse --show-toplevel 2>/dev/null)" = "$clone" ] || { echo "site-publish: $clone is not the top of a Git work tree (clone the public repository, or git init a new folder)" >&2; exit 2; }
+[ "$clone" != "$root" ] || { echo "site-publish: $clone is Overseer's own repository" >&2; exit 2; }
+if [ -n "$(find "$clone" -mindepth 1 -maxdepth 1 ! -name .git -print -quit)" ] && [ "$(head -n 1 "$clone/README.md" 2>/dev/null)" != "$MARK" ]; then
+  echo "site-publish: $clone holds other files (its README does not start with \"$MARK\"); nothing was changed" >&2; exit 2
+fi
+
+cd "$root"
+node site/build.js
+if [ -n "$(git status --porcelain -- site)" ]; then
+  git status --short -- site >&2
+  echo "site-publish: site/ has changes that are not committed (above); commit them first" >&2; exit 1
+fi
+
+tmp=${TMPDIR:-/tmp}
+work=$(mktemp -d "${tmp%/}/site-publish.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+tree=$work/tree
+node site/build.js --out "$tree"
+
+if [ -x scripts/release/leak-scan ]; then scripts/release/leak-scan --ocr "$tree"; fi
+gitleaks dir "$tree" --no-banner --redact
+uvx --quiet --from "reuse[charset-normalizer]==$REUSE" reuse --root "$tree" lint
+
+rsync -a --delete --exclude=/.git "$tree"/ "$clone"/
+echo "site-publish: $clone now holds the site at $(git rev-parse --short HEAD). Its status:"
+git -C "$clone" status --short
+echo "site-publish: nothing was committed or pushed. To publish: git -C \"$clone\" add -A, commit and push."
+echo "site-publish: a commit made there is public with its author, now: $(git -C "$clone" config user.name) <$(git -C "$clone" config user.email)> (git -C \"$clone\" config user.name and user.email set another)"

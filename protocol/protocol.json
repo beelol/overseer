@@ -1,0 +1,4511 @@
+{
+  "about": "Overseer's daemon protocol: every method, its class for devices, and its phone status. The gateway's checks (daemon/src/gateway/classes.rs) and the app's types (phone/scripts/gen-protocol.mjs) are both built from this file. A daemon method that is missing here fails the test suite. A method marked planned is not built yet: the daemon refuses it as unknown, and the test suite fails if it is dispatched while still marked planned.",
+  "version": 1,
+  "classes": {
+    "self": "The calling device's own session and settings. Every device.",
+    "read": "Reads state. Every device.",
+    "control": "Changes something. Full control devices only, with a request id.",
+    "mac_only": "Never from a device."
+  },
+  "shapes": "How shapes are written: string, number, boolean, null, json (anything); T? may be null or absent; T[] is a list; record<T> is an object with any keys; 'a'|'b' is one of these texts; a name is a type from `types`; an object lists its fields. A daemon test checks real results and events against these shapes, and the app's types are generated from them.",
+  "types": {
+    "RunStatus": "'queued'|'starting'|'running'|'waiting_for_user'|'completed'|'failed'|'interrupted'|'disconnected'|'unknown'",
+    "Scope": "'full'|'watch'",
+    "Task": {
+      "id": "string",
+      "title": "string",
+      "prompt": "string",
+      "repo_root": "string",
+      "target_ref": "string?",
+      "workspace_id": "string",
+      "start_snapshot": "string?",
+      "fork_commit": "string?",
+      "fork_provenance": "string?",
+      "created_ms": "number",
+      "archived_ms": "number?",
+      "started_on": "StartedOn?",
+      "account": "json?",
+      "account_switch": "json?"
+    },
+    "StartedOn": {
+      "group_id": "string?",
+      "group": "string",
+      "profile_id": "string",
+      "account": "string",
+      "label": "string"
+    },
+    "AccountGroup": {
+      "id": "string",
+      "name": "string",
+      "enabled": "boolean",
+      "accounts": "string[]",
+      "accounts_off": "string[]?",
+      "needs_group": "json?",
+      "overseer_use_accounts": "string[]?",
+      "deletable": "boolean",
+      "overseer_use": "boolean",
+      "notice": "string?"
+    },
+    "Workspace": {
+      "id": "string",
+      "path": "string",
+      "repo_root": "string",
+      "common_dir": "string",
+      "kind": "'worktree'|'current'",
+      "branch": "string?",
+      "owner_run_id": "string?",
+      "initial_dirty": "json",
+      "created_ms": "number",
+      "removed_ms": "number?"
+    },
+    "HarnessSession": {
+      "harness": "'claude'|'codex'",
+      "session_id": "string",
+      "file": "string",
+      "bytes": "number",
+      "cwd": "string",
+      "branch": "string?",
+      "title": "string",
+      "first_prompt": "string",
+      "started_ms": "number?",
+      "last_activity_ms": "number?",
+      "messages": "number",
+      "messages_capped": "boolean",
+      "skipped_lines": "number",
+      "profile_id": "string",
+      "profile_name": "string",
+      "account_kind": "'desktop'|'overseer'",
+      "git": "boolean",
+      "exists": "boolean"
+    },
+    "HarnessSessionSource": {
+      "harness": "'claude'|'codex'",
+      "profile_id": "string",
+      "profile_name": "string",
+      "kind": "'desktop'|'overseer'",
+      "folder": "string",
+      "exists": "boolean",
+      "sessions": "number"
+    },
+    "Attention": {
+      "kind": "string",
+      "request_id": "string",
+      "tool": "string?",
+      "input": "json",
+      "typed_native": "boolean?",
+      "native_tool": "string?",
+      "revision": "number?",
+      "reason_code": "string?",
+      "target": "string?",
+      "command": "string?",
+      "message": "string?"
+    },
+    "Goal": {
+      "run_id": "string?",
+      "revision": "number",
+      "condition": "string",
+      "check": "json",
+      "state": "string",
+      "reason": "string",
+      "continuations": "number?",
+      "limits": "json",
+      "set_ms": "number",
+      "set_by": "string?",
+      "checks": "json[]?",
+      "parts": "json[]?",
+      "owner_check": "json?"
+    },
+    "Run": {
+      "id": "string",
+      "task_id": "string",
+      "parent_run_id": "string?",
+      "harness": "string",
+      "harness_version": "string?",
+      "profile_id": "string?",
+      "model": "string?",
+      "effort": "string?",
+      "workspace_id": "string",
+      "native_id": "string?",
+      "status": "RunStatus",
+      "exit_reason": "string?",
+      "plain_reason": "string?",
+      "created_ms": "number",
+      "ended_ms": "number?",
+      "title": "string",
+      "relation_source": "string?",
+      "relation_confidence": "string?",
+      "capabilities": "json",
+      "process_generation": "number",
+      "attention": "Attention?",
+      "queue": "QueueSnapshot?",
+      "account_group_off": "string?",
+      "permission_mode": "json?",
+      "pending_requests": "PendingRequest[]?",
+      "pending_count": "number?",
+      "goal": "Goal?"
+    },
+    "Turn": {
+      "id": "string",
+      "run_id": "string",
+      "n": "number",
+      "prompt": "string",
+      "snapshot_id": "string?",
+      "started_ms": "number",
+      "ended_ms": "number?",
+      "status": "string"
+    },
+    "Account": {
+      "provider": "string",
+      "plan": "string?",
+      "email": "string?",
+      "default": "boolean",
+      "name": "string",
+      "label": "string",
+      "short": "string",
+      "tip": "string?"
+    },
+    "Profile": {
+      "id": "string",
+      "name": "string",
+      "harness": "string",
+      "home": "string?",
+      "is_system": "boolean",
+      "created_ms": "number",
+      "account": "Account?"
+    },
+    "Event": {
+      "seq": "number",
+      "ts": "number",
+      "task_id": "string?",
+      "run_id": "string?",
+      "kind": "string",
+      "source": "string",
+      "confidence": "string",
+      "payload": "json"
+    },
+    "Change": {
+      "status": "string",
+      "path": "string",
+      "old_path": "string?"
+    },
+    "GitStatus": {
+      "branch": "string?",
+      "head": "string?",
+      "staged": "Change[]",
+      "unstaged": "Change[]",
+      "untracked": "string[]",
+      "conflicted": "string[]"
+    },
+    "ClientManualSelection": {
+      "account": "string",
+      "harness": "string",
+      "model": "string",
+      "efforts": "record<string>?"
+    },
+    "ClientPinChange": {
+      "run_id": "string",
+      "on": "boolean"
+    },
+    "ClientPreferences": {
+      "manual": "ClientManualSelection?",
+      "agent_manual": "ClientManualSelection?",
+      "pins": "string[]"
+    },
+    "State": {
+      "cursor": "number",
+      "tasks": "Task[]",
+      "account_groups": "AccountGroup[]?",
+      "account_group_settings": "json?",
+      "task_mode": "string?",
+      "runs": "Run[]",
+      "workspaces": "Workspace[]",
+      "profiles": "Profile[]",
+      "turns": "record<Turn[]>",
+      "oversight": "record<json>",
+      "overseer": "json",
+      "landings": "record<json>",
+      "reviewed": "record<number>?",
+      "client_preferences": "ClientPreferences?",
+      "daemon": {
+        "pid": "number",
+        "started_ms": "number",
+        "version": "string",
+        "parser_version": "string",
+        "swarm_storage": "'blocked'|'ready'"
+      }
+    },
+    "ModelCatalog": {
+      "observed_ms": "number",
+      "expires_ms": "number",
+      "models": "CatalogModel[]"
+    },
+    "CatalogModel": {
+      "model": "string",
+      "displayName": "string?",
+      "efforts": "string[]",
+      "default_effort": "string?",
+      "is_default": "boolean",
+      "modalities": "string[]",
+      "upgrade": "string?",
+      "specialty": "string?"
+    },
+    "Harness": {
+      "harness": "string",
+      "program": "string?",
+      "version": "string?",
+      "installed": "boolean",
+      "capabilities": "json",
+      "pin": "HarnessPin?"
+    },
+    "HarnessPin": {
+      "tool": "string",
+      "name": "string?",
+      "version": "string?",
+      "reports": "string?",
+      "state": "'installed'|'installing'|'failed'|'missing'|'unpinned'",
+      "program": "string?",
+      "error": "string?",
+      "attempts_failed": "number?",
+      "source": "json?"
+    },
+    "Comparison": {
+      "mode": "string",
+      "label": "string",
+      "base": "string?",
+      "available": "boolean",
+      "default": "boolean?",
+      "detail": "string?",
+      "inherited": "boolean?",
+      "provenance": "string?",
+      "branch": "string?",
+      "snapshot": "json?"
+    },
+    "FileSide": {
+      "exists": "boolean",
+      "size": "number",
+      "kind": "'text'|'missing'|'binary'|'too_large'|'link'|'directory'|'special'",
+      "text": "string?",
+      "note": "string?"
+    },
+    "Hunk": {
+      "key": "string",
+      "base_start": "number",
+      "base_lines": "string[]",
+      "modified_start": "number",
+      "modified_lines": "string[]",
+      "reviewed": "boolean"
+    },
+    "Mark": {
+      "key": "string",
+      "path": "string",
+      "at_ms": "number",
+      "by": "string"
+    },
+    "TreeEntry": {
+      "name": "string?",
+      "path": "string",
+      "dir": "boolean",
+      "symlink": "boolean?",
+      "status": "string?",
+      "changes_inside": "number",
+      "deleted": "boolean?"
+    },
+    "NotificationSettings": {
+      "enabled": "boolean",
+      "kinds": {
+        "permission": "boolean",
+        "question": "boolean",
+        "failure": "boolean",
+        "finished": "boolean"
+      },
+      "show_text": "boolean",
+      "token": "string?",
+      "environment": "string",
+      "bundle": "string?"
+    },
+    "KnownRepo": {
+      "root": "string",
+      "name": "string",
+      "last_used_ms": "number",
+      "exists": "boolean",
+      "branch": "string?",
+      "default_branch": "string?"
+    },
+    "VoiceCapturedTurn": {
+      "id": "string",
+      "requests": "string[]",
+      "asked_again": "boolean",
+      "started_seq": "number",
+      "cause": "string"
+    },
+    "QueuedMessage": {
+      "id": "number",
+      "ts": "number",
+      "source": "string",
+      "text": "string",
+      "redirect": "boolean"
+    },
+    "QueueSnapshot": {
+      "paused": "boolean",
+      "messages": "QueuedMessage[]"
+    },
+    "QueuedDelivery": {
+      "delivery": "'queued'"
+    },
+    "FollowUpResult": "Turn|QueuedDelivery",
+    "NativeSessionGrant": {
+      "v": "number",
+      "harness": "'claude'|'codex-app'",
+      "family": "'can_use_tool'|'item/commandExecution/requestApproval'",
+      "scope": "'session'",
+      "digest": "string",
+      "host_replay_qualified": "boolean"
+    },
+    "ModScope": {
+      "kind": "'all_agents'|'repository'|'watchers'|'agent'|'overseer'",
+      "repo_key": "string?",
+      "run_id": "string?"
+    },
+    "ModFilters": {
+      "harnesses": "string[]",
+      "accounts": "string[]",
+      "models": "string[]"
+    },
+    "ModBindingInput": {
+      "id": "string?",
+      "mod_id": "string",
+      "version": "string",
+      "fingerprint": "string",
+      "scope": "ModScope",
+      "enabled": "boolean",
+      "required": "boolean?",
+      "locked": "boolean?",
+      "filters": "ModFilters?"
+    },
+    "ModBinding": {
+      "id": "string",
+      "mod_id": "string",
+      "version": "string",
+      "fingerprint": "string",
+      "scope": "ModScope",
+      "enabled": "boolean",
+      "required": "boolean",
+      "locked": "boolean",
+      "filters": "ModFilters",
+      "changed_ms": "number",
+      "actor": "string"
+    },
+    "ModVersion": {
+      "id": "string",
+      "version": "string",
+      "fingerprint": "string",
+      "manifest": "json",
+      "source": "string",
+      "installed_ms": "number",
+      "files": "json[]",
+      "pin": "json?",
+      "tier": "string?",
+      "skills": "string[]?",
+      "sources": "json?"
+    },
+    "ModContext": {
+      "run_id": "string",
+      "role": "string",
+      "repo_key": "string",
+      "harness": "string",
+      "harness_version": "string?",
+      "account_id": "string?",
+      "model": "string?",
+      "native_thread_exists": "boolean",
+      "local_model_selection": "boolean"
+    },
+    "ModDecision": {
+      "binding_id": "string",
+      "mod_id": "string",
+      "fingerprint": "string",
+      "status": "'selected'|'disabled'|'overridden'|'filtered'|'not_in_scope'|'unqualified'|'context_bypassed'|'unsupported_context'|'unsupported_program'|'not_for_harness'|'unavailable'",
+      "reason": "string",
+      "required": "boolean",
+      "delivery": "'unsupported'|'message_text'|'native_instructions'|'per_turn_context'|'native_result_transform'|'native_system_prompt'|'native_developer_instructions'|'bypassed'|'user_settings'|'user_settings_excluded'",
+      "activation": "'next_turn'|'next_thread'",
+      "children": "'yes'|'no'|'unknown'|'parent_turn'"
+    },
+    "ModPlan": {
+      "revision": "number",
+      "versions": "ModVersion[]",
+      "execution_order": "string[]",
+      "context_provider": "json?",
+      "hooks": "json?",
+      "rules_text": "string",
+      "style_text": "string",
+      "decisions": "ModDecision[]",
+      "user_settings": "json?"
+    },
+    "AppliedMods": {
+      "context": "ModContext",
+      "desired": "ModPlan",
+      "last_turn": "TurnModSnapshot?",
+      "pending": "boolean",
+      "inheritance": "ModInheritance?",
+      "result_measurement": "ModResultMeasurement",
+      "user_settings_folder": "json?",
+      "support": "json",
+      "notice": "string"
+    },
+    "ModResultMeasurement": {
+      "scope": "string",
+      "raw_results": "number",
+      "transformed_results": "number",
+      "bypassed_results": "number",
+      "raw_bytes_for_transformed_results": "number",
+      "replacement_bytes": "number",
+      "estimated_reduction_bytes": "number",
+      "estimated_reduction_percent": "number?",
+      "reported_usage": "ModReportedUsage?",
+      "reported_turn_tokens": "number?",
+      "reported_cache_usage": "number?",
+      "reported_cost": "number?",
+      "retrieval_overhead_bytes": "number?",
+      "notice": "string"
+    },
+    "ModReportedUsage": {
+      "samples": "number",
+      "input_tokens": "number?",
+      "output_tokens": "number?",
+      "cached_input_tokens": "number?",
+      "reasoning_output_tokens": "number?",
+      "cost_usd": "number?",
+      "observations": "ModUsageObservations"
+    },
+    "ModUsageObservations": {
+      "input": "number",
+      "output": "number",
+      "cache": "number",
+      "reasoning": "number",
+      "cost": "number"
+    },
+    "ModInheritance": {
+      "state": "string",
+      "parent_run_id": "string",
+      "parent_turn_id": "string?",
+      "plan_fingerprint": "string?",
+      "applied_fingerprints": "string[]",
+      "text_digest": "string?",
+      "delivery": "string?",
+      "note": "string"
+    },
+    "TurnModSnapshot": {
+      "turn_id": "string",
+      "run_id": "string",
+      "plan": "ModPlan",
+      "plan_fingerprint": "string",
+      "context": "ModContext",
+      "binding_snapshot": "ModBinding[]",
+      "delivery": "'none'|'unsupported'|'message_text'|'native_system_prompt'|'native_developer_instructions'|'native_result_transform'|'per_turn_context'|'per_turn_context_and_native_result_transform'|'per_turn_context_and_native_system_prompt'|'context_bypassed'",
+      "transport": "string",
+      "activation": "'next_turn'",
+      "children": "'unknown'",
+      "text": "string",
+      "context_delivery": "json?",
+      "digest": "string",
+      "added_bytes": "number",
+      "added_bytes_scope": "'injected_text_only'?",
+      "native_skill_catalog_bytes": "number?",
+      "applied_fingerprints": "string[]",
+      "outcome": "'prepared'|'transport_accepted'|'failed_before_effect'|'uncertain_after_effect'",
+      "outcome_ms": "number",
+      "outcome_detail": "string?",
+      "planned_fingerprints": "string[]",
+      "text_redacted": "boolean"
+    },
+    "PendingLifecycle": "'pending'|'claimed'|'answered_awaiting_native'|'uncertain'|'unsupported'|'native_resolved'|'cancelled'|'process_ended'|'process_unknown'",
+    "PendingPermissionRequest": {
+      "key": "string",
+      "revision": "number",
+      "run_id": "string",
+      "process_run_id": "string",
+      "lifecycle": "PendingLifecycle",
+      "default_to_no": "boolean",
+      "suppress_always": "boolean",
+      "reason_code": "string",
+      "bool_compatible": "boolean",
+      "family": "'command'|'file'|'tool'",
+      "target": "string?",
+      "choices": "PendingChoice[]?",
+      "actor": "PendingActor?",
+      "input": "PendingInput?",
+      "requested_scope": "PendingPermissionScope?",
+      "capability": "PendingCapability?",
+      "external_step": "PendingExternalStep?",
+      "agent": "PendingAgent?"
+    },
+    "PendingQuestionOption": {
+      "label": "string",
+      "description": "string",
+      "key": "string?"
+    },
+    "PendingQuestionField": {
+      "key": "string",
+      "header": "string",
+      "question": "string",
+      "options": "PendingQuestionOption[]",
+      "secret_input": "boolean",
+      "label": "string?",
+      "type": "string?",
+      "required": "boolean?",
+      "multiple": "boolean?",
+      "allow_other": "boolean?"
+    },
+    "PendingQuestionRequest": {
+      "key": "string",
+      "revision": "number",
+      "run_id": "string",
+      "process_run_id": "string",
+      "lifecycle": "PendingLifecycle",
+      "default_to_no": "boolean",
+      "suppress_always": "boolean",
+      "reason_code": "string",
+      "bool_compatible": "boolean",
+      "family": "'questions'",
+      "questions": "PendingQuestionField[]",
+      "actor": "PendingActor?",
+      "choices": "PendingChoice[]?",
+      "input": "PendingInput?",
+      "requested_scope": "PendingPermissionScope?",
+      "capability": "PendingCapability?",
+      "agent": "PendingAgent?",
+      "target": "string?"
+    },
+    "PendingCapabilityRequest": {
+      "key": "string",
+      "revision": "number",
+      "run_id": "string",
+      "process_run_id": "string",
+      "lifecycle": "PendingLifecycle",
+      "default_to_no": "boolean",
+      "suppress_always": "boolean",
+      "reason_code": "string",
+      "bool_compatible": "boolean",
+      "family": "'permissions'|'form'|'external_form'|'url'|'verification'|'unsupported'",
+      "actor": "PendingActor?",
+      "choices": "PendingChoice[]?",
+      "input": "PendingInput?",
+      "requested_scope": "PendingPermissionScope?",
+      "capability": "PendingCapability?",
+      "agent": "PendingAgent?",
+      "target": "string?"
+    },
+    "PendingRequest": "PendingPermissionRequest|PendingQuestionRequest|PendingCapabilityRequest",
+    "PendingExternalStep": {
+      "kind": "'url'",
+      "label": "string",
+      "site": "string"
+    },
+    "PendingActor": {
+      "origin": "'local_owner'|'device'|'confirmed_voice'|'confirmed_overseer'",
+      "device_id": "string?",
+      "proposal": "string?"
+    },
+    "NativeDecisionAnswer": {
+      "kind": "'decision'",
+      "decision": "json"
+    },
+    "NativePermissionsAnswer": {
+      "kind": "'permissions'",
+      "permissions": "json",
+      "scope": "'turn'|'session'",
+      "strictAutoReview": "boolean?"
+    },
+    "NativeQuestionsAnswer": {
+      "kind": "'questions'",
+      "answers": "record<string[]>"
+    },
+    "NativeToolAnswer": {
+      "kind": "'tool'",
+      "allow": "boolean",
+      "message": "string?",
+      "updatedPermissions": "json?"
+    },
+    "NativeElicitationAnswer": {
+      "kind": "'elicitation'",
+      "action": "'accept'|'decline'|'cancel'",
+      "content": "json?"
+    },
+    "NativeRequestAnswer": "NativeDecisionAnswer|NativePermissionsAnswer|NativeQuestionsAnswer|NativeToolAnswer|NativeElicitationAnswer|NativeChoiceAnswer",
+    "NativeAnswerReceipt": {
+      "request_key": "string",
+      "revision": "number",
+      "delivery": "'written'|'not_written'|'uncertain'",
+      "lifecycle": "'pending'|'answered_awaiting_native'|'uncertain'"
+    },
+    "PermissionAnswerResult": "LegacyPermissionAnswerResult|NativeAnswerReceipt",
+    "LegacyPermissionAnswerResult": {
+      "ok": "boolean"
+    },
+    "PendingChoice": {
+      "key": "string",
+      "label": "string",
+      "effect": "'allow_once'|'allow_session'|'policy_amendment'|'deny'|'cancel'|'submit'",
+      "scope": "PendingChoiceScope?"
+    },
+    "PendingChoiceScope": {
+      "lifetime": "'once'|'turn'|'session'?",
+      "kind": "'execpolicy'|'network_policy'|'native_tool_policy'?",
+      "permissions": "PendingPermissionScope?",
+      "argv": "string[]?",
+      "host": "string?",
+      "action": "string?",
+      "updates": "json[]?"
+    },
+    "PendingPermissionScope": {
+      "entries": "PendingScopeEntry[]",
+      "legacy_read": "string[]",
+      "legacy_write": "string[]",
+      "glob_scan_max_depth": "number?",
+      "network_enabled": "boolean?"
+    },
+    "PendingScopeEntry": {
+      "kind": "'path'|'glob_pattern'|'special'",
+      "target": "string",
+      "access": "'read'|'write'|'deny'"
+    },
+    "PendingCapability": {
+      "name": "string",
+      "kind": "string?",
+      "server": "string?"
+    },
+    "PendingAgent": {
+      "run_id": "string",
+      "harness": "string"
+    },
+    "PendingInput": {
+      "kind": "'questions'|'form'",
+      "fields": "PendingInputField[]"
+    },
+    "PendingInputOption": {
+      "key": "string",
+      "label": "string",
+      "description": "string?"
+    },
+    "PendingInputField": {
+      "key": "string",
+      "label": "string",
+      "description": "string?",
+      "header": "string?",
+      "type": "'object'|'array'|'string'|'integer'|'number'|'boolean'|'null'",
+      "required": "boolean",
+      "secret_input": "boolean",
+      "multiple": "boolean?",
+      "allow_other": "boolean?",
+      "options": "PendingInputOption[]?",
+      "fields": "PendingInputField[]?",
+      "items": "PendingInputField?",
+      "minLength": "number?",
+      "maxLength": "number?",
+      "minimum": "number?",
+      "maximum": "number?",
+      "minItems": "number?",
+      "maxItems": "number?"
+    },
+    "NativeChoiceAnswer": {
+      "kind": "'choice'",
+      "choice_key": "string",
+      "fields": "record<json>?"
+    },
+    "AgentGoalCheck": {
+      "goal_revision": "number",
+      "run_id": "string",
+      "turn_id": "string",
+      "tool_id": "string",
+      "command": "string",
+      "exit_code": "number",
+      "evidence": "string"
+    },
+    "AgentGoal": {
+      "run_id": "string",
+      "revision": "number",
+      "condition": "string",
+      "check": "AgentGoalCommandConfig|AgentGoalOwnerConfig",
+      "state": "'working'|'waiting_on_you'|'paused'|'partial'|'done'|'stuck'|'cleared'",
+      "reason": "string",
+      "continuations": "number",
+      "limits": {
+        "continuations": "number",
+        "duration_ms": "number"
+      },
+      "set_ms": "number",
+      "checks": "AgentGoalResult[]",
+      "owner_check": "AgentGoalOwnerPending?",
+      "parts": "AgentGoalPart[]?"
+    },
+    "AgentGoalPart": {
+      "id": "string",
+      "condition": "string",
+      "state": "'active'|'blocked'|'done'",
+      "dependency_id": "string?",
+      "reason": "string",
+      "evidence": "string",
+      "blocked_ms": "number?",
+      "resumed_ms": "number?"
+    },
+    "AgentGoalInputPart": {
+      "id": "string",
+      "condition": "string",
+      "dependency_id": "string?"
+    },
+    "AgentGoalCommandConfig": {
+      "kind": "'command'",
+      "command": "string",
+      "execution": "'harness'",
+      "usage": "string"
+    },
+    "AgentGoalOwnerConfig": {
+      "kind": "'owner'"
+    },
+    "AgentGoalOwnerPending": {
+      "turn_id": "string",
+      "status": "'pending'"
+    },
+    "AgentGoalOwnerResult": {
+      "goal_revision": "number",
+      "run_id": "string",
+      "turn_id": "string",
+      "answer": "'holds'|'not_yet'",
+      "reason": "string"
+    },
+    "AgentGoalResult": "AgentGoalCheck|AgentGoalOwnerResult",
+    "AgentGoalInputCommand": {
+      "kind": "'command'",
+      "command": "string",
+      "execution": "'harness'"
+    },
+    "AgentGoalInputCheck": "AgentGoalInputCommand|AgentGoalOwnerConfig",
+    "GoalNeedAnswerResult": {
+      "revision": "number",
+      "part_id": "string",
+      "state": "'queued'|'accepted'"
+    },
+    "AddedRepo": {
+      "path": "string",
+      "name": "string",
+      "added_ms": "number"
+    }
+  },
+  "events": {
+    "account_groups": {
+      "action": "string",
+      "detail": "json",
+      "groups": "AccountGroup[]",
+      "new_tasks": "string?",
+      "new_tasks_asked": "boolean?"
+    },
+    "account_group_off": {
+      "notice": "string",
+      "group": "string?",
+      "group_id": "string?",
+      "messages": "string[]",
+      "overseer": "boolean?",
+      "data": "json?",
+      "why": "string?"
+    },
+    "account_switch": {
+      "from": "json",
+      "to": "json",
+      "reason": "string",
+      "why": "string",
+      "started_on": "string?",
+      "line": "string"
+    },
+    "account_switch_policy": {
+      "groups": "string[]?",
+      "accounts": "string[]?"
+    },
+    "client_preferences": {
+      "changed": "boolean"
+    },
+    "task_mode": {
+      "mode": "string",
+      "label": "string"
+    },
+    "watch_refused": {
+      "watch": "string",
+      "code": "string",
+      "message": "string"
+    },
+    "task_created": {
+      "task": "Task",
+      "run": "Run",
+      "workspace": "Workspace"
+    },
+    "task_archived": {
+      "archived": "boolean"
+    },
+    "turn_started": {
+      "turn": "Turn",
+      "snapshot": "string?"
+    },
+    "turn_done": {
+      "ok": "boolean",
+      "summary": "string?"
+    },
+    "status": {
+      "status": "RunStatus",
+      "reason": "string?",
+      "why": "string?",
+      "evidence": "json?",
+      "generation": "number?",
+      "program": "string?",
+      "need": "'permission'|'reply'|'sign_in'|'blocked'?",
+      "failure_class": "string?"
+    },
+    "session": {
+      "native_id": "string"
+    },
+    "output": {
+      "role": "string",
+      "text": "string"
+    },
+    "tool": {
+      "id": "string?",
+      "name": "string",
+      "summary": "string?"
+    },
+    "tool_result": {
+      "id": "string?",
+      "input": "json?",
+      "is_error": "boolean?",
+      "output": "json?",
+      "status": "string?"
+    },
+    "file_activity": {
+      "paths": "string[]",
+      "kind": "string",
+      "attribution": "string"
+    },
+    "permission": "Attention",
+    "permission_answered": {
+      "request_id": "string",
+      "allow": "boolean",
+      "by": "string?",
+      "always": "string?",
+      "grant": "NativeSessionGrant?"
+    },
+    "usage": "json",
+    "error": {
+      "class": "string",
+      "message": "string",
+      "semantic_authority": "boolean?",
+      "request": "json?",
+      "retry_after_ms": "number?",
+      "resets_at_ms": "number?",
+      "resets_text": "string?"
+    },
+    "retention": "json",
+    "review_seen": {
+      "marks": "record<number>"
+    },
+    "review_mark": {
+      "key": "string",
+      "path": "string",
+      "reviewed": "boolean"
+    },
+    "review_reject": {
+      "path": "string",
+      "key": "string",
+      "base": "string",
+      "lines_restored": "number",
+      "lines_removed": "number",
+      "file_removed": "boolean"
+    },
+    "pull_request": {
+      "url": "string",
+      "number": "number",
+      "branch": "string?"
+    },
+    "remote_command": {
+      "method": "string",
+      "device": "string",
+      "request_id": "string?"
+    },
+    "gateway_address_request": {},
+    "gateway_state": {
+      "state": "'on'|'off'|'waiting_for_tailscale'|'port_unavailable'",
+      "port": "number?",
+      "fingerprint": "string?",
+      "closed": "number?"
+    },
+    "gateway_sessions": {
+      "sessions": "number",
+      "device": "string",
+      "name": "string",
+      "change": "'connected'|'disconnected'"
+    },
+    "power": {
+      "awake": "boolean",
+      "why": "string",
+      "runs": "string[]?"
+    },
+    "push": {
+      "device": "string",
+      "name": "string",
+      "kind": "string",
+      "route": "string",
+      "outcome": "'sent'|'not_sent'",
+      "why": "string",
+      "fields": "string[]"
+    },
+    "profile": "json",
+    "child": {
+      "child": "Run",
+      "evidence": "json",
+      "workspace": "string"
+    },
+    "child_reparented": {
+      "child_run_id": "string",
+      "parent_run_id": "string"
+    },
+    "raw_unparsed": {
+      "text": "string",
+      "parser_version": "string"
+    },
+    "connection": {
+      "status": "json",
+      "previous": "json",
+      "first": "boolean?"
+    },
+    "trouble": {
+      "kind": "string",
+      "reason": "string",
+      "offers": "json?",
+      "choices": "json?",
+      "resets_at_ms": "number?",
+      "resets_text": "string?"
+    },
+    "overseer_turn_processed": {
+      "turn": "VoiceCapturedTurn",
+      "status": "string",
+      "source_seq": "number"
+    },
+    "overseer_message": {
+      "session": "string",
+      "message": "json",
+      "turn": "VoiceCapturedTurn?"
+    },
+    "queue_changed": {
+      "paused": "boolean?",
+      "removed": "number?",
+      "id": "number?",
+      "delivered": "number?"
+    },
+    "queued": {
+      "text": "string",
+      "detail": "json",
+      "paused": "boolean?"
+    },
+    "steered": {
+      "text": "string",
+      "id": "string",
+      "harness": "string",
+      "native": "boolean"
+    },
+    "mods_changed": {
+      "operation": "string",
+      "binding": "ModBinding?",
+      "binding_id": "string?",
+      "mod_id": "string?",
+      "fingerprint": "string?",
+      "revision": "number",
+      "ended_bindings": "string[]?",
+      "cleanup": "string?"
+    },
+    "mods_applied": {
+      "snapshot": "TurnModSnapshot"
+    },
+    "pending_request": "PendingRequest",
+    "pending_request_changed": "PendingRequest",
+    "native_request_diagnostic": {
+      "reason_code": "string",
+      "capability": "string",
+      "action": "string"
+    },
+    "worktree_files": {
+      "copied": "number",
+      "paths": "string[]",
+      "refused": "json[]",
+      "over_limit": "number",
+      "kept": "number",
+      "bytes": "number",
+      "summary": "string"
+    },
+    "worktree_setup": {
+      "phase": "'running'|'completed'|'failed'|'timed_out'|'retrying'|'continued'|'stopped'",
+      "command": "string?",
+      "timeout_ms": "number?",
+      "elapsed_ms": "number?",
+      "exit_code": "number?",
+      "output": "string?",
+      "message": "string?",
+      "is_error": "boolean?",
+      "status": "string?",
+      "by": "string?"
+    },
+    "harness_install": {
+      "phase": "'waiting'|'installed'|'failed'?",
+      "tool": "string?",
+      "name": "string?",
+      "text": "string?",
+      "installing": "boolean?",
+      "installed": "boolean?",
+      "failed": "string?",
+      "starting": "string[]?"
+    },
+    "rewind": {
+      "turn_id": "string",
+      "n": "number",
+      "files": "json",
+      "files_restored": "boolean",
+      "files_reason": "string?",
+      "turns_dropped": "number",
+      "conversation": "'native'|'handoff'|'fresh'",
+      "conversation_text": "string",
+      "checkpoint": "string",
+      "undo": "string?"
+    },
+    "forked": {
+      "from_run_id": "string",
+      "from_title": "string",
+      "turn_id": "string?",
+      "n": "number?",
+      "checkpoint": "string",
+      "conversation": "'native'|'handoff'|'fresh'",
+      "conversation_text": "string"
+    },
+    "fork": {
+      "run_id": "string",
+      "title": "string",
+      "turn_id": "string?",
+      "n": "number?"
+    },
+    "session_opened": {
+      "harness": "'claude'|'codex'",
+      "session_id": "string",
+      "file": "string",
+      "cwd": "string",
+      "mode": "'current'|'worktree'",
+      "native": "boolean",
+      "shown_turns": "number",
+      "total_turns": "number",
+      "earlier": "boolean",
+      "how": "string"
+    }
+  },
+  "methods": {
+    "hello": {
+      "class": "self",
+      "summary": "Say who is connecting; returns protocol, version and, for a device, its scope",
+      "phone": "available",
+      "params": {
+        "client": "string?"
+      },
+      "result": "json"
+    },
+    "ping": {
+      "class": "self",
+      "summary": "Keep the session alive; returns the daemon's time",
+      "phone": "available",
+      "params": {},
+      "result": {
+        "now_ms": "number"
+      }
+    },
+    "events.subscribe": {
+      "class": "self",
+      "summary": "Replay events after a cursor, then stream live events",
+      "phone": "available",
+      "params": {
+        "after": "number?",
+        "run_id": "string?"
+      },
+      "result": {
+        "subscribed": "boolean",
+        "after": "number",
+        "history_truncated": "boolean"
+      }
+    },
+    "device.notifications": {
+      "class": "self",
+      "summary": "Read or change this device's notification switches and push token",
+      "phone": "available",
+      "params": {
+        "enabled": "boolean?",
+        "show_text": "boolean?",
+        "kinds": "json?",
+        "token": "string?",
+        "environment": "string?",
+        "bundle": "string?"
+      },
+      "result": "NotificationSettings"
+    },
+    "client.preferences.get": {
+      "class": "mac_only",
+      "summary": "Read shared local editor defaults and pinned Agents",
+      "phone": "mac_only",
+      "reason": "Presentation preferences belong to the local editor clients",
+      "params": {},
+      "result": "ClientPreferences"
+    },
+    "client.preferences.set": {
+      "class": "mac_only",
+      "summary": "Update primary or Agent defaults and one pin without changing account policy",
+      "phone": "mac_only",
+      "reason": "Only local-owner connections may change editor defaults",
+      "params": {
+        "manual": "ClientManualSelection?",
+        "agent_manual": "ClientManualSelection?",
+        "pin": "ClientPinChange?"
+      },
+      "result": "ClientPreferences"
+    },
+    "ui.window": {
+      "class": "mac_only",
+      "summary": "Report focus and the selected local editor URI scheme",
+      "phone": "mac_only",
+      "reason": "Requires the recognized persistent local editor connection",
+      "params": {
+        "focused": "boolean",
+        "uri_scheme": "'vscode'|'vscode-insiders'|'vscodium'|'vscode-oss'|'code-oss'|'overseer-dev-app'|'overseer-desktop'?"
+      },
+      "result": {
+        "ok": "boolean"
+      }
+    },
+    "state": {
+      "class": "read",
+      "summary": "Every task, run, workspace and account profile",
+      "phone": "available",
+      "params": {},
+      "result": "State"
+    },
+    "harness.list": {
+      "class": "read",
+      "summary": "Installed harnesses with versions and capabilities",
+      "phone": "available",
+      "params": {},
+      "result": "Harness[]"
+    },
+    "harness.pins": {
+      "class": "read",
+      "summary": "The pinned agent tool versions and whether each is installed in Overseer's folder",
+      "phone": "available",
+      "params": {},
+      "result": "json"
+    },
+    "harness.install": {
+      "class": "mac_only",
+      "summary": "Retry installing a pinned agent tool after its bounded attempts failed",
+      "phone": "mac_only",
+      "reason": "It downloads and installs a program on the Mac",
+      "params": "json",
+      "result": "HarnessPin"
+    },
+    "profile.list": {
+      "class": "read",
+      "summary": "Account profiles",
+      "phone": "available",
+      "params": {},
+      "result": "Profile[]"
+    },
+    "profile.status": {
+      "class": "read",
+      "summary": "Sign-in state of one account profile",
+      "phone": "available",
+      "params": {
+        "id": "string"
+      },
+      "result": {
+        "profile_id": "string",
+        "installed": "boolean",
+        "logged_in": "boolean",
+        "program": "string?",
+        "version": "string?",
+        "method": "string?",
+        "identity": "json?",
+        "detail": "string?",
+        "account": "json?",
+        "expires_ms": "number?",
+        "note": "string?"
+      }
+    },
+    "repo.inspect": {
+      "class": "read",
+      "summary": "Branches, head and status of a repository Overseer knows",
+      "phone": "available",
+      "params": {
+        "path": "string"
+      },
+      "result": {
+        "root": "string",
+        "head": "string?",
+        "branch": "string?",
+        "default_branch": "string?",
+        "branches": "string[]",
+        "status": "GitStatus",
+        "overseer_own": "boolean"
+      }
+    },
+    "repo.known": {
+      "class": "read",
+      "summary": "The repositories Overseer has used",
+      "phone": "available",
+      "params": {},
+      "result": {
+        "repos": "KnownRepo[]"
+      }
+    },
+    "repo.added": {
+      "class": "read",
+      "summary": "The repositories added to Overseer's projects that are still there",
+      "phone": "available",
+      "params": {},
+      "result": {
+        "repos": "AddedRepo[]"
+      }
+    },
+    "repo.add": {
+      "summary": "Add a local Git repository to Overseer's projects",
+      "class": "mac_only",
+      "phone": "mac_only",
+      "params": {
+        "path": "string"
+      },
+      "result": {
+        "path": "string",
+        "name": "string",
+        "branch": "string?"
+      },
+      "reason": "Names a folder on the Mac; added from the Mac or by Overseer chat"
+    },
+    "repo.files": {
+      "class": "read",
+      "summary": "Files of a worktree or repository, for mentions",
+      "phone": "available",
+      "params": {
+        "workspace_id": "string?",
+        "repo": "string?",
+        "query": "string?",
+        "limit": "number?"
+      },
+      "result": {
+        "root": "string",
+        "files": "string[]"
+      }
+    },
+    "run.raw_output": {
+      "class": "read",
+      "summary": "The end of a run's raw output",
+      "phone": "available",
+      "params": {
+        "run_id": "string",
+        "max_bytes": "number?"
+      },
+      "result": {
+        "lines": "json[]",
+        "truncated": "boolean",
+        "note": "string?"
+      }
+    },
+    "run.turns": {
+      "class": "read",
+      "summary": "The turns of a run",
+      "phone": "available",
+      "params": {
+        "run_id": "string"
+      },
+      "result": "Turn[]"
+    },
+    "run.rewind_plan": {
+      "class": "mac_only",
+      "summary": "What rewinding an agent to one of your messages would do: the files that change and how its conversation continues",
+      "phone": "not_yet",
+      "reason": "Rewind and Fork (standalone audit G4) came after the phone's first milestone; they are in the agent's chat on the Mac, where its files and the confirmation are",
+      "params": {
+        "run_id": "string",
+        "turn_id": "string?"
+      },
+      "result": {
+        "run_id": "string",
+        "turn_id": "string",
+        "n": "number",
+        "prompt": "string",
+        "active": "boolean",
+        "files": "json",
+        "files_restored": "boolean",
+        "files_reason": "string?",
+        "turns_dropped": "number",
+        "checkpoint": "string",
+        "conversation": "'native'|'handoff'|'fresh'",
+        "conversation_text": "string"
+      }
+    },
+    "run.rewind": {
+      "class": "mac_only",
+      "summary": "Rewind an agent to just before one of your messages (or its last step): stop it, put its files back, continue its conversation from there",
+      "phone": "not_yet",
+      "reason": "Rewind and Fork (standalone audit G4) came after the phone's first milestone; they are in the agent's chat on the Mac, where its files and the confirmation are",
+      "params": {
+        "run_id": "string",
+        "turn_id": "string?"
+      },
+      "result": {
+        "run_id": "string",
+        "turn_id": "string",
+        "n": "number",
+        "prompt": "string",
+        "files": "json",
+        "files_restored": "boolean",
+        "conversation": "'native'|'handoff'|'fresh'",
+        "conversation_text": "string"
+      }
+    },
+    "run.fork": {
+      "class": "mac_only",
+      "summary": "Fork an agent from just before one of your messages (or after its last turn): a new agent in a new worktree, the original untouched",
+      "phone": "not_yet",
+      "reason": "Rewind and Fork (standalone audit G4) came after the phone's first milestone; they are in the agent's chat on the Mac, where its files and the confirmation are",
+      "params": {
+        "run_id": "string",
+        "turn_id": "string?"
+      },
+      "result": {
+        "task": "Task",
+        "run": "Run",
+        "workspace": "Workspace",
+        "prompt": "string?",
+        "conversation": "'native'|'handoff'|'fresh'",
+        "conversation_text": "string"
+      }
+    },
+    "harness.sessions": {
+      "class": "mac_only",
+      "summary": "Past Claude Code and Codex sessions of each account in these folders, newest first: the first prompt, when, the folder, the branch and how many messages (G5)",
+      "phone": "mac_only",
+      "reason": "They read the session files Claude Code and Codex keep on this Mac; the files never leave it",
+      "params": {
+        "folders": "string[]",
+        "harness": "'claude'|'codex'?",
+        "profile_id": "string?"
+      },
+      "result": {
+        "folders": "string[]",
+        "read": "HarnessSessionSource[]",
+        "sessions": "HarnessSession[]",
+        "limit": "number"
+      }
+    },
+    "harness.session.open": {
+      "class": "mac_only",
+      "summary": "Open a session started in plain Claude Code or Codex as an agent waiting for your message, with the earlier conversation in its chat; its next message resumes that session (G5)",
+      "phone": "mac_only",
+      "reason": "They read the session files Claude Code and Codex keep on this Mac; the files never leave it",
+      "params": {
+        "harness": "'claude'|'codex'|'codex-app'",
+        "profile_id": "string",
+        "session_id": "string",
+        "workspace_mode": "'current'|'worktree'?",
+        "title": "string?"
+      },
+      "result": {
+        "task": "Task",
+        "run": "Run",
+        "workspace": "Workspace",
+        "how": "string",
+        "shown_turns": "number",
+        "total_turns": "number",
+        "earlier": "boolean",
+        "file": "string"
+      }
+    },
+    "run.active": {
+      "class": "read",
+      "summary": "Runs that are active now",
+      "phone": "available",
+      "params": {
+        "for_deploy": "boolean?"
+      },
+      "result": "Run[]"
+    },
+    "events.list": {
+      "class": "read",
+      "summary": "A page of events",
+      "phone": "available",
+      "params": {
+        "run_id": "string?",
+        "after": "number?",
+        "limit": "number?"
+      },
+      "result": {
+        "events": "Event[]",
+        "oldest_retained": "number?"
+      }
+    },
+    "comparison.options": {
+      "class": "read",
+      "summary": "The comparisons a run offers",
+      "phone": "available",
+      "params": {
+        "run_id": "string",
+        "branch": "string?"
+      },
+      "result": {
+        "run_id": "string",
+        "workspace": "Workspace",
+        "head": "string?",
+        "branch": "string?",
+        "branches": "string[]",
+        "options": "Comparison[]",
+        "folder_edits": "boolean"
+      }
+    },
+    "workspace.diff": {
+      "class": "read",
+      "summary": "The diff of a workspace against a comparison",
+      "phone": "available",
+      "params": {
+        "workspace_id": "string",
+        "base": "string",
+        "status": "boolean?"
+      },
+      "result": {
+        "workspace_id": "string",
+        "root": "string",
+        "base": "string",
+        "current_tree": "string",
+        "index_tree": "string",
+        "head": "string?",
+        "changes": "Change[]",
+        "status": "GitStatus?"
+      }
+    },
+    "workspace.status": {
+      "class": "read",
+      "summary": "Git status of a workspace",
+      "phone": "available",
+      "params": {
+        "workspace_id": "string"
+      },
+      "result": "GitStatus"
+    },
+    "workspace.changes": {
+      "class": "read",
+      "summary": "Changed files of a workspace since the task started",
+      "phone": "available",
+      "params": {
+        "workspace_id": "string"
+      },
+      "result": {
+        "files": "number",
+        "added": "number",
+        "removed": "number",
+        "names": "string[]",
+        "base": "string?"
+      }
+    },
+    "workspace.tree": {
+      "class": "read",
+      "summary": "One directory of a worktree",
+      "phone": "available",
+      "params": {
+        "workspace_id": "string",
+        "dir": "string?"
+      },
+      "result": {
+        "workspace_id": "string",
+        "root": "string",
+        "dir": "string",
+        "base": "string?",
+        "entries": "TreeEntry[]",
+        "total": "number",
+        "truncated": "boolean",
+        "changed_total": "number"
+      }
+    },
+    "workspace.file": {
+      "class": "read",
+      "summary": "One file of a workspace, at a comparison and in the working copy",
+      "phone": "available",
+      "params": {
+        "workspace_id": "string",
+        "path": "string",
+        "base": "string?"
+      },
+      "result": {
+        "workspace_id": "string",
+        "path": "string",
+        "base": "string?",
+        "before": "FileSide",
+        "now": "FileSide"
+      }
+    },
+    "workspace.hunks": {
+      "class": "read",
+      "summary": "The changes of one file as hunks, with their keys and reviewed marks",
+      "phone": "available",
+      "params": {
+        "workspace_id": "string",
+        "path": "string",
+        "base": "string",
+        "run_id": "string?"
+      },
+      "result": {
+        "workspace_id": "string",
+        "path": "string",
+        "base": "string",
+        "shown": "boolean",
+        "why": "string?",
+        "hunks": "Hunk[]",
+        "before": {
+          "exists": "boolean",
+          "kind": "string",
+          "lines": "number?"
+        },
+        "now": {
+          "exists": "boolean",
+          "kind": "string",
+          "lines": "number?"
+        }
+      }
+    },
+    "workspace.cleanup_plan": {
+      "class": "read",
+      "summary": "What cleaning up a worktree would remove",
+      "phone": "available",
+      "params": {
+        "workspace_id": "string"
+      },
+      "result": {
+        "workspace": "Workspace",
+        "active_runs": "json[]",
+        "dirty": "GitStatus?",
+        "removable": "boolean",
+        "reason": "string"
+      }
+    },
+    "workspace.pr_plan": {
+      "class": "read",
+      "summary": "What opening a pull request would do",
+      "phone": "available",
+      "params": {
+        "workspace_id": "string"
+      },
+      "result": "json"
+    },
+    "workspace.merge_plan": {
+      "class": "read",
+      "summary": "What merging back would do",
+      "phone": "available",
+      "params": {
+        "workspace_id": "string"
+      },
+      "result": "json"
+    },
+    "workspace.merge_message": {
+      "class": "read",
+      "summary": "The proposed commit message for merging back",
+      "phone": "available",
+      "params": {
+        "workspace_id": "string",
+        "after_seq": "number?"
+      },
+      "result": {
+        "subject": "string",
+        "body": "string",
+        "message": "string",
+        "style": "string",
+        "source": "'summary'|'files'|'agent'",
+        "can_ask": "boolean",
+        "strategy": "'squash'|'merge'|'rebase'"
+      }
+    },
+    "review.marks": {
+      "class": "read",
+      "summary": "The hunks marked reviewed for a run",
+      "phone": "available",
+      "params": {
+        "run_id": "string"
+      },
+      "result": {
+        "run_id": "string",
+        "keys": "string[]",
+        "marks": "Mark[]"
+      }
+    },
+    "account.list": {
+      "class": "read",
+      "summary": "Accounts with sign-in state and plan",
+      "phone": "available",
+      "params": {},
+      "result": {
+        "accounts": "json[]",
+        "providers": "json[]",
+        "groups": "AccountGroup[]"
+      }
+    },
+    "account.usage": {
+      "class": "read",
+      "summary": "Usage and limits of one account",
+      "phone": "available",
+      "params": {
+        "id": "string"
+      },
+      "result": "json"
+    },
+    "search": {
+      "class": "read",
+      "summary": "Search tasks and runs",
+      "phone": "available",
+      "params": {
+        "query": "string?",
+        "limit": "number?"
+      },
+      "result": {
+        "task_ids": "string[]",
+        "ms": "number"
+      }
+    },
+    "daemon.last_notice": {
+      "class": "read",
+      "summary": "The last background notice",
+      "phone": "available",
+      "params": {},
+      "result": {
+        "notice": "json?"
+      }
+    },
+    "daemon.clients": {
+      "class": "read",
+      "summary": "How many watching UIs are connected",
+      "phone": "available",
+      "params": {},
+      "result": {
+        "ui": "number"
+      }
+    },
+    "task.create": {
+      "class": "control",
+      "summary": "Start an agent",
+      "phone": "available",
+      "params": {
+        "repo": "string",
+        "harness": "string",
+        "prompt": "string",
+        "title": "string?",
+        "workspace_mode": "'worktree'|'current'?",
+        "profile_id": "string?",
+        "target_ref": "string?",
+        "model": "string?",
+        "effort": "string?",
+        "required_tools": "string[]?",
+        "permission_mode": "string?",
+        "images": "json[]?",
+        "worktree_setup": "string?",
+        "worktree_setup_timeout_ms": "number?",
+        "allowed_groups": "string[]?",
+        "started_by": "'overseer'?"
+      },
+      "result": {
+        "task": "Task",
+        "run": "Run",
+        "workspace": "Workspace",
+        "setup": "'running'?",
+        "installing": "string?"
+      }
+    },
+    "run.setup.resolve": {
+      "class": "mac_only",
+      "summary": "Answer an agent whose worktree setup failed: continue without it, run it again, or stop",
+      "phone": "mac_only",
+      "reason": "A new worktree's setup is answered on the Mac; the phone can stop the agent",
+      "params": {
+        "run_id": "string",
+        "action": "'continue'|'retry'|'stop'"
+      },
+      "result": "json"
+    },
+    "task.archive": {
+      "class": "control",
+      "summary": "Archive or restore a task",
+      "phone": "available",
+      "params": {
+        "task_id": "string",
+        "archived": "boolean?"
+      },
+      "result": {
+        "task_id": "string",
+        "archived_ms": "number?"
+      }
+    },
+    "run.follow_up": {
+      "class": "control",
+      "summary": "Send a message to an agent",
+      "phone": "available",
+      "params": {
+        "run_id": "string",
+        "prompt": "string",
+        "model": "string?",
+        "effort": "string?",
+        "permission_mode": "string?",
+        "images": "json[]?"
+      },
+      "result": "FollowUpResult"
+    },
+    "run.interrupt": {
+      "class": "control",
+      "summary": "Stop an agent's turn",
+      "phone": "available",
+      "params": {
+        "run_id": "string"
+      },
+      "result": "json"
+    },
+    "run.release": {
+      "class": "control",
+      "summary": "End the idle command an agent waits on (an editor, a pager, a prompt), so it goes on",
+      "phone": "not_yet",
+      "reason": "It came with AC-337 after the phone's first milestone; on the phone, say \"stop what it waits on\" in Talk to Overseer",
+      "params": {
+        "run_id": "string"
+      },
+      "result": "json"
+    },
+    "run.permission": {
+      "class": "control",
+      "summary": "Allow or deny a permission request",
+      "phone": "available",
+      "params": {
+        "run_id": "string",
+        "request_id": "string",
+        "allow": "boolean",
+        "message": "string?",
+        "revision": "number?",
+        "always": "boolean?"
+      },
+      "result": "PermissionAnswerResult"
+    },
+    "runs.stop_all": {
+      "class": "control",
+      "summary": "Stop every active agent; the daemon keeps running",
+      "phone": "available",
+      "params": {},
+      "result": {
+        "interrupted": "string[]",
+        "failed": "json[]"
+      }
+    },
+    "workspace.cleanup": {
+      "class": "control",
+      "summary": "Remove a finished agent's worktree",
+      "phone": "available",
+      "params": {
+        "workspace_id": "string",
+        "discard_dirty": "boolean?"
+      },
+      "result": "json"
+    },
+    "workspace.pr_prepare": {
+      "class": "control",
+      "summary": "Commit and prepare the branch for a pull request",
+      "phone": "available",
+      "params": {
+        "workspace_id": "string",
+        "message": "string?"
+      },
+      "result": "json"
+    },
+    "workspace.pr_open": {
+      "class": "control",
+      "summary": "Open the pull request with the Mac's Git and GitHub credentials",
+      "phone": "available",
+      "params": {
+        "workspace_id": "string",
+        "title": "string?",
+        "body": "string?",
+        "draft": "boolean?",
+        "message": "string?"
+      },
+      "result": {
+        "url": "string",
+        "number": "number",
+        "reused": "boolean",
+        "branch": "string",
+        "target": "string",
+        "repo": "string",
+        "committed": "json",
+        "head": "string"
+      }
+    },
+    "workspace.pr_opened": {
+      "class": "control",
+      "summary": "Record a pull request that was opened",
+      "phone": "available",
+      "params": {
+        "workspace_id": "string",
+        "url": "string",
+        "number": "number?"
+      },
+      "result": {
+        "recorded": "boolean"
+      }
+    },
+    "workspace.merge_prepare": {
+      "class": "control",
+      "summary": "Prepare merging back",
+      "phone": "available",
+      "params": {
+        "workspace_id": "string",
+        "handoff": "boolean?",
+        "strategy": "'squash'|'merge'|'rebase'?",
+        "message": "string?"
+      },
+      "result": "json"
+    },
+    "workspace.merge_resolved": {
+      "class": "control",
+      "summary": "Say conflicts are resolved",
+      "phone": "available",
+      "params": {
+        "workspace_id": "string"
+      },
+      "result": "json"
+    },
+    "workspace.merge_complete": {
+      "class": "control",
+      "summary": "Complete merging back",
+      "phone": "available",
+      "params": {
+        "workspace_id": "string",
+        "strategy": "'squash'|'merge'|'rebase'?",
+        "message": "string?"
+      },
+      "result": "json"
+    },
+    "workspace.merge_abort": {
+      "class": "control",
+      "summary": "Abort merging back",
+      "phone": "available",
+      "params": {
+        "workspace_id": "string"
+      },
+      "result": "json"
+    },
+    "workspace.merge_message_ask": {
+      "class": "control",
+      "summary": "Ask the agent to write the commit message",
+      "phone": "available",
+      "params": {
+        "workspace_id": "string"
+      },
+      "result": {
+        "run_id": "string",
+        "turn": "json",
+        "after_seq": "number"
+      }
+    },
+    "review.accept": {
+      "class": "control",
+      "summary": "Mark a hunk reviewed",
+      "phone": "available",
+      "params": {
+        "run_id": "string",
+        "path": "string",
+        "key": "string",
+        "modified_start": "number?",
+        "modified_lines": "string[]?",
+        "base_lines": "string[]?",
+        "anchor": "string?"
+      },
+      "result": {
+        "key": "string",
+        "reviewed": "boolean"
+      }
+    },
+    "review.unaccept": {
+      "class": "control",
+      "summary": "Remove a hunk's reviewed mark",
+      "phone": "available",
+      "params": {
+        "run_id": "string",
+        "key": "string"
+      },
+      "result": {
+        "key": "string",
+        "reviewed": "boolean",
+        "changed": "boolean"
+      }
+    },
+    "review.reject": {
+      "class": "control",
+      "summary": "Revert a hunk in the worktree",
+      "phone": "available",
+      "params": {
+        "workspace_id": "string",
+        "path": "string",
+        "base": "string",
+        "key": "string"
+      },
+      "result": {
+        "path": "string",
+        "rejected": "boolean",
+        "file_removed": "boolean"
+      }
+    },
+    "profile.create": {
+      "class": "control",
+      "summary": "Add an account profile",
+      "phone": "available",
+      "params": {
+        "name": "string",
+        "harness": "string"
+      },
+      "result": "Profile"
+    },
+    "profile.rename": {
+      "class": "control",
+      "summary": "Rename an account profile",
+      "phone": "available",
+      "params": {
+        "id": "string",
+        "name": "string"
+      },
+      "result": {
+        "ok": "boolean"
+      }
+    },
+    "profile.logout": {
+      "class": "control",
+      "summary": "Sign an account profile out",
+      "phone": "available",
+      "params": {
+        "id": "string"
+      },
+      "result": "json"
+    },
+    "profile.device_login": {
+      "class": "control",
+      "summary": "Sign in with the provider's device code, in the phone's browser",
+      "phone": "available",
+      "params": {
+        "id": "string"
+      },
+      "result": {
+        "profile_id": "string",
+        "finished": "boolean",
+        "url": "string?",
+        "code": "string?",
+        "valid_ms": "number?",
+        "exit": "number?",
+        "logged_in": "json?",
+        "output": "string?"
+      }
+    },
+    "account.create": {
+      "class": "control",
+      "summary": "Add an account",
+      "phone": "available",
+      "params": {
+        "provider": "string",
+        "name": "string",
+        "group_id": "string?"
+      },
+      "result": {
+        "account": "Profile",
+        "provider": "string",
+        "group_id": "string",
+        "group": "string"
+      }
+    },
+    "account.remove": {
+      "class": "control",
+      "summary": "Remove an account",
+      "phone": "available",
+      "params": {
+        "id": "string"
+      },
+      "result": {
+        "removed": "string"
+      }
+    },
+    "account_group.list": {
+      "class": "read",
+      "summary": "Account groups, their accounts, and which are on",
+      "phone": "available",
+      "params": {},
+      "result": {
+        "groups": "AccountGroup[]",
+        "new_tasks": "'start_group'|'all_on'",
+        "new_tasks_asked": "boolean",
+        "overseer_use": "string[]"
+      }
+    },
+    "account_group.add": {
+      "class": "mac_only",
+      "summary": "Add an account group",
+      "phone": "mac_only",
+      "reason": "Groups are added, renamed, deleted and filled on the Mac; the phone switches them on and off",
+      "params": {
+        "name": "string"
+      },
+      "result": {
+        "group": "json",
+        "groups": "AccountGroup[]"
+      }
+    },
+    "account_group.rename": {
+      "class": "mac_only",
+      "summary": "Rename an account group",
+      "phone": "mac_only",
+      "reason": "Groups are added, renamed, deleted and filled on the Mac; the phone switches them on and off",
+      "params": {
+        "id": "string",
+        "name": "string"
+      },
+      "result": {
+        "groups": "AccountGroup[]"
+      }
+    },
+    "account_group.delete": {
+      "class": "mac_only",
+      "summary": "Delete an empty account group",
+      "phone": "mac_only",
+      "reason": "Groups are added, renamed, deleted and filled on the Mac; the phone switches them on and off",
+      "params": {
+        "id": "string"
+      },
+      "result": {
+        "groups": "AccountGroup[]"
+      }
+    },
+    "account_group.set_enabled": {
+      "class": "control",
+      "summary": "Turn an account group on or off",
+      "phone": "available",
+      "params": {
+        "id": "string",
+        "enabled": "boolean"
+      },
+      "result": {
+        "groups": "AccountGroup[]"
+      }
+    },
+    "account_group.overseer_use": {
+      "class": "read",
+      "summary": "The groups and single accounts checked under Overseer's composer",
+      "phone": "available",
+      "params": {},
+      "result": {
+        "groups": "string[]",
+        "accounts": "string[]"
+      }
+    },
+    "account_group.overseer_use.set": {
+      "class": "control",
+      "summary": "Check or uncheck the groups and single accounts Overseer may use (\"Use\")",
+      "phone": "available",
+      "params": {
+        "groups": "string[]",
+        "accounts": "string[]?"
+      },
+      "result": {
+        "groups": "AccountGroup[]",
+        "overseer_use": "string[]",
+        "overseer_use_accounts": "string[]"
+      }
+    },
+    "account.move": {
+      "class": "control",
+      "summary": "Move an account to another group (a move out of a group that is off is confirmed first)",
+      "phone": "available",
+      "params": {
+        "id": "string",
+        "group_id": "string"
+      },
+      "result": {
+        "groups": "AccountGroup[]"
+      }
+    },
+    "account.set_enabled": {
+      "class": "control",
+      "summary": "Turn one account on or off",
+      "phone": "available",
+      "params": {
+        "id": "string",
+        "enabled": "boolean"
+      },
+      "result": {
+        "groups": "AccountGroup[]"
+      }
+    },
+    "task.account_groups.set": {
+      "class": "control",
+      "summary": "Set the groups and accounts one task may use",
+      "phone": "available",
+      "params": {
+        "task_id": "string",
+        "groups": "string[]",
+        "accounts": "string[]?"
+      },
+      "result": {
+        "task_id": "string",
+        "groups": "string[]",
+        "accounts": "string[]?"
+      }
+    },
+    "account_group.new_tasks.set": {
+      "class": "control",
+      "summary": "Whether new tasks may use every group that is on, or only the one they start in",
+      "phone": "available",
+      "params": {
+        "value": "'start_group'|'all_on'"
+      },
+      "result": {
+        "groups": "AccountGroup[]",
+        "new_tasks": "string"
+      }
+    },
+    "daemon.deploy.prepare": {
+      "class": "mac_only",
+      "summary": "Lease an idle daemon and close new work admissions",
+      "phone": "mac_only",
+      "reason": "Requires the persistent local installer connection",
+      "params": {},
+      "result": "json"
+    },
+    "daemon.deploy.commit": {
+      "class": "mac_only",
+      "summary": "Commit the owning installer lease and stop the idle daemon",
+      "phone": "mac_only",
+      "reason": "Requires the persistent local installer connection",
+      "params": {},
+      "result": "json"
+    },
+    "daemon.deploy.cancel": {
+      "class": "mac_only",
+      "summary": "Cancel the owning installer lease and reopen admissions",
+      "phone": "mac_only",
+      "reason": "Requires the persistent local installer connection",
+      "params": {},
+      "result": "json"
+    },
+    "daemon.shutdown": {
+      "class": "mac_only",
+      "summary": "Stop the daemon",
+      "phone": "mac_only",
+      "reason": "A phone that stopped the daemon could not start it again",
+      "params": "json",
+      "result": "json"
+    },
+    "daemon.stop_all": {
+      "class": "mac_only",
+      "summary": "Stop every agent and the daemon",
+      "phone": "mac_only",
+      "reason": "It stops the daemon; a phone uses runs.stop_all",
+      "params": "json",
+      "result": "json"
+    },
+    "daemon.background_notice": {
+      "class": "mac_only",
+      "summary": "Post the background notice",
+      "phone": "mac_only",
+      "reason": "It belongs to the Mac's own notifications",
+      "params": "json",
+      "result": "json"
+    },
+    "daemon.test_notice": {
+      "class": "mac_only",
+      "summary": "Post a test notification on the Mac",
+      "phone": "mac_only",
+      "reason": "It belongs to the Mac's own notifications",
+      "params": "json",
+      "result": "json"
+    },
+    "profile.login_command": {
+      "class": "mac_only",
+      "summary": "The sign-in command for a terminal",
+      "phone": "mac_only",
+      "reason": "It needs a terminal on the Mac; a phone uses profile.device_login",
+      "params": "json",
+      "result": "json"
+    },
+    "gateway.status": {
+      "class": "mac_only",
+      "summary": "Phone access: on or off, port, connected phones",
+      "phone": "mac_only",
+      "reason": "Phone access is managed on the Mac",
+      "params": "json",
+      "result": "json"
+    },
+    "gateway.standalone": {
+      "class": "mac_only",
+      "summary": "Apply standalone Tailnet defaults while preserving saved phone access",
+      "phone": "mac_only",
+      "reason": "Only the Mac can configure phone access",
+      "params": "json",
+      "result": "json"
+    },
+    "gateway.enable": {
+      "class": "mac_only",
+      "summary": "Turn phone access on",
+      "phone": "mac_only",
+      "reason": "Phone access is switched on the desktop only",
+      "params": "json",
+      "result": "json"
+    },
+    "gateway.disable": {
+      "class": "mac_only",
+      "summary": "Turn phone access off",
+      "phone": "mac_only",
+      "reason": "Phone access is switched on the desktop only",
+      "params": "json",
+      "result": "json"
+    },
+    "gateway.approve_address": {
+      "class": "mac_only",
+      "summary": "Allow one recently observed phone address",
+      "phone": "mac_only",
+      "reason": "Only the Mac owner approves incoming addresses",
+      "params": "json",
+      "result": "json"
+    },
+    "gateway.settings": {
+      "class": "mac_only",
+      "summary": "Read or change gateway settings",
+      "phone": "mac_only",
+      "reason": "Phone access is managed on the Mac",
+      "params": "json",
+      "result": "json"
+    },
+    "gateway.pair_start": {
+      "class": "mac_only",
+      "summary": "Open pairing and return the pairing code",
+      "phone": "mac_only",
+      "reason": "Pairing starts on the Mac",
+      "params": "json",
+      "result": "json"
+    },
+    "gateway.pair_cancel": {
+      "class": "mac_only",
+      "summary": "Close pairing",
+      "phone": "mac_only",
+      "reason": "Pairing starts on the Mac",
+      "params": "json",
+      "result": "json"
+    },
+    "gateway.pair_confirm": {
+      "class": "mac_only",
+      "summary": "Accept or decline a phone that asked to pair",
+      "phone": "mac_only",
+      "reason": "The owner confirms on the Mac",
+      "params": "json",
+      "result": "json"
+    },
+    "gateway.devices": {
+      "class": "mac_only",
+      "summary": "Paired devices",
+      "phone": "mac_only",
+      "reason": "Devices are managed on the Mac",
+      "params": "json",
+      "result": "json"
+    },
+    "gateway.device_revoke": {
+      "class": "mac_only",
+      "summary": "Revoke a device",
+      "phone": "mac_only",
+      "reason": "A phone that could manage devices could let another one in",
+      "params": "json",
+      "result": "json"
+    },
+    "gateway.device_scope": {
+      "class": "mac_only",
+      "summary": "Change a device's scope",
+      "phone": "mac_only",
+      "reason": "A phone could raise its own scope",
+      "params": "json",
+      "result": "json"
+    },
+    "gateway.device_rename": {
+      "class": "mac_only",
+      "summary": "Rename a device",
+      "phone": "mac_only",
+      "reason": "Devices are managed on the Mac",
+      "params": "json",
+      "result": "json"
+    },
+    "notices.get": {
+      "class": "mac_only",
+      "summary": "Which agent moments become Mac notifications",
+      "phone": "mac_only",
+      "reason": "It belongs to the Mac's own notifications",
+      "params": "json",
+      "result": "json"
+    },
+    "notices.set": {
+      "class": "mac_only",
+      "summary": "Choose which agent moments become Mac notifications",
+      "phone": "mac_only",
+      "reason": "It belongs to the Mac's own notifications",
+      "params": "json",
+      "result": "json"
+    },
+    "ui.focus": {
+      "class": "mac_only",
+      "summary": "Which agent a window on the Mac is looking at",
+      "phone": "mac_only",
+      "reason": "It describes the Mac's own windows",
+      "params": "json",
+      "result": "json"
+    },
+    "audio.get": {
+      "class": "read",
+      "summary": "Audio Mode: on or off, its built-in voice (the Overseer pack or System voice) and the cues",
+      "phone": "available",
+      "params": {},
+      "result": "json"
+    },
+    "audio.voices": {
+      "class": "read",
+      "summary": "The Mac's installed voices for System voice",
+      "phone": "available",
+      "params": {},
+      "result": "json"
+    },
+    "audio.set": {
+      "class": "mac_only",
+      "summary": "Change Audio Mode",
+      "phone": "mac_only",
+      "reason": "Audio Mode plays on the Mac; it is set there",
+      "params": "json",
+      "result": "json"
+    },
+    "audio.preview": {
+      "class": "mac_only",
+      "summary": "Play a cue on the Mac",
+      "phone": "mac_only",
+      "reason": "Audio Mode plays on the Mac; it is set there",
+      "params": "json",
+      "result": "json"
+    },
+    "audio.classify": {
+      "class": "mac_only",
+      "summary": "Classify an Audio Mode transition on the Mac",
+      "phone": "mac_only",
+      "reason": "It is an internal Mac playback decision",
+      "params": "json",
+      "result": "json"
+    },
+    "audio.pack.inspect": {
+      "class": "mac_only",
+      "summary": "Inspect a private Audio Mode pack folder",
+      "phone": "mac_only",
+      "reason": "It names and reads a folder on the Mac",
+      "params": "json",
+      "result": "json"
+    },
+    "audio.pack.preview": {
+      "class": "mac_only",
+      "summary": "Preview a line from the active Audio Mode pack",
+      "phone": "mac_only",
+      "reason": "Audio Mode plays on the Mac",
+      "params": "json",
+      "result": "json"
+    },
+    "audio.pack.select": {
+      "class": "mac_only",
+      "summary": "Choose the Audio Mode pack used on the Mac",
+      "phone": "mac_only",
+      "reason": "It changes a Mac playback setting and may name a private folder",
+      "params": "json",
+      "result": "json"
+    },
+    "audio.pack.state": {
+      "class": "mac_only",
+      "summary": "Read the Mac's active Audio Mode pack and availability",
+      "phone": "mac_only",
+      "reason": "It may describe a private folder on the Mac",
+      "params": {},
+      "result": "json"
+    },
+    "audio.voice_pack.list": {
+      "class": "read",
+      "summary": "The one voice Audio Mode speaks with (the built-in Overseer pack or a local pack) and the local packs added; never a folder path",
+      "phone": "available",
+      "params": {},
+      "result": {
+        "selected": "string",
+        "packs": "json[]"
+      }
+    },
+    "audio.voice_pack.add": {
+      "class": "mac_only",
+      "summary": "Add a local voice pack from a Mac folder, read in place; never selects it",
+      "phone": "mac_only",
+      "reason": "Voice packs play on the Mac and name a private folder; a phone sees only each pack's label and availability",
+      "params": {
+        "path": "string",
+        "confirm": "boolean"
+      },
+      "result": "json"
+    },
+    "audio.voice_pack.select": {
+      "class": "mac_only",
+      "summary": "Choose the one voice pack Audio Mode speaks with: builtin (Overseer) or a local pack",
+      "phone": "mac_only",
+      "reason": "Voice packs play on the Mac and name a private folder; a phone sees only each pack's label and availability",
+      "params": {
+        "id": "string"
+      },
+      "result": "json"
+    },
+    "audio.voice_pack.preview": {
+      "class": "mac_only",
+      "summary": "Play one of a voice pack's twelve lines on the Mac",
+      "phone": "mac_only",
+      "reason": "Voice packs play on the Mac and name a private folder; a phone sees only each pack's label and availability",
+      "params": {
+        "id": "string",
+        "key": "string"
+      },
+      "result": "json"
+    },
+    "audio.voice_pack.remove": {
+      "class": "mac_only",
+      "summary": "Forget a local voice pack; its folder is left as it was",
+      "phone": "mac_only",
+      "reason": "Voice packs play on the Mac and name a private folder; a phone sees only each pack's label and availability",
+      "params": {
+        "id": "string",
+        "confirm": "boolean"
+      },
+      "result": "json"
+    },
+    "connection.status": {
+      "class": "read",
+      "summary": "Online or offline, and whether Continuity is on",
+      "phone": "available",
+      "params": {},
+      "result": "json"
+    },
+    "continuity.status": {
+      "class": "read",
+      "summary": "Continuity's state: connection, local model, waits and handoffs",
+      "phone": "available",
+      "params": {},
+      "result": "json"
+    },
+    "local.models": {
+      "class": "read",
+      "summary": "Local models and whether each fits this Mac's memory",
+      "phone": "available",
+      "params": {},
+      "result": "json"
+    },
+    "local.inventory": {
+      "class": "read",
+      "summary": "What is installed locally: Ollama, OpenCode, models",
+      "phone": "available",
+      "params": {},
+      "result": "json"
+    },
+    "local.catalogue": {
+      "class": "read",
+      "summary": "The local models Continuity may use",
+      "phone": "available",
+      "params": {},
+      "result": "json"
+    },
+    "local.downloads": {
+      "class": "read",
+      "summary": "Local model downloads in progress",
+      "phone": "available",
+      "params": {},
+      "result": "json"
+    },
+    "continuity.handoffs": {
+      "class": "read",
+      "summary": "Agents moved to another provider or to local, and back",
+      "phone": "available",
+      "params": {},
+      "result": "json"
+    },
+    "continuity.waits": {
+      "class": "read",
+      "summary": "Agents waiting for a provider to come back",
+      "phone": "available",
+      "params": {},
+      "result": "json"
+    },
+    "run.targets": {
+      "class": "read",
+      "summary": "Where an agent can be moved to (local, back, a provider)",
+      "phone": "available",
+      "params": {
+        "run_id": "string"
+      },
+      "result": "json"
+    },
+    "ollama.status": {
+      "class": "read",
+      "summary": "Whether Ollama is installed and running",
+      "phone": "available",
+      "params": {},
+      "result": "json"
+    },
+    "mlx.status": {
+      "class": "read",
+      "summary": "Whether the Apple Silicon MLX-LM runtime is installed and running",
+      "phone": "available",
+      "params": {},
+      "result": "json"
+    },
+    "mlx.inventory": {
+      "class": "read",
+      "summary": "MLX models installed in Overseer's private model folder",
+      "phone": "available",
+      "params": {},
+      "result": "json"
+    },
+    "connection.check": {
+      "class": "control",
+      "summary": "Check the connection now",
+      "phone": "available",
+      "params": {},
+      "result": "json"
+    },
+    "run.handoff": {
+      "class": "control",
+      "summary": "Move an agent to local or another provider",
+      "phone": "available",
+      "params": {
+        "run_id": "string",
+        "to": "string",
+        "accept_mode": "string?"
+      },
+      "result": "json"
+    },
+    "run.retry_now": {
+      "class": "control",
+      "summary": "Retry a waiting agent now",
+      "phone": "available",
+      "params": {
+        "run_id": "string"
+      },
+      "result": "json"
+    },
+    "run.retry_turn": {
+      "class": "mac_only",
+      "summary": "Send an agent's failed last turn once more",
+      "phone": "not_yet",
+      "reason": "Retry on a failed turn came with the standalone app's chats; the phone already has Retry now for waiting agents",
+      "params": {
+        "run_id": "string"
+      },
+      "result": "json"
+    },
+    "limits.log": {
+      "class": "mac_only",
+      "summary": "The local limit log summed up: each usage limit, what Overseer decided and how the next turn went",
+      "phone": "mac_only",
+      "reason": "The limit log stays on the Mac",
+      "params": "json",
+      "result": "json"
+    },
+    "settings.get": {
+      "class": "mac_only",
+      "summary": "Continuity settings",
+      "phone": "mac_only",
+      "reason": "Continuity is set on the Mac",
+      "params": "json",
+      "result": "json"
+    },
+    "settings.account.set": {
+      "class": "mac_only",
+      "summary": "Allow or exclude one account for Auto and Continuity",
+      "phone": "mac_only",
+      "reason": "Automatic account defaults are set on the Mac",
+      "params": {
+        "id": "string",
+        "allowed": "boolean"
+      },
+      "result": {
+        "settings": "json"
+      }
+    },
+    "settings.local_model.set": {
+      "class": "mac_only",
+      "summary": "Allow or exclude one local model from automatic fallback",
+      "phone": "mac_only",
+      "reason": "Automatic local-model defaults are set on the Mac",
+      "params": {
+        "tag": "string",
+        "allowed": "boolean"
+      },
+      "result": {
+        "settings": "json"
+      }
+    },
+    "settings.set": {
+      "class": "mac_only",
+      "summary": "Change Continuity settings",
+      "phone": "mac_only",
+      "reason": "Continuity is set on the Mac",
+      "params": "json",
+      "result": "json"
+    },
+    "continuity.ui": {
+      "class": "mac_only",
+      "summary": "The first-use notice's state in VS Code",
+      "phone": "mac_only",
+      "reason": "It describes the Mac's own windows",
+      "params": "json",
+      "result": "json"
+    },
+    "continuity.notice": {
+      "class": "mac_only",
+      "summary": "Dismiss the first-use notice",
+      "phone": "mac_only",
+      "reason": "It describes the Mac's own windows",
+      "params": "json",
+      "result": "json"
+    },
+    "continuity.prefetch_offer": {
+      "class": "mac_only",
+      "summary": "Offer to download a local model ahead of time",
+      "phone": "mac_only",
+      "reason": "It changes what runs on the Mac and how much of its memory is used",
+      "params": "json",
+      "result": "json"
+    },
+    "local.pick": {
+      "class": "mac_only",
+      "summary": "Choose the local model",
+      "phone": "mac_only",
+      "reason": "It changes what runs on the Mac and how much of its memory is used",
+      "params": "json",
+      "result": "json"
+    },
+    "local.approve": {
+      "class": "mac_only",
+      "summary": "Approve a local model download",
+      "phone": "mac_only",
+      "reason": "It changes what runs on the Mac and how much of its memory is used",
+      "params": "json",
+      "result": "json"
+    },
+    "local.load": {
+      "class": "mac_only",
+      "summary": "Load a local model into memory",
+      "phone": "mac_only",
+      "reason": "It changes what runs on the Mac and how much of its memory is used",
+      "params": "json",
+      "result": "json"
+    },
+    "local.unload": {
+      "class": "mac_only",
+      "summary": "Unload a local model",
+      "phone": "mac_only",
+      "reason": "It changes what runs on the Mac and how much of its memory is used",
+      "params": "json",
+      "result": "json"
+    },
+    "local.pull": {
+      "class": "mac_only",
+      "summary": "Download a local model",
+      "phone": "mac_only",
+      "reason": "It changes what runs on the Mac and how much of its memory is used",
+      "params": "json",
+      "result": "json"
+    },
+    "local.pull_cancel": {
+      "class": "mac_only",
+      "summary": "Cancel a local model download",
+      "phone": "mac_only",
+      "reason": "It changes what runs on the Mac and how much of its memory is used",
+      "params": "json",
+      "result": "json"
+    },
+    "ollama.install": {
+      "class": "mac_only",
+      "summary": "Install Ollama",
+      "phone": "mac_only",
+      "reason": "It changes what runs on the Mac and how much of its memory is used",
+      "params": "json",
+      "result": "json"
+    },
+    "ollama.start": {
+      "class": "mac_only",
+      "summary": "Start Ollama",
+      "phone": "mac_only",
+      "reason": "It changes what runs on the Mac and how much of its memory is used",
+      "params": "json",
+      "result": "json"
+    },
+    "ollama.stop": {
+      "class": "mac_only",
+      "summary": "Stop Ollama",
+      "phone": "mac_only",
+      "reason": "It changes what runs on the Mac and how much of its memory is used",
+      "params": "json",
+      "result": "json"
+    },
+    "mlx.install": {
+      "class": "mac_only",
+      "summary": "Install MLX-LM in Overseer's private runtime folder",
+      "phone": "mac_only",
+      "reason": "It changes what runs on the Mac and how much of its storage is used",
+      "params": {},
+      "result": "json"
+    },
+    "mlx.download": {
+      "class": "mac_only",
+      "summary": "Download an approved model into Overseer's private MLX model folder",
+      "phone": "mac_only",
+      "reason": "It changes what runs on the Mac and how much of its storage is used",
+      "params": {
+        "model": "string",
+        "confirm": "boolean?"
+      },
+      "result": "json"
+    },
+    "mlx.start": {
+      "class": "mac_only",
+      "summary": "Start MLX-LM with an approved local model",
+      "phone": "mac_only",
+      "reason": "It changes what runs on the Mac and how much of its memory is used",
+      "params": {
+        "model": "string"
+      },
+      "result": "json"
+    },
+    "mlx.stop": {
+      "class": "mac_only",
+      "summary": "Stop the MLX-LM server that Overseer started",
+      "phone": "mac_only",
+      "reason": "It changes what runs on the Mac and how much of its memory is used",
+      "params": {},
+      "result": "json"
+    },
+    "continuity.test_age": {
+      "class": "mac_only",
+      "summary": "Age a wait (tests only)",
+      "phone": "mac_only",
+      "reason": "A test hook",
+      "params": "json",
+      "result": "json"
+    },
+    "continuity.test_clock": {
+      "class": "mac_only",
+      "summary": "Move the way back's simulated clock (tests only)",
+      "phone": "mac_only",
+      "reason": "A test hook",
+      "params": "json",
+      "result": "json"
+    },
+    "agents.roster": {
+      "class": "mac_only",
+      "summary": "Every agent, as Overseer sees them",
+      "phone": "not_yet",
+      "reason": "Overseer itself (Gate S) came after the phone's first milestone; Talk to Overseer on the phone (AC-128) opens what it needs",
+      "params": "json",
+      "result": "json"
+    },
+    "agent.digest": {
+      "class": "mac_only",
+      "summary": "A digest of what an agent did",
+      "phone": "not_yet",
+      "reason": "Overseer itself (Gate S) came after the phone's first milestone; Talk to Overseer on the phone (AC-128) opens what it needs",
+      "params": "json",
+      "result": "json"
+    },
+    "agent.area": {
+      "class": "mac_only",
+      "summary": "Set or read the area an agent works in",
+      "phone": "not_yet",
+      "reason": "Overseer itself (Gate S) came after the phone's first milestone; Talk to Overseer on the phone (AC-128) opens what it needs",
+      "params": "json",
+      "result": "json"
+    },
+    "agent.briefings": {
+      "class": "mac_only",
+      "summary": "The briefings an agent was given",
+      "phone": "not_yet",
+      "reason": "Overseer itself (Gate S) came after the phone's first milestone; Talk to Overseer on the phone (AC-128) opens what it needs",
+      "params": "json",
+      "result": "json"
+    },
+    "agent.cadence": {
+      "class": "mac_only",
+      "summary": "Set how often an agent checks in",
+      "phone": "not_yet",
+      "reason": "Overseer itself (Gate S) came after the phone's first milestone; Talk to Overseer on the phone (AC-128) opens what it needs",
+      "params": "json",
+      "result": "json"
+    },
+    "agent.channel": {
+      "class": "mac_only",
+      "summary": "Turn briefings and the channel on or off",
+      "phone": "not_yet",
+      "reason": "Overseer itself (Gate S) came after the phone's first milestone; Talk to Overseer on the phone (AC-128) opens what it needs",
+      "params": "json",
+      "result": "json"
+    },
+    "agent.check_ins": {
+      "class": "mac_only",
+      "summary": "An agent's check-ins",
+      "phone": "not_yet",
+      "reason": "Overseer itself (Gate S) came after the phone's first milestone; Talk to Overseer on the phone (AC-128) opens what it needs",
+      "params": "json",
+      "result": "json"
+    },
+    "agent.guardrail": {
+      "class": "mac_only",
+      "summary": "Add a guardrail to an agent",
+      "phone": "not_yet",
+      "reason": "Overseer itself (Gate S) came after the phone's first milestone; Talk to Overseer on the phone (AC-128) opens what it needs",
+      "params": "json",
+      "result": "json"
+    },
+    "agent.guardrail_remove": {
+      "class": "mac_only",
+      "summary": "Remove a guardrail",
+      "phone": "not_yet",
+      "reason": "Overseer itself (Gate S) came after the phone's first milestone; Talk to Overseer on the phone (AC-128) opens what it needs",
+      "params": "json",
+      "result": "json"
+    },
+    "agent.guardrails": {
+      "class": "mac_only",
+      "summary": "An agent's guardrails",
+      "phone": "not_yet",
+      "reason": "Overseer itself (Gate S) came after the phone's first milestone; Talk to Overseer on the phone (AC-128) opens what it needs",
+      "params": "json",
+      "result": "json"
+    },
+    "agent.hold": {
+      "class": "mac_only",
+      "summary": "Hold an agent",
+      "phone": "not_yet",
+      "reason": "Overseer itself (Gate S) came after the phone's first milestone; Talk to Overseer on the phone (AC-128) opens what it needs",
+      "params": "json",
+      "result": "json"
+    },
+    "agent.holds": {
+      "class": "mac_only",
+      "summary": "The agents on hold",
+      "phone": "not_yet",
+      "reason": "Overseer itself (Gate S) came after the phone's first milestone; Talk to Overseer on the phone (AC-128) opens what it needs",
+      "params": "json",
+      "result": "json"
+    },
+    "agent.release": {
+      "class": "mac_only",
+      "summary": "Release a held agent",
+      "phone": "not_yet",
+      "reason": "Overseer itself (Gate S) came after the phone's first milestone; Talk to Overseer on the phone (AC-128) opens what it needs",
+      "params": "json",
+      "result": "json"
+    },
+    "agent.redirect": {
+      "class": "mac_only",
+      "summary": "Redirect an agent",
+      "phone": "not_yet",
+      "reason": "Overseer itself (Gate S) came after the phone's first milestone; Talk to Overseer on the phone (AC-128) opens what it needs",
+      "params": "json",
+      "result": "json"
+    },
+    "agent.share_deny": {
+      "class": "mac_only",
+      "summary": "Refuse shares to an agent",
+      "phone": "not_yet",
+      "reason": "Overseer itself (Gate S) came after the phone's first milestone; Talk to Overseer on the phone (AC-128) opens what it needs",
+      "params": "json",
+      "result": "json"
+    },
+    "run.redirect": {
+      "class": "mac_only",
+      "summary": "Redirect an agent",
+      "phone": "not_yet",
+      "reason": "Overseer itself (Gate S) came after the phone's first milestone; Talk to Overseer on the phone (AC-128) opens what it needs",
+      "params": "json",
+      "result": "json"
+    },
+    "run.queue": {
+      "class": "mac_only",
+      "summary": "Queue a message for an agent",
+      "phone": "not_yet",
+      "reason": "Overseer itself (Gate S) came after the phone's first milestone; Talk to Overseer on the phone (AC-128) opens what it needs",
+      "params": "json",
+      "result": "json"
+    },
+    "run.steer": {
+      "class": "mac_only",
+      "summary": "Send a message into an agent's running turn without stopping it, where its harness allows; else queue it, saying why",
+      "phone": "not_yet",
+      "reason": "Overseer itself (Gate S) came after the phone's first milestone; Talk to Overseer on the phone (AC-128) opens what it needs",
+      "params": "json",
+      "result": "json"
+    },
+    "run.queued": {
+      "class": "mac_only",
+      "summary": "An agent's queued messages",
+      "phone": "not_yet",
+      "reason": "Overseer itself (Gate S) came after the phone's first milestone; Talk to Overseer on the phone (AC-128) opens what it needs",
+      "params": "json",
+      "result": "json"
+    },
+    "run.unqueue": {
+      "class": "mac_only",
+      "summary": "Remove a queued message",
+      "phone": "not_yet",
+      "reason": "Overseer itself (Gate S) came after the phone's first milestone; Talk to Overseer on the phone (AC-128) opens what it needs",
+      "params": "json",
+      "result": "json"
+    },
+    "channel.messages": {
+      "class": "mac_only",
+      "summary": "The agents' channel",
+      "phone": "not_yet",
+      "reason": "Overseer itself (Gate S) came after the phone's first milestone; Talk to Overseer on the phone (AC-128) opens what it needs",
+      "params": "json",
+      "result": "json"
+    },
+    "conflicts.list": {
+      "class": "mac_only",
+      "summary": "Conflicts between agents",
+      "phone": "not_yet",
+      "reason": "Overseer itself (Gate S) came after the phone's first milestone; Talk to Overseer on the phone (AC-128) opens what it needs",
+      "params": "json",
+      "result": "json"
+    },
+    "conflict.dismiss": {
+      "class": "mac_only",
+      "summary": "Dismiss a conflict between agents",
+      "phone": "not_yet",
+      "reason": "Overseer itself (Gate S) came after the phone's first milestone; Talk to Overseer on the phone (AC-128) opens what it needs",
+      "params": "json",
+      "result": "json"
+    },
+    "conflict.resolve": {
+      "class": "control",
+      "summary": "Resolve a conflict between agents",
+      "phone": "available",
+      "params": {
+        "id": "string",
+        "how": "string",
+        "keeper": "string?"
+      },
+      "result": "json"
+    },
+    "share.list": {
+      "class": "mac_only",
+      "summary": "What agents shared",
+      "phone": "not_yet",
+      "reason": "Overseer itself (Gate S) came after the phone's first milestone; Talk to Overseer on the phone (AC-128) opens what it needs",
+      "params": "json",
+      "result": "json"
+    },
+    "share.withdraw": {
+      "class": "mac_only",
+      "summary": "Withdraw a share",
+      "phone": "not_yet",
+      "reason": "Overseer itself (Gate S) came after the phone's first milestone; Talk to Overseer on the phone (AC-128) opens what it needs",
+      "params": "json",
+      "result": "json"
+    },
+    "watch.start": {
+      "class": "mac_only",
+      "summary": "Start a watch on an agent",
+      "phone": "not_yet",
+      "reason": "Overseer itself (Gate S) came after the phone's first milestone; Talk to Overseer on the phone (AC-128) opens what it needs",
+      "params": "json",
+      "result": "json"
+    },
+    "watch.end": {
+      "class": "mac_only",
+      "summary": "End a watch",
+      "phone": "not_yet",
+      "reason": "Overseer itself (Gate S) came after the phone's first milestone; Talk to Overseer on the phone (AC-128) opens what it needs",
+      "params": "json",
+      "result": "json"
+    },
+    "watch.list": {
+      "class": "mac_only",
+      "summary": "The watches",
+      "phone": "not_yet",
+      "reason": "Overseer itself (Gate S) came after the phone's first milestone; Talk to Overseer on the phone (AC-128) opens what it needs",
+      "params": "json",
+      "result": "json"
+    },
+    "watch.findings": {
+      "class": "mac_only",
+      "summary": "What a watch found",
+      "phone": "not_yet",
+      "reason": "Overseer itself (Gate S) came after the phone's first milestone; Talk to Overseer on the phone (AC-128) opens what it needs",
+      "params": "json",
+      "result": "json"
+    },
+    "overseer.session": {
+      "class": "read",
+      "summary": "Overseer's session",
+      "phone": "available",
+      "params": {},
+      "result": "json"
+    },
+    "overseer.messages": {
+      "class": "read",
+      "summary": "The conversation with Overseer",
+      "phone": "available",
+      "params": {
+        "after": "number?",
+        "limit": "number?"
+      },
+      "result": "json"
+    },
+    "overseer.send": {
+      "class": "control",
+      "summary": "Say something to Overseer",
+      "phone": "available",
+      "params": {
+        "text": "string"
+      },
+      "result": "json"
+    },
+    "overseer.visit": {
+      "class": "mac_only",
+      "summary": "Open Talk to Overseer: what happened while you were away leads",
+      "phone": "not_yet",
+      "reason": "Overseer itself (Gate S) came after the phone's first milestone; Talk to Overseer on the phone (AC-128) opens what it needs",
+      "params": "json",
+      "result": "json"
+    },
+    "overseer.propose": {
+      "class": "mac_only",
+      "summary": "Propose actions for the owner to approve",
+      "phone": "not_yet",
+      "reason": "Overseer itself (Gate S) came after the phone's first milestone; Talk to Overseer on the phone (AC-128) opens what it needs",
+      "params": "json",
+      "result": "json"
+    },
+    "overseer.answer": {
+      "class": "control",
+      "summary": "Answer one of Overseer's proposals",
+      "phone": "available",
+      "params": {
+        "id": "string",
+        "yes": "boolean"
+      },
+      "result": "json"
+    },
+    "overseer.answer_question": {
+      "class": "mac_only",
+      "summary": "Answer an agent's own question relayed in the Overseer chat",
+      "phone": "not_yet",
+      "reason": "The phone answers an agent's question on its own question card (run.request.answer)",
+      "params": "json",
+      "result": "json"
+    },
+    "overseer.cancel": {
+      "class": "control",
+      "summary": "Cancel one of Overseer's proposals",
+      "phone": "available",
+      "params": {
+        "id": "string"
+      },
+      "result": "json"
+    },
+    "overseer.card": {
+      "class": "read",
+      "summary": "One of Overseer's cards",
+      "phone": "available",
+      "params": {
+        "id": "string"
+      },
+      "result": "json"
+    },
+    "overseer.level": {
+      "class": "mac_only",
+      "summary": "Set how much Overseer does on its own",
+      "phone": "not_yet",
+      "reason": "Overseer itself (Gate S) came after the phone's first milestone; Talk to Overseer on the phone (AC-128) opens what it needs",
+      "params": "json",
+      "result": "json"
+    },
+    "overseer.auto_repos": {
+      "class": "mac_only",
+      "summary": "Choose the repositories where Overseer may suggest Auto",
+      "phone": "not_yet",
+      "reason": "Overseer itself (Gate S) came after the phone's first milestone; Talk to Overseer on the phone (AC-128) opens what it needs",
+      "params": "json",
+      "result": "json"
+    },
+    "permission.task_mode": {
+      "class": "control",
+      "summary": "Overseer's one permission mode (Auto, Accept edits, Ask first): the mode tasks start in when none is named, the select in the Overseer chat and New agent on the Mac and the phone. With `mode`, sets it; every surface hears the task_mode event",
+      "phone": "available",
+      "params": {
+        "mode": "string?"
+      },
+      "result": "json"
+    },
+    "permission.run_mode": {
+      "class": "read",
+      "summary": "An agent's permission mode in the owner's words, null for one that has none (a program)",
+      "phone": "available",
+      "params": {
+        "run_id": "string"
+      },
+      "result": "json?"
+    },
+    "overseer.cap": {
+      "class": "mac_only",
+      "summary": "Set Overseer's spending cap",
+      "phone": "not_yet",
+      "reason": "Overseer itself (Gate S) came after the phone's first milestone; Talk to Overseer on the phone (AC-128) opens what it needs",
+      "params": "json",
+      "result": "json"
+    },
+    "overseer.fresh": {
+      "class": "mac_only",
+      "summary": "Start a fresh Overseer conversation",
+      "phone": "not_yet",
+      "reason": "Overseer itself (Gate S) came after the phone's first milestone; Talk to Overseer on the phone (AC-128) opens what it needs",
+      "params": "json",
+      "result": "json"
+    },
+    "overseer.retry": {
+      "class": "mac_only",
+      "summary": "Send a message Overseer could not answer once more",
+      "phone": "not_yet",
+      "reason": "Overseer itself (Gate S) came after the phone's first milestone; Talk to Overseer on the phone (AC-128) opens what it needs",
+      "params": {
+        "message_id": "string"
+      },
+      "result": "json"
+    },
+    "overseer.rally": {
+      "class": "mac_only",
+      "summary": "Rally the agents",
+      "phone": "not_yet",
+      "reason": "Overseer itself (Gate S) came after the phone's first milestone; Talk to Overseer on the phone (AC-128) opens what it needs",
+      "params": "json",
+      "result": "json"
+    },
+    "overseer.scan": {
+      "class": "mac_only",
+      "summary": "Scan an agent for conflicts",
+      "phone": "not_yet",
+      "reason": "Overseer itself (Gate S) came after the phone's first milestone; Talk to Overseer on the phone (AC-128) opens what it needs",
+      "params": "json",
+      "result": "json"
+    },
+    "overseer.token": {
+      "class": "mac_only",
+      "summary": "A token for an agent's Overseer tools",
+      "phone": "mac_only",
+      "reason": "It is for the agents' own Overseer tools, never a phone",
+      "params": "json",
+      "result": "json"
+    },
+    "overseer.tools": {
+      "class": "mac_only",
+      "summary": "The Overseer tools an agent may use",
+      "phone": "mac_only",
+      "reason": "It is for the agents' own Overseer tools, never a phone",
+      "params": "json",
+      "result": "json"
+    },
+    "overseer.tool": {
+      "class": "mac_only",
+      "summary": "Run one of Overseer's tools for an agent",
+      "phone": "mac_only",
+      "reason": "It is for the agents' own Overseer tools, never a phone",
+      "params": "json",
+      "result": "json"
+    },
+    "voice.get": {
+      "class": "mac_only",
+      "summary": "Voice Mode's settings",
+      "phone": "mac_only",
+      "reason": "Voice Mode (Gate R) listens and speaks on the Mac; the phone remote has no voice, as the owner chose",
+      "params": "json",
+      "result": "json"
+    },
+    "voice.set": {
+      "class": "mac_only",
+      "summary": "Change Voice Mode's settings",
+      "phone": "mac_only",
+      "reason": "Voice Mode (Gate R) listens and speaks on the Mac; the phone remote has no voice, as the owner chose",
+      "params": "json",
+      "result": "json"
+    },
+    "voice.focus": {
+      "class": "mac_only",
+      "summary": "Which agent Voice Mode speaks for",
+      "phone": "mac_only",
+      "reason": "Voice Mode (Gate R) listens and speaks on the Mac; the phone remote has no voice, as the owner chose",
+      "params": "json",
+      "result": "json"
+    },
+    "voice.say": {
+      "class": "mac_only",
+      "summary": "Say something to Voice Mode",
+      "phone": "mac_only",
+      "reason": "Voice Mode (Gate R) listens and speaks on the Mac; the phone remote has no voice, as the owner chose",
+      "params": "json",
+      "result": "json"
+    },
+    "voice.speak": {
+      "class": "mac_only",
+      "summary": "Speak a text aloud on the Mac",
+      "phone": "mac_only",
+      "reason": "Voice Mode (Gate R) listens and speaks on the Mac; the phone remote has no voice, as the owner chose",
+      "params": "json",
+      "result": "json"
+    },
+    "voice.read_back": {
+      "class": "mac_only",
+      "summary": "Read an agent's answer aloud on the Mac",
+      "phone": "mac_only",
+      "reason": "Voice Mode (Gate R) listens and speaks on the Mac; the phone remote has no voice, as the owner chose",
+      "params": "json",
+      "result": "json"
+    },
+    "voice.answer": {
+      "class": "mac_only",
+      "summary": "Answer by voice",
+      "phone": "mac_only",
+      "reason": "Voice Mode (Gate R) listens and speaks on the Mac; the phone remote has no voice, as the owner chose",
+      "params": "json",
+      "result": "json"
+    },
+    "voice.cancel": {
+      "class": "mac_only",
+      "summary": "Stop what Voice Mode is doing",
+      "phone": "mac_only",
+      "reason": "Voice Mode (Gate R) listens and speaks on the Mac; the phone remote has no voice, as the owner chose",
+      "params": "json",
+      "result": "json"
+    },
+    "voice.requests": {
+      "class": "mac_only",
+      "summary": "What Voice Mode is waiting to hear",
+      "phone": "mac_only",
+      "reason": "Voice Mode (Gate R) listens and speaks on the Mac; the phone remote has no voice, as the owner chose",
+      "params": "json",
+      "result": "json"
+    },
+    "voice.download": {
+      "class": "mac_only",
+      "summary": "Download a voice",
+      "phone": "mac_only",
+      "reason": "Voice Mode (Gate R) listens and speaks on the Mac; the phone remote has no voice, as the owner chose",
+      "params": "json",
+      "result": "json"
+    },
+    "voice.voices": {
+      "class": "mac_only",
+      "summary": "The Mac's voices for Overseer's speech, and the one it picks by itself",
+      "phone": "mac_only",
+      "reason": "Voice Mode (Gate R) listens and speaks on the Mac; the phone remote has no voice, as the owner chose",
+      "params": "json",
+      "result": "json"
+    },
+    "voice.preview": {
+      "class": "mac_only",
+      "summary": "Say one line in a voice",
+      "phone": "mac_only",
+      "reason": "Voice Mode (Gate R) listens and speaks on the Mac; the phone remote has no voice, as the owner chose",
+      "params": "json",
+      "result": "json"
+    },
+    "voice.simulate": {
+      "class": "mac_only",
+      "summary": "Simulate speech for tests",
+      "phone": "mac_only",
+      "reason": "Voice Mode (Gate R) listens and speaks on the Mac; the phone remote has no voice, as the owner chose",
+      "params": "json",
+      "result": "json"
+    },
+    "agents.limit.get": {
+      "class": "mac_only",
+      "summary": "The app's agent limit and who is running",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "agents.limit.set": {
+      "class": "mac_only",
+      "summary": "Change the app's agent limit",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "auto.bridge.review_routes": {
+      "class": "mac_only",
+      "summary": "Observed read-only reviewer routes within a native parent capability",
+      "phone": "mac_only",
+      "reason": "Requires the launched native parent’s private process capability; never exposed to remote devices",
+      "params": "json",
+      "result": "json"
+    },
+    "auto.bridge.review": {
+      "class": "mac_only",
+      "summary": "An exact-route read-only review within a native parent capability",
+      "phone": "mac_only",
+      "reason": "Requires the launched native parent’s private process capability; never exposed to remote devices",
+      "params": "json",
+      "result": "json"
+    },
+    "auto.bridge.result": {
+      "class": "mac_only",
+      "summary": "An Auto child's result for its parent (run-bound bridge)",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "auto.bridge.submit": {
+      "class": "mac_only",
+      "summary": "An Auto parent's request to delegate a work unit (run-bound bridge)",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "auto.decision.replay": {
+      "class": "mac_only",
+      "summary": "Replay a recorded Auto decision from its inputs",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "auto.dispatch": {
+      "class": "mac_only",
+      "summary": "Choose a route for a work unit and launch its child",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "auto.mode.get": {
+      "class": "mac_only",
+      "summary": "Whether Auto Mode is on",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "auto.mode.set": {
+      "class": "mac_only",
+      "summary": "Turn Auto Mode on or off",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "auto.models.list": {
+      "class": "read",
+      "summary": "An account's own model list, each model with its efforts (Codex: the list it last reported; Claude Code: its documented aliases)",
+      "phone": "available",
+      "params": {
+        "profile_id": "string"
+      },
+      "result": {
+        "profile_id": "string",
+        "catalog": "ModelCatalog?",
+        "fresh": "boolean",
+        "efforts": "string[]"
+      }
+    },
+    "auto.models.refresh": {
+      "class": "mac_only",
+      "summary": "Read an account's model catalog (metadata only, no model turn)",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "auto.opencode.local.inspect": {
+      "class": "mac_only",
+      "summary": "Inspect OpenCode's local model endpoints",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "auto.quota.list": {
+      "class": "mac_only",
+      "summary": "Recorded quota readings",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "auto.quota.refresh": {
+      "class": "mac_only",
+      "summary": "Read an account's quota (Codex) or its identity and plan (Claude), no model turn",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "auto.quota.state": {
+      "class": "mac_only",
+      "summary": "One account's quota state for a model",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "auto.root.preview": {
+      "class": "mac_only",
+      "summary": "The route Auto would choose for a new task",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "auto.start": {
+      "class": "mac_only",
+      "summary": "Start a task on the route Auto chooses",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "auto.tools.inspect": {
+      "class": "mac_only",
+      "summary": "An account's tool inventory in a repository",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "auto.usage.clear": {
+      "class": "mac_only",
+      "summary": "Clear the local learning history",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "auto.usage.export": {
+      "class": "mac_only",
+      "summary": "Export the local learning history",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "auto.usage.list": {
+      "class": "mac_only",
+      "summary": "Recorded usage measurements",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "auto.usage.summary": {
+      "class": "mac_only",
+      "summary": "A summary of the local learning history",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "auto.usage.thread.list": {
+      "class": "mac_only",
+      "summary": "Recorded thread usage estimates",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "auto.usage.thread.refresh": {
+      "class": "mac_only",
+      "summary": "Read a finished thread's usage estimate",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "auto.usage.work.list": {
+      "class": "mac_only",
+      "summary": "Recorded work observations",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "broker.envelopes": {
+      "class": "mac_only",
+      "summary": "The one broker ledger of reports, asks and claims",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "claims.ledger": {
+      "class": "mac_only",
+      "summary": "The one claim ledger of paths owned by agents and Swarm jobs",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "run.delegate": {
+      "class": "mac_only",
+      "summary": "Delegate a work unit from a run (managed child)",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "run.result": {
+      "class": "mac_only",
+      "summary": "A managed child's result",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.ack": {
+      "class": "mac_only",
+      "summary": "Acknowledge a Swarm message",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.admit": {
+      "class": "mac_only",
+      "summary": "Admit a Swarm job on a target (booking included)",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.artifact.put": {
+      "class": "mac_only",
+      "summary": "Store a Swarm worker's artifact",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.attempt.confirm_exit": {
+      "class": "mac_only",
+      "summary": "Confirm a Swarm attempt's process exit",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.attempt.register": {
+      "class": "mac_only",
+      "summary": "Register a Swarm attempt",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.availability.observe": {
+      "class": "mac_only",
+      "summary": "Record a Swarm availability snapshot",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.benefit.commit": {
+      "class": "mac_only",
+      "summary": "Commit a Swarm run's benefit estimate",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.benefit.preview": {
+      "class": "mac_only",
+      "summary": "Preview a Swarm run's benefit estimate",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.claim": {
+      "class": "mac_only",
+      "summary": "Claim a Swarm resource",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.complete": {
+      "class": "mac_only",
+      "summary": "Complete a Swarm run with its checks",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.conflict.open": {
+      "class": "mac_only",
+      "summary": "Open a Swarm conflict",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.conflict.resolve": {
+      "class": "mac_only",
+      "summary": "Resolve a Swarm conflict",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.conflicts": {
+      "class": "mac_only",
+      "summary": "A Swarm run's conflicts",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.context.get": {
+      "class": "mac_only",
+      "summary": "A Swarm job's context",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.context.grant": {
+      "class": "mac_only",
+      "summary": "Grant a Swarm job access to an artifact",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.context.revoke": {
+      "class": "mac_only",
+      "summary": "Revoke a Swarm job's access to an artifact",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.coverage": {
+      "class": "mac_only",
+      "summary": "A Swarm run's coverage",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.create": {
+      "class": "mac_only",
+      "summary": "Create a Swarm run",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.deadline.extend": {
+      "class": "mac_only",
+      "summary": "Extend a Swarm run's deadline",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.decide": {
+      "class": "mac_only",
+      "summary": "Accept or reject a Swarm job's result",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.direct": {
+      "class": "mac_only",
+      "summary": "Send a Swarm director's message",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.director.claim_batch": {
+      "class": "mac_only",
+      "summary": "Claim a batch of a director's inbox",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.director.complete_batch": {
+      "class": "mac_only",
+      "summary": "Complete a director's inbox batch",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.director.launch": {
+      "class": "mac_only",
+      "summary": "Launch a Swarm director",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.director.owner.begin": {
+      "class": "mac_only",
+      "summary": "Begin a Swarm director's ownership",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.director.owner.expire_due": {
+      "class": "mac_only",
+      "summary": "Expire due Swarm director ownerships",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.director.owner.refresh_linked": {
+      "class": "mac_only",
+      "summary": "Refresh linked Swarm director ownerships",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.director.owner.renew": {
+      "class": "mac_only",
+      "summary": "Renew a Swarm director's ownership",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.director.recover": {
+      "class": "mac_only",
+      "summary": "Recover a Swarm director",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.director.summary": {
+      "class": "mac_only",
+      "summary": "A Swarm director's summary",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.dispatch.next": {
+      "class": "mac_only",
+      "summary": "Dispatch the next Swarm job",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.effect.begin": {
+      "class": "mac_only",
+      "summary": "Begin a Swarm job's external effect",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.effect.reconcile": {
+      "class": "mac_only",
+      "summary": "Reconcile a Swarm job's external effect",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.estimate.revoke": {
+      "class": "mac_only",
+      "summary": "Revoke a Swarm estimate",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.finding.merge": {
+      "class": "mac_only",
+      "summary": "Merge Swarm findings",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.finding.record": {
+      "class": "mac_only",
+      "summary": "Record a Swarm finding",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.findings": {
+      "class": "mac_only",
+      "summary": "A Swarm run's findings",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.get": {
+      "class": "mac_only",
+      "summary": "One Swarm run",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.integrate": {
+      "class": "mac_only",
+      "summary": "Integrate a Swarm job's patch",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.job.deadline.persist_due": {
+      "class": "mac_only",
+      "summary": "Persist due Swarm job deadlines",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.jobs": {
+      "class": "mac_only",
+      "summary": "A Swarm run's jobs",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.limit.set": {
+      "class": "mac_only",
+      "summary": "Change a Swarm run's worker limit",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.list": {
+      "class": "mac_only",
+      "summary": "Swarm runs",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.messages": {
+      "class": "mac_only",
+      "summary": "A Swarm run's messages",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.native_director.get": {
+      "class": "mac_only",
+      "summary": "Whether the native Swarm director is on",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.native_director.set": {
+      "class": "mac_only",
+      "summary": "Turn the native Swarm director on or off",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.off": {
+      "class": "mac_only",
+      "summary": "Turn Swarm off for a run",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.partial": {
+      "class": "mac_only",
+      "summary": "Record a Swarm worker's partial result",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.pause": {
+      "class": "mac_only",
+      "summary": "Pause a Swarm run",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.plan": {
+      "class": "mac_only",
+      "summary": "Record a Swarm run's plan",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.policy.preview": {
+      "class": "mac_only",
+      "summary": "Preview a Swarm policy",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.policy.set": {
+      "class": "mac_only",
+      "summary": "Set a Swarm policy",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.redirect.persist_due": {
+      "class": "mac_only",
+      "summary": "Persist due Swarm redirects",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.report": {
+      "class": "mac_only",
+      "summary": "A Swarm worker's report",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.report.final": {
+      "class": "mac_only",
+      "summary": "A Swarm run's final report",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.reproduce": {
+      "class": "mac_only",
+      "summary": "Reproduce a Swarm finding",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.requirements.change": {
+      "class": "mac_only",
+      "summary": "Change a Swarm run's requirements",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.resume": {
+      "class": "mac_only",
+      "summary": "Resume a Swarm run",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.revise": {
+      "class": "mac_only",
+      "summary": "Revise a Swarm run's plan",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.route.replay": {
+      "class": "mac_only",
+      "summary": "Replay a Swarm route decision",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.schedule.next": {
+      "class": "mac_only",
+      "summary": "Schedule the next Swarm admission",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.start": {
+      "class": "mac_only",
+      "summary": "Start a Swarm run from one read-back",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.stop": {
+      "class": "mac_only",
+      "summary": "Stop a Swarm run",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.storage.limit_pages": {
+      "class": "mac_only",
+      "summary": "Limit Swarm storage pages (test)",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.storage.recover": {
+      "class": "mac_only",
+      "summary": "Recover Swarm storage",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.storage.status": {
+      "class": "mac_only",
+      "summary": "Swarm storage status",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.targets.set": {
+      "class": "mac_only",
+      "summary": "Set a Swarm run's targets",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.verify": {
+      "class": "mac_only",
+      "summary": "Run a Swarm verification",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.worker.brief": {
+      "class": "mac_only",
+      "summary": "A Swarm worker's brief",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.worker.launch": {
+      "class": "mac_only",
+      "summary": "Launch a Swarm worker",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.worker.liveness": {
+      "class": "mac_only",
+      "summary": "A Swarm worker's liveness",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.worker.liveness.poll": {
+      "class": "mac_only",
+      "summary": "Poll Swarm worker liveness",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.worker.liveness.sample": {
+      "class": "mac_only",
+      "summary": "Sample a Swarm worker's liveness (test)",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "swarm.worker.reconcile": {
+      "class": "mac_only",
+      "summary": "Reconcile a Swarm worker's exit",
+      "phone": "mac_only",
+      "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
+      "params": "json",
+      "result": "json"
+    },
+    "menubar.snapshot": {
+      "class": "mac_only",
+      "summary": "Everything the Mac menu-bar item shows, in one read",
+      "phone": "mac_only",
+      "reason": "The menu-bar item is the Mac's own surface (AC-262); the phone reads state and events",
+      "params": {},
+      "result": "json"
+    },
+    "review.seen": {
+      "class": "mac_only",
+      "summary": "Share the reviewed marks VS Code keeps, so every surface counts \"to review\" the same",
+      "phone": "mac_only",
+      "reason": "Written by VS Code and the TUI on the Mac (AC-262, T-26); the phone reads the marks through state",
+      "params": {
+        "marks": "json"
+      },
+      "result": {
+        "ok": "boolean",
+        "kept": "number"
+      }
+    },
+    "run.resume_queue": {
+      "class": "mac_only",
+      "summary": "Send an agent’s paused queue",
+      "phone": "not_yet",
+      "reason": "Overseer itself (Gate S) came after the phone's first milestone; Talk to Overseer on the phone (AC-128) opens what it needs",
+      "params": "json",
+      "result": "json"
+    },
+    "run.clear_queue": {
+      "class": "mac_only",
+      "summary": "Clear an agent’s queue",
+      "phone": "not_yet",
+      "reason": "Overseer itself (Gate S) came after the phone's first milestone; Talk to Overseer on the phone (AC-128) opens what it needs",
+      "params": "json",
+      "result": "json"
+    },
+    "run.limit_action": {
+      "class": "control",
+      "summary": "Act on an agent’s usage limit from its chat: retry now or when it resets, cancel that, continue on another account (allowing it for the agent), or allow another group",
+      "phone": "available",
+      "params": {
+        "run_id": "string",
+        "action": "string",
+        "at_ms": "number?",
+        "profile": "string?",
+        "harness": "string?",
+        "allow": "boolean?",
+        "group": "string?"
+      },
+      "result": "json"
+    },
+    "run.mode": {
+      "class": "mac_only",
+      "summary": "An agent's permission mode (Ask first, Accept edits, Auto), set from its chat at once",
+      "phone": "not_yet",
+      "reason": "setting the mode from the agent's chat is set on the Mac; on the phone, Talk to Overseer sets it",
+      "params": "json",
+      "result": "json"
+    },
+    "mods.list": {
+      "summary": "Inspect optional text Mods",
+      "class": "read",
+      "phone": "available",
+      "params": {
+        "check_updates": "boolean?"
+      },
+      "result": {
+        "revision": "number",
+        "installed": "json[]",
+        "bindings": "ModBinding[]",
+        "available_bundled": "json[]",
+        "builtin": "json[]",
+        "unavailable": "json[]",
+        "support": "json",
+        "updates": "json[]"
+      }
+    },
+    "mods.compare.list": {
+      "summary": "List local Compare Mods experiments",
+      "class": "read",
+      "phone": "available",
+      "params": {},
+      "result": {
+        "experiments": "json[]"
+      }
+    },
+    "mods.compare.get": {
+      "summary": "Read one local Compare Mods experiment",
+      "class": "read",
+      "phone": "available",
+      "params": {
+        "experiment_id": "string"
+      },
+      "result": "json"
+    },
+    "mods.compare.create": {
+      "summary": "Create a frozen local Compare Mods experiment",
+      "class": "mac_only",
+      "phone": "mac_only",
+      "params": "json",
+      "result": "json",
+      "reason": "Local owner control; prompts and account identifiers remain on the Mac"
+    },
+    "mods.compare.cancel": {
+      "summary": "Cancel pending Compare Mods arms",
+      "class": "mac_only",
+      "phone": "mac_only",
+      "params": {
+        "experiment_id": "string"
+      },
+      "result": "json",
+      "reason": "Local owner control"
+    },
+    "mods.compare.advance": {
+      "summary": "Start or settle the next frozen Compare Mods arm",
+      "class": "mac_only",
+      "phone": "mac_only",
+      "params": {
+        "experiment_id": "string"
+      },
+      "result": "json",
+      "reason": "Local owner control; one retained attempt per arm"
+    },
+    "mods.preview": {
+      "summary": "Manage owner-confirmed text Mods",
+      "class": "mac_only",
+      "phone": "mac_only",
+      "params": {
+        "source": "string?",
+        "operation": "'install'|'update'",
+        "mod_id": "string?",
+        "move": "json?"
+      },
+      "result": "json",
+      "reason": "Local owner control; phone inspection is read-only"
+    },
+    "mods.install": {
+      "summary": "Manage owner-confirmed text Mods",
+      "class": "mac_only",
+      "phone": "mac_only",
+      "params": {
+        "preview_id": "string",
+        "confirm": "boolean"
+      },
+      "result": {
+        "version": "json",
+        "revision": "number"
+      },
+      "reason": "Local owner control; phone inspection is read-only"
+    },
+    "mods.bind": {
+      "summary": "Set a pinned text Mod binding",
+      "class": "mac_only",
+      "phone": "mac_only",
+      "params": {
+        "binding": "ModBindingInput",
+        "expected_revision": "number"
+      },
+      "result": {
+        "binding": "ModBinding",
+        "revision": "number"
+      },
+      "reason": "Local owner control; phone inspection is read-only"
+    },
+    "mods.unbind": {
+      "summary": "Remove a text Mod scope override",
+      "class": "mac_only",
+      "phone": "mac_only",
+      "params": {
+        "binding_id": "string",
+        "expected_revision": "number"
+      },
+      "result": {
+        "revision": "number"
+      },
+      "reason": "Local owner control; phone inspection is read-only"
+    },
+    "mods.why": {
+      "summary": "Explain a run's desired and applied Mods",
+      "class": "read",
+      "phone": "available",
+      "params": {
+        "run_id": "string"
+      },
+      "result": "AppliedMods"
+    },
+    "mods.hooks": {
+      "summary": "List a run's Mods v2 hook calls in order, with what each did or why a step sat out",
+      "class": "read",
+      "phone": "available",
+      "params": {
+        "run_id": "string"
+      },
+      "result": "json"
+    },
+    "mods.transform": {
+      "summary": "Apply a run-scoped native result transformer",
+      "class": "mac_only",
+      "phone": "mac_only",
+      "params": "json",
+      "result": "json",
+      "reason": "Private capability endpoint for a local harness adapter"
+    },
+    "mods.git_hook": {
+      "summary": "Run a run's Mods v2 git hook programs in the sandbox and say whether the git operation may go ahead",
+      "class": "mac_only",
+      "phone": "mac_only",
+      "params": "json",
+      "result": "json",
+      "reason": "Private capability endpoint for a run's git hook dispatcher"
+    },
+    "mods.original": {
+      "summary": "Recover a run-scoped original tool result",
+      "class": "mac_only",
+      "phone": "mac_only",
+      "params": "json",
+      "result": "json",
+      "reason": "Private capability endpoint for a local harness adapter"
+    },
+    "mods.remove": {
+      "summary": "Manage owner-confirmed text Mods",
+      "class": "mac_only",
+      "phone": "mac_only",
+      "params": {
+        "mod_id": "string",
+        "fingerprint": "string",
+        "confirm": "boolean",
+        "expected_revision": "number"
+      },
+      "result": "json",
+      "reason": "Local owner control; phone inspection is read-only"
+    },
+    "run.requests": {
+      "class": "read",
+      "summary": "Ordered safe native pending requests and their durable collection cursor",
+      "phone": "available",
+      "params": {
+        "run_id": "string?"
+      },
+      "result": {
+        "requests": "PendingRequest[]",
+        "cursor": "number"
+      }
+    },
+    "run.request.answer": {
+      "class": "control",
+      "summary": "Answer one exact stored native request with a generation-bound typed receipt",
+      "phone": "available",
+      "params": {
+        "run_id": "string",
+        "request_key": "string",
+        "revision": "number",
+        "answer": "NativeRequestAnswer"
+      },
+      "result": "NativeAnswerReceipt"
+    },
+    "run.request.external": {
+      "class": "mac_only",
+      "summary": "Open the exact external step for one current native request without answering it",
+      "phone": "mac_only",
+      "params": {
+        "run_id": "string",
+        "request_key": "string",
+        "revision": "number"
+      },
+      "result": {
+        "request_key": "string",
+        "revision": "number",
+        "url": "string"
+      },
+      "reason": "External authorization URLs stay private to the trusted Mac owner"
+    },
+    "goal.get": {
+      "class": "read",
+      "phone": "available",
+      "summary": "Read an agent goal or Overseer global goal and its durable evidence",
+      "params": {
+        "run_id": "string?",
+        "target": "'overseer'?"
+      },
+      "result": "AgentGoal|json"
+    },
+    "goal.set": {
+      "class": "control",
+      "phone": "available",
+      "summary": "Set an agent goal with explicit owner checking or additional harness command turns",
+      "params": {
+        "run_id": "string",
+        "revision": "number?",
+        "condition": "string",
+        "check": "AgentGoalInputCheck",
+        "parts": "AgentGoalInputPart[]?",
+        "repair": "json?",
+        "limits": "json?"
+      },
+      "result": "AgentGoal"
+    },
+    "goal.answer": {
+      "class": "control",
+      "phone": "available",
+      "summary": "Answer one current owner goal check for an agent or Overseer global goal",
+      "params": {
+        "run_id": "string?",
+        "revision": "number",
+        "turn_id": "string?",
+        "checker_turn_id": "string?",
+        "answer": "'holds'|'not_yet'",
+        "reason": "string",
+        "target": "'overseer'?"
+      },
+      "result": "AgentGoal|json"
+    },
+    "goal.clear": {
+      "class": "control",
+      "phone": "available",
+      "summary": "Clear an agent goal or Overseer global goal without replaying queued work",
+      "params": {
+        "run_id": "string?",
+        "revision": "number",
+        "target": "'overseer'?"
+      },
+      "result": "AgentGoal|json"
+    },
+    "goal.need.answer": {
+      "class": "control",
+      "summary": "Resume one exact owner sign-in or owner-provided dependency need after the owner action on the Mac",
+      "phone": "available",
+      "params": {
+        "run_id": "string",
+        "revision": "number",
+        "part_id": "string",
+        "answer": "'resume'"
+      },
+      "result": "GoalNeedAnswerResult|AgentGoal"
+    }
+  }
+}

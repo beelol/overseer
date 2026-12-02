@@ -1,0 +1,77 @@
+{
+  "schema": 2,
+  "about": "The exact versions of the agent tools Overseer runs. On start the daemon installs Overseer's pinned pnpm, then each tool's npm platform package (checked against the registry's sha512 integrity) with that pnpm, from the lockfile in daemon/harness-pins/ (generated from these pins), into its own folder, and launches only that binary. The owner bumps these by hand; each version here is one Overseer has qualified (daemon/src/adapters.rs capabilities_for, daemon/src/adapters/native_requests.rs).",
+  "tools": {
+    "codex": {
+      "name": "Codex",
+      "version": "0.165.0-alpha.1.2",
+      "reports": "codex-cli 0.165.0-alpha.1.2",
+      "platforms": {
+        "darwin-arm64": {
+          "package": "@openai/codex",
+          "package_version": "0.165.0-alpha.1.2-darwin-arm64",
+          "integrity": "sha512-PWCpvNFWGgUI13qjrETLSpkMjogwa7D0Y6TqWv9apWrWbCXLZ6pEctJs6mo6COnlnJYzvpxxy0pwxpb7valkpA==",
+          "binary": "vendor/aarch64-apple-darwin/bin/codex",
+          "os": "darwin",
+          "cpu": "arm64",
+          "node_engine": ">=16"
+        },
+        "darwin-x64": {
+          "package": "@openai/codex",
+          "package_version": "0.165.0-alpha.1.2-darwin-x64",
+          "integrity": "sha512-buqerCWRry0+qfSS19iel8dyLPG2dE8Aj4MukSuLFj2SiYUiWbczB7KD/DsG5B+5VGZvA8v4MrnMXTjtc/LcHw==",
+          "binary": "vendor/x86_64-apple-darwin/bin/codex",
+          "os": "darwin",
+          "cpu": "x64",
+          "node_engine": ">=16"
+        }
+      }
+    },
+    "claude": {
+      "name": "Claude Code",
+      "version": "2.1.311",
+      "reports": "2.1.311 (Claude Code)",
+      "platforms": {
+        "darwin-arm64": {
+          "package": "@anthropic-ai/claude-code-darwin-arm64",
+          "package_version": "2.1.311",
+          "integrity": "sha512-PHxqWpXJ7ED6ZD+2xNiTfiPoK9Aq5siPMhZ2lLHwA1HB10XluHP4dSJ6YSA24Hb4cD/P3nTlhFMauk2VPdMMNA==",
+          "binary": "claude",
+          "os": "darwin",
+          "cpu": "arm64"
+        },
+        "darwin-x64": {
+          "package": "@anthropic-ai/claude-code-darwin-x64",
+          "package_version": "2.1.311",
+          "integrity": "sha512-DEMAnoIk6qVaZ7r+o/QsFH532HOO9c6I+0mE2WuTygq5H8Gr7jgzpK7HVB6d1xzAuliu6MEw32G+oo//gYuvqw==",
+          "binary": "claude",
+          "os": "darwin",
+          "cpu": "x64"
+        }
+      }
+    },
+    "opencode": {
+      "name": "OpenCode",
+      "version": "1.15.13",
+      "reports": "1.15.13",
+      "platforms": {
+        "darwin-arm64": {
+          "package": "opencode-darwin-arm64",
+          "package_version": "1.15.13",
+          "integrity": "sha512-/6LSBPUdhNdev0JwOOZePOS8QSrH5XPj2bCkZUeoSyab3i0VMFlbW1hyi93pvsyEFd68OwThoAcy9I4f6TGslQ==",
+          "binary": "bin/opencode",
+          "os": "darwin",
+          "cpu": "arm64"
+        },
+        "darwin-x64": {
+          "package": "opencode-darwin-x64",
+          "package_version": "1.15.13",
+          "integrity": "sha512-Qzthj88M8ieMhzuhOi1al6MU0SVyBWWKLtKkmjDabotn+XSlg1dfA2T1Pap5RqV9Z8rH+6LEt4hP4SNFrJGaew==",
+          "binary": "bin/opencode",
+          "os": "darwin",
+          "cpu": "x64"
+        }
+      }
+    }
+  }
+}

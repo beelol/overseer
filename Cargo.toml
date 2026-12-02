@@ -1,0 +1,18 @@
+[workspace]
+members = ["crates/overseer-shared", "daemon", "tui", "voice"]
+resolver = "2"
+
+# Voice Mode: audio analysis and speech recognition are far too slow unoptimized, also in tests.
+[profile.dev.package.overseer-listener]
+opt-level = 3
+[profile.dev.package.whisper-rs-sys]
+opt-level = 3
+
+# Candidate: the bundled SQLite C build follows this package's OPT_LEVEL.
+# Keep normal debug/overflow validation while avoiding an unoptimized database
+# in real daemon integration tests. Release-profile settings are unchanged.
+[profile.dev.package.libsqlite3-sys]
+opt-level = 2
+debug-assertions = true
+overflow-checks = true
+

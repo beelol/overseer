@@ -1,0 +1,10 @@
+# The app, opened again: it opens on Overseer, asks for nothing, and the agents list is a tap away.
+appId: ${APP}
+---
+- launchApp:
+    stopApp: true
+- runFlow: to-agents.yaml
+- assertNotVisible:
+    id: "pair.code"
+- assertNotVisible:
+    id: "pair.submit"

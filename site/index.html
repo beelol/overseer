@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Overseer: run and oversee coding agents on your Mac</title>
+  <meta name="description" content="Overseer is a Mac app for running and overseeing coding agents (Claude Code, Codex and OpenCode) on your own accounts, each in its own Git worktree.">
+  <link rel="icon" type="image/png" href="assets/brand/overseer-app-icon-128.png">
+  <link rel="stylesheet" href="assets/tokens.css">
+  <link rel="stylesheet" href="assets/site.css">
+  <script src="assets/guide.js"></script>
+</head>
+<body class="lit">
+  <a class="skip" href="#main">Skip to the content</a>
+    <header class="site-head">
+      <div class="wrap">
+        <a class="brand" href="./" aria-label="Overseer home"><img src="assets/brand/overseer-logo-256.png" alt="" width="28" height="28">Overseer</a>
+        <nav class="site-nav" aria-label="Site">
+          <a href="#tour">Tour</a>
+          <a href="#status">Status</a>
+          <a href="install.html">Install</a>
+          <a href="licence.html">Licence</a>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main">
+      <section class="hero" data-guide>
+        <div class="wrap">
+          <div class="hello">
+            <img class="hero-mark" src="assets/brand/overseer-logo-256.png" alt="The Overseer mark" width="112" height="112">
+            <p class="bubble">I'm Overseer. Scroll, and I'll show you around.</p>
+          </div>
+          <h1>Every coding agent you run, in one window.</h1>
+          <p class="lead">Overseer is a Mac app for running and overseeing Claude Code, Codex and OpenCode on your own accounts. Each agent works in its own Git worktree by default, and keeps working when you close the app.</p>
+          <div class="actions">
+            <a class="button primary" href="install.html">Install from source</a>
+            <a class="button" href="#tour">See what it does</a>
+          </div>
+          <p class="says"><img src="assets/brand/overseer-logo-256.png" alt="Overseer:" width="24" height="24"><span>This is my main window: your agents on the left, one agent's work in the middle, and me on the right.</span></p>
+          <figure class="window">
+            <img src="assets/shots/agent-view.png" alt="The Overseer main window: the agents list on the left, an agent's Audit of turns and actions in the middle, and Overseer chat on the right." width="1600" height="1000" fetchpriority="high">
+          </figure>
+        </div>
+      </section>
+
+      <section class="section" aria-labelledby="how" data-guide>
+        <div class="wrap">
+          <p class="says"><img src="assets/brand/overseer-logo-256.png" alt="Overseer:" width="24" height="24"><span>One background program runs every agent. The three apps are windows onto it.</span></p>
+          <h2 id="how">One background program, three ways in.</h2>
+          <p class="intro">A daemon, <code>overseerd</code>, runs every agent and keeps the record of what each one did. The Mac app, a terminal app and a phone app all show and control the same agents, so closing one never stops the work.</p>
+          <div class="stack" role="img" aria-label="The Mac app, the terminal app and the phone app all connect to the daemon, overseerd, which runs Claude Code, Codex and OpenCode, each in its own Git worktree.">
+            <div class="tier">
+              <div class="node"><b>The Mac app</b><span>Agents list, Agent view, Agent grid and Overseer chat.</span></div>
+              <div class="node"><b>The terminal app</b><span><code>overseer-tui</code>, the same agents in a terminal.</span></div>
+              <div class="node"><b>The phone app</b><span>Overseer Remote, over your own Tailscale network.<em class="tag">In testing</em></span></div>
+            </div>
+            <div class="links" aria-hidden="true"><i></i><i></i><i></i></div>
+            <div class="daemon"><b>overseerd</b><span>Starts each agent in its own Git worktree or in your current checkout, records every turn, and reattaches to running agents after a restart. It never relaunches work on its own.</span></div>
+            <div class="links" aria-hidden="true"><i></i><i></i><i></i></div>
+            <div class="tier agents">
+              <div class="node"><b>Claude Code</b><span>On your Claude accounts.</span></div>
+              <div class="node"><b>Codex</b><span>On your ChatGPT accounts.</span></div>
+              <div class="node"><b>OpenCode</b><span>With local models.</span></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="tour" aria-labelledby="tour-title">
+        <div class="wrap">
+          <h2 id="tour-title">A tour of the app.</h2>
+          <p class="intro">These are screenshots of the current build, taken in a test copy of the app with sample agents, in the Overseer theme.</p>
+
+          <div class="tour">
+            <article class="feature" data-guide>
+              <div class="text">
+                <p class="says"><img src="assets/brand/overseer-logo-256.png" alt="Overseer:" width="24" height="24"><span>One agent in four tabs: what it did, its files, its changes and a chat with it.</span></p>
+                <h3>The Agent view</h3>
+                <p>One agent, in four tabs.</p>
+                <ul>
+                  <li><strong>Audit</strong> lists every turn and action with its result.</li>
+                  <li><strong>Code</strong> opens the files the agent edits, as it edits them, and pauses when you scroll.</li>
+                  <li><strong>Diffs</strong> is an editable review of the agent's changes: accept or reject each one.</li>
+                  <li><strong>Chat</strong> is a direct conversation with that agent.</li>
+                </ul>
+              </div>
+              <figure class="shot">
+                <img src="assets/shots/diffs.png" alt="The Diffs tab: the files an agent changed listed on the left, and its additions to each file on the right." width="1600" height="1000" loading="lazy">
+              </figure>
+            </article>
+
+            <article class="feature" data-guide>
+              <div class="text">
+                <p class="says"><img src="assets/brand/overseer-logo-256.png" alt="Overseer:" width="24" height="24"><span>Up to nine live agents on one page, each with its own tabs.</span></p>
+                <h3>The Agent grid</h3>
+                <p>Up to nine live agents per page, with sorting, filters and pages. Each tile has its own tabs, so you can read one agent's Audit while another keeps working.</p>
+                <p>Open it with <kbd>⌥⌘G</kbd>.</p>
+              </div>
+              <figure class="shot">
+                <img src="assets/shots/grid.png" alt="The Agent grid: several agents side by side, each tile showing its own Audit." width="1600" height="1000" loading="lazy">
+              </figure>
+            </article>
+
+            <article class="feature" data-guide>
+              <div class="text">
+                <p class="says"><img src="assets/brand/overseer-logo-256.png" alt="Overseer:" width="24" height="24"><span>This is where I talk to you: who started, who finished and who needs you.</span></p>
+                <h3>Overseer chat</h3>
+                <p>A conversation with Overseer itself: an agent that starts, watches and answers your other agents for you. It stays on the right whichever agent you look at.</p>
+                <p>It tells you when agents start, finish or need you. When two agents change the same file, it says so and offers to assign the file to one of them, run them one after the other, or let them share it.</p>
+              </div>
+              <figure class="shot">
+                <img src="assets/shots/permission.png" alt="An agent waiting for permission to write a file, with Overseer chat on the right reporting that two agents changed the same file." width="1600" height="1000" loading="lazy">
+              </figure>
+            </article>
+
+            <article class="feature" data-guide>
+              <div class="text">
+                <p class="says"><img src="assets/brand/overseer-logo-256.png" alt="Overseer:" width="24" height="24"><span>To start an agent, pick the repository, the program, the account and the prompt.</span></p>
+                <h3>Start an agent</h3>
+                <p>Pick the repository, the agent program, the account, a new worktree or your current checkout, and the prompt. <kbd>⌥⌘N</kbd> opens it from anywhere.</p>
+                <p>When the work is done, <strong>Merge Back</strong> shows exactly what will land and merges only after you confirm. <strong>Open PR</strong> pushes the branch and opens a pull request instead.</p>
+              </div>
+              <figure class="shot">
+                <img src="assets/shots/new-agent.png" alt="The New Agent window: the task, the repository and the agent program to run it." width="1600" height="1200" loading="lazy">
+              </figure>
+            </article>
+
+            <article class="feature" data-guide>
+              <div class="text">
+                <p class="says"><img src="assets/brand/overseer-logo-256.png" alt="Overseer:" width="24" height="24"><span>When an account reaches its limit, I continue the task on the next one you allow.</span></p>
+                <h3>Accounts and Continuity</h3>
+                <p>Each account is a sign-in to a provider. Overseer uses the agent program's own login and never asks for API keys. Groups such as Personal or Work keep a set of accounts in or out of use everywhere.</p>
+                <p>When an account reaches its limit or the network drops, Overseer continues the task on the next allowed account, then on a local model (Ollama or MLX) chosen to fit the Mac's free memory and disk.</p>
+              </div>
+              <figure class="shot">
+                <img src="assets/shots/continuity.png" alt="The Connection and Continuity menu: Overseer is online, Continuity is on, and the local model and its downloads can be set." width="1600" height="1000" loading="lazy">
+              </figure>
+            </article>
+
+            <article class="feature" data-guide>
+              <div class="text">
+                <p class="says"><img src="assets/brand/overseer-logo-256.png" alt="Overseer:" width="24" height="24"><span>Mods change how agents work. You choose where each one applies.</span></p>
+                <h3>Mods</h3>
+                <p>Add-ons that change how agents work, such as extra instructions, tools or skills. Choose where each one applies: all agents, one repository or one agent.</p>
+              </div>
+              <figure class="shot">
+                <img src="assets/shots/mods.png" alt="The Mods window: the built-in mods for Claude Code, Codex and OpenCode settings, each switched on for all agents." width="1600" height="688" loading="lazy">
+              </figure>
+            </article>
+
+            <article class="feature solo" data-guide>
+              <div class="text">
+                <p class="says"><img src="assets/brand/overseer-logo-256.png" alt="Overseer:" width="24" height="24"><span>Your iPhone can follow and answer your agents. This part is still in testing.</span></p>
+                <h3>Your phone <em class="tag">In testing</em></h3>
+                <p>Connect the Mac and an iPhone to the same Tailscale network, pair once by scanning a code, and follow and answer your agents from the phone. A <strong>Watch only</strong> phone can read but not change anything. The Mac has to be awake.</p>
+                <p>The phone app, Overseer Remote, is not in the App Store yet.</p>
+              </div>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="status" aria-labelledby="status-title" data-guide>
+        <div class="wrap">
+          <p class="says"><img src="assets/brand/overseer-logo-256.png" alt="Overseer:" width="24" height="24"><span>This is what works today, and what is still to come.</span></p>
+          <h2 id="status-title">Usable on the Mac. Not finished.</h2>
+          <p class="intro">Overseer is built and used on macOS today. Some of what it is designed for is still to come, and nothing here is promised by a date.</p>
+          <div class="status">
+            <div class="now">
+              <h3>Today</h3>
+              <ul>
+                <li>The Mac app on Apple silicon, built from source.</li>
+                <li>Claude Code and Codex on your own accounts; OpenCode with local models.</li>
+                <li>The terminal app, <code>overseer-tui</code>.</li>
+                <li>Worktrees, editable review, Merge Back and Open PR.</li>
+                <li>Continuity across accounts and onto a local model.</li>
+                <li>Mods.</li>
+              </ul>
+            </div>
+            <div class="later">
+              <h3>Coming</h3>
+              <ul>
+                <li>The public source repository.</li>
+                <li>A signed, notarized download of the Mac app.</li>
+                <li>Overseer Remote, the phone app, for everyone.</li>
+                <li>Reaching your Mac from the phone away from your own network.</li>
+                <li>Linux, then Windows.</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+  <footer class="site-foot">
+    <div class="wrap">
+      <a class="brand" href="./"><img src="assets/brand/overseer-logo-256.png" alt="" width="22" height="22">Overseer</a>
+      <span>Free and open source under MIT or Apache-2.0, at your option.</span>
+      <nav aria-label="Footer">
+        <a href="install.html">Install</a>
+        <a href="licence.html">Licence</a>
+      </nav>
+    </div>
+  </footer>
+
+  <!-- The mark as a guide: assets/guide.js shows it when motion is welcome, and it says each part's line. -->
+  <div class="guide" aria-hidden="true" hidden>
+    <div class="guide-seat">
+      <div class="guide-mark">
+        <div class="mark">
+          <img class="mark-core" src="assets/brand/overseer-logo-core-256.png" alt="" width="256" height="256">
+          <img class="mark-swooshes" src="assets/brand/overseer-logo-swooshes-256.png" alt="" width="256" height="256">
+          <img class="mark-star" src="assets/brand/overseer-logo-star-256.png" alt="" width="256" height="256">
+        </div>
+      </div>
+    </div>
+    <p class="guide-line bubble"></p>
+  </div>
+</body>
+</html>

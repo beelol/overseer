@@ -1,0 +1,25 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    dependencies:
+      '@openai/codex':
+        specifier: 0.165.0-alpha.1.2-darwin-x64
+        version: 0.165.0-alpha.1.2-darwin-x64
+
+packages:
+
+  '@openai/codex@0.165.0-alpha.1.2-darwin-x64':
+    resolution: {integrity: sha512-buqerCWRry0+qfSS19iel8dyLPG2dE8Aj4MukSuLFj2SiYUiWbczB7KD/DsG5B+5VGZvA8v4MrnMXTjtc/LcHw==}
+    engines: {node: '>=16'}
+    cpu: [x64]
+    os: [darwin]
+
+snapshots:
+
+  '@openai/codex@0.165.0-alpha.1.2-darwin-x64': {}

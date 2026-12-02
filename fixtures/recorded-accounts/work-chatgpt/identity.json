@@ -1,0 +1,10 @@
+{
+  "model": "gpt-5.6-luna",
+  "codex_login_status": "Logged in using ChatGPT",
+  "codex_account": {
+    "type": "chatgpt",
+    "email": "work-chatgpt@example.invalid",
+    "planType": "pro"
+  },
+  "recorded": "live, 2026-11-24, redacted"
+}

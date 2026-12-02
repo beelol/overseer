@@ -1,0 +1,22 @@
+const assert=require('assert'),Module=require('module'),load=Module._load;
+let failConfig=false;
+const writes=[];
+const vscode={workspace:{isTrusted:true,getConfiguration:()=>({update:async(k,v)=>{writes.push([k,v]);if(failConfig)throw Error('config failed')}})},ConfigurationTarget:{Global:1}};
+Module._load=function(name,...args){return name==='vscode'?vscode:load.call(this,name,...args)};
+const {TaskLauncher}=require('../../extension/src/task-launcher');Module._load=load;
+(async()=>{
+ let enabled=false, settings={excludedProfiles:['existing-disabled']};const calls=[];
+ const client={request:async(method,p)=>{calls.push([method,p]);if(method==='auto.mode.get')return{enabled};if(method==='auto.mode.set'){enabled=p.enabled;return{enabled}}if(method==='settings.account.set'){const excluded=new Set(settings.excludedProfiles);if(p.allowed)excluded.delete(p.id);else excluded.add(p.id);settings={...settings,excludedProfiles:[...excluded]};return{settings}}throw Error(method)}};
+ const model={accounts:[{id:'personal'},{id:'existing-disabled'}],profileStatus:new Map()};
+ const launcher=new TaskLauncher({},client,model,async()=>{});
+ await launcher.setAutoRouting(true);assert(enabled);assert.deepEqual(writes[0],['experimental.autoRouting',true]);
+ await launcher.setAutoRouting(false);assert(!enabled);
+ failConfig=true;await assert.rejects(launcher.setAutoRouting(true),/config failed/);assert(!enabled,'failed config write restores daemon state');failConfig=false;
+ await launcher.setAutoAccount('personal',false);assert.deepEqual(settings.excludedProfiles,['existing-disabled','personal']);
+ await launcher.setAutoAccount('personal',true);assert.deepEqual(settings.excludedProfiles,['existing-disabled']);
+ await Promise.all([launcher.setAutoAccount('personal',false),launcher.setAutoAccount('existing-disabled',true)]);assert.deepEqual(settings.excludedProfiles,['personal'],'rapid choices preserve both updates');
+ const count=calls.length;await assert.rejects(launcher.setAutoAccount('unrecognized',true));assert.equal(calls.length,count);
+ vscode.workspace.isTrusted=false;await assert.rejects(launcher.setAutoRouting(true),/Trust/);await assert.rejects(launcher.setAutoAccount('personal',false),/Trust/);assert.equal(calls.length,count);
+ assert(!calls.some(([m])=>/start|login|signout/.test(m)),'controls do not launch agents or change logins');
+ console.log('auto routing controls: passed');
+})().catch(e=>{console.error(e);process.exitCode=1});

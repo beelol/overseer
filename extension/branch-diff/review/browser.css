@@ -1,0 +1,507 @@
+/* Modified for Overseer from Branch Diff (Local) review/browser.css (https://github.com/beelol/branch-diff, MIT):
+   per-hunk action toolbar; VS Code theme tokens only (no hard-coded color fallbacks). */
+:root { --nav-width: 260px; }
+* { box-sizing: border-box; }
+html, body { height: 100%; overflow: hidden; padding: 0; margin: 0; }
+body { color: var(--vscode-foreground); background: var(--vscode-editor-background); background-image: radial-gradient(120% 80% at 0% 0%, var(--vscode-overseer-glow, transparent), transparent 60%), linear-gradient(165deg, var(--vscode-overseer-backdropStart, var(--vscode-editor-background)), var(--vscode-overseer-backdropEnd, var(--vscode-editor-background))); font: var(--vscode-font-size) var(--vscode-font-family); display: flex; flex-direction: column; }
+button, select, input { font: inherit; color: inherit; }
+button { cursor: pointer; }
+button, select { border: 1px solid var(--vscode-widget-border, transparent); background: var(--vscode-button-secondaryBackground); border-radius: 3px; padding: 4px 7px; }
+button:hover { background: var(--vscode-button-secondaryHoverBackground); }
+button:focus-visible, a:focus-visible, summary:focus-visible, #resize:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+#toolbar { display: flex; align-items: center; gap: 14px; padding: 10px 12px; min-height: 46px; border-bottom: 1px solid var(--vscode-panel-border); }
+#comparison { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#total { color: var(--vscode-descriptionForeground); white-space: nowrap; }
+#toolbar label { white-space: nowrap; }
+.spacer { flex: 1; }
+#notice { padding: 9px 12px; background: var(--vscode-inputValidation-warningBackground); border-bottom: 1px solid var(--vscode-inputValidation-warningBorder); }
+#notice[hidden] { display: none; }
+#review { display: grid; grid-template-columns: var(--nav-width) 5px minmax(0, 1fr); flex: 1; min-height: 0; }
+#navigator { overflow: auto; background: var(--vscode-sideBar-background, var(--vscode-editor-background)); padding: 10px 6px; }
+#filter { width: calc(100% - 8px); margin: 0 4px 10px; padding: 6px; background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, transparent); border-radius: 3px; color: var(--vscode-input-foreground); }
+#filter:focus { outline: 1px solid var(--vscode-focusBorder); }
+#resize { cursor: col-resize; border-right: 1px solid var(--vscode-panel-border); touch-action: none; }
+#resize:hover, #resize:focus { background: var(--vscode-focusBorder); }
+.folder { padding-left: 10px; }
+.folder summary { cursor: pointer; padding: 5px 3px; white-space: nowrap; list-style: none; border-radius: 2px; }
+.folder summary::-webkit-details-marker { display: none; }
+/* A thin chevron like the workbench tree's, instead of the browser's filled triangle. */
+.folder summary::before { content: ""; display: inline-block; width: 5px; height: 5px; margin: 0 9px 2px 4px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; opacity: .7; transform: rotate(-45deg); transition: transform 120ms ease; }
+.folder[open] > summary::before { transform: rotate(45deg); }
+.folder summary:hover { background: var(--vscode-list-hoverBackground); }
+@media (prefers-reduced-motion: reduce) { .folder summary::before { transition: none; } }
+.folder-children { border-left: 1px solid var(--vscode-tree-indentGuidesStroke); padding-left: 4px; }
+.file { display: flex; align-items: center; gap: 8px; text-align: left; width: 100%; border: 0; border-radius: 2px; padding: 5px 7px; background: transparent; }
+.file-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file:hover { background: var(--vscode-list-hoverBackground); }
+.file.active { background: var(--vscode-list-activeSelectionBackground); color: var(--vscode-list-activeSelectionForeground); }
+.status { font-size: 11px; font-weight: 600; }
+.status-A, .status-U, .additions { color: var(--vscode-gitDecoration-addedResourceForeground); }
+.status-D, .deletions { color: var(--vscode-gitDecoration-deletedResourceForeground); }
+.status-M { color: var(--vscode-gitDecoration-modifiedResourceForeground); }
+.status-R { color: var(--vscode-gitDecoration-renamedResourceForeground); }
+#diffs { position: relative; overflow: auto; min-width: 0; scroll-behavior: auto; overflow-anchor: none; padding-bottom: 30px; }
+.diff-file { border-bottom: 1px solid var(--vscode-panel-border); }
+.file-header { position: sticky; top: 0; z-index: 3; display: flex; align-items: center; gap: 10px; min-height: 42px; padding: 7px 10px; background: var(--vscode-editorGroupHeader-tabsBackground, var(--vscode-editor-background)); border-bottom: 1px solid var(--vscode-panel-border); }
+.file-path { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--vscode-editor-font-family); color: var(--vscode-textLink-foreground); text-decoration: none; }
+.file-path[href]:hover, .file-path[href]:focus-visible { color: var(--vscode-textLink-activeForeground); text-decoration: underline; }
+.file-path[aria-disabled="true"] { color: inherit; cursor: default; }
+.fold { border: 0; background: transparent; width: 22px; padding: 0; color: inherit; }
+.fold::before { content: ""; display: inline-block; width: 5px; height: 5px; margin-bottom: 2px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; opacity: .7; transform: rotate(45deg); transition: transform 120ms ease; }
+.fold[aria-expanded="false"]::before { transform: rotate(-45deg); }
+@media (prefers-reduced-motion: reduce) { .fold::before { transition: none; } }
+.unsaved { color: var(--vscode-descriptionForeground); font-size: 11px; }
+.stats { display: flex; gap: 8px; font-size: 11px; white-space: nowrap; }
+.open-native { font-size: 11px; white-space: nowrap; }
+.diff-body { overflow: hidden; min-width: 0; }
+.collapsed .diff-body { display: none; }
+.file-problem, .empty { padding: 20px; color: var(--vscode-descriptionForeground); }
+@media (max-width: 850px) { #toolbar { gap: 7px; } #toolbar label:not(.follow) { font-size: 0; } #toolbar select { font-size: 12px; } .open-native { max-width: 95px; overflow: hidden; text-overflow: ellipsis; } }
+
+.nav-collapsed #review { grid-template-columns: minmax(0, 1fr); }
+.nav-collapsed #navigator, .nav-collapsed #resize { display: none; }
+/* With the file list hidden there is one column: Diffs, Follow and the file view take all of it. */
+.nav-collapsed #diffs, .nav-collapsed #follow-view, .nav-collapsed #file-view { grid-column: 1 / -1; }
+
+.loading { display: flex; align-items: center; gap: 9px; padding: 24px; color: var(--vscode-descriptionForeground); }
+.spinner { width: 14px; height: 14px; border: 2px solid var(--vscode-progressBar-background, currentColor); border-right-color: transparent; border-radius: 50%; animation: spin 900ms linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
+.file-loading { font-size: 11px; color: var(--vscode-descriptionForeground); white-space: nowrap; }
+.large-diff { padding: 15px 22px; color: var(--vscode-descriptionForeground); }
+.large-diff p { margin-top: 0; }
+
+#loading-stage { color: var(--vscode-descriptionForeground); font-size: 11px; white-space: nowrap; }
+
+.edit-recovery { padding: 6px 12px; border-bottom: 1px solid var(--vscode-panel-border); }
+.edit-recovery[hidden] { display: none; }
+.edit-status { color: var(--vscode-descriptionForeground); white-space: nowrap; }
+.save-file:disabled { opacity: .5; cursor: default; }
+
+/* Overseer additions */
+button.base { display: inline-flex; align-items: center; gap: 4px; }
+button.icon { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; border-radius: 5px; background: transparent; color: var(--vscode-icon-foreground, currentColor); }
+button.icon:hover { background: var(--vscode-toolbar-hoverBackground, var(--vscode-button-secondaryHoverBackground)); }
+#follow[aria-pressed="true"] { background: var(--vscode-inputOption-activeBackground, var(--vscode-toolbar-activeBackground)); color: var(--vscode-inputOption-activeForeground, var(--vscode-focusBorder)); outline: 1px solid var(--vscode-inputOption-activeBorder, transparent); }
+#follow[data-state="paused"] { color: var(--vscode-editorWarning-foreground, currentColor); }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+#workspace-note { font-size: .85em; opacity: .75; padding: 2px 8px; }
+.follow-line { background: var(--vscode-editor-rangeHighlightBackground); }
+/* Overseer (AC-76): the header stays on one line; the title shortens first. */
+#toolbar { flex-wrap: nowrap; gap: 8px; }
+#toolbar > * { flex: none; }
+#toolbar #comparison { flex: 0 1 auto; min-width: 3em; }
+#toolbar .spacer { flex: 1 1 0; min-width: 0; }
+/* Narrow reviews (beside the chat on a small window): icons first, words go to tooltips. */
+@media (max-width: 700px) { #total { display: none; } #scope { max-width: 7.5em; } }
+/* The agent's name stays at every width: with no tab strip (AC-102) it is what names the review. */
+@media (max-width: 520px) { #layout { display: none; } }
+@media (max-width: 760px) { #review { grid-template-columns: min(var(--nav-width), 32%) 5px minmax(0, 1fr); } }
+.file-header .file-path { min-width: 5em; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Overseer hunk actions */
+.hunk-actions { position: absolute; right: 14px; z-index: 5; display: flex; gap: 2px; align-items: center; padding: 0 2px; border-radius: 6px; height: 18px;
+  background: var(--vscode-editorWidget-background); border: 1px solid var(--vscode-editorWidget-border, var(--vscode-contrastBorder, transparent)); box-shadow: 0 1px 4px var(--vscode-widget-shadow, transparent); font-size: 12px; }
+.hunk-actions button { font: inherit; line-height: 14px; min-width: 20px; padding: 0 4px; border-radius: 4px; border: 1px solid transparent; cursor: pointer;
+  background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); }
+.hunk-actions button:hover:not(:disabled) { background: var(--vscode-button-secondaryHoverBackground); }
+.hunk-actions button:focus-visible { outline: 1px solid var(--vscode-focusBorder); }
+.hunk-actions button:disabled { opacity: .5; cursor: default; }
+.hunk-actions .hunk-accept { color: var(--vscode-testing-iconPassed, var(--vscode-button-secondaryForeground)); }
+.hunk-actions.reviewed { opacity: .85; }
+.hunk-badge { color: var(--vscode-testing-iconPassed, var(--vscode-charts-green)); font-weight: 600; padding: 0 2px; }
+.hunk-reviewed-line { opacity: .55; }
+
+/* Overseer: quieter file headers (AC-54) — Save appears only when there is something to save. */
+.save-file:disabled { display: none; }
+button.open-native { min-width: 26px; }
+
+/* Overseer: scope picker and file markers (AC-75, AC-76). */
+#scope { background: var(--vscode-dropdown-background); color: var(--vscode-dropdown-foreground); border: 1px solid var(--vscode-dropdown-border, transparent); border-radius: 4px; padding: 3px 4px; }
+.file .codicon { font-size: 14px; opacity: .75; flex: none; }
+.file .marker { font-size: 8px; opacity: .9; }
+.file.conflicted .codicon-warning { color: var(--vscode-editorWarning-foreground); opacity: 1; }
+
+.hunk-strip { background: transparent; }
+.file-header { flex-wrap: nowrap; }
+.file-header > * { flex: none; }
+.file-header .file-path { flex: 0 1 auto; }
+/* Overseer (AC-99): the navigator covers the whole worktree. Changes only / All files toggle,
+   counts beside changed files, folders holding changes marked, unchanged files opened as plain text. */
+#nav-head { display: flex; flex-direction: column; align-items: stretch; gap: 6px; margin: 0 4px 10px; }
+#nav-head #filter { min-width: 0; width: auto; margin: 0; }
+/* AC-264: the list follows the view: "All files" in Code, "Changed" in Diffs only. */
+#list-title { padding: 2px 3px; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--vscode-descriptionForeground); }
+/* AC-233, AC-264: Audit | Code | Diffs | Chat, the switch on the header's second row. */
+#view-mode { display: inline-flex; align-items: stretch; flex: none; height: 28px; padding: 2px; gap: 2px; border-radius: 3px; background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, transparent); }
+#view-mode .seg { display: inline-flex; align-items: center; gap: 5px; padding: 0 9px; border: 0; border-radius: 2px; font-size: 12px; white-space: nowrap; color: var(--vscode-descriptionForeground); background: transparent; }
+#view-mode .seg.on { background: var(--vscode-inputOption-activeBackground, var(--vscode-list-inactiveSelectionBackground)); color: var(--vscode-inputOption-activeForeground, var(--vscode-foreground)); cursor: default; }
+#view-mode .seg .codicon { font-size: 13px; }
+/* Follow shows the agent's file where the diffs were; the diff-only controls step aside. */
+#diffs, #follow-view { grid-column: 3; grid-row: 1; }
+body[data-view="follow"] #diffs, body:not([data-view="follow"]) #follow-view { display: none; }
+body:not([data-view="audit"]) #audit-view { display: none; }
+body[data-view="audit"] #diffs, body[data-view="audit"] #navigator, body[data-view="audit"] #resize,
+body[data-view="audit"] #scope, body[data-view="audit"] #layout, body[data-view="audit"] #follow,
+body[data-view="audit"] #toggle-navigator, body[data-view="audit"] #compare { display: none; }
+#audit-view { grid-column: 1 / -1; grid-row: 1; min-height: 0; overflow: auto; padding: var(--ov-space-4); }
+#audit-list { margin: 0; padding: 0; list-style: none; }
+/* One compact row per action: chevron, when, what; a click opens the
+   exact command, the change and the output inline. Colours are the theme tokens only. */
+#audit-list li { border-bottom: 1px solid var(--ov-border); }
+#audit-list .audit-head { display: grid; grid-template-columns: auto 4.5rem minmax(0, 1fr) auto; align-items: baseline; column-gap: var(--ov-space-2);
+  width: 100%; padding: var(--ov-space-1) var(--ov-space-2); background: none; border: 0; border-radius: var(--ov-radius-control); color: var(--ov-text);
+  font: inherit; font-size: var(--ov-font-sm); text-align: left; cursor: pointer; min-height: 26px; }
+#audit-list .audit-head:hover { background: var(--ov-hover); }
+#audit-list .audit-head:focus-visible { outline: 1px solid var(--ov-focus); outline-offset: -1px; }
+#audit-list .audit-chevron { color: var(--ov-icon); font-size: 12px; transition: transform var(--ov-motion-fast) var(--ov-ease); }
+#audit-list li[data-open="1"] .audit-chevron { transform: rotate(90deg); }
+#audit-list li[data-empty="true"] .audit-chevron { visibility: hidden; }
+#audit-list .audit-time { color: var(--ov-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+#audit-list .audit-summary { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#audit-list .audit-state { color: var(--ov-faint); font-size: var(--ov-font-xs); white-space: nowrap; }
+#audit-list .audit-body { padding: 0 var(--ov-space-2) var(--ov-space-3) calc(var(--ov-space-2) + 12px + var(--ov-space-2)); display: grid; gap: var(--ov-space-2); position: relative; }
+#audit-list .audit-section-title { color: var(--ov-muted); font-size: var(--ov-font-xs); font-weight: var(--ov-weight-semibold); margin-bottom: var(--ov-space-1); }
+#audit-list pre { margin: 0; padding: var(--ov-space-2); max-height: 22rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  font-family: var(--ov-mono); font-size: var(--ov-font-xs); background: var(--ov-code-bg); border: 1px solid var(--ov-border); border-radius: var(--ov-radius-control); }
+#audit-list .audit-diff .audit-add { color: var(--ov-added); }
+#audit-list .audit-diff .audit-del { color: var(--ov-removed); }
+#audit-list .audit-copy { position: absolute; top: 0; right: var(--ov-space-2); }
+#audit-list li[data-state="failed"] .audit-summary { color: var(--ov-failed); }
+#audit-list li[data-state="running"] .audit-state { color: var(--ov-running); }
+#audit-list li[data-kind="turn"] { margin-top: var(--ov-space-3); }
+#audit-list li[data-kind="turn"] .audit-summary { font-weight: var(--ov-weight-semibold); }
+#audit-pages { display: flex; align-items: center; gap: var(--ov-space-2); margin-bottom: var(--ov-space-3); }
+#audit-range, #audit-retention { color: var(--vscode-descriptionForeground); }
+#audit-empty { color: var(--vscode-descriptionForeground); }
+body[data-view="follow"] #scope, body[data-view="follow"] #layout, body[data-view="follow"] #follow { display: none; }
+#follow-view { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+#follow-head { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 10px; border-bottom: 1px solid var(--vscode-panel-border); }
+#follow-head > * { flex: none; }
+#follow-path { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--vscode-editor-font-family); }
+#follow-trail { flex: none; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--vscode-descriptionForeground); }
+#follow-trail[hidden] { display: none; }
+.follow-flash { animation: follow-flash 1.4s ease-out forwards; }
+@keyframes follow-flash { 0%, 50% { background: var(--ov-accent-soft, var(--vscode-editor-findMatchHighlightBackground)); } 100% { background: transparent; } }
+@media (prefers-reduced-motion: reduce) { .follow-flash { animation: none; } }
+#follow-why { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--vscode-descriptionForeground); }
+#follow-again { display: inline-flex; align-items: center; gap: 5px; }
+#follow-again[hidden] { display: none; }
+#follow-editor { flex: 1; min-height: 0; }
+#follow-editor[hidden] { display: none; }
+.follow-added, .follow-changed { background: var(--vscode-diffEditor-insertedLineBackground); }
+.follow-bar-added { border-left: 3px solid var(--vscode-editorGutter-addedBackground); margin-left: 4px; }
+.follow-bar-changed { border-left: 3px solid var(--vscode-editorGutter-modifiedBackground); margin-left: 4px; }
+.follow-bar-removed { border-bottom: 2px solid var(--vscode-editorGutter-deletedBackground); margin-left: 4px; }
+.follow-was { font-style: italic; color: var(--vscode-editorCodeLens-foreground); margin-left: 2em; }
+.follow-removed { font-style: italic; color: var(--vscode-editorGutter-deletedBackground); margin-left: 2em; }
+.file .counts { display: flex; gap: 4px; margin-left: auto; font-size: 11px; font-variant-numeric: tabular-nums; }
+.file .counts:empty { display: none; }
+.file .counts + .status { margin-left: 0; }
+.folder summary.has-changes::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 6px; border-radius: 50%; background: var(--vscode-gitDecoration-modifiedResourceForeground); vertical-align: middle; }
+.tree-note { padding: 5px 7px; color: var(--vscode-descriptionForeground); font-size: 12px; }
+.tree-more { margin: 4px 7px; font-size: 12px; }
+.close-file { display: flex; align-items: center; justify-content: center; padding: 3px; }
+.close-file[hidden] { display: none; }
+.diff-file.browsed .stats { display: none; }
+
+/* ---------------------------------------------------------------------------------------------
+   Overseer's own reviewer (AC-101). Everything below restyles the review with Overseer's design
+   (media/tokens.css: surfaces, type scale, radii, motion) instead of VS Code's diff styling. It only
+   changes appearance: every control, id and behavior above stays as it was.
+   --------------------------------------------------------------------------------------------- */
+body { font-family: var(--ov-font); font-size: var(--ov-font-md); color: var(--ov-text); -webkit-font-smoothing: antialiased; }
+button, select { border: 1px solid transparent; background: transparent; border-radius: var(--ov-radius-control); padding: 4px 8px; color: var(--ov-text);
+  transition: background-color var(--ov-motion-fast) var(--ov-ease), border-color var(--ov-motion-fast) var(--ov-ease), color var(--ov-motion-fast) var(--ov-ease); }
+button:hover:not(:disabled) { background: var(--ov-hover); }
+button:focus-visible, a:focus-visible, summary:focus-visible, select:focus-visible, #resize:focus-visible { outline: 1px solid var(--ov-focus); outline-offset: -1px; }
+@media (prefers-reduced-motion: reduce) { button, select, .file, .folder summary { transition: none; } }
+
+/* Header: the agent's name leads, controls are quiet icons. */
+#toolbar { min-height: 48px; padding: 0 var(--ov-space-3); gap: var(--ov-space-2); border-bottom: 1px solid var(--ov-border); background: transparent; }
+#comparison { font-size: var(--ov-font-lg); font-weight: var(--ov-weight-semibold); color: var(--ov-text); }
+#total, #loading-stage, #base-label { color: var(--ov-muted); font-size: var(--ov-font-sm); }
+button.icon { width: 28px; height: 28px; border-radius: var(--ov-radius-control); color: var(--ov-icon); }
+button.icon:hover { background: var(--ov-hover); }
+button.base { height: 28px; padding: 0 var(--ov-space-2); color: var(--ov-text); background: var(--ov-raised); border-color: var(--ov-border); }
+#scope, #layout { height: 28px; background: var(--ov-raised); color: var(--ov-text); border: 1px solid var(--ov-border); border-radius: var(--ov-radius-control); padding: 0 var(--ov-space-2); }
+#follow[aria-pressed="true"] { background: var(--ov-accent-soft); color: var(--ov-accent); outline: 0; border-color: transparent; }
+#follow[data-state="paused"] { color: var(--ov-waiting); }
+#notice { padding: var(--ov-space-2) var(--ov-space-3); background: var(--ov-raised); color: var(--ov-text); border-bottom: 1px solid var(--ov-border); box-shadow: inset 3px 0 0 var(--ov-waiting); font-size: var(--ov-font-sm); }
+
+/* File navigator: Overseer's side-bar list. */
+#navigator { background: var(--ov-chrome); padding: var(--ov-space-3) var(--ov-space-2); }
+#resize { border-right: 1px solid var(--ov-border); }
+#resize:hover, #resize:focus { background: var(--ov-accent-soft); }
+#filter { height: 28px; padding: 0 var(--ov-space-2); background: var(--ov-input-bg); color: var(--ov-input-fg); border: 1px solid var(--ov-border); border-radius: var(--ov-radius-control); font-size: var(--ov-font-sm); }
+#filter:focus { outline: 0; border-color: var(--ov-focus); }
+#list-title { font-size: var(--ov-font-xs); color: var(--ov-muted); }
+#view-mode { border-radius: var(--ov-radius-control); background: var(--ov-input-bg); border-color: var(--ov-border); }
+#view-mode .seg { border-radius: calc(var(--ov-radius-control) - 2px); font-size: var(--ov-font-sm); color: var(--ov-muted); }
+#view-mode .seg:hover:not(.on) { background: var(--ov-hover); color: var(--ov-text); }
+#view-mode .seg.on { background: var(--ov-accent-soft); color: var(--ov-accent); font-weight: var(--ov-weight-semibold); }
+#follow-head { background: var(--ov-raised); border-bottom-color: var(--ov-border); }
+#follow-path { font-family: var(--ov-mono); font-size: var(--ov-font-sm); color: var(--ov-text); }
+#follow-why { color: var(--ov-muted); font-size: var(--ov-font-sm); }
+#follow-trail { color: var(--ov-muted); font-size: var(--ov-font-sm); }
+#follow-again { height: 24px; padding: 0 var(--ov-space-3); border-radius: var(--ov-radius-pill); background: var(--ov-accent-gradient); color: var(--ov-accent-fg); font-size: var(--ov-font-sm); }
+#follow-again:hover { background: var(--ov-accent-bg-hover); }
+/* The Code view's eye is following's on/off switch (AC-29): open and accent while following. */
+#follow-toggle { width: var(--ov-space-6); height: var(--ov-space-6); margin-left: calc(-1 * var(--ov-space-1)); color: var(--ov-icon); }
+#follow-toggle[aria-checked="true"] { color: var(--ov-accent); }
+#follow-view[data-source="user"] #follow-toggle[aria-checked="true"] { color: var(--ov-icon); }
+#follow-toggle:hover { background: var(--ov-hover); color: var(--ov-text); }
+.file.idle-write .idle-marker { font-size: 12px; color: var(--ov-muted); }
+#follow-problem { margin: var(--ov-space-10) auto; max-width: 460px; text-align: center; }
+.follow-bar-added { border-left-color: var(--ov-added); }
+.follow-bar-changed { border-left-color: var(--ov-modified); }
+.follow-bar-removed, .follow-removed { border-bottom-color: var(--ov-removed); }
+.follow-removed { color: var(--ov-removed); }
+.folder summary, .file { min-height: 26px; padding: 3px var(--ov-space-2); border-radius: var(--ov-radius-control); font-size: var(--ov-font-md); color: var(--ov-text); transition: background-color var(--ov-motion-fast) var(--ov-ease); }
+.folder summary:hover, .file:hover { background: var(--ov-hover); }
+.file.active { background: var(--ov-selected-strong); color: var(--ov-selected-fg); }
+.folder-children { border-left-color: var(--ov-border); }
+.file .codicon { color: var(--ov-icon); }
+.status { font-size: var(--ov-font-xs); font-weight: var(--ov-weight-semibold); letter-spacing: .02em; }
+.status-A, .status-U, .additions { color: var(--ov-added); }
+.status-D, .deletions { color: var(--ov-removed); }
+.status-M, .status-R { color: var(--ov-modified); }
+.folder summary.has-changes::after { background: var(--ov-modified); }
+.tree-note { color: var(--ov-muted); font-size: var(--ov-font-sm); }
+
+/* Each file is a card; its header stays pinned while its lines scroll by. */
+#diffs { padding: var(--ov-space-3) var(--ov-space-3) var(--ov-space-8); }
+.diff-file { margin-bottom: var(--ov-space-3); border: 1px solid var(--ov-border); border-radius: var(--ov-radius-card); background: var(--ov-bg); overflow: clip; }
+.file-header { top: calc(-1 * var(--ov-space-3)); min-height: 40px; padding: 0 var(--ov-space-2) 0 var(--ov-space-1); gap: var(--ov-space-2); background: var(--ov-raised); border-bottom: 1px solid var(--ov-border); }
+.diff-file.collapsed .file-header { border-bottom-color: transparent; }
+.file-path { font-family: var(--ov-mono); font-size: var(--ov-font-sm); color: var(--ov-text); }
+.file-path[href]:hover, .file-path[href]:focus-visible { color: var(--ov-accent); text-decoration: none; }
+.fold { width: 24px; height: 24px; color: var(--ov-muted); }
+.stats { font-size: var(--ov-font-xs); font-variant-numeric: tabular-nums; gap: var(--ov-space-1); }
+.unsaved, .edit-status, .file-loading { color: var(--ov-muted); font-size: var(--ov-font-xs); }
+.unsaved:not(:empty) { padding: 1px var(--ov-space-2); border-radius: var(--ov-radius-pill); background: var(--ov-accent-soft); color: var(--ov-text); }
+button.save-file { height: 24px; padding: 0 var(--ov-space-3); border-radius: var(--ov-radius-pill); background: var(--ov-accent-gradient); color: var(--ov-accent-fg); font-weight: var(--ov-weight-medium); font-size: var(--ov-font-sm); }
+button.save-file:hover:not(:disabled) { background: var(--ov-accent-bg-hover); }
+button.open-native, button.close-file { height: 24px; min-width: 24px; padding: 0 var(--ov-space-1); color: var(--ov-icon); }
+.diff-body { background: var(--ov-bg); }
+
+/* Hunk actions: a small pill on the strip above each hunk. */
+.hunk-actions { height: 20px; padding: 0 3px; gap: 2px; border-radius: var(--ov-radius-pill); background: var(--ov-raised); border: 1px solid var(--ov-border); box-shadow: 0 2px 8px var(--ov-shadow); }
+.hunk-actions button { min-width: 22px; height: 16px; padding: 0 4px; border-radius: var(--ov-radius-pill); background: transparent; color: var(--ov-icon); }
+.hunk-actions button:hover:not(:disabled) { background: var(--ov-hover); }
+.hunk-actions .hunk-accept { color: var(--ov-done); }
+.hunk-actions .hunk-reject:hover:not(:disabled) { color: var(--ov-removed); }
+.hunk-badge { color: var(--ov-done); }
+.follow-line { background: var(--ov-accent-soft); }
+
+/* Empty, loading and problem states. */
+.empty, .file-problem, .large-diff, .loading { color: var(--ov-muted); font-size: var(--ov-font-sm); line-height: var(--ov-line-body); }
+.empty { margin: var(--ov-space-10) auto; max-width: 420px; text-align: center; }
+.loading { justify-content: center; padding: var(--ov-space-6); }
+.spinner { border-color: var(--ov-accent); border-right-color: transparent; }
+.large-diff { padding: var(--ov-space-4) var(--ov-space-5); }
+.large-diff .load-diff { background: var(--ov-raised); border-color: var(--ov-border); }
+/* A narrow Agent keeps its map reachable; automatic refresh needs no toolbar space. */
+@media (max-width: 440px) {
+  #refresh { display: none; }
+  #toolbar { gap: 4px; padding: 0 var(--ov-space-2); }
+}
+
+/* Overseer (AC-232, AC-263): Accept / Reject in words; (AC-243) the agent's work in the toolbar: Merge, Open PR, Merged. */
+.hunk-actions .hunk-word { margin-left: 3px; font-size: 11px; }
+/* Icon and word share one centre line, like the file header's Accept. */
+.hunk-actions button { display: inline-flex; align-items: center; gap: 3px; line-height: 1; }
+.hunk-actions button .codicon { font-size: 12px; line-height: 1; width: 12px; height: 12px; display: inline-flex; align-items: center; justify-content: center; }
+.hunk-actions .hunk-word { margin-left: 0; line-height: 1; }
+#land { display: inline-flex; align-items: center; gap: 6px; margin-right: 6px; min-width: 0; flex: 0 1 auto; overflow: hidden; }
+#land[hidden], #land button[hidden] { display: none; }
+#land-text { font-size: var(--ov-font-sm, 12px); color: var(--ov-muted, var(--vscode-descriptionForeground)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 30ch; min-width: 0; flex: 0 1 auto; }
+button.land .codicon { font-size: 14px; }
+/* AC-76, AC-264: a narrow review (beside the chat) keeps the Follow | Diffs only switch as two icons,
+   their words in tooltips, and a shorter scope list, so the agent's name and Merge keep their room. */
+@media (max-width: 700px) { #view-mode .seg-word { display: none; } #view-mode .seg { padding: 0 6px; } }
+@media (max-width: 440px) { #scope { max-width: 5em; } #view-mode .seg { padding: 0 5px; } #land { margin-right: 0; } #land-text:empty { display: none; } #loading-stage:empty { position: absolute; } }
+@media (max-width: 640px) { button.land .land-word { display: none; } button.land { padding: 0 6px; } #land-text { max-width: 12ch; } }
+#land[data-state="merged"] #land-text { color: var(--ov-done, var(--vscode-testing-iconPassed)); }
+#land[data-state="conflicts"] #land-text { color: var(--ov-waiting, var(--vscode-editorWarning-foreground)); }
+button.land { display: inline-flex; align-items: center; gap: 4px; flex: none; height: 22px; padding: 0 10px; border-radius: var(--ov-radius-pill, 11px); border: 1px solid var(--ov-border, transparent); background: transparent; color: inherit; cursor: pointer; white-space: nowrap; font-size: var(--ov-font-sm, 12px); }
+button.land.primary { background: var(--ov-accent-gradient, var(--vscode-button-background)); color: var(--ov-accent-fg, var(--vscode-button-foreground)); border-color: transparent; }
+button.land:hover { background: var(--ov-hover, var(--vscode-toolbar-hoverBackground)); }
+button.land.primary:hover { background: var(--ov-accent-bg-hover, var(--vscode-button-hoverBackground)); }
+.save-file[hidden] { display: none; }
+
+/* Overseer (AC-263): the comparison row under the toolbar: Since task start, Latest run and Entire
+   worktree one click each, the shown one pressed; More… for the rest; the checkout's note. */
+#compare { display: flex; align-items: center; gap: var(--ov-space-1, 4px); min-height: 34px; padding: 0 var(--ov-space-3, 12px); border-bottom: 1px solid var(--ov-border, var(--vscode-panel-border)); overflow: hidden; white-space: nowrap; }
+#compare[hidden], #compare button[hidden] { display: none; }
+#compare button { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 var(--ov-space-2, 8px); border-radius: var(--ov-radius-pill, 12px); border: 1px solid var(--ov-border, transparent); background: transparent; color: var(--ov-muted, var(--vscode-descriptionForeground)); font-size: var(--ov-font-sm, 12px); }
+#compare button:hover:not(:disabled) { background: var(--ov-hover, var(--vscode-toolbar-hoverBackground)); color: var(--ov-text, var(--vscode-foreground)); }
+#compare button[aria-pressed="true"] { background: var(--ov-accent-soft, var(--vscode-inputOption-activeBackground)); color: var(--ov-text, var(--vscode-foreground)); border-color: var(--ov-accent, var(--vscode-focusBorder)); font-weight: var(--ov-weight-medium, 500); }
+#compare button:disabled { opacity: .5; cursor: default; }
+#compare .cmp-more { margin-left: var(--ov-space-1, 4px); height: 24px; background: transparent; }
+#compare-note { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; margin-left: var(--ov-space-1, 4px); color: var(--ov-muted, var(--vscode-descriptionForeground)); font-size: var(--ov-font-sm, 12px); }
+/* A narrow review: the buttons not shown shorten first, the shown one keeps its name, More… is its icon. */
+#compare button { min-width: 0; flex: 0 1 auto; }
+#compare button[aria-pressed="true"] { flex: none; }
+#compare .cmp-word, #base-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* The shown comparison is named in words; the others are icons one click away, their names in the
+   tooltip and label, so the review keeps AC-54's text budget. */
+#compare button.cmp[aria-pressed="false"] .cmp-word { display: none; }
+#compare button.cmp[aria-pressed="false"] { padding: 0 6px; }
+@media (max-width: 700px) { #compare .cmp-more[aria-pressed="false"] #base-label { display: none; } }
+@media (max-width: 440px) { #compare { padding: 0 var(--ov-space-2, 8px); gap: 2px; } #compare button { padding: 0 6px; } }
+
+/* Overseer (AC-263): Accept file and Reject file in each file's header; Accepted reads pressed. */
+button.file-accept, button.file-reject { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 var(--ov-space-2, 8px); border-radius: var(--ov-radius-pill, 12px); border: 1px solid var(--ov-border, transparent); background: transparent; color: var(--ov-text, inherit); font-size: var(--ov-font-sm, 12px); white-space: nowrap; cursor: pointer; }
+button.file-accept[hidden], button.file-reject[hidden] { display: none; }
+button.file-accept:hover:not(:disabled), button.file-reject:hover:not(:disabled) { background: var(--ov-hover, var(--vscode-toolbar-hoverBackground)); }
+button.file-accept[aria-pressed="true"] { color: var(--ov-done, var(--vscode-testing-iconPassed)); border-color: transparent; }
+button.file-reject:hover:not(:disabled) { color: var(--ov-removed, var(--vscode-gitDecoration-deletedResourceForeground)); }
+button.file-accept:disabled, button.file-reject:disabled { opacity: .5; cursor: default; }
+/* The file buttons' check and X: solid strokes in the accept and reject
+   colours at every width, so an icon-only button on a narrow card is still plain to read. */
+button.file-accept .file-glyph, button.file-reject .file-glyph { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+button.file-accept .file-glyph { color: var(--ov-done, var(--vscode-testing-iconPassed)); }
+button.file-reject .file-glyph { color: var(--ov-removed, var(--vscode-gitDecoration-deletedResourceForeground)); }
+.hunk-actions .hunk-accept[aria-pressed="true"] { font-weight: 600; }
+@media (max-width: 560px) { button.file-accept, button.file-reject { padding: 0 var(--ov-space-1, 4px); } }
+/* Narrow cards keep every header button on the card: below 440 px Accept file and Reject file are
+   icons (their words stay in the tooltip and label); while "Save your edits" shows on a card below
+   600 px, the file buttons and line counts step aside (each change keeps Accept and Reject); Unsaved
+   stays, the review's one mark of the owner's unsaved typing. */
+.diff-file { container-type: inline-size; }
+@container (max-width: 440px) {
+  .file-header button.file-accept .file-word, .file-header button.file-reject .file-word { display: none; }
+  /* Icon only: a square button framed in its own colour, the glyph a little larger. */
+  .file-header { gap: var(--ov-space-1, 4px); }
+  .file-header button.file-accept, .file-header button.file-reject { justify-content: center; width: 26px; padding: 0; border-radius: var(--ov-radius-control, 4px); }
+  .file-header button.file-accept { border-color: var(--ov-done, var(--vscode-testing-iconPassed)); }
+  .file-header button.file-reject { border-color: var(--ov-removed, var(--vscode-gitDecoration-deletedResourceForeground)); }
+  .file-header button.file-accept[aria-pressed="true"] { background: color-mix(in srgb, var(--ov-done, var(--vscode-testing-iconPassed)) 18%, transparent); }
+  .file-header .file-glyph { width: 18px; height: 18px; }
+}
+@container (max-width: 600px) {
+  .file-header:has(.save-file:not([hidden])) button.file-accept, .file-header:has(.save-file:not([hidden])) button.file-reject,
+  .file-header:has(.save-file:not([hidden])) .stats { display: none; }
+}
+
+/* Stable Agent tabs; file-only controls live on the row below them. */
+#file-toolbar { display: flex; align-items: center; flex: none; min-height: var(--ov-space-10); gap: var(--ov-space-2); padding: var(--ov-space-1) var(--ov-space-3); border-bottom: 1px solid var(--ov-border); }
+#file-toolbar #compare { flex: 1; min-width: 0; padding: 0; border-bottom: 0; }
+#file-toolbar #toggle-navigator { flex: none; display: inline-flex; align-items: center; justify-content: center; width: var(--ov-space-8); height: var(--ov-space-8); padding: 0; border-radius: var(--ov-radius-control); }
+body[data-view="audit"] #file-toolbar, body[data-view="chat"] #file-toolbar { display: none; }
+#agent-chat-view { grid-column: 1 / -1; grid-row: 1; min-width: 0; min-height: 0; }
+body:not([data-view="chat"]) #agent-chat-view { display: none; }
+#agent-chat-body { height: 100%; min-height: 0; }
+/* Standalone: the Chat is in its own window; this tab says so and offers it back, rendering no copy. */
+body[data-agent-chat-out="1"] #agent-chat-body { display: none; }
+#agent-chat-out { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--ov-space-3); color: var(--ov-muted); text-align: center; padding: var(--ov-space-6); }
+#agent-chat-out[hidden] { display: none; }
+#agent-chat-out > .codicon { font-size: var(--ov-font-xxl); }
+#agent-chat-out p { margin: 0; }
+#agent-chat-back { display: inline-flex; align-items: center; gap: var(--ov-space-2); }
+body[data-view="chat"] #diffs, body[data-view="chat"] #navigator, body[data-view="chat"] #resize,
+body[data-view="chat"] #scope, body[data-view="chat"] #layout, body[data-view="chat"] #follow,
+body[data-view="chat"] #land { display: none; }
+
+#view-mode .seg { font-weight: var(--ov-weight-semibold); }
+
+/* Agent views stay legible in narrow grid tiles as well as narrow standalone panes. */
+@media (max-width: 480px) {
+  #audit-view { padding: var(--ov-space-2); }
+  #audit-list .audit-head { grid-template-columns: auto 4rem minmax(0, 1fr); }
+  #audit-list .audit-state { display: none; }
+  #audit-pages { flex-wrap: wrap; }
+}
+body[data-embedded="true"] #comparison { display: none; }
+
+/* The Agent view's header: the agent's name and its actions on top, the
+   Audit / Code / Diffs / Chat tabs on the row beneath, the account at that row's end. The account
+   slot is where account groups put the task's account and its groups-and-accounts menu. */
+#agent-head { flex: none; }
+#view-row { display: flex; align-items: center; gap: var(--ov-space-2); min-height: var(--ov-space-10); padding: 0 var(--ov-space-3); border-bottom: 1px solid var(--ov-border); }
+#view-row > * { flex: none; }
+#view-row .spacer { flex: 1 1 0; min-width: 0; }
+#agent-account-slot { display: inline-flex; align-items: center; gap: var(--ov-space-1); flex: 0 1 auto; min-width: 0; }
+/* Identity stays in the same place in Audit, Code, Diffs and Chat, including grid tiles. */
+#agent-account { min-width: 0; color: var(--ov-muted); font-size: var(--ov-font-sm); line-height: var(--ov-line-body); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#agent-account[hidden] { display: none; }
+@media (max-width: 440px) { #view-row { gap: var(--ov-space-1); padding: 0 var(--ov-space-2); } }
+/* A grid tile has no name to lead with (the tile names it), so it keeps one row: tabs, then the
+   actions, with the account on its own line beneath, as before. */
+body[data-embedded="true"] #agent-head { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; border-bottom: 1px solid var(--ov-border); }
+body[data-embedded="true"] #view-row { display: contents; }
+body[data-embedded="true"] #view-row .spacer { display: none; }
+body[data-embedded="true"] #view-mode { grid-row: 1; grid-column: 1; margin-left: var(--ov-space-3); }
+body[data-embedded="true"] #toolbar { grid-row: 1; grid-column: 2; min-width: 0; border-bottom: 0; padding-left: var(--ov-space-2); }
+body[data-embedded="true"] #agent-account-slot { grid-row: 2; grid-column: 1 / -1; padding: var(--ov-space-2) var(--ov-space-3); border-top: 1px solid var(--ov-border); }
+body[data-embedded="true"] #agent-account-slot:not(:has(#agent-account:not([hidden]))) { display: none; }
+body[data-embedded="true"] #agent-account { white-space: normal; overflow-wrap: anywhere; }
+@media (max-width: 440px) { body[data-embedded="true"] #view-mode { margin-left: var(--ov-space-2); } body[data-embedded="true"] #toolbar { padding-left: var(--ov-space-1); } }
+
+/* Short grid tiles reserve room for the agent's code, with every control still reachable. */
+@media (max-height: 360px) {
+  body[data-embedded="true"] #toolbar { min-height: var(--ov-space-8); flex: none; }
+  body[data-embedded="true"] #agent-account-slot { padding: var(--ov-space-1) var(--ov-space-2); }
+  body[data-embedded="true"] #agent-account { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  body[data-embedded="true"] #file-toolbar { min-height: var(--ov-space-8); gap: var(--ov-space-1); padding: var(--ov-space-1) var(--ov-space-2); }
+  body[data-embedded="true"] #file-toolbar #compare { min-height: var(--ov-space-6); }
+  body[data-embedded="true"] #file-toolbar #toggle-navigator { width: var(--ov-space-6); height: var(--ov-space-6); }
+}
+
+/* Snapshot availability concerns file comparisons, not the agent activity or conversation. */
+body[data-view="audit"] #notice[data-scope="comparison"],
+body[data-view="chat"] #notice[data-scope="comparison"] { display: none; }
+
+/* A file opened from Diffs: inside the Agent view, one at a time,
+   with a way back to the view it came from. */
+#file-view { grid-column: 3; grid-row: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+body[data-view="audit"] #file-view, body[data-view="chat"] #file-view { grid-column: 1 / -1; }
+body:not([data-file-open="1"]) #file-view { display: none; }
+body[data-file-open="1"] #diffs, body[data-file-open="1"] #follow-view, body[data-file-open="1"] #audit-view, body[data-file-open="1"] #agent-chat-view { display: none !important; }
+#file-head { display: flex; align-items: center; gap: var(--ov-space-2); min-height: 40px; padding: 0 var(--ov-space-3); background: var(--ov-raised); border-bottom: 1px solid var(--ov-border); }
+#file-head > * { flex: none; }
+#file-back { display: inline-flex; align-items: center; gap: var(--ov-space-1); }
+#file-icon { color: var(--ov-icon); }
+#file-path { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--ov-mono); font-size: var(--ov-font-sm); color: var(--ov-text); }
+#file-state { color: var(--ov-muted); font-size: var(--ov-font-sm); }
+#file-state[data-kind="error"] { color: var(--ov-failed); }
+#file-head .spacer { flex: 1; }
+#file-editor { flex: 1; min-height: 0; }
+#file-editor[hidden] { display: none; }
+#file-problem { margin: var(--ov-space-10) auto; max-width: 460px; text-align: center; }
+
+/* Overseer: the file list's toggle is pressed (the theme's accent) while the list shows. */
+#file-toolbar #toggle-navigator[aria-pressed="true"] { background: var(--ov-accent-soft, var(--vscode-inputOption-activeBackground)); color: var(--ov-accent, var(--vscode-inputOption-activeForeground)); }
+#file-toolbar #toggle-navigator[aria-pressed="false"] { background: transparent; color: var(--ov-icon, var(--vscode-icon-foreground)); }
+
+/* Overseer: Hide accepted, at the far right of the Diffs bar. Off, Diffs is
+   read only: no Accept or Reject anywhere. On, accepted changes are hidden and the buttons show. */
+#hide-accepted-left { flex: none; margin-left: auto; white-space: nowrap; color: var(--ov-muted, var(--vscode-descriptionForeground)); font-size: var(--ov-font-sm, 12px); }
+#hide-accepted-left[hidden] { display: none; }
+button.hide-accepted { flex: none; margin-left: auto; display: inline-flex; align-items: center; gap: var(--ov-space-2, 8px); height: 24px; padding: 0 var(--ov-space-2, 8px); border-radius: var(--ov-radius-pill, 12px); border: 1px solid transparent; background: transparent; color: var(--ov-text, inherit); font-size: var(--ov-font-sm, 12px); white-space: nowrap; cursor: pointer; }
+#hide-accepted-left:not([hidden]) + button.hide-accepted { margin-left: 0; }
+button.hide-accepted:hover { background: var(--ov-hover, var(--vscode-toolbar-hoverBackground)); }
+button.hide-accepted:focus-visible { outline: 1px solid var(--vscode-focusBorder); }
+.hide-accepted-track { position: relative; flex: none; width: 26px; height: 14px; border-radius: 7px; background: var(--ov-border, var(--vscode-input-border)); transition: background-color .15s; }
+.hide-accepted-thumb { position: absolute; top: 2px; left: 2px; width: 10px; height: 10px; border-radius: 50%; background: var(--ov-muted, var(--vscode-descriptionForeground)); transition: transform .15s, background-color .15s; }
+button.hide-accepted[aria-pressed="true"] { color: var(--ov-accent, var(--vscode-inputOption-activeForeground)); }
+button.hide-accepted[aria-pressed="true"] .hide-accepted-track { background: var(--ov-accent-soft, var(--vscode-inputOption-activeBackground)); }
+button.hide-accepted[aria-pressed="true"] .hide-accepted-thumb { transform: translateX(12px); background: var(--ov-accent, var(--vscode-inputOption-activeForeground)); }
+@media (prefers-reduced-motion: reduce) { .hide-accepted-track, .hide-accepted-thumb { transition: none; } }
+body[data-view="follow"] #hide-accepted, body[data-view="follow"] #hide-accepted-left { display: none; }
+/* Off: the plain view, no buttons at all. */
+body:not([data-hide-accepted="1"]) .hunk-actions, body:not([data-hide-accepted="1"]) button.file-accept, body:not([data-hide-accepted="1"]) button.file-reject { display: none !important; }
+.diff-file[hidden] { display: none !important; }
+#diffs .all-accepted { margin: var(--ov-space-6, 24px); color: var(--ov-muted, var(--vscode-descriptionForeground)); }
+.file-header .file-encoding { flex: none; padding: 0 6px; border-radius: var(--ov-radius-pill, 12px); border: 1px solid var(--ov-border, transparent); color: var(--ov-muted, var(--vscode-descriptionForeground)); font-size: 11px; white-space: nowrap; }
+
+/* The task's starting account and the icon that opens its groups and accounts (AC-326), at the end
+   of the tabs row, in the header's account slot. */
+#agent-account-line { display: inline-flex; align-items: center; justify-content: flex-end; gap: var(--ov-space-1); min-width: 0; margin: 0; }
+#agent-account-line[hidden] { display: none; }
+#agent-mode { flex: none; padding: 0 var(--ov-space-2); border: 1px solid var(--ov-border); border-radius: var(--ov-radius-pill); color: var(--ov-muted); font-size: var(--ov-font-xs); line-height: 18px; white-space: nowrap; }
+#agent-mode[hidden] { display: none; }
+#agent-account-line #agent-account { flex: 0 1 auto; min-width: 0; }
+#agent-groups { flex: none; }
+#agent-groups[hidden] { display: none; }

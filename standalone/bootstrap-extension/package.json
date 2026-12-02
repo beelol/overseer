@@ -1,0 +1,42 @@
+{
+  "name": "overseer-native-startup",
+  "publisher": "beelol",
+  "displayName": "Overseer startup",
+  "description": "Native first-launch activation support and the app's built-in Overseer look. No views, accounts or commands.",
+  "version": "0.1.0",
+  "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/beelol/overseer"
+  },
+  "engines": {
+    "vscode": "^1.91.0"
+  },
+  "main": "./index.cjs",
+  "icon": "icon.png",
+  "activationEvents": [
+    "*"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": true
+    },
+    "virtualWorkspaces": false
+  },
+  "contributes": {
+    "configurationDefaults": {
+      "workbench.colorTheme": "Overseer Dark",
+      "workbench.view.alwaysShowHeaderActions": true,
+      "workbench.activityBar.location": "hidden",
+      "workbench.editor.showTabs": "none",
+      "breadcrumbs.enabled": false,
+      "workbench.editor.editorActionsLocation": "hidden",
+      "workbench.secondarySideBar.defaultVisibility": "hidden",
+      "workbench.layoutControl.enabled": false,
+      "workbench.startupEditor": "none",
+      "workbench.editor.dragToOpenWindow": false,
+      "workbench.editor.enablePreview": false,
+      "window.commandCenter": false
+    }
+  }
+}

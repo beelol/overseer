@@ -1,0 +1,76 @@
+#!/usr/bin/env node
+const fs=require('fs'),path=require('path'),cp=require('child_process');
+const shell=require('../standalone/shell');
+const argv=process.argv.slice(2),command=argv.shift();
+const value=flag=>{const at=argv.indexOf(flag);return at>=0?argv[at+1]:undefined;};
+const list=flag=>(value(flag)||'').split(',').filter(Boolean);
+const output=value=>console.log(JSON.stringify(value,null,2));
+function usage(code=0){console.log(`Overseer standalone
+
+  build --root /absolute/standalone-NAME --archive /absolute/VSCodium.zip --vsix /absolute/overseer.vsix
+    [--connection isolated|shared] [--distribution development|installed|release] [--pin /absolute/pin.json]
+    [--dev-extension /absolute/extension]  development only: the app always runs this source folder
+    [--test-host]  isolated development only: a hidden UI test host, "Overseer Test", never in the Dock or ⌘-Tab
+    [--version 0.1.0 --data-min 27 --data-max 27 --update-feed https://… --update-public-key /absolute/public.pem]
+  install --archive /absolute/VSCodium.zip --vsix /absolute/overseer.vsix [--to /absolute/Overseer.app]
+    [--root /absolute/standalone-NAME] [--pin /absolute/pin.json]
+    Builds the installed app (shared daemon, no updates) and copies it to ~/Applications/Overseer.app.
+  launch --root /absolute/standalone-NAME [--background] [file ...]
+  status --root /absolute/standalone-NAME
+  reconcile --builds /absolute/standalone-A,/absolute/standalone-B --archive /absolute/VSCodium.zip
+    --vsix /absolute/overseer.vsix --output DIRECTORY [--recipe-source CHECKOUT]
+  qualify --full --root ROOT --shared-source-root ROOT --shared-gate-receipt QUALIFIED.json --vsix EXACT.vsix
+    [--native-source-root ROOT --native-map SOURCE.js] --host-receipt HOST.json [...] --output DIRECTORY
+  sign-candidate --root ROOT --identity NAME --notary-profile NAME --output /absolute/candidates [--qualification REPORT]
+  release --root /absolute/standalone-NAME --signing-key /absolute/private.pem
+    --artifact-url https://… --output /absolute/release-folder --qualification /absolute/complete-report.json
+  preview-import --root ROOT --source-user /absolute/Code/User --settings editor.fontSize,workbench.colorTheme
+    [--keybindings] [--source-extensions /absolute/extensions --extensions publisher.name-version]
+  apply-import --plan /absolute/preview.json --confirm PREVIEW_DIGEST
+  preview-remove --root ROOT [--remove-profile]
+  remove --plan /absolute/preview.json --confirm PREVIEW_DIGEST
+  preview-data-removal --root ROOT --data-home /absolute/Overseer
+  remove-data --root ROOT --plan /absolute/data-preview.json --confirm PREVIEW_DIGEST
+
+App removal preserves daemon data. Only the separate remove-data command removes stored run history
+and managed account profiles; it requires its exact preview confirmation and a stopped daemon.
+Worktree files and external CLI logins are preserved. No command dispatches GitHub jobs.
+Development builds are isolated by default; installed builds share the production daemon. Release signing/notarization is an explicit separate command.`);process.exit(code);}
+(async()=>{try{
+ if(!command||['help','--help','-h'].includes(command))return usage();
+ const root=value('--root');
+ if(command==='build'){
+  const pin=value('--pin')?JSON.parse(fs.readFileSync(value('--pin'),'utf8')):shell.base;
+  const distribution=value('--distribution')||'development';
+  output(shell.build({root,archive:value('--archive'),vsix:value('--vsix'),connection:value('--connection')||(distribution==='installed'?'shared':'isolated'),distribution,pin,
+    version:value('--version')||'0.1.0',dataMin:Number(value('--data-min')||27),dataMax:Number(value('--data-max')||27),updateFeed:value('--update-feed'),updatePublicKey:value('--update-public-key'),devExtension:value('--dev-extension'),testHost:argv.includes('--test-host')}));
+ }else if(command==='install'){
+  const pin=value('--pin')?JSON.parse(fs.readFileSync(value('--pin'),'utf8')):shell.base;
+  output(shell.install({root,archive:value('--archive'),vsix:value('--vsix'),to:value('--to'),pin}));
+ }else if(command==='launch'){
+  const consumed=new Set(['--root',root,'--background']);const files=argv.filter(x=>!consumed.has(x)).map(x=>path.resolve(x));output({pid:shell.launch({root,files,background:argv.includes('--background')})});
+ }else if(command==='status')output(shell.manifest(root));
+ else if(command==='reconcile'){
+  const report=await require('../standalone/reconcile').reconcile({builds:list('--builds'),archive:value('--archive'),vsix:value('--vsix'),output:value('--output'),recipeSource:value('--recipe-source')});
+  output({complete:report.complete,findings:report.findings,recipe:report.recipe,upstream:report.upstream,payload:report.payload,reproducible:{...report.reproducible,signedBundleDifferences:report.reproducible.signedBundleDifferences.length}});
+  if(!report.complete)process.exitCode=1;
+ }else if(command==='qualify')output(await require('../standalone/qualify').main(argv));
+ else if(command==='sign-candidate')output(await require('../standalone/release').signCandidate({root,identity:value('--identity'),notaryProfile:value('--notary-profile'),output:value('--output'),qualification:value('--qualification')}));
+ else if(command==='release')output(await require('../standalone/release').publish({root,identity:value('--identity'),notaryProfile:value('--notary-profile'),privateKey:value('--signing-key'),artifactUrl:value('--artifact-url'),output:value('--output'),qualification:value('--qualification')}));
+ else if(command==='preview-import'){
+  const built=shell.manifest(root);output(require('../standalone/profile').preview({sourceUser:value('--source-user'),targetProfile:built.profile,settings:list('--settings'),keybindings:argv.includes('--keybindings'),sourceExtensions:value('--source-extensions'),extensions:list('--extensions')}));
+ }else if(command==='apply-import'){
+  const plan=JSON.parse(fs.readFileSync(value('--plan'),'utf8'));output(require('../standalone/profile').apply(plan,value('--confirm')));
+ }else if(command==='preview-data-removal'||command==='remove-data'){
+  const built=shell.manifest(root),bin=path.join(built.app,'Contents/Resources/app/extensions/overseer/bin');
+  const binary=path.join(bin,`overseerd-${process.platform}-${process.arch}`);
+  if(!fs.lstatSync(binary).isFile()||fs.realpathSync(binary)!==binary)throw Error('Bundled daemon cannot redirect.');
+  const args=command==='preview-data-removal'?['data-removal','preview',value('--data-home')]:['data-removal','confirm',value('--plan'),value('--confirm')];
+  if(args.some(value=>typeof value!=='string'||!value))throw Error('Provide the exact data directory or preview and separate confirmation.');
+  output(JSON.parse(cp.execFileSync(binary,args,{encoding:'utf8',maxBuffer:64*1024*1024})));
+ }else if(command==='preview-remove')output(require('../standalone/profile').removalPreview(shell.manifest(root),shell.assertStandaloneRoot(root),{removeProfile:argv.includes('--remove-profile')}));
+ else if(command==='remove'){
+  const plan=JSON.parse(fs.readFileSync(value('--plan'),'utf8'));
+  output(require('../standalone/profile').remove(plan,value('--confirm'),{isRunning:()=>cp.execFileSync('/bin/ps',['-axo','command='],{encoding:'utf8'}).split('\n').some(line=>plan.paths.some(p=>p.endsWith('.app')&&line.includes(p+'/Contents/')))}));
+ }else usage(1);
+}catch(error){console.error('standalone: '+error.message);process.exitCode=1;}})();

@@ -1,0 +1,21 @@
+const assert = require('assert'), Module = require('module'), { EventEmitter } = require('events');
+const load = Module._load, commands = [];
+Module._load = function(name, ...rest) { return name === 'vscode' ? { workspace: { getConfiguration: () => ({ get: (_, d) => d }), onDidGrantWorkspaceTrust: () => ({ dispose() {} }) }, commands: { executeCommand: async (...args) => commands.push(args) } } : load.call(this, name, ...rest); };
+const { CommandCenter } = require('../../extension/src/command-center'); Module._load = load;
+(async () => {
+ const client = new EventEmitter(); client.request = () => { throw Error('Opening grid must not visit/send to Overseer'); };
+ const opened = [], posts = []; let composerOpened = 0;
+ const grid = new CommandCenter({ subscriptions: [] }, { onDidChange() {} }, { client, gridOnly: true, openComposer: async () => { composerOpened++; }, openAgent: async id => opened.push(id), launcher: { data: () => { throw Error('Grid needs no composer'); } } });
+ grid.panel = { webview: { postMessage: m => posts.push(m) } }; grid.push = async () => {};
+ let resets=0;grid.handlers.surfaces={hide:()=>{resets++}};
+ await grid.receive({ type: 'ready' });assert.equal(resets,1,'a fresh grid document invalidates sessions from the previous native window');
+ await grid.receive({ type: 'ready' });assert.equal(resets,2,'moving the same panel must remount its newly created Agent frames');
+ assert(posts.some(m => m.type === 'mode' && m.mode === 'grid'));
+ await grid.receive({ type: 'select', runId: 'a' }); await grid.receive({ type: 'track', runId: 'b' });
+ assert.deepEqual(opened, ['a', 'b']);
+ await grid.receive({ type: 'focusComposer' }); assert.equal(composerOpened, 1); assert.equal(commands.length, 0, 'start explicitly chooses composer rather than reopening a remembered direct chat');
+ await grid.receive({ type: 'mode', mode: 'composer' }); assert.equal(grid.mode, 'grid');
+ const subscriptions = []; grid.gridFeed = { roots: new Map(), set: async ids => subscriptions.push(ids) }; grid.model.run = id => ({ id }); grid.panel.visible = false;
+ await grid.receive({ type: 'gridSubscribe', runIds: ['a'] }); assert.deepEqual(subscriptions.at(-1), [], 'hidden grid cannot acquire live feeds');
+ console.log('Independent grid handshake, agent targeting and empty-state navigation PASS');
+})().catch(e => { console.error(e); process.exitCode = 1; });

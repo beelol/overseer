@@ -1,0 +1,19 @@
+schema_version = 3
+id = "git-guard"
+name = "Git guard (fixture)"
+version = "1"
+summary = "Test fixture: checks the commits and branches an agent makes, and adds a Claude Code settings file."
+
+[defaults]
+applies = ["agents", "overseer"]
+
+[hooks]
+before_launch = [
+  { action = "write_file", harness = ["claude"], file = "pr-guard.sh", name = "pr-guard.sh" },
+  { action = "write_file", harness = ["claude"], file = "claude-settings.json", name = "claude-settings.json" },
+  { action = "add_args", harness = ["claude"], args = ["--settings", "${file:claude-settings.json}"] },
+  { action = "git_hook", git_hook = "commit-msg", file = "hooks/commit-msg.sh", interpreter = "sh" },
+  { action = "git_hook", git_hook = "reference-transaction", file = "hooks/branch-name.sh", interpreter = "sh" },
+  { action = "git_hook", git_hook = "pre-push", file = "hooks/branch-name.sh", interpreter = "sh" },
+]
+turn = [{ action = "add_text", target = "system", file = "rules.md" }]

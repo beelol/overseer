@@ -1,0 +1,180 @@
+{
+ "codex-app-server": {
+  "plan_usage_limit": {
+   "file": "codex-app-server/plan_usage_limit.jsonl",
+   "expect": [
+    "meter",
+    "error:quota",
+    "error:quota"
+   ]
+  },
+  "spend_cap_or_credits": {
+   "file": "codex-app-server/spend_cap_or_credits.jsonl",
+   "expect": [
+    "meter",
+    "error:quota",
+    "error:quota",
+    "error:quota",
+    "error:quota",
+    "error:quota",
+    "error:quota",
+    "error:quota",
+    "error:quota"
+   ]
+  },
+  "throttle": {
+   "file": "codex-app-server/throttle.jsonl",
+   "expect": [
+    "retry:null",
+    "error:rate_limit",
+    "error:rate_limit",
+    "error:rate_limit",
+    "error:rate_limit"
+   ]
+  },
+  "overloaded": {
+   "file": "codex-app-server/overloaded.jsonl",
+   "expect": [
+    "retry:503",
+    "error:service_unavailable",
+    "error:service_unavailable",
+    "error:service_unavailable",
+    "error:service_unavailable"
+   ]
+  },
+  "signed_out": {
+   "file": "codex-app-server/signed_out.jsonl",
+   "expect": [
+    "retry:401",
+    "error:auth",
+    "error:auth",
+    "error:auth",
+    "error:auth",
+    "none"
+   ]
+  },
+  "offline": {
+   "file": "codex-app-server/offline.jsonl",
+   "expect": [
+    "retry:null",
+    "retry:null",
+    "none",
+    "error:other",
+    "error:other"
+   ]
+  },
+  "context_too_long": {
+   "file": "codex-app-server/context_too_long.jsonl",
+   "expect": [
+    "error:context_window",
+    "error:context_window"
+   ]
+  },
+  "model_not_on_plan": {
+   "file": "codex-app-server/model_not_on_plan.jsonl",
+   "expect": [
+    "error:model_unavailable",
+    "error:model_unavailable",
+    "error:other",
+    "error:other"
+   ]
+  },
+  "server_error": {
+   "file": "codex-app-server/server_error.jsonl",
+   "expect": [
+    "retry:null",
+    "error:service_unavailable",
+    "error:service_unavailable",
+    "error:service_unavailable",
+    "error:service_unavailable"
+   ]
+  },
+  "usage_meter": {
+   "file": "codex-app-server/usage_meter.jsonl",
+   "expect": [
+    "meter",
+    "none"
+   ]
+  }
+ },
+ "claude": {
+  "plan_usage_limit": {
+   "file": "claude/plan_usage_limit.jsonl",
+   "expect": [
+    "error:quota",
+    "error:quota",
+    "error:quota"
+   ]
+  },
+  "spend_cap_or_credits": {
+   "file": "claude/spend_cap_or_credits.jsonl",
+   "expect": [
+    "error:credits_required",
+    "error:credits_required",
+    "error:quota"
+   ]
+  },
+  "throttle": {
+   "file": "claude/throttle.jsonl",
+   "expect": [
+    "retry:429",
+    "error:rate_limit",
+    "error:rate_limit"
+   ]
+  },
+  "overloaded": {
+   "file": "claude/overloaded.jsonl",
+   "expect": [
+    "retry:529",
+    "error:service_unavailable",
+    "error:service_unavailable"
+   ]
+  },
+  "signed_out": {
+   "file": "claude/signed_out.jsonl",
+   "expect": [
+    "none",
+    "error:auth",
+    "error:other",
+    "error:auth"
+   ]
+  },
+  "offline": {
+   "file": "claude/offline.jsonl",
+   "expect": [
+    "retry:null",
+    "error:network",
+    "error:other"
+   ]
+  },
+  "context_too_long": {
+   "file": "claude/context_too_long.jsonl",
+   "expect": [
+    "error:other",
+    "error:context_window"
+   ]
+  },
+  "model_not_on_plan": {
+   "file": "claude/model_not_on_plan.jsonl",
+   "expect": [
+    "error:model_unavailable",
+    "error:other",
+    "error:other"
+   ]
+  },
+  "server_error": {
+   "file": "claude/server_error.jsonl",
+   "expect": [
+    "retry:500",
+    "error:service_unavailable",
+    "error:service_unavailable"
+   ]
+  },
+  "usage_meter": {
+   "file": "claude/usage_meter.jsonl",
+   "expect": [
+    "meter"
+   ]
+  }
+ }
+}

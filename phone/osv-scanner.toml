@@ -1,0 +1,22 @@
+# Advisories in phone/package-lock.json that are accepted until Expo SDK 58, read by
+# osv-scanner (the release check). Each entry expires, so the release check fails again
+# if the reason has not been resolved by then.
+#
+# decode-uri-component 0.2.2 comes from query-string 7, which expo-router 57 pins (^7.1.3).
+# Every 0.x release up to 0.5.0 is affected; 0.5.1 is ES-module only, so it cannot replace
+# 0.2.2 under query-string 7's require(). expo-router 58.0.13 drops query-string, but that is
+# the SDK 58 major upgrade. Both advisories are denial of service in decoding a malformed
+# percent-encoded string. In the app, query-string only decodes in parse(), which only
+# react-navigation's default getStateFromPath calls; expo-router replaces it with its own
+# fork (getLinkingConfig.js), which does not use query-string, and the app's own code never
+# imports query-string. stringify() does not decode.
+
+[[IgnoredVulns]]
+id = "GHSA-qr28-fpjm-wq7f"
+effectiveUntil = 2027-03-01
+reason = "decode-uri-component via expo-router 57 > query-string 7; only fixed by the Expo SDK 58 upgrade; the decoding path (query-string parse) is not reached in the app"
+
+[[IgnoredVulns]]
+id = "GHSA-vcc3-ghjq-m6fr"
+effectiveUntil = 2027-03-01
+reason = "decode-uri-component via expo-router 57 > query-string 7; only fixed by the Expo SDK 58 upgrade; the decoding path (query-string parse) is not reached in the app"

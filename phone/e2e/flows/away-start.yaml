@@ -1,0 +1,14 @@
+# An agent's conversation is open while it writes; then the app leaves the screen.
+appId: ${APP}
+---
+- launchApp:
+    stopApp: true
+- runFlow: to-agents.yaml
+- runFlow:
+    file: open-agent.yaml
+- extendedWaitUntil:
+    visible:
+      id: "agent.list"
+    timeout: 30000
+- takeScreenshot: stream-before-leaving
+- pressKey: home

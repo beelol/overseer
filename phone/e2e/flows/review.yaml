@@ -1,0 +1,49 @@
+# The agent's changes: the files, one file's hunks, and a hunk marked reviewed.
+appId: ${APP}
+---
+- launchApp:
+    stopApp: true
+- runFlow: to-agents.yaml
+- runFlow:
+    file: open-agent.yaml
+- extendedWaitUntil:
+    visible:
+      id: "agent.changes"
+    timeout: 30000
+- tapOn:
+    id: "agent.changes"
+    retryTapIfNoChange: true
+- extendedWaitUntil:
+    visible:
+      id: "changes.comparison"
+    timeout: 30000
+# Everything the agent changed since its task started, whatever its latest run did.
+- tapOn:
+    id: "changes.comparison"
+    retryTapIfNoChange: true
+- tapOn:
+    id: "changes.comparison.menu.task_start"
+- extendedWaitUntil:
+    visible:
+      id: "changes.row.${FILE}"
+    timeout: 30000
+- tapOn:
+    id: "changes.row.${FILE}"
+- extendedWaitUntil:
+    visible:
+      id: "file.hunk.accept"
+    timeout: 30000
+- tapOn:
+    id: "file.hunk.accept"
+    index: 0
+    retryTapIfNoChange: true
+# The phone shows the hunk as reviewed before it leaves: its button now takes the mark away.
+- extendedWaitUntil:
+    visible:
+      id: "file\\.hunk\\.accept"
+      text: "Hunk 1 accepted; tap to take the accept back"
+    timeout: 20000
+- tapOn:
+    id: "file.back"
+- tapOn:
+    id: "changes.back"

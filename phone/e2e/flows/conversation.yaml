@@ -1,0 +1,20 @@
+# One agent's conversation, with its composer.
+appId: ${APP}
+---
+- launchApp:
+    stopApp: true
+- runFlow: to-agents.yaml
+- runFlow:
+    file: open-agent.yaml
+    env:
+      RUN: ${SHOWCASE}
+- extendedWaitUntil:
+    visible:
+      id: "agent.list"
+    timeout: 30000
+- assertVisible:
+    id: "agent.composer.text"
+- assertVisible:
+    id: "agent.changes"
+- assertNotVisible:
+    id: "agent.error"

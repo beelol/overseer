@@ -1,0 +1,29 @@
+# New agent's model menu for a Codex account: the account's own models, by the tool's own names,
+# the one it runs by default first. The scenario names the rows from the daemon's answer.
+appId: ${APP}
+---
+- runFlow:
+    file: models-new-open.yaml
+    env:
+      ACCOUNT: ${ACCOUNT}
+- tapOn:
+    id: "new.model"
+    retryTapIfNoChange: true
+- extendedWaitUntil:
+    visible:
+      id: "new.model.default"
+    timeout: 10000
+- takeScreenshot: models-new-model-${THEME}
+- assertVisible:
+    id: "new.model.${DEFAULT_MODEL}"
+- scrollUntilVisible:
+    element:
+      id: "new.model.${LAST_MODEL}"
+    direction: DOWN
+    timeout: 15000
+- scrollUntilVisible:
+    element:
+      id: "new.model.other"
+    direction: DOWN
+    timeout: 15000
+- takeScreenshot: models-new-model-end-${THEME}

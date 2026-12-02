@@ -1,0 +1,13 @@
+const assert=require('assert');
+const {isOurs,shouldReopenAgent,hasActiveGrid}=require('../../extension/src/layout');
+const tab=type=>({input:{viewType:'mainThreadWebview-overseer.'+type},isActive:true});
+const grid=tab('grid'),center=tab('center');
+assert(isOurs(grid),'Agent grid is an Overseer view, never an owner editor');
+assert.equal(shouldReopenAgent({groups:[{tabs:[grid]}]}),false,'lazy restored grid must not be replaced by last selected Agent');
+assert.equal(shouldReopenAgent({groups:[{tabs:[center]}]}),false,'lazy restored primary conversation already exists');
+assert.equal(shouldReopenAgent({groups:[]}),true,'fallback still restores when no conversation or grid tab exists');
+assert.equal(shouldReopenAgent({centerActive:true,groups:[]}),false);
+assert.equal(shouldReopenAgent({workspaceActive:true,groups:[]}),false);
+assert.equal(hasActiveGrid([{isActive:true,tabs:[grid]}]),true);
+assert.equal(hasActiveGrid([{isActive:false,tabs:[grid]}]),false);
+console.log('Grid and lazy primary tabs preserve active focus across Agent restore PASS');

@@ -1,0 +1,46 @@
+[package]
+name = "overseerd"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Overseer local agent orchestration daemon"
+
+[[bin]]
+name = "overseerd"
+path = "src/main.rs"
+
+[features]
+# Keeps the OVERSEER_TEST_* hooks (src/test_hooks.rs) in an optimized build, for the UI and
+# standalone scenarios (`node extension/scripts/package.js --test-hooks`). Never in a release.
+test-hooks = []
+
+[dependencies]
+overseer-shared = { path = "../crates/overseer-shared" }
+agent-link-core = { git = "https://github.com/beelol/agent-engine", rev = "b672fd9525924b05f0e19c96515fa382ac6855fb", default-features = false }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "io-std", "process", "sync", "time", "signal", "fs"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.43", features = ["bundled", "fallible_uint"] }
+anyhow = "1"
+uuid = { version = "1", features = ["v4"] }
+libc = "0.2"
+regex = "1"
+base64 = "0.22"
+sha2 = "0.10"
+toml = "0.8"
+flate2 = "1"
+tar = { version = "0.4", default-features = false }
+# Swarm's integration scratch files and verification output capture.
+tempfile = "3"
+# Gate N, the phone gateway: Noise handshake and transport, WebSocket listener.
+snow = "0.10.2"
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+getrandom = "0.3"
+# Continuity: credential-free reachability probes (TLS) and loopback HTTP to Ollama and OpenCode.
+ureq = { version = "2", default-features = false, features = ["tls"] }
+blake3 = { version = "=1.8.7", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+# The reference phone client of the gateway tests.
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake"] }

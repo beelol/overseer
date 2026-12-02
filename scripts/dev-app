@@ -1,0 +1,124 @@
+#!/usr/bin/env node
+// `just dev`: this checkout's Overseer Dev and its own dev daemon, as one pair (README "How Overseer runs").
+//
+//   scripts/dev-app [--repo PATH] [--name NAME] [--app PATH] [--no-build] [--no-owner-logins]
+//
+// Everything defaults from the checkout it is run in, so `just dev` needs no flags:
+// 1. The dev daemon dev-NAME (NAME: `live` for the live worktree, else the worktree's name) starts, or
+//    restarts on the latest code: scripts/dev up --restart --vault --notifier. Its own data, socket,
+//    port and login vault; the menu bar shows it with "!".
+// 2. Its own copy of Overseer Dev ("Overseer Dev ! NAME", scripts/dev-app-instance.js) opens on the
+//    checkout's extension/ and its own profile, pinned to that daemon (OVERSEER_DEV_APP_SOCKET/_INSTANCE/
+//    _DAEMON, extension/src/standalone.js standaloneDevPin).
+// 3. A small detached watcher stops the daemon when the app quits (scripts/dev down), and scripts/dev
+//    down closes the app: they start and close together. Run again in the same checkout: the daemon
+//    restarts and its open window comes forward. Other checkouts' pairs are untouched.
+//
+// Tests substitute the app and scripts/dev (--app, OVERSEER_DEV_APP_DEV_SCRIPT); nothing here
+// touches the installed Overseer, its daemon or its app.
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const cp = require('child_process');
+const { nameFor, appPids, instanceApp, prepareExtension } = require('./dev-app-instance');
+
+const SELF = __filename;
+const DEV_SCRIPT = process.env.OVERSEER_DEV_APP_DEV_SCRIPT || path.join(__dirname, 'dev');
+const DEV_ROOT = path.resolve(process.env.OVERSEER_DEV_ROOT || path.join(os.homedir(), '.overseer-dev'));
+const BASE_APP = path.join(os.homedir(), 'Applications/standalone-overseer-next/Overseer Dev.app');
+const FLAGS = { '--name': 'value', '--repo': 'value', '--app': 'value', '--no-build': 'flag', '--no-owner-logins': 'flag', '--watch': 'flag', '--pid': 'value', '--help': 'flag', '-h': 'flag' };
+
+const die = msg => { process.stderr.write(`just dev: ${msg}\n`); process.exit(1); };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const alive = pid => { if (!pid) return false; try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+const git = (cwd, ...args) => { const r = cp.spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }); return r.status === 0 ? r.stdout.trim() : ''; };
+
+function parse(argv) {
+  const o = {};
+  for (let k = 0; k < argv.length; k++) {
+    const [key, inline] = argv[k].includes('=') ? [argv[k].slice(0, argv[k].indexOf('=')), argv[k].slice(argv[k].indexOf('=') + 1)] : [argv[k], undefined];
+    if (!(key in FLAGS)) die(`unknown argument ${argv[k]} (scripts/dev-app --help)`);
+    if (FLAGS[key] === 'value') { o[key.slice(2)] = inline ?? argv[++k]; if (o[key.slice(2)] === undefined) die(`${key} needs a value`); }
+    else o[key.replace(/^-+/, '')] = true;
+  }
+  return o;
+}
+
+const stateFile = name => path.join(DEV_ROOT, name, 'dev-app.json');
+function readState(name) { try { return JSON.parse(fs.readFileSync(stateFile(name), 'utf8')); } catch { return null; } }
+
+function dev(args, opts = {}) {
+  const r = cp.spawnSync(process.execPath, [DEV_SCRIPT, ...args], { stdio: opts.capture ? ['ignore', 'pipe', 'inherit'] : 'inherit', encoding: 'utf8' });
+  if (r.status !== 0) die(`scripts/dev ${args[0]} failed (see above)`);
+  return r.stdout;
+}
+
+/** What the app gets: the pin, and the dev tools' variables so its terminals reach the same daemon. */
+function appEnv(st) {
+  const env = {};
+  for (const [k, v] of Object.entries(process.env)) if (!k.startsWith('OVERSEER_') && k !== 'OVERSEERD') env[k] = v;
+  const daemon = path.join(st.bin, 'overseerd');
+  return Object.assign(env, {
+    OVERSEER_DEV_APP_SOCKET: st.socket, OVERSEER_DEV_APP_INSTANCE: st.instance, OVERSEER_DEV_APP_DAEMON: daemon,
+    OVERSEER_INSTANCE: st.instance, OVERSEER_HOME: st.home, OVERSEER_SOCKET: st.socket, OVERSEERD: daemon,
+  });
+}
+
+async function watch(o) {
+  // Detached from just dev's terminal: closing it leaves the app and this watcher running.
+  const pid = Number(o.pid);
+  while (alive(pid)) await sleep(1000);
+  // The app's own relaunch (an update or a crash restart) keeps the daemon for the new process.
+  for (let k = 0; k < 3; k++) { await sleep(1000); if (appPids(o.app).length) return watch({ ...o, pid: appPids(o.app)[0] }); }
+  const st = readState(o.name);
+  if (st && st.watcher === process.pid) fs.rmSync(stateFile(o.name), { force: true });
+  cp.spawnSync(process.execPath, [DEV_SCRIPT, 'down', '--name', o.name], { stdio: 'inherit' });
+}
+
+function startWatcher(name, app, pid, log) {
+  const w = cp.spawn(process.execPath, [SELF, '--watch', '--name', name, '--app', app, '--pid', String(pid)], { detached: true, stdio: ['ignore', log, log], env: process.env });
+  w.unref();
+  return w.pid;
+}
+
+async function main() {
+  const o = parse(process.argv.slice(2));
+  if (o.help || o.h) { console.log(fs.readFileSync(SELF, 'utf8').split('\n').slice(1, 17).map(l => l.replace(/^\/\/ ?/, '')).join('\n')); return; }
+  if (o.watch) return watch({ name: o.name, app: o.app, pid: o.pid });
+  const repo = fs.realpathSync(o.repo || git(process.cwd(), 'rev-parse', '--show-toplevel') || die('run just dev inside an Overseer checkout'));
+  const common = path.dirname(git(repo, 'rev-parse', '--path-format=absolute', '--git-common-dir') || path.join(repo, '.git'));
+  const name = o.name || nameFor(repo, common);
+  const base = path.resolve(o.app || BASE_APP);
+  if (!fs.existsSync(base)) die(`${base} is not built (just dev-rebuild builds it)`);
+  // live uses Overseer Dev's own profile, which the app opened from the Dock also uses.
+  if (name === 'live' && appPids(base).length) die('Overseer Dev is open outside just dev and uses the live profile. Quit it, then run just dev again.');
+  // Always --restart: a fresh start runs the latest code, and a running daemon is rebuilt and
+  // restarted (its agents keep running and the pinned app reconnects). Every pair has its own login
+  // vault (--vault) and real Mac notifications whose clicks open its own app (--notifier).
+  dev(['up', '--name', name, '--repo', repo, '--restart', ...(o['no-build'] ? ['--no-build'] : []), ...(o['no-owner-logins'] ? [] : ['--vault']), '--notifier']);
+  const st = JSON.parse(dev(['status', '--name', name, '--json'], { capture: true }));
+  if (!st.running) die(`dev-${name} did not start (scripts/dev logs --name ${name})`);
+  try { prepareExtension(repo, { noBuild: o['no-build'] }); } catch (e) { die(e.message); }
+  const inst = instanceApp({ base, dir: path.join(DEV_ROOT, name), name, repo });
+  const what = `${inst.label} on ${repo} (${st.commit}${st.dirty ? ', with uncommitted changes' : ''})`;
+  const log = fs.openSync(path.join(DEV_ROOT, name, 'dev-app.log'), 'a');
+  const open = appPids(inst.app);
+  if (open.length) {
+    // A second launch hands over to the open app (same profile), which comes forward.
+    cp.spawnSync(inst.exe, [], { stdio: 'ignore', env: appEnv(st), timeout: 30000 });
+    const prior = readState(name);
+    if (!prior || !alive(prior.watcher) || !open.includes(prior.pid)) {
+      fs.writeFileSync(stateFile(name), JSON.stringify({ app: inst.app, pid: open[0], watcher: startWatcher(name, inst.app, open[0], log), instance: st.instance, repo, opened: new Date().toISOString() }, null, 2) + '\n');
+    }
+    fs.closeSync(log);
+    console.log(`${what}: already open, brought forward; dev-${name} restarted on the latest code.`);
+    return;
+  }
+  const child = cp.spawn(inst.exe, [], { detached: true, stdio: ['ignore', log, log], env: appEnv(st) });
+  child.unref();
+  fs.writeFileSync(stateFile(name), JSON.stringify({ app: inst.app, pid: child.pid, watcher: startWatcher(name, inst.app, child.pid, log), instance: st.instance, repo, opened: new Date().toISOString() }, null, 2) + '\n');
+  fs.closeSync(log);
+  console.log(`${what}: opened with dev-${name}; quitting it stops the dev daemon.`);
+}
+
+main().catch(e => die(e.stack || e.message));

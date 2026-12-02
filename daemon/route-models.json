@@ -1,0 +1,116 @@
+{
+  "schema": 1,
+  "about": "What route picking (docs/rfcs/auto-mode.md) knows about each tool's models that the tool itself does not report: a capability tier, the effort route picking runs it at, and its published rate. The models themselves come from each tool's own list (Codex: the app server's typed model/list; Claude Code: its documented aliases; OpenCode: its own local list); a model this file does not name joins only through the tool's own typed fields (Codex's upgrade link or its default model), and nothing here adds a model the tool does not list. Rates rank routes of the same provider only, cheapest first within a tier; they are published prices, not subscription draws (the RFC's 'Measuring model and reasoning consumption'). Bump this file with the pins in daemon/harness-pins.json.",
+  "tiers": {
+    "light": "Focused, bounded work: a check, a classification, an extraction, a summary.",
+    "general": "Everyday coding and writing: an edit, a plan, a report.",
+    "frontier": "Demanding work: a difficult diagnosis across services, long research."
+  },
+  "codex": {
+    "pinned": "0.165.0-alpha.1.2",
+    "sources": {
+      "catalog": "https://github.com/openai/codex/blob/rust-v0.165.0-alpha.1.2/codex-rs/models-manager/models.json",
+      "model_list": "https://github.com/openai/codex/blob/rust-v0.165.0-alpha.1.2/codex-rs/app-server/src/models.rs",
+      "models": "https://learn.chatgpt.com/docs/models",
+      "rates": "https://learn.chatgpt.com/docs/pricing"
+    },
+    "min_gpt_generation": {
+      "value": 6,
+      "owner": "Go generally refresh the list for the up-to-date models. Under 6 has no reason to use now, afaik, on GPT for example.",
+      "decided": "2026-11-29",
+      "applies": "Codex models named gpt-<generation>-...: below 6 route picking never offers them, by any path (this file, an upgrade link or the default). The owner can still pick one by hand."
+    },
+    "rate_unit_id": "openai-codex-credits-per-1m-tokens",
+    "rate_unit": "OpenAI credits per 1M tokens, Standard speed (Overseer sends no service tier; the catalog's defaultServiceTier is applied by Codex's own TUI, codex-rs/tui/src/service_tier_resolution.rs, not by app-server clients)",
+    "models": {
+      "gpt-6-luna": {
+        "tier": "light", "effort": "low",
+        "rate": { "input": 2.5, "cached_input": 0.25, "output": 12.5 },
+        "why": "Catalog: 'Fast and affordable model for easier tasks.' Docs: 'Our most efficient model for focused, high-volume tasks, including summarization, extraction, and focused coding.' Low effort: route picking's cheap option (decided 2026-11-29); OpenAI's models page suggests starting Luna at High."
+      },
+      "gpt-6.1-terra": {
+        "tier": "light", "effort": "low",
+        "rate": { "input": 25, "cached_input": 1.25, "output": 125 },
+        "why": "Docs: 'A fast, efficient model for clear writing, visual understanding, and computer use.' Catalog default effort low."
+      },
+      "gpt-6.2-sol": {
+        "tier": "general", "effort": "medium",
+        "rate": { "input": 50, "cached_input": 2.5, "output": 250 },
+        "why": "Docs: 'Use GPT-6.2 Sol for everyday tasks like editing code, drafting a report, or turning project notes into a plan.' Not in the pinned catalog; offered once an account lists it."
+      },
+      "gpt-6.1-sol": {
+        "tier": "general", "effort": "medium",
+        "rate": { "input": 50, "cached_input": 2.5, "output": 250 },
+        "why": "Catalog: 'Latest workhorse model for coding and everyday work.' (the pinned catalog's default). Effort medium: the catalog's 'Balances speed and reasoning depth for everyday tasks'."
+      },
+      "gpt-6-sol": {
+        "tier": "general", "effort": "medium",
+        "rate": { "input": 50, "cached_input": 5, "output": 250 },
+        "why": "Catalog: 'Previous generation workhorse model.' Default effort medium."
+      },
+      "gpt-6.2-astra": {
+        "tier": "frontier", "effort": "high",
+        "rate": { "input": 200, "cached_input": 10, "output": 1000 },
+        "why": "Docs: 'For demanding work across code, apps, or research, choose GPT-6.2 Astra.' Not in the pinned catalog; offered once an account lists it."
+      },
+      "gpt-6-astra": {
+        "tier": "frontier", "effort": "high",
+        "rate": { "input": 250, "cached_input": 25, "output": 1250 },
+        "why": "Catalog: 'Frontier intelligence for the most demanding work.' Effort high: the catalog's 'Greater reasoning depth for complex problems'."
+      }
+    },
+    "not_offered": {
+      "gpt-daybreak-blue-latest": "Hidden in the catalog, and modelSpecialty 'cyber'.",
+      "gpt-daybreak-red-latest": "Hidden in the catalog, and modelSpecialty 'cyber'.",
+      "codex-auto-review": "Hidden in the catalog: Codex's own approval reviewer.",
+      "gpt-5.6-sol": "Below GPT 6 (the owner's rule); the catalog's upgrade is gpt-6-sol.",
+      "gpt-5.6-terra": "Below GPT 6 (the owner's rule); the catalog's upgrade is gpt-6-sol.",
+      "gpt-5.6-luna": "Below GPT 6 (the owner's rule); the catalog's upgrade is gpt-6-luna.",
+      "gpt-5.5": "Below GPT 6 (the owner's rule); the catalog's upgrade is gpt-6-sol."
+    }
+  },
+  "claude": {
+    "pinned": "2.1.311",
+    "sources": {
+      "aliases": "https://code.claude.com/docs/en/model-config",
+      "rates": "https://platform.claude.com/docs/en/about-claude/pricing"
+    },
+    "rate_unit_id": "anthropic-api-usd-per-1m-tokens",
+    "rate_unit": "US dollars per 1M tokens, Anthropic API (published API prices, used only to order Claude routes among themselves)",
+    "aliases": {
+      "haiku": {
+        "tier": "light", "effort": "low", "recommended": false, "resolves": "Haiku 5.5 (needs 2.1.293 or later)",
+        "rate": { "input": 0.1, "output": 0.5 },
+        "why": "Docs: 'Uses the fast and efficient Haiku model for simple tasks.' Effort levels low to max."
+      },
+      "sonnet": {
+        "tier": "general", "effort": "medium", "recommended": true, "resolves": "Sonnet 5.5 (needs 2.1.284 or later)",
+        "rate": { "input": 2, "cached_input": 0.1, "output": 10 },
+        "why": "Docs: 'Uses the latest Sonnet model for daily coding tasks.'"
+      },
+      "opus": {
+        "tier": "frontier", "effort": "high", "recommended": false, "resolves": "Opus 5.5 (needs 2.1.280 or later)",
+        "rate": { "input": 4, "cached_input": 0.2, "output": 20 },
+        "why": "Docs: 'Uses the latest Opus model for complex reasoning tasks.'"
+      }
+    },
+    "not_offered": {
+      "default": "Not a model: it clears the override to the account's runtime default.",
+      "best": "The same model as opus.",
+      "fable": "Docs: 'for your hardest and longest-running tasks', above Opus in price; which subscription plans may use it is not documented, so route picking leaves it to the owner.",
+      "opusplan": "A mode (opus while planning, then sonnet), not one model.",
+      "sonnet[1m]": "The same model as sonnet with a longer context; Sonnet 5.5 already has a 1M window.",
+      "opus[1m]": "The same model as opus with a longer context; Opus 5.5 already has a 1M window."
+    }
+  },
+  "opencode": {
+    "pinned": "1.15.13",
+    "about": "Local models only (account governance). A model OpenCode lists joins when it reports tool calling and is either verified with OpenCode in Overseer's local catalogue (daemon/src/local) or named here.",
+    "open_weight": {
+      "gpt-oss-120b": {
+        "tier": "general", "needs_reasoning": true,
+        "why": "OpenAI documents gpt-oss-120b as an open-weight reasoning model with tool calling: https://developers.openai.com/api/docs/models/gpt-oss-120b"
+      }
+    }
+  }
+}

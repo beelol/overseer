@@ -1,0 +1,3 @@
+interface:
+  display_name: "Full Stop (stand-in)"
+  short_description: "Fixture skill for tests"

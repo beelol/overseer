@@ -1,0 +1,11 @@
+{
+  "model": "haiku",
+  "claude_auth_status": {
+    "loggedIn": true,
+    "authMethod": "claude.ai",
+    "email": "personal-claude@example.invalid",
+    "subscriptionType": "pro"
+  },
+  "recorded": "live, 2026-11-24, redacted",
+  "version": "2.1.311 (Claude Code)"
+}

@@ -1,0 +1,5922 @@
+{
+  "summary": {
+    "total": 377,
+    "gate": 299,
+    "ownerOnly": 56,
+    "notInGate": 22
+  },
+  "criteria": [
+    {
+      "id": "AC-01",
+      "title": "Harness capability survey",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "test/unit/release-hygiene.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-02",
+      "title": "Account and child feasibility spikes",
+      "checked": true,
+      "status": "owner/live/device-only",
+      "reason": "its Verify needs live or paid turns on real accounts",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-03",
+      "title": "Reuse decision",
+      "checked": true,
+      "status": "not in the gate",
+      "reason": "no gate test names it",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-04",
+      "title": "Installable macOS foundation with portable design",
+      "checked": true,
+      "status": "owner/live/device-only",
+      "reason": "its Verify needs another operating system",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-05",
+      "title": "Independent durable state",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "daemon/tests/protocol.rs",
+        "test/unit/standalone-shell.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-06",
+      "title": "Honest process lifecycle",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/audio_twelve.rs",
+        "daemon/tests/claude_readings.rs",
+        "daemon/tests/protocol.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-07",
+      "title": "Persistent sessions",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/protocol.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-08",
+      "title": "Local access boundary",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/protocol.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-09",
+      "title": "Complete task controls",
+      "checked": true,
+      "status": "not in the gate",
+      "reason": "no gate test names it",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-10",
+      "title": "Event replay and bounded output",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/protocol.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-11",
+      "title": "Account profiles",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI accounts",
+        "UI signin"
+      ],
+      "files": [
+        "daemon/src/auto_route.rs",
+        "daemon/src/auto_select.rs",
+        "daemon/tests/protocol.rs",
+        "scenario-accounts.js",
+        "scenario-signin.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-12",
+      "title": "Two simultaneous ChatGPT subscriptions",
+      "checked": true,
+      "status": "owner/live/device-only",
+      "reason": "its Verify needs live or paid turns on real accounts",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-13",
+      "title": "Credential isolation on macOS",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/src/upper_draw.rs",
+        "daemon/tests/auto_allocation.rs",
+        "daemon/tests/protocol.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-14",
+      "title": "Initial adapters",
+      "checked": true,
+      "status": "owner/live/device-only",
+      "reason": "its Verify needs live or paid turns on real accounts",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-15",
+      "title": "Generic harness fallback",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/protocol.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-16",
+      "title": "Permissions and limits",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/auto_allocation.rs",
+        "daemon/tests/protocol.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-17",
+      "title": "Compatibility truthfulness",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/src/upper_draw.rs",
+        "daemon/tests/auto_gate_s.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-18",
+      "title": "Recursive run tree",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/protocol.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-19",
+      "title": "Actual native children",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/src/auto_health.rs",
+        "daemon/tests/protocol.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-20",
+      "title": "Evidence-backed inference",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/auto_allocation.rs",
+        "daemon/tests/protocol.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-21",
+      "title": "Worktrees by default",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/protocol.rs"
+      ],
+      "optional": [
+        "UI offline-session — live (paid turns: --live)"
+      ]
+    },
+    {
+      "id": "AC-22",
+      "title": "Current dirty checkout",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/protocol.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-23",
+      "title": "Shared workspace ownership",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/auto_intent.rs",
+        "daemon/tests/protocol.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-24",
+      "title": "Safe workspace retention",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/auto_allocation.rs",
+        "daemon/tests/protocol.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-25",
+      "title": "Correct repository selection",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI auto-root",
+        "UI review"
+      ],
+      "files": [
+        "scenario-auto-root.js",
+        "scenario-review.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-26",
+      "title": "Run snapshots and selectable bases",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/auto_privacy.rs",
+        "daemon/tests/protocol.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-27",
+      "title": "Complete change and dirty views",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/protocol.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-28",
+      "title": "No cancellation blind spot",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/protocol.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-29",
+      "title": "Follow follows only the followed agent",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Phone model (phone/model: types, vitest)",
+        "UI review",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "phone/model/test/review.test.ts",
+        "scenario-review.js",
+        "test/unit/agent-follow-attribution.js",
+        "test/unit/agent-follow-turns.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-30",
+      "title": "Navigation ownership",
+      "checked": true,
+      "status": "owner/live/device-only",
+      "reason": "its Verify needs live or paid turns on real accounts",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-31",
+      "title": "Live Review refresh",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI review"
+      ],
+      "files": [
+        "scenario-review.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-32",
+      "title": "Edit selected workspace",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI review",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "daemon/tests/auto_gate_s.rs",
+        "daemon/tests/swarm_gate_s.rs",
+        "scenario-review.js",
+        "test/unit/review-undo-history.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-33",
+      "title": "Preserve conflicting drafts",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI review"
+      ],
+      "files": [
+        "daemon/tests/protocol.rs",
+        "scenario-review.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-34",
+      "title": "Safe file boundaries",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI review"
+      ],
+      "files": [
+        "daemon/tests/auto_inference.rs",
+        "scenario-review.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-35",
+      "title": "Responsive review",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI conversation"
+      ],
+      "files": [
+        "scenario-conversation.js"
+      ],
+      "optional": [
+        "UI perf — load test (--perf)"
+      ]
+    },
+    {
+      "id": "AC-36",
+      "title": "Packaged macOS UI",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/auto_allocation.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-37",
+      "title": "Automated regression coverage",
+      "checked": true,
+      "status": "owner/live/device-only",
+      "reason": "its Verify needs another operating system",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-38",
+      "title": "Reproducible acceptance ledger",
+      "checked": true,
+      "status": "owner/live/device-only",
+      "reason": "its Verify needs the real Mac hardware or OS prompts",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-39",
+      "title": "Minimal dogfood flow",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/auto_learning_volume.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-40",
+      "title": "Repository handoff",
+      "checked": true,
+      "status": "not in the gate",
+      "reason": "no gate test names it",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-41",
+      "title": "Linux verification (deferred by owner)",
+      "checked": false,
+      "status": "owner/live/device-only",
+      "reason": "its Verify needs another operating system",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-42",
+      "title": "Hunk accept and reject",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI hunks",
+        "UI review",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "scenario-hunks.js",
+        "scenario-review.js",
+        "test/unit/review-undo-history.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-43",
+      "title": "Structured run conversation view",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI conversation"
+      ],
+      "files": [
+        "daemon/tests/protocol.rs",
+        "scenario-conversation.js"
+      ],
+      "optional": [
+        "UI conversation-live — live (paid turns: --live)"
+      ]
+    },
+    {
+      "id": "AC-44",
+      "title": "Merge back",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/protocol.rs"
+      ],
+      "optional": [
+        "UI merge — live (paid turns: --live)"
+      ]
+    },
+    {
+      "id": "AC-45",
+      "title": "Visible background agents",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/protocol.rs"
+      ],
+      "optional": [
+        "UI background — live (paid turns: --live)"
+      ]
+    },
+    {
+      "id": "AC-46",
+      "title": "Simple account governance",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI accounts"
+      ],
+      "files": [
+        "daemon/tests/protocol.rs",
+        "scenario-accounts.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-47",
+      "title": "Polished, theme-compatible UI",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI theme"
+      ],
+      "files": [
+        "scenario-theme.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-48",
+      "title": "Overseer view (command center)",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI center"
+      ],
+      "files": [
+        "scenario-center.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-49",
+      "title": "Restore the open session",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI place",
+        "UI restore"
+      ],
+      "files": [
+        "scenario-place.js",
+        "scenario-restore.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-50",
+      "title": "Open a pull request from a run",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI pr"
+      ],
+      "files": [
+        "daemon/tests/protocol.rs",
+        "scenario-pr.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-51",
+      "title": "Worktree file hierarchy",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/protocol.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-52",
+      "title": "Native Overseer notifications (macOS)",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI notify"
+      ],
+      "files": [
+        "daemon/tests/protocol.rs",
+        "scenario-notify.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-53",
+      "title": "Fixed Claude accounts",
+      "checked": true,
+      "status": "owner/live/device-only",
+      "reason": "its Verify needs signing or notarization",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-54",
+      "title": "Clean, calm presentation with less text",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI audit",
+        "UI continuity",
+        "UI home"
+      ],
+      "files": [
+        "scenario-audit.js",
+        "scenario-continuity.js",
+        "scenario-home.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-55",
+      "title": "A chat that feels great",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI chat"
+      ],
+      "files": [
+        "scenario-chat.js"
+      ],
+      "optional": [
+        "UI live-gatej — live (paid turns: --live)"
+      ]
+    },
+    {
+      "id": "AC-56",
+      "title": "Overseer themes, light and dark",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI look",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "scenario-look.js",
+        "test/unit/theme-contrast.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-57",
+      "title": "Overseer dashboard",
+      "checked": true,
+      "status": "not in the gate",
+      "reason": "no gate test names it",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-58",
+      "title": "Agent grid",
+      "checked": true,
+      "status": "owner/live/device-only",
+      "reason": "its Verify needs live or paid turns on real accounts",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-59",
+      "title": "Start a new agent from the chat",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI composer",
+        "UI home"
+      ],
+      "files": [
+        "scenario-composer.js",
+        "scenario-home.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-60",
+      "title": "Native-CLI parity for everyday use",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI parity"
+      ],
+      "files": [
+        "daemon/tests/overseer.rs",
+        "daemon/tests/protocol.rs",
+        "scenario-parity.js"
+      ],
+      "optional": [
+        "UI live-gatej — live (paid turns: --live)"
+      ]
+    },
+    {
+      "id": "AC-61",
+      "title": "Needs-you inbox and keyboard control",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI keyboard"
+      ],
+      "files": [
+        "scenario-keyboard.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-62",
+      "title": "Usage and limits",
+      "checked": false,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI usage"
+      ],
+      "files": [
+        "daemon/src/adapters.rs",
+        "daemon/tests/protocol.rs",
+        "scenario-usage.js"
+      ],
+      "optional": [
+        "UI live-gatej — live (paid turns: --live)"
+      ]
+    },
+    {
+      "id": "AC-63",
+      "title": "History that stays tidy",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI history"
+      ],
+      "files": [
+        "daemon/tests/protocol.rs",
+        "scenario-history.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-64",
+      "title": "Default-to-Overseer session (owner-confirmed)",
+      "checked": false,
+      "status": "owner/live/device-only",
+      "reason": "its Verify needs the owner (an owner check)",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-65",
+      "title": "Provider logos",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI look",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "scenario-look.js",
+        "test/unit/agent-grid-logos.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-66",
+      "title": "Design review against references (owner-confirmed)",
+      "checked": false,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI arrangement",
+        "UI audit",
+        "UI gallery",
+        "UI own-layout",
+        "UI standalone-design-review",
+        "UI standalone-gallery",
+        "UI windows",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "scenario-arrangement.js",
+        "scenario-audit.js",
+        "scenario-gallery.js",
+        "scenario-own-layout.js",
+        "scenario-standalone-design-review.js",
+        "scenario-standalone-gallery.js",
+        "scenario-windows.js",
+        "test/unit/agent-grid-query.js",
+        "test/unit/current-view-map.js",
+        "test/unit/inspection-text-placeholder.js",
+        "test/unit/mods-panel.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-67",
+      "title": "One agents list: the native side bar",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI audit",
+        "UI center",
+        "UI sidebar"
+      ],
+      "files": [
+        "scenario-audit.js",
+        "scenario-center.js",
+        "scenario-sidebar.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-68",
+      "title": "Provider logos in the side bar",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI sidebar"
+      ],
+      "files": [
+        "scenario-sidebar.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-69",
+      "title": "Search and filter in the side bar",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI sidebar-search"
+      ],
+      "files": [
+        "scenario-sidebar-search.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-70",
+      "title": "Quiet row actions",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI sidebar"
+      ],
+      "files": [
+        "scenario-sidebar.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-71",
+      "title": "Take an agent out",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI dragout"
+      ],
+      "files": [
+        "scenario-dragout.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-72",
+      "title": "Primary conversation and managed Audit stay separate",
+      "checked": false,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI arrangement",
+        "UI composer",
+        "UI grid-navigation",
+        "UI hunks"
+      ],
+      "files": [
+        "scenario-arrangement.js",
+        "scenario-composer.js",
+        "scenario-grid-navigation.js",
+        "scenario-hunks.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-73",
+      "title": "Direct-agent work keeps the same workspace",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI arrangement"
+      ],
+      "files": [
+        "scenario-arrangement.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-74",
+      "title": "Follow or manual review",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI follow",
+        "UI hunks"
+      ],
+      "files": [
+        "scenario-follow.js",
+        "scenario-hunks.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-75",
+      "title": "One place for changes",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI review",
+        "UI scopes"
+      ],
+      "files": [
+        "scenario-review.js",
+        "scenario-scopes.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-76",
+      "title": "Review that stays clean at any width",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI review-width"
+      ],
+      "files": [
+        "scenario-review-width.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-77",
+      "title": "Chat that works beside a diff",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI narrow-chat"
+      ],
+      "files": [
+        "scenario-narrow-chat.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-78",
+      "title": "Quiet turn endings",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI endings"
+      ],
+      "files": [
+        "scenario-endings.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-79",
+      "title": "Agent grid stays independently reachable",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI grid-focus",
+        "UI grid-workspace",
+        "UI modes",
+        "UI view-navigation-order",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "scenario-grid-focus.js",
+        "scenario-grid-workspace.js",
+        "scenario-modes.js",
+        "scenario-view-navigation-order.js",
+        "test/unit/focus-hold.js",
+        "test/unit/talk-late-focus.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-80",
+      "title": "Remembered place",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI place"
+      ],
+      "files": [
+        "scenario-place.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-81",
+      "title": "Gate J still holds",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI agent-grid",
+        "UI audit",
+        "UI keyboard",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "scenario-agent-grid.js",
+        "scenario-audit.js",
+        "scenario-keyboard.js",
+        "test/unit/focus-hold.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-82",
+      "title": "Gate K design review (owner-confirmed)",
+      "checked": true,
+      "status": "owner/live/device-only",
+      "reason": "its Verify needs the owner (an owner check)",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-83",
+      "title": "Offline is not an outage",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI continuity"
+      ],
+      "files": [
+        "daemon/tests/common/netsim.rs",
+        "daemon/tests/continuity.rs",
+        "daemon/tests/netsim.rs",
+        "scenario-continuity.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-84",
+      "title": "Offer the best working provider",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/handoff.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-85",
+      "title": "Local inventory read from the machine",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/continuity.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-86",
+      "title": "Memory budget and fit",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/continuity.rs",
+        "daemon/tests/handoff.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-87",
+      "title": "Verified local catalogue, Qwen coders first",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/src/local.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-88",
+      "title": "Settings the daemon enforces",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI continuity-settings"
+      ],
+      "files": [
+        "daemon/tests/continuity.rs",
+        "scenario-continuity-settings.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-89",
+      "title": "Download models only when allowed",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/downloads.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-90",
+      "title": "Install and run Ollama only when allowed",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/mlx_runtime.rs",
+        "daemon/tests/ollama_install.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-91",
+      "title": "Transition to local when offline",
+      "checked": false,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI continuity"
+      ],
+      "files": [
+        "daemon/tests/handoff.rs",
+        "scenario-continuity.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-92",
+      "title": "Wait and retry, never fail (for 36 hours)",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI continuity"
+      ],
+      "files": [
+        "daemon/tests/handoff.rs",
+        "scenario-continuity.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-93",
+      "title": "Leaving a local model",
+      "checked": false,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI continuity",
+        "UI standalone-continuity-way-back"
+      ],
+      "files": [
+        "daemon/tests/handoff.rs",
+        "scenario-continuity.js",
+        "scenario-standalone-continuity-way-back.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-94",
+      "title": "Local models as a first-class choice",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI continuity"
+      ],
+      "files": [
+        "daemon/tests/continuity.rs",
+        "scenario-continuity.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-95",
+      "title": "Honest offline UI",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI continuity"
+      ],
+      "files": [
+        "scenario-continuity.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-96",
+      "title": "Several local agents",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/handoff.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-97",
+      "title": "Offline session (owner-confirmed)",
+      "checked": false,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/common/netsim.rs"
+      ],
+      "optional": [
+        "UI offline-session — live (paid turns: --live)"
+      ]
+    },
+    {
+      "id": "AC-98",
+      "title": "Persistent Continuity controls",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI continuity",
+        "UI continuity-persist"
+      ],
+      "files": [
+        "daemon/tests/continuity.rs",
+        "scenario-continuity-persist.js",
+        "scenario-continuity.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-99",
+      "title": "The Agent is where files live",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI review-files"
+      ],
+      "files": [
+        "scenario-review-files.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-100",
+      "title": "Nothing shown twice",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI audit",
+        "UI inventory"
+      ],
+      "files": [
+        "scenario-audit.js",
+        "scenario-inventory.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-101",
+      "title": "Overseer's own reviewer",
+      "checked": true,
+      "status": "not in the gate",
+      "reason": "no gate test names it",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-102",
+      "title": "An immersive editor area",
+      "checked": true,
+      "status": "not in the gate",
+      "reason": "no gate test names it",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-103",
+      "title": "The Overseer theme",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI theme",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "scenario-theme.js",
+        "test/unit/theme-contrast.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-104",
+      "title": "Nine Agent views per grid page",
+      "checked": true,
+      "status": "owner/live/device-only",
+      "reason": "its Verify needs the owner (an owner check)",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-105",
+      "title": "Open an agent from the grid without losing either place",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI grid-navigation"
+      ],
+      "files": [
+        "scenario-grid-navigation.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-106",
+      "title": "Never lose track of windows",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI windows"
+      ],
+      "files": [
+        "scenario-windows.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-107",
+      "title": "Talk to Overseer",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI overseer-account",
+        "UI overseer-account-recovery",
+        "UI talk",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "daemon/tests/overseer_brain.rs",
+        "daemon/tests/overseer_native_cause.rs",
+        "scenario-overseer-account-recovery.js",
+        "scenario-overseer-account.js",
+        "scenario-talk.js",
+        "test/unit/overseer-account-choice.js",
+        "test/unit/talk-live-checks.js"
+      ],
+      "optional": [
+        "UI talk-live — live (paid turns: --live)"
+      ]
+    },
+    {
+      "id": "AC-108",
+      "title": "Gate M design review (owner-confirmed)",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI gallery"
+      ],
+      "files": [
+        "scenario-gallery.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-109",
+      "title": "A composer that does not wrap",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Browser UI (accounts, composer widths, Home layout and Grid filters)",
+        "UI followups"
+      ],
+      "files": [
+        "scenario-followups.js",
+        "test/ui/automatic-accounts.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-110",
+      "title": "Account names read once",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI followups"
+      ],
+      "files": [
+        "scenario-followups.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-111",
+      "title": "The composer says what's next",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI followups",
+        "UI overseer-face"
+      ],
+      "files": [
+        "scenario-followups.js",
+        "scenario-overseer-face.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-112",
+      "title": "Search you can see",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI followups"
+      ],
+      "files": [
+        "scenario-followups.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-113",
+      "title": "Grid remains available with no agents",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI followups",
+        "UI review-marks"
+      ],
+      "files": [
+        "scenario-followups.js",
+        "scenario-review-marks.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-114",
+      "title": "Set aside by the owner: Gate K in the owner's VS Code (owner-confirmed)",
+      "checked": false,
+      "status": "owner/live/device-only",
+      "reason": "its Verify needs the owner (an owner check)",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-115",
+      "title": "Feasibility and reuse before lock-in",
+      "checked": false,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Phone app (phone: generated files, lint, types, jest)"
+      ],
+      "files": [
+        "phone/integration/test/real-gateway.test.ts"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-116",
+      "title": "A gateway switched on and off on the desktop",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Phone app (phone: generated files, lint, types, jest)",
+        "Rust (cargo nextest run --workspace)",
+        "UI phone-access"
+      ],
+      "files": [
+        "daemon/src/voice/request.rs",
+        "daemon/tests/common/mod.rs",
+        "daemon/tests/gateway.rs",
+        "phone/integration/test/real-gateway.test.ts",
+        "scenario-phone-access.js",
+        "tui/tests/phone.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-117",
+      "title": "Pairing needs the Mac",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Phone app (phone: generated files, lint, types, jest)",
+        "Rust (cargo nextest run --workspace)",
+        "UI phone-access"
+      ],
+      "files": [
+        "daemon/tests/gateway.rs",
+        "phone/integration/test/real-gateway.test.ts",
+        "scenario-phone-access.js",
+        "tui/tests/phone.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-118",
+      "title": "Encrypted and mutually authenticated",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Phone app (phone: generated files, lint, types, jest)",
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/gateway.rs",
+        "phone/integration/test/real-gateway.test.ts"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-119",
+      "title": "Devices, scopes and revoking",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Phone app (phone: generated files, lint, types, jest)",
+        "Rust (cargo nextest run --workspace)",
+        "UI phone-access",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "daemon/tests/gateway.rs",
+        "phone/integration/test/real-gateway.test.ts",
+        "scenario-phone-access.js",
+        "test/unit/phone-access.js",
+        "tui/tests/phone.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-120",
+      "title": "Reached at a new address",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/gateway.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-121",
+      "title": "Never lose the session",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Phone app (phone: generated files, lint, types, jest)",
+        "Phone core (phone/core: types, vitest)",
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/gateway.rs",
+        "phone/core/test/client-resume.test.ts",
+        "phone/integration/test/real-gateway.test.ts"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-122",
+      "title": "Sent exactly once",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Phone app (phone: generated files, lint, types, jest)",
+        "Phone core (phone/core: types, vitest)",
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/gateway.rs",
+        "phone/core/test/client-exactly-once.test.ts",
+        "phone/integration/test/real-gateway.test.ts"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-123",
+      "title": "The Mac stays awake while it matters",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/gateway.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-124",
+      "title": "See every agent",
+      "checked": true,
+      "status": "owner/live/device-only",
+      "reason": "its Verify needs live or paid turns on real accounts",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-125",
+      "title": "Control every agent",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Phone app (phone: generated files, lint, types, jest)",
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/gateway.rs",
+        "phone/integration/test/real-gateway.test.ts"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-126",
+      "title": "Review on the phone",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Phone model (phone/model: types, vitest)",
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/phone_methods.rs",
+        "phone/model/test/review.test.ts"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-127",
+      "title": "Everything else Overseer has",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/phone_methods.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-128",
+      "title": "Talk to Overseer from the phone",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Phone model (phone/model: types, vitest)",
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/phone_methods.rs",
+        "daemon/tests/protocol_shapes.rs",
+        "phone/model/test/conversation-parity.test.ts",
+        "phone/model/test/helpers/random.ts"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-129",
+      "title": "Needs-you notifications you can switch",
+      "checked": false,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Phone app (phone: generated files, lint, types, jest)",
+        "Rust (cargo nextest run --workspace)",
+        "UI phone-access",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "daemon/tests/phone_methods.rs",
+        "phone/src/notifications/__tests__/Banners.test.tsx",
+        "scenario-phone-access.js",
+        "test/unit/looking.js",
+        "tui/tests/phone.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-130",
+      "title": "Safe without friction",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Phone app (phone: generated files, lint, types, jest)",
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/src/gateway/mod.rs",
+        "daemon/tests/gateway.rs",
+        "daemon/tests/phone_methods.rs",
+        "phone/src/lock/__tests__/AppLock.test.tsx"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-131",
+      "title": "One app, iOS and Android, that looks like Overseer",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Phone app (phone: generated files, lint, types, jest)"
+      ],
+      "files": [
+        "phone/src/__tests__/accessibility.test.tsx",
+        "phone/src/theme/__tests__/contrast.test.ts"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-132",
+      "title": "Regression coverage for the phone",
+      "checked": true,
+      "status": "not in the gate",
+      "reason": "no gate test names it",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-133",
+      "title": "Phone session (owner-confirmed)",
+      "checked": false,
+      "status": "owner/live/device-only",
+      "reason": "its Verify needs a real phone or device",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-134",
+      "title": "Platform behaviour behind generic interfaces",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/protocol_shapes.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-135",
+      "title": "Hyper fast",
+      "checked": false,
+      "status": "owner/live/device-only",
+      "reason": "its Verify needs a real phone or device",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-136",
+      "title": "The door",
+      "checked": false,
+      "status": "owner/live/device-only",
+      "reason": "its Verify needs a real phone or device",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-137",
+      "title": "Motion throughout",
+      "checked": false,
+      "status": "owner/live/device-only",
+      "reason": "its Verify needs the owner (an owner check)",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-138",
+      "title": "Permission modes carry over",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI continuity",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "daemon/tests/handoff.rs",
+        "daemon/tests/local_runs.rs",
+        "scenario-continuity.js",
+        "test/unit/chat-exit-labels.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-139",
+      "title": "OpenCode session transport spike",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/local_runs.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-140",
+      "title": "Memory safety guard",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/continuity.rs",
+        "daemon/tests/handoff.rs",
+        "daemon/tests/local_runs.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-141",
+      "title": "Pair once",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Phone app (phone: generated files, lint, types, jest)",
+        "Phone core (phone/core: types, vitest)",
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/gateway.rs",
+        "phone/core/test/client-pair-once.test.ts",
+        "phone/integration/test/real-gateway.test.ts"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-142",
+      "title": "One Overseer mark everywhere",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI brand",
+        "UI overseer-face"
+      ],
+      "files": [
+        "scenario-brand.js",
+        "scenario-overseer-face.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-143",
+      "title": "Opt-in audio cues owned by the daemon",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/overseer_surfaces.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-144",
+      "title": "A lost session asks for attention",
+      "checked": true,
+      "status": "owner/live/device-only",
+      "reason": "its Verify needs the owner (an owner check)",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-145",
+      "title": "Audio Mode by ear (owner-confirmed)",
+      "checked": true,
+      "status": "owner/live/device-only",
+      "reason": "its Verify needs the owner (an owner check)",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-146",
+      "title": "Reconcile and merge the work in flight",
+      "checked": true,
+      "status": "not in the gate",
+      "reason": "no gate test names it",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-147",
+      "title": "One command runs every test",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Leftovers",
+        "Test-all output evidence (test/scripts)"
+      ],
+      "files": [
+        "scripts/test-all (one command, one summary, nothing left running)"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-148",
+      "title": "Explicitly requested checks",
+      "checked": true,
+      "status": "owner/live/device-only",
+      "reason": "its Verify needs a real phone or device",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-149",
+      "title": "A steady UI suite",
+      "checked": false,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI conversation",
+        "UI follow",
+        "UI popout"
+      ],
+      "files": [
+        "daemon/tests/overseer.rs",
+        "scenario-conversation.js",
+        "scenario-follow.js",
+        "scenario-popout.js",
+        "tui/tests/look.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-150",
+      "title": "The first click always lands",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI first-click"
+      ],
+      "files": [
+        "scenario-first-click.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-151",
+      "title": "Every live scenario rerun on the current build",
+      "checked": false,
+      "status": "owner/live/device-only",
+      "reason": "its Verify needs live or paid turns on real accounts",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-152",
+      "title": "Performance re-measured",
+      "checked": true,
+      "status": "not in the gate",
+      "reason": "no gate test names it",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-153",
+      "title": "A ledger that stays true",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Links (README and ledger)"
+      ],
+      "files": [
+        "scripts/check-links"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-154",
+      "title": "Consolidated composer choices with readable names",
+      "checked": false,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI followups"
+      ],
+      "files": [
+        "scenario-followups.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-155",
+      "title": "One-line search with a filter menu",
+      "checked": true,
+      "status": "owner/live/device-only",
+      "reason": "its Verify needs the owner (an owner check)",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-156",
+      "title": "Every agent works from the same rules",
+      "checked": true,
+      "status": "owner/live/device-only",
+      "reason": "its Verify needs live or paid turns on real accounts",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-157",
+      "title": "Oversee the other agents",
+      "checked": true,
+      "status": "owner/live/device-only",
+      "reason": "its Verify needs the owner (an owner check)",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-158",
+      "title": "Gate M's theme and immersive look are back in scope",
+      "checked": true,
+      "status": "owner/live/device-only",
+      "reason": "its Verify needs the owner (an owner check)",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-159",
+      "title": "The toolchain works without Xcode's license",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Deploy (test/deploy)",
+        "Dev daemons (test/dev)",
+        "Guided owner tests (test/dev/guided.js)"
+      ],
+      "files": [
+        "test/deploy/run.js",
+        "test/dev/guided.js",
+        "test/dev/run.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-160",
+      "title": "Owner actions in one place",
+      "checked": true,
+      "status": "owner/live/device-only",
+      "reason": "its Verify needs the real Mac hardware or OS prompts",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-161",
+      "title": "Everything merged into one main",
+      "checked": false,
+      "status": "owner/live/device-only",
+      "reason": "its Verify needs the owner (an owner check)",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-162",
+      "title": "Voice spike before lock-in",
+      "checked": false,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/src/voice/request.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-163",
+      "title": "Owned by the daemon, heard in Rust, off until asked",
+      "checked": false,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/voice.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-164",
+      "title": "Holds the floor; noise never interrupts",
+      "checked": false,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/voice.rs",
+        "voice/tests/listener.rs",
+        "voice/tests/speech_gate.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-165",
+      "title": "A quick answer that it is working on it",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/voice.rs",
+        "daemon/tests/voice_live.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-166",
+      "title": "The right agents, from context, or the one you chose",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI voice"
+      ],
+      "files": [
+        "daemon/src/voice/candidates.rs",
+        "daemon/tests/voice.rs",
+        "daemon/tests/voice_live.rs",
+        "scenario-voice.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-167",
+      "title": "Redirect without trampling",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/voice.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-168",
+      "title": "New agents from a request",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI voice"
+      ],
+      "files": [
+        "daemon/tests/voice.rs",
+        "daemon/tests/voice_live.rs",
+        "scenario-voice.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-169",
+      "title": "Evidence for every word sent",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI voice",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "daemon/tests/overseer_surfaces.rs",
+        "daemon/tests/voice.rs",
+        "scenario-voice.js",
+        "test/unit/agent-grid-targets.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-170",
+      "title": "Correct and cancel",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/voice.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-171",
+      "title": "What voice may do",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI voice"
+      ],
+      "files": [
+        "daemon/tests/voice.rs",
+        "scenario-voice.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-172",
+      "title": "One speaker at a time",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/voice.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-173",
+      "title": "Private and bounded",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI voice"
+      ],
+      "files": [
+        "daemon/src/voice/request.rs",
+        "daemon/tests/voice.rs",
+        "scenario-voice.js",
+        "voice/tests/listener.rs",
+        "voice/tests/offline.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-174",
+      "title": "Voice in the UI",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI voice"
+      ],
+      "files": [
+        "scenario-voice.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-175",
+      "title": "Keeps working when things fail",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI voice"
+      ],
+      "files": [
+        "daemon/tests/voice.rs",
+        "scenario-voice.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-176",
+      "title": "Voice Mode by voice (owner-confirmed)",
+      "checked": false,
+      "status": "owner/live/device-only",
+      "reason": "its Verify needs the owner (an owner check)",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-177",
+      "title": "The mark shows it is hearing you",
+      "checked": false,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI voice",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "daemon/tests/voice.rs",
+        "scenario-voice.js",
+        "test/unit/voice-mark.js",
+        "voice/tests/listener.rs",
+        "voice/tests/speech_gate.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-178",
+      "title": "The phone app uses the owner's mark",
+      "checked": false,
+      "status": "owner/live/device-only",
+      "reason": "its Verify needs the owner (an owner check)",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-179",
+      "title": "The Mac surfaces use the owner's mark",
+      "checked": false,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI brand",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "scenario-brand.js",
+        "test/unit/helper-icons.js",
+        "test/unit/notifier-click.js",
+        "test/unit/standalone-shell.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-180",
+      "title": "Spikes before lock-in",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/overseer.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-181",
+      "title": "Overseer lives in the daemon",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/overseer.rs"
+      ],
+      "optional": [
+        "UI talk-live — live (paid turns: --live)"
+      ]
+    },
+    {
+      "id": "AC-182",
+      "title": "One conversation, from home",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI home"
+      ],
+      "files": [
+        "daemon/tests/overseer.rs",
+        "scenario-home.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-183",
+      "title": "A digest of every agent",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/overseer.rs",
+        "daemon/tests/overseer_continuity.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-184",
+      "title": "Overseer reads on demand, and only reads",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/overseer.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-185",
+      "title": "A fixed set of actions, on one agent or all, each with its card",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI home",
+        "UI oversight"
+      ],
+      "files": [
+        "daemon/tests/overseer.rs",
+        "daemon/tests/swarm_gate_s.rs",
+        "scenario-home.js",
+        "scenario-oversight.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-186",
+      "title": "Ask first, Steer, Auto",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/overseer.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-187",
+      "title": "Rein in: hold, release and guardrails",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI oversight"
+      ],
+      "files": [
+        "daemon/tests/overseer.rs",
+        "daemon/tests/overseer_probes.rs",
+        "scenario-oversight.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-188",
+      "title": "Change direction",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/overseer.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-189",
+      "title": "Overseer keeps agents on task",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/overseer.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-190",
+      "title": "Agents that know about each other",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/overseer.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-191",
+      "title": "Context passed between agents",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI oversight"
+      ],
+      "files": [
+        "daemon/tests/overseer.rs",
+        "scenario-oversight.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-192",
+      "title": "Conflicts between agents in flight",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "Test-all output evidence (test/scripts)",
+        "UI oversight",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "daemon/tests/overseer.rs",
+        "scenario-oversight.js",
+        "test/scripts/nextest-heavy.test.js",
+        "test/unit/conflict-actions.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-193",
+      "title": "One agent watches another",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI oversight"
+      ],
+      "files": [
+        "daemon/tests/overseer.rs",
+        "daemon/tests/overseer_probes.rs",
+        "scenario-oversight.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-194",
+      "title": "A watch that checks",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI oversight"
+      ],
+      "files": [
+        "daemon/tests/overseer.rs",
+        "scenario-oversight.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-195",
+      "title": "With Swarm: one decision-maker per swarm",
+      "checked": true,
+      "status": "owner/live/device-only",
+      "reason": "its Verify needs the owner (an owner check)",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-196",
+      "title": "With route picking: routes, admission and metering",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/auto_gate_s.rs",
+        "daemon/tests/overseer.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-197",
+      "title": "Handoffs and offline",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/handoff.rs",
+        "daemon/tests/overseer.rs",
+        "daemon/tests/overseer_continuity.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-198",
+      "title": "Quiet and bounded",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/overseer.rs",
+        "daemon/tests/overseer_probes.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-199",
+      "title": "Every surface",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI oversight"
+      ],
+      "files": [
+        "daemon/tests/overseer_surfaces.rs",
+        "scenario-oversight.js",
+        "tui/tests/overseer.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-200",
+      "title": "What agents say is data",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/overseer.rs",
+        "daemon/tests/overseer_file_boundary.rs",
+        "daemon/tests/overseer_native_capabilities.rs",
+        "daemon/tests/overseer_native_cause.rs",
+        "daemon/tests/overseer_native_late_origin.rs",
+        "daemon/tests/overseer_native_publication.rs",
+        "daemon/tests/overseer_old_launch_args.rs",
+        "daemon/tests/overseer_redaction.rs",
+        "daemon/tests/tool_refusal_redaction.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-201",
+      "title": "Regression coverage",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/overseer.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-202",
+      "title": "Orchestration session (owner-confirmed)",
+      "checked": false,
+      "status": "owner/live/device-only",
+      "reason": "its Verify needs the owner (an owner check)",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-203",
+      "title": "Stalled work is taken over, and handed back",
+      "checked": true,
+      "status": "owner/live/device-only",
+      "reason": "its Verify needs the owner (an owner check)",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-204",
+      "title": "Finished slices merge; the rest becomes criteria",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Phone model (phone/model: types, vitest)",
+        "Rust (cargo nextest run --workspace)",
+        "UI auto-root",
+        "UI composer",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "daemon/tests/swarm_native.rs",
+        "phone/model/test/conversation-parity.test.ts",
+        "phone/model/test/helpers/random.ts",
+        "scenario-auto-root.js",
+        "scenario-composer.js",
+        "test/unit/swarm-tree-selection.js",
+        "test/unit/swarm-view.js",
+        "test/unit/task-launcher-auto.js",
+        "test/unit/unfinished-features.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-205",
+      "title": "Offline on a real Wi-Fi toggle (owner step)",
+      "checked": false,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI continuity-persist"
+      ],
+      "files": [
+        "scenario-continuity-persist.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-206",
+      "title": "One command gives a dev daemon (stage 2)",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Dev daemons (test/dev)"
+      ],
+      "files": [
+        "test/dev/run.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-207",
+      "title": "A dev daemon never interferes with the running Overseer (stage 2)",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Dev daemons (test/dev)"
+      ],
+      "files": [
+        "test/dev/run.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-208",
+      "title": "Production knows nothing of dev daemons (stage 2)",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Dev daemons (test/dev)",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "test/dev/run.js",
+        "test/unit/dev-pin.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-209",
+      "title": "The Overseer app and the TUI pointed at one dev daemon (stage 2)",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Dev daemons (test/dev)",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "test/dev/run.js",
+        "test/unit/dev-pin.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-210",
+      "title": "The phone simulators pinned to a dev daemon (after pull request #10)",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Dev daemons (test/dev)",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "test/dev/run.js",
+        "test/unit/phone-dev-instance-proof.js"
+      ],
+      "optional": [
+        "UI phone-dev-instance — on screen (--only=phone-dev-instance)"
+      ]
+    },
+    {
+      "id": "AC-211",
+      "title": "Agents learn it from the repository, and leave nothing running (stage 2)",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Dev daemons (test/dev)"
+      ],
+      "files": [
+        "test/dev/run.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-212",
+      "title": "Production can never point at a dev version (stage 1)",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "daemon/src/paths.rs",
+        "daemon/tests/dev_instance.rs",
+        "test/unit/production-guard.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-213",
+      "title": "The production phone app never pairs with a dev daemon (after pull request #10)",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Phone app (phone: generated files, lint, types, jest)",
+        "Phone core (phone/core: types, vitest)"
+      ],
+      "files": [
+        "phone/core/test/client-states.test.ts",
+        "phone/src/screens/__tests__/PairScreen.test.tsx"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-214",
+      "title": "Deploy: the one path from dev to production (stage 4)",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Deploy (test/deploy)"
+      ],
+      "files": [
+        "test/deploy/run.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-215",
+      "title": "Guided owner tests in a dev daemon (stage 3)",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Guided owner tests (test/dev/guided.js)"
+      ],
+      "files": [
+        "test/dev/guided.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-216",
+      "title": "A conversation, not only requests, the same typed or spoken",
+      "checked": false,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/voice.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-217",
+      "title": "Turning it on is visible",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI audit",
+        "UI one-view",
+        "UI overseer-face",
+        "UI voice-turn-on"
+      ],
+      "files": [
+        "scenario-audit.js",
+        "scenario-one-view.js",
+        "scenario-overseer-face.js",
+        "scenario-voice-turn-on.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-218",
+      "title": "A voice worth listening to",
+      "checked": false,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI voice"
+      ],
+      "files": [
+        "daemon/tests/voice.rs",
+        "scenario-voice.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-219",
+      "title": "No internal ids in front of the owner",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI voice",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "daemon/tests/voice.rs",
+        "scenario-voice.js",
+        "test/unit/plain-words.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-220",
+      "title": "Dictation is not a call",
+      "checked": false,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/voice.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-221",
+      "title": "A dev Overseer uses only the logins it was given",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Dev daemons (test/dev)"
+      ],
+      "files": [
+        "test/dev/run.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-222",
+      "title": "Noise filtering is the owner's choice",
+      "checked": false,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI voice"
+      ],
+      "files": [
+        "daemon/src/voice/floor.rs",
+        "daemon/tests/voice.rs",
+        "scenario-voice.js",
+        "voice/tests/listener.rs",
+        "voice/tests/speech_gate.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-223",
+      "title": "Other audio keeps its volume",
+      "checked": false,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI voice"
+      ],
+      "files": [
+        "daemon/tests/voice.rs",
+        "scenario-voice.js",
+        "voice/src/mic.rs",
+        "voice/tests/listener.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-224",
+      "title": "Goals for an agent, at the harness level",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI goals",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "daemon/tests/goals.rs",
+        "daemon/tests/goals_claude.rs",
+        "scenario-goals.js",
+        "test/unit/goal-actions.js",
+        "test/unit/goal-text.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-225",
+      "title": "Goals for Overseer, at the global level",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI goals",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "daemon/tests/overseer_goals.rs",
+        "scenario-goals.js",
+        "test/unit/goal-text.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-226",
+      "title": "Overseer moves you around VS Code",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI one-view"
+      ],
+      "files": [
+        "daemon/tests/one_view.rs",
+        "daemon/tests/voice.rs",
+        "scenario-one-view.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-227",
+      "title": "One view for talking to Overseer; Needs you as a small notification",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI audit",
+        "UI gallery",
+        "UI home",
+        "UI one-view",
+        "UI talk",
+        "UI voice"
+      ],
+      "files": [
+        "daemon/tests/one_view.rs",
+        "daemon/tests/voice.rs",
+        "scenario-audit.js",
+        "scenario-gallery.js",
+        "scenario-home.js",
+        "scenario-one-view.js",
+        "scenario-talk.js",
+        "scenario-voice.js"
+      ],
+      "optional": [
+        "UI talk-live — live (paid turns: --live)"
+      ]
+    },
+    {
+      "id": "AC-228",
+      "title": "You can always tell it is working",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI one-view",
+        "UI voice",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "daemon/tests/one_view.rs",
+        "daemon/tests/voice.rs",
+        "scenario-one-view.js",
+        "scenario-voice.js",
+        "test/unit/plain-words.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-229",
+      "title": "Heard right before it acts",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/src/voice/floor.rs",
+        "daemon/src/voice/mod.rs",
+        "daemon/tests/voice.rs",
+        "voice/src/recognize.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-230",
+      "title": "Permission modes by conversation",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI talk"
+      ],
+      "files": [
+        "daemon/tests/overseer_modes.rs",
+        "daemon/tests/permission_card_answers.rs",
+        "daemon/tests/protocol_shapes.rs",
+        "daemon/tests/voice.rs",
+        "scenario-talk.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-231",
+      "title": "Agents start with what Overseer knows",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI trouble"
+      ],
+      "files": [
+        "daemon/tests/overseer_brain.rs",
+        "daemon/tests/voice.rs",
+        "scenario-trouble.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-232",
+      "title": "The review says what it shows",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI pr",
+        "UI review-merge"
+      ],
+      "files": [
+        "daemon/tests/protocol.rs",
+        "daemon/tests/review_merge.rs",
+        "scenario-pr.js",
+        "scenario-review-merge.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-233",
+      "title": "Agent is the work surface",
+      "checked": false,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI agent-head",
+        "UI zero-friction",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "scenario-agent-head.js",
+        "scenario-zero-friction.js",
+        "test/unit/line-diff.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-234",
+      "title": "Deploys follow merges by themselves",
+      "checked": true,
+      "status": "owner/live/device-only",
+      "reason": "its Verify needs the owner (an owner check)",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-235",
+      "title": "You can always see which account an agent uses",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Phone app (phone: generated files, lint, types, jest)",
+        "Rust (cargo nextest run --workspace)",
+        "UI account-shown",
+        "UI accounts",
+        "UI audit",
+        "UI followups",
+        "UI overseer-account",
+        "UI sidebar",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "daemon/src/auto_collect.rs",
+        "daemon/tests/account_shown.rs",
+        "daemon/tests/overseer_brain.rs",
+        "phone/src/screens/__tests__/AccountsScreen.test.tsx",
+        "phone/src/screens/__tests__/AgentsScreen.test.tsx",
+        "phone/src/screens/__tests__/NewAgentScreen.test.tsx",
+        "scenario-account-shown.js",
+        "scenario-accounts.js",
+        "scenario-audit.js",
+        "scenario-followups.js",
+        "scenario-overseer-account.js",
+        "scenario-sidebar.js",
+        "test/unit/account-shown.js",
+        "test/unit/limit-card.js",
+        "tui/tests/control.rs",
+        "tui/tests/look.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-236",
+      "title": "Home talks to Overseer first",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI home",
+        "UI home-overseer"
+      ],
+      "files": [
+        "scenario-home-overseer.js",
+        "scenario-home.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-237",
+      "title": "Overseer starts agents on the right harness, model and account",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/overseer_brain.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-238",
+      "title": "Overseer checks finished work and offers the next step",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/overseer.rs",
+        "daemon/tests/overseer_brain.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-239",
+      "title": "Stuck, failed and limited agents come back to Overseer",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI rate-limit-card",
+        "UI trouble"
+      ],
+      "files": [
+        "daemon/tests/goals_claude.rs",
+        "daemon/tests/overseer_brain.rs",
+        "scenario-rate-limit-card.js",
+        "scenario-trouble.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-240",
+      "title": "You hear about it outside VS Code",
+      "checked": false,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Dev daemons (test/dev)",
+        "Rust (cargo nextest run --workspace)",
+        "UI notify-agents",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "daemon/tests/notices.rs",
+        "daemon/tests/protocol.rs",
+        "scenario-notify-agents.js",
+        "test/dev/run.js",
+        "test/unit/notices.js",
+        "test/unit/notifier-click.js",
+        "test/unit/permission-toasts.js",
+        "tui/tests/control.rs",
+        "tui/tests/support/mod.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-241",
+      "title": "A waiting agent can always be answered",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI answer-waiting"
+      ],
+      "files": [
+        "daemon/tests/answer_waiting.rs",
+        "scenario-answer-waiting.js",
+        "tui/tests/interact.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-242",
+      "title": "Keys act only on what you can see",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI keys-on-screen",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "scenario-keys-on-screen.js",
+        "test/unit/on-screen.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-243",
+      "title": "Merge from the agent, and it reads merged afterwards",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI review-merge",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "daemon/tests/protocol.rs",
+        "daemon/tests/review_merge.rs",
+        "scenario-review-merge.js",
+        "test/unit/landing-text.js",
+        "tui/src/model.rs",
+        "tui/tests/merged.rs"
+      ],
+      "optional": [
+        "UI merge — live (paid turns: --live)"
+      ]
+    },
+    {
+      "id": "AC-244",
+      "title": "Opening an agent leaves your layout alone",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI own-layout",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "scenario-own-layout.js",
+        "test/unit/layout.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-245",
+      "title": "No internal words on any surface",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "test/unit/limit-card.js",
+        "test/unit/plain-words.js",
+        "tui/tests/support/mod.rs",
+        "tui/tests/words.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-246",
+      "title": "One name for each thing",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Phone app (phone: generated files, lint, types, jest)",
+        "Phone model (phone/model: types, vitest)",
+        "Rust (cargo nextest run --workspace)",
+        "UI keyboard",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "phone/model/test/helpers/sidebar.ts",
+        "phone/src/screens/__tests__/AgentsScreen.test.tsx",
+        "scenario-keyboard.js",
+        "test/unit/one-name.js",
+        "test/unit/rollup.js",
+        "tui/src/model.rs",
+        "tui/tests/words.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-247",
+      "title": "Home's input is always on screen",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI home-input"
+      ],
+      "files": [
+        "scenario-home-input.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-248",
+      "title": "Overseer's session never drops what it was told",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/overseer_brain.rs",
+        "daemon/tests/voice.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-249",
+      "title": "Test windows never reach the owner's screen",
+      "checked": true,
+      "status": "owner/live/device-only",
+      "reason": "its Verify needs the owner (an owner check)",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-250",
+      "title": "One command opens the whole Overseer layout",
+      "checked": true,
+      "status": "owner/live/device-only",
+      "reason": "its Verify needs the owner (an owner check)",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-251",
+      "title": "Follow an agent on another screen",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI popout"
+      ],
+      "files": [
+        "scenario-popout.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-252",
+      "title": "Zero-friction loop, measured",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI zero-friction",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "daemon/tests/voice.rs",
+        "scenario-zero-friction.js",
+        "test/unit/native-agent-selection.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-253",
+      "title": "Overseer leads with what happened while you were away",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI away"
+      ],
+      "files": [
+        "daemon/tests/overseer_brain.rs",
+        "scenario-away.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-254",
+      "title": "Reviewed and unreviewed are never the same mark, and what is left to review is listed like Needs you",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Phone app (phone: generated files, lint, types, jest)",
+        "Phone model (phone/model: types, vitest)",
+        "UI audit",
+        "UI child-review-mark",
+        "UI continuity",
+        "UI keyboard",
+        "UI review-at-top",
+        "UI review-marks",
+        "UI sidebar",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "phone/model/test/agents-parity.test.ts",
+        "phone/model/test/helpers/sidebar.ts",
+        "phone/src/screens/__tests__/AgentsScreen.test.tsx",
+        "scenario-audit.js",
+        "scenario-child-review-mark.js",
+        "scenario-continuity.js",
+        "scenario-keyboard.js",
+        "scenario-review-at-top.js",
+        "scenario-review-marks.js",
+        "scenario-sidebar.js",
+        "test/unit/review-at-top.js",
+        "test/unit/rollup.js"
+      ],
+      "optional": [
+        "UI menubar-review — on screen (--only=menubar-review)"
+      ]
+    },
+    {
+      "id": "AC-255",
+      "title": "Removed by the owner: a state rollup between the list and the grid",
+      "checked": false,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Phone model (phone/model: types, vitest)",
+        "UI audit",
+        "UI first-launch-width",
+        "UI review-marks",
+        "UI sidebar",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "phone/model/test/agents-parity.test.ts",
+        "phone/model/test/helpers/sidebar.ts",
+        "scenario-audit.js",
+        "scenario-first-launch-width.js",
+        "scenario-review-marks.js",
+        "scenario-sidebar.js",
+        "test/unit/rollup.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-256",
+      "title": "A repository's badge never goes quiet on finished work",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Phone model (phone/model: types, vitest)",
+        "UI review-at-top",
+        "UI review-marks",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "phone/model/test/agents-parity.test.ts",
+        "scenario-review-at-top.js",
+        "scenario-review-marks.js",
+        "test/unit/rollup.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-257",
+      "title": "Following an agent sits beside Overseer's conversation, not on top of it",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI agent-head",
+        "UI one-view",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "scenario-agent-head.js",
+        "scenario-one-view.js",
+        "test/unit/native-agent-selection.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-258",
+      "title": "The editor's own chat panel never gets in Overseer's way",
+      "checked": true,
+      "status": "not in the gate",
+      "reason": "no gate test names it",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-259",
+      "title": "Sending a task clears the box and says so",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI composer-friction"
+      ],
+      "files": [
+        "scenario-composer-friction.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-260",
+      "title": "Starting an agent in another repository never needs a native dialog",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Browser UI checks (test/browser)",
+        "UI composer-friction",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "scenario-composer-friction.js",
+        "test/browser/repository-picker.js",
+        "test/unit/repo-picker.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-261",
+      "title": "One Sign In, clearly Overseer's or clearly not",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI one-signin"
+      ],
+      "files": [
+        "scenario-one-signin.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-262",
+      "title": "Overseer in the Mac's menu bar",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Deploy (test/deploy)",
+        "Dev daemons (test/dev)",
+        "Guided owner tests (test/dev/guided.js)",
+        "Rust (cargo nextest run --workspace)",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "daemon/tests/menubar.rs",
+        "test/deploy/run.js",
+        "test/dev/guided.js",
+        "test/dev/run.js",
+        "test/unit/notices.js"
+      ],
+      "optional": [
+        "UI menubar — on screen (--only=menubar)"
+      ]
+    },
+    {
+      "id": "AC-263",
+      "title": "The review opens on \"Since task start\", with the other comparisons one click away",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI review",
+        "UI review-compare",
+        "UI review-merge"
+      ],
+      "files": [
+        "daemon/tests/protocol.rs",
+        "daemon/tests/review_merge.rs",
+        "scenario-review-compare.js",
+        "scenario-review-merge.js",
+        "scenario-review.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-264",
+      "title": "One Overseer layout, and it looks like Focus Mode without its side effects",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Phone model (phone/model: types, vitest)",
+        "UI agent-head",
+        "UI first-click",
+        "UI followups",
+        "UI gallery",
+        "UI inventory",
+        "UI overseer-window",
+        "UI review-files",
+        "UI sidebar-search",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "phone/model/test/review.test.ts",
+        "scenario-agent-head.js",
+        "scenario-first-click.js",
+        "scenario-followups.js",
+        "scenario-gallery.js",
+        "scenario-inventory.js",
+        "scenario-overseer-window.js",
+        "scenario-review-files.js",
+        "scenario-sidebar-search.js",
+        "test/unit/phone-access.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-265",
+      "title": "Stop pauses an agent's queue",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI queue-pause",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "daemon/tests/agent_questions.rs",
+        "daemon/tests/mods_delivery.rs",
+        "daemon/tests/overseer_modes.rs",
+        "daemon/tests/queue_pause.rs",
+        "daemon/tests/voice.rs",
+        "scenario-queue-pause.js",
+        "test/unit/queue-pause.js",
+        "tui/tests/queue_pause.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-266",
+      "title": "Text Mods have a pinned library and usable local controls",
+      "checked": true,
+      "status": "owner/live/device-only",
+      "reason": "its Verify needs the owner (an owner check)",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-267",
+      "title": "Mod scopes resolve separately for agents and Overseer",
+      "checked": true,
+      "status": "owner/live/device-only",
+      "reason": "its Verify needs the owner (an owner check)",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-268",
+      "title": "Each turn states exactly how mod text was delivered",
+      "checked": false,
+      "status": "owner/live/device-only",
+      "reason": "its Verify needs the owner (an owner check)",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-269",
+      "title": "Mods can be managed and inspected from Overseer's surfaces",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/mods_gate_s.rs",
+        "daemon/tests/phone_methods.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-270",
+      "title": "Clear prose remains concise, complete and self-contained",
+      "checked": false,
+      "status": "not in the gate",
+      "reason": "no gate test names it",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-271",
+      "title": "Less tool noise installs privately and runs in isolation",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/mods_runner.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-272",
+      "title": "Compression happens before the model and preserves evidence",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/mods_transform_claude.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-273",
+      "title": "Reduction measurements show their actual scope and cost",
+      "checked": false,
+      "status": "owner/live/device-only",
+      "reason": "its Verify needs live or paid turns on real accounts",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-274",
+      "title": "Browser use and harness approvals work through pending requests",
+      "checked": false,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI native-unsupported",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "daemon/tests/answer_waiting.rs",
+        "daemon/tests/pending_requests.rs",
+        "scenario-native-unsupported.js",
+        "test/unit/pending-requests.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-275",
+      "title": "Agent started",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/audio_twelve.rs",
+        "daemon/tests/goal_usage_recovery.rs",
+        "daemon/tests/handoff.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-276",
+      "title": "Agent complete",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/audio_twelve.rs",
+        "daemon/tests/goal_usage_recovery.rs",
+        "daemon/tests/handoff.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-277",
+      "title": "Agent needs permission",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/audio_native.rs",
+        "daemon/tests/audio_twelve.rs",
+        "daemon/tests/gemini_harness.rs",
+        "daemon/tests/local_runs.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-278",
+      "title": "Agent needs a reply",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/audio_native.rs",
+        "daemon/tests/audio_twelve.rs",
+        "daemon/tests/local_runs.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-279",
+      "title": "Agent needs you to sign in",
+      "checked": false,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/audio_native.rs",
+        "daemon/tests/audio_twelve.rs",
+        "daemon/tests/gemini_harness.rs",
+        "daemon/tests/goal_usage_recovery.rs",
+        "daemon/tests/handoff.rs",
+        "daemon/tests/limit_replies.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-280",
+      "title": "Agent cannot continue",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI continuity",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "daemon/tests/audio_twelve.rs",
+        "daemon/tests/goals.rs",
+        "daemon/tests/handoff.rs",
+        "scenario-continuity.js",
+        "test/unit/goal-dependency-action.js",
+        "test/unit/goal-dependency-card.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-281",
+      "title": "Agent failed",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/audio_twelve.rs",
+        "daemon/tests/goal_usage_recovery.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-282",
+      "title": "Agent stopped unexpectedly",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/audio_twelve.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-283",
+      "title": "Several agents need attention",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/audio_twelve.rs",
+        "daemon/tests/handoff.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-284",
+      "title": "Swarm initiated",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/audio_swarm.rs",
+        "daemon/tests/audio_twelve.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-285",
+      "title": "Swarm complete",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/audio_swarm.rs",
+        "daemon/tests/audio_twelve.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-286",
+      "title": "Swarm needs attention",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/audio_swarm.rs",
+        "daemon/tests/swarm_native/serial_audit.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-287",
+      "title": "All audio packs share the complete twelve-line folder contract",
+      "checked": false,
+      "status": "owner/live/device-only",
+      "reason": "its Verify needs the owner (an owner check)",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-288",
+      "title": "Audio source is simply Built-in or From folder",
+      "checked": false,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/audio_pack.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-289",
+      "title": "Choose allowed accounts for the next Auto or Swarm run",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI automatic-accounts",
+        "UI swarm-account-start"
+      ],
+      "files": [
+        "daemon/tests/account_selection.rs",
+        "daemon/tests/continuity.rs",
+        "daemon/tests/swarm_account_selection.rs",
+        "scenario-automatic-accounts.js",
+        "scenario-swarm-account-start.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-290",
+      "title": "An open goal resumes after a non-blocking stop",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/goals.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-291",
+      "title": "A usage stop tries an eligible successor",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/goal_usage_recovery.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-292",
+      "title": "A suspected blocker is investigated before it stops a goal",
+      "checked": true,
+      "status": "owner/live/device-only",
+      "reason": "its Verify needs the real Mac hardware or OS prompts",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-293",
+      "title": "Blocked work is set aside visibly while reachable work continues",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/overseer_goals.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-294",
+      "title": "Choose local fallback models in Continuity",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI continuity"
+      ],
+      "files": [
+        "scenario-continuity.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-295",
+      "title": "Explain and verify initial routing and recovery together",
+      "checked": false,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI auto-continuity",
+        "UI standalone-continuity-way-back"
+      ],
+      "files": [
+        "scenario-auto-continuity.js",
+        "scenario-standalone-continuity-way-back.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-296",
+      "title": "Caveman is a usable example Mod",
+      "checked": true,
+      "status": "owner/live/device-only",
+      "reason": "its Verify needs live or paid turns on real accounts",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-297",
+      "title": "Clear Prose is a usable example Mod",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI clear-prose"
+      ],
+      "files": [
+        "scenario-clear-prose.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-298",
+      "title": "Less tool noise has honest live Mod controls",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI less-tool-noise"
+      ],
+      "files": [
+        "scenario-less-tool-noise.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-299",
+      "title": "Trail Code is a pinned, isolated context Mod",
+      "checked": true,
+      "status": "owner/live/device-only",
+      "reason": "its Verify needs live or paid turns on real accounts",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-300",
+      "title": "Independent Mods compose as one deterministic turn plan",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/src/mods/bindings.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-301",
+      "title": "Compare Mods runs a controlled local experiment with honest telemetry",
+      "checked": false,
+      "status": "owner/live/device-only",
+      "reason": "its Verify needs live or paid turns on real accounts",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-302",
+      "title": "Pinned tstack skill bundle",
+      "checked": true,
+      "status": "not in the gate",
+      "reason": "no gate test names it",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-303",
+      "title": "Scoped native skill delivery",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI tstack-library"
+      ],
+      "files": [
+        "daemon/tests/native_review_routes.rs",
+        "scenario-tstack-library.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-304",
+      "title": "Faster complete release validation with unchanged quality",
+      "checked": false,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Release receipt",
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/pending_requests.rs",
+        "scripts/test-release-reporter.js (a run with no reruns is a complete green receipt)"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-305",
+      "title": "Open Overseer uses one persistent workspace layout",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI arrangement",
+        "UI automatic-accounts",
+        "UI composer",
+        "UI continuity",
+        "UI grid-navigation",
+        "UI grid-workspace",
+        "UI inventory",
+        "UI layout-persist",
+        "UI less-tool-noise",
+        "UI modes",
+        "UI one-view",
+        "UI tstack-library",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "scenario-arrangement.js",
+        "scenario-automatic-accounts.js",
+        "scenario-composer.js",
+        "scenario-continuity.js",
+        "scenario-grid-navigation.js",
+        "scenario-grid-workspace.js",
+        "scenario-inventory.js",
+        "scenario-layout-persist.js",
+        "scenario-less-tool-noise.js",
+        "scenario-modes.js",
+        "scenario-one-view.js",
+        "scenario-tstack-library.js",
+        "test/unit/standalone-slots-restored-draft.js",
+        "test/unit/standalone-visible-dirty-ownership.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-306",
+      "title": "Swarm agents belong under their named instance",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI swarm-hierarchy",
+        "UI swarm-scale"
+      ],
+      "files": [
+        "scenario-swarm-hierarchy.js",
+        "scenario-swarm-scale.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-307",
+      "title": "A phone reaches standalone Overseer over Tailscale, with the address allowed on the Mac",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Phone app (phone: generated files, lint, types, jest)",
+        "UI phone-tailnet-approval"
+      ],
+      "files": [
+        "phone/integration/test/real-gateway.test.ts",
+        "scenario-phone-tailnet-approval.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-308",
+      "title": "Groups exist, with only Personal at first",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI standalone-account-groups",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "daemon/tests/account_groups.rs",
+        "daemon/tests/account_groups_matrix.rs",
+        "daemon/tests/handoff.rs",
+        "scenario-standalone-account-groups.js",
+        "test/unit/account-groups.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-309",
+      "title": "An account is added into a group, with a label",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI standalone-account-groups",
+        "UI standalone-account-groups-flows",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "scenario-standalone-account-groups-flows.js",
+        "scenario-standalone-account-groups.js",
+        "test/unit/webview-commands.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-310",
+      "title": "The Accounts view is grouped",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI account-groups-layout",
+        "UI standalone-account-groups",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "scenario-account-groups-layout.js",
+        "scenario-standalone-account-groups.js",
+        "test/unit/account-groups.js",
+        "test/unit/account-shown.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-311",
+      "title": "Groups are kept on disk",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI standalone-account-groups"
+      ],
+      "files": [
+        "scenario-standalone-account-groups.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-312",
+      "title": "A group that is off blocks every new use of its accounts",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/src/account_groups.rs",
+        "daemon/tests/account_groups.rs",
+        "daemon/tests/auto_allocation.rs",
+        "daemon/tests/handoff.rs",
+        "daemon/tests/swarm_native.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-313",
+      "title": "Pickers say why an account can't be used",
+      "checked": false,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI standalone-account-groups-flows",
+        "UI standalone-account-groups-use",
+        "UI standalone-limit-replies",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "daemon/src/account_groups.rs",
+        "daemon/tests/account_groups.rs",
+        "scenario-standalone-account-groups-flows.js",
+        "scenario-standalone-account-groups-use.js",
+        "scenario-standalone-limit-replies.js",
+        "test/unit/account-groups.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-314",
+      "title": "Losing an account: switch within the allowed set, or fail clearly",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI standalone-account-groups-flows",
+        "UI standalone-account-groups-use",
+        "UI standalone-limit-replies"
+      ],
+      "files": [
+        "daemon/src/account_groups.rs",
+        "daemon/src/handoff.rs",
+        "daemon/tests/account_groups.rs",
+        "daemon/tests/swarm_native.rs",
+        "scenario-standalone-account-groups-flows.js",
+        "scenario-standalone-account-groups-use.js",
+        "scenario-standalone-limit-replies.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-315",
+      "title": "An agent keeps its account unless it is lost, it runs out of usage with Continuity on, or the owner switches it",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI standalone-account-groups-flows",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "daemon/tests/account_groups_matrix.rs",
+        "daemon/tests/goals_claude.rs",
+        "daemon/tests/handoff.rs",
+        "scenario-standalone-account-groups-flows.js",
+        "test/unit/account-menu-usable.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-316",
+      "title": "No usable account is explained before launch",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI standalone-account-groups-flows",
+        "UI standalone-account-groups-use",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "scenario-standalone-account-groups-flows.js",
+        "scenario-standalone-account-groups-use.js",
+        "test/unit/webview-commands.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-317",
+      "title": "Groups toggle in one click",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI standalone-account-groups"
+      ],
+      "files": [
+        "scenario-standalone-account-groups.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-318",
+      "title": "Every task shows the account it runs on, and its switches",
+      "checked": false,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Phone model (phone/model: types, vitest)",
+        "Rust (cargo nextest run --workspace)",
+        "UI account-groups-layout",
+        "UI standalone-account-groups-flows",
+        "UI standalone-account-groups-use",
+        "UI standalone-continuity-way-back"
+      ],
+      "files": [
+        "daemon/src/account_groups.rs",
+        "phone/model/test/account-groups.test.ts",
+        "scenario-account-groups-layout.js",
+        "scenario-standalone-account-groups-flows.js",
+        "scenario-standalone-account-groups-use.js",
+        "scenario-standalone-continuity-way-back.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-319",
+      "title": "Turning a group back on makes its accounts usable at once, and nothing restarts by itself",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/src/account_groups.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-320",
+      "title": "The phone has account groups too",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Phone app (phone: generated files, lint, types, jest)",
+        "Phone model (phone/model: types, vitest)",
+        "Rust (cargo nextest run --workspace)",
+        "UI standalone-account-groups-flows"
+      ],
+      "files": [
+        "daemon/tests/account_groups.rs",
+        "phone/model/test/account-groups.test.ts",
+        "phone/src/screens/__tests__/AccountsScreen.test.tsx",
+        "scenario-standalone-account-groups-flows.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-321",
+      "title": "Overseer's \"Use:\" limits only the tasks Overseer starts",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Phone app (phone: generated files, lint, types, jest)",
+        "Rust (cargo nextest run --workspace)",
+        "UI account-groups-layout",
+        "UI standalone-account-groups-use"
+      ],
+      "files": [
+        "daemon/tests/account_groups.rs",
+        "phone/src/screens/__tests__/OverseerScreen.test.tsx",
+        "scenario-account-groups-layout.js",
+        "scenario-standalone-account-groups-use.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-322",
+      "title": "Overseer moves a task's account only inside its allowed set, and only with Continuity on",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Phone model (phone/model: types, vitest)",
+        "Rust (cargo nextest run --workspace)",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "daemon/src/account_groups.rs",
+        "daemon/tests/goals_claude.rs",
+        "daemon/tests/handoff.rs",
+        "daemon/tests/overseer_continuity.rs",
+        "phone/model/test/account-groups.test.ts",
+        "test/unit/account-menu-usable.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-323",
+      "title": "Overseer's own model has its own account, independent of \"Use:\"",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI standalone-account-groups-flows",
+        "UI standalone-account-groups-use",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "daemon/src/handoff.rs",
+        "daemon/tests/handoff.rs",
+        "scenario-standalone-account-groups-flows.js",
+        "scenario-standalone-account-groups-use.js",
+        "test/unit/home-empty-face.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-324",
+      "title": "Accounts turn off on their own too, and off means no use at all",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Phone app (phone: generated files, lint, types, jest)",
+        "Rust (cargo nextest run --workspace)",
+        "UI standalone-account-groups-use",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "daemon/src/account_groups.rs",
+        "daemon/tests/account_groups.rs",
+        "daemon/tests/auto_allocation.rs",
+        "daemon/tests/handoff.rs",
+        "phone/src/screens/__tests__/AccountsScreen.test.tsx",
+        "scenario-standalone-account-groups-use.js",
+        "test/unit/account-groups.js",
+        "tui/tests/control.rs",
+        "tui/tests/look.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-325",
+      "title": "Local models are in a group; offline goes local only within the task's groups",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/src/account_groups.rs",
+        "daemon/tests/account_groups_matrix.rs",
+        "daemon/tests/handoff.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-326",
+      "title": "A default decides which groups new tasks may use, and each task can be changed",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Phone app (phone: generated files, lint, types, jest)",
+        "Phone model (phone/model: types, vitest)",
+        "Rust (cargo nextest run --workspace)",
+        "UI account-groups-layout",
+        "UI standalone-account-groups-use",
+        "UI standalone-overseer-chat-notices",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "daemon/src/account_groups.rs",
+        "daemon/tests/account_groups.rs",
+        "daemon/tests/account_groups_matrix.rs",
+        "daemon/tests/handoff.rs",
+        "phone/model/test/account-groups.test.ts",
+        "phone/src/screens/__tests__/OverseerScreen.test.tsx",
+        "scenario-account-groups-layout.js",
+        "scenario-standalone-account-groups-use.js",
+        "scenario-standalone-overseer-chat-notices.js",
+        "test/unit/account-groups.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-327",
+      "title": "Voice packs are one choice in their own Voice Pack section",
+      "checked": false,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI audio",
+        "UI standalone-voice-pack",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "daemon/tests/audio.rs",
+        "daemon/tests/audio_pack.rs",
+        "daemon/tests/phone_methods.rs",
+        "daemon/tests/voice_packs.rs",
+        "scenario-audio.js",
+        "scenario-standalone-voice-pack.js",
+        "test/unit/packaged-audio.js",
+        "test/unit/voice-pack-panel.js",
+        "tui/tests/audio.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-328",
+      "title": "One permission mode, the same on every harness",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Browser UI (accounts, composer widths, Home layout and Grid filters)",
+        "Phone app (phone: generated files, lint, types, jest)",
+        "Phone model (phone/model: types, vitest)",
+        "Rust (cargo nextest run --workspace)",
+        "UI account-shown",
+        "UI continuity",
+        "UI standalone-account-groups-flows",
+        "UI standalone-permission-mode",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "daemon/src/handoff.rs",
+        "daemon/tests/account_groups.rs",
+        "daemon/tests/account_groups_matrix.rs",
+        "daemon/tests/gemini_harness.rs",
+        "daemon/tests/goals.rs",
+        "daemon/tests/handoff.rs",
+        "daemon/tests/local_runs.rs",
+        "daemon/tests/mod_skills_delivery.rs",
+        "daemon/tests/phone_methods.rs",
+        "phone/model/test/permission-mode.test.ts",
+        "phone/src/screens/__tests__/ConversationScreen.test.tsx",
+        "phone/src/screens/__tests__/NewAgentScreen.test.tsx",
+        "scenario-account-shown.js",
+        "scenario-continuity.js",
+        "scenario-standalone-account-groups-flows.js",
+        "scenario-standalone-permission-mode.js",
+        "test/ui/automatic-accounts.js",
+        "test/unit/command-center-task-mode.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-329",
+      "title": "Every mod is its own pinned GitHub repository",
+      "checked": false,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI mods-update",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "daemon/tests/common/http.rs",
+        "daemon/tests/common/mod.rs",
+        "daemon/tests/mods_catalog.rs",
+        "daemon/tests/mods_git_hooks.rs",
+        "daemon/tests/mods_overtune.rs",
+        "scenario-mods-update.js",
+        "test/unit/mods-panel.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-330",
+      "title": "The release tree and the built artifacts carry no personal data or secrets",
+      "checked": false,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Phone app (phone: generated files, lint, types, jest)",
+        "Rust (cargo nextest run --workspace)",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "daemon/tests/test_hooks.rs",
+        "phone/scripts/__tests__/release-paths-plugin.test.ts",
+        "test/unit/release-hygiene.js",
+        "test/unit/release-test-hooks.js",
+        "test/unit/test-hooks.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-331",
+      "title": "Third-party licenses are generated by tools from every package the code uses, and a new disallowed license fails CI",
+      "checked": false,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "test/unit/release-hygiene.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-332",
+      "title": "A local script squashes main into a fresh repository and verifies it",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "test/unit/release-hygiene.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-333",
+      "title": "The dashboard webview can only run named actions, and a restricted workspace cannot change state",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI account-shown",
+        "UI standalone-design-review",
+        "UI standalone-gallery",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "scenario-account-shown.js",
+        "scenario-standalone-design-review.js",
+        "scenario-standalone-gallery.js",
+        "test/unit/webview-commands.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-334",
+      "title": "Shipped dependencies have no known advisories",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/src/store.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-335",
+      "title": "Signing is isolated from contributor builds",
+      "checked": false,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "test/unit/release-signing.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-336",
+      "title": "Prompts and process output are stored only as long as needed, and one run can be deleted or exported safely",
+      "checked": true,
+      "status": "not in the gate",
+      "reason": "no gate test names it",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-337",
+      "title": "Every request a harness can wait on reaches Overseer and the owner",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/src/adapters.rs",
+        "daemon/src/notices.rs",
+        "daemon/tests/needs_you_requests.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-338",
+      "title": "Gemini runs as a harness over its own protocol",
+      "checked": true,
+      "status": "not in the gate",
+      "reason": "no gate test names it",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-339",
+      "title": "Gemini keeps the task's permission mode and never bypasses",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/account_groups_matrix.rs",
+        "daemon/tests/gemini_harness.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-340",
+      "title": "Every Gemini request reaches the owner",
+      "checked": true,
+      "status": "owner/live/device-only",
+      "reason": "its Verify needs the owner (an owner check)",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-341",
+      "title": "Gemini accounts are the owner's own, isolated, and move only within the task's set",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/handoff.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-342",
+      "title": "Mods reach Gemini",
+      "checked": true,
+      "status": "not in the gate",
+      "reason": "no gate test names it",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-343",
+      "title": "Set aside by the owner: Gemini in the New Agent and harness pickers",
+      "checked": false,
+      "status": "owner/live/device-only",
+      "reason": "its Verify needs signing or notarization",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-344",
+      "title": "Set aside by the owner: A real Gemini account works end to end",
+      "checked": false,
+      "status": "owner/live/device-only",
+      "reason": "its Verify needs live or paid turns on real accounts",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-345",
+      "title": "Set aside by the owner: OpenCode takes a securely entered API key",
+      "checked": false,
+      "status": "owner/live/device-only",
+      "reason": "its Verify needs the owner (an owner check)",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-346",
+      "title": "Overseer runs pinned agent tools it installs itself",
+      "checked": true,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "UI standalone-pinned-harnesses",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "daemon/tests/harness_pins.rs",
+        "scenario-standalone-pinned-harnesses.js",
+        "test/unit/harness-alerts.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "AC-347",
+      "title": "One Codex app server per account; every Codex agent is a thread in it",
+      "checked": false,
+      "status": "owner/live/device-only",
+      "reason": "its Verify needs the owner (an owner check)",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-348",
+      "title": "Limits and errors are known from typed fields only",
+      "checked": false,
+      "status": "not in the gate",
+      "reason": "no gate test names it",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "AC-349",
+      "title": "Overseer's chat says when its account can't answer, and Continuity moves it",
+      "checked": false,
+      "status": "owner/live/device-only",
+      "reason": "its Verify needs signing or notarization",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "STANDALONE-AC-01",
+      "title": "Reproducible build",
+      "checked": null,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "test/unit/standalone-reconcile.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "STANDALONE-AC-02",
+      "title": "Startup and workspace",
+      "checked": null,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "test/unit/standalone-upstream-pins.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "STANDALONE-AC-03",
+      "title": "Editor and developer tools",
+      "checked": null,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI account-shown",
+        "UI agent-grid",
+        "UI arrangement",
+        "UI audio",
+        "UI away",
+        "UI brand",
+        "UI center",
+        "UI dragout",
+        "UI first-launch-width",
+        "UI grid-entry",
+        "UI grid-focus",
+        "UI grid-live",
+        "UI grid-navigation",
+        "UI grid-restoration",
+        "UI grid-workspace",
+        "UI inventory",
+        "UI managed-agent",
+        "UI modes",
+        "UI narrow-chat",
+        "UI notify-agents",
+        "UI one-view",
+        "UI own-layout",
+        "UI primary-conversation",
+        "UI restore",
+        "UI review",
+        "UI review-files",
+        "UI scopes",
+        "UI sidebar",
+        "UI swarm-worktrees",
+        "UI theme",
+        "UI view-navigation-order",
+        "UI windows"
+      ],
+      "files": [
+        "scenario-account-shown.js",
+        "scenario-agent-grid.js",
+        "scenario-arrangement.js",
+        "scenario-audio.js",
+        "scenario-away.js",
+        "scenario-brand.js",
+        "scenario-center.js",
+        "scenario-dragout.js",
+        "scenario-first-launch-width.js",
+        "scenario-grid-entry.js",
+        "scenario-grid-focus.js",
+        "scenario-grid-live.js",
+        "scenario-grid-navigation.js",
+        "scenario-grid-restoration.js",
+        "scenario-grid-workspace.js",
+        "scenario-inventory.js",
+        "scenario-managed-agent.js",
+        "scenario-modes.js",
+        "scenario-narrow-chat.js",
+        "scenario-notify-agents.js",
+        "scenario-one-view.js",
+        "scenario-own-layout.js",
+        "scenario-primary-conversation.js",
+        "scenario-restore.js",
+        "scenario-review-files.js",
+        "scenario-review.js",
+        "scenario-scopes.js",
+        "scenario-sidebar.js",
+        "scenario-swarm-worktrees.js",
+        "scenario-theme.js",
+        "scenario-view-navigation-order.js",
+        "scenario-windows.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "STANDALONE-AC-04",
+      "title": "Shared daemon",
+      "checked": null,
+      "status": "not in the gate",
+      "reason": "no gate test names it",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "STANDALONE-AC-05",
+      "title": "Upstream maintenance",
+      "checked": null,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "test/unit/standalone-patch-budget.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "STANDALONE-AC-06",
+      "title": "Extension compatibility",
+      "checked": null,
+      "status": "not in the gate",
+      "reason": "no gate test names it",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "STANDALONE-AC-07",
+      "title": "Brand and privacy",
+      "checked": null,
+      "status": "not in the gate",
+      "reason": "no gate test names it",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "STANDALONE-AC-08",
+      "title": "Updates and rollback",
+      "checked": null,
+      "status": "owner/live/device-only",
+      "reason": "its Verify needs signing or notarization",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "STANDALONE-AC-09",
+      "title": "Coexistence and migration",
+      "checked": null,
+      "status": "owner/live/device-only",
+      "reason": "its Verify needs the owner (an owner check)",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "STANDALONE-AC-10",
+      "title": "Integrated release and performance",
+      "checked": null,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "test/unit/inspection-text-placeholder.js",
+        "test/unit/standalone-benchmark-rule.js",
+        "test/unit/standalone-first-surface.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "STANDALONE-AC-11",
+      "title": "Windows and recovery",
+      "checked": null,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI standalone-popout",
+        "UI visual-pair"
+      ],
+      "files": [
+        "scenario-standalone-popout.js",
+        "scenario-visual-pair.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "STANDALONE-AC-12",
+      "title": "Isolated development app",
+      "checked": null,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "test/unit/standalone-shell.js",
+        "test/unit/standalone.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "STANDALONE-AC-13",
+      "title": "Accounts and models",
+      "checked": null,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI agent-models",
+        "UI new-agent-palette",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "scenario-agent-models.js",
+        "scenario-new-agent-palette.js",
+        "test/unit/model-discovery.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "STANDALONE-AC-14",
+      "title": "Permission decisions",
+      "checked": null,
+      "status": "owner/live/device-only",
+      "reason": "its Verify needs live or paid turns on real accounts",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "STANDALONE-AC-15",
+      "title": "Daily-use feature parity",
+      "checked": null,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI accounts",
+        "UI answer-waiting",
+        "UI auto-continuity",
+        "UI auto-root",
+        "UI automatic-accounts",
+        "UI automatic-policy",
+        "UI chat",
+        "UI continuity",
+        "UI continuity-persist",
+        "UI continuity-settings",
+        "UI follow",
+        "UI follow-attribution",
+        "UI history",
+        "UI main",
+        "UI managed-agent",
+        "UI mods",
+        "UI mods-compare",
+        "UI queue-pause",
+        "UI review",
+        "UI review-marks",
+        "UI sidebar-search",
+        "UI swarm-account-start",
+        "UI swarm-allowance",
+        "UI swarm-hierarchy",
+        "UI swarm-native-start",
+        "UI swarm-status",
+        "UI swarm-worktrees",
+        "UI trouble",
+        "UI usage"
+      ],
+      "files": [
+        "the STANDALONE-AC-15 scenario matrix, in the standalone host"
+      ],
+      "optional": []
+    },
+    {
+      "id": "STANDALONE-AC-16",
+      "title": "Matching visual evidence",
+      "checked": null,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "UI agent-models",
+        "UI visual-pair"
+      ],
+      "files": [
+        "scenario-agent-models.js",
+        "scenario-visual-pair.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "MODHOOK-AC-01",
+      "title": "Install from GitHub, pinned",
+      "checked": null,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/mods_github.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "MODHOOK-AC-02",
+      "title": "One Mods list, on and off",
+      "checked": null,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)",
+        "Unit (test/unit)"
+      ],
+      "files": [
+        "daemon/tests/mods_switches.rs",
+        "test/unit/mods-panel.js",
+        "test/unit/mods-recipes.js"
+      ],
+      "optional": []
+    },
+    {
+      "id": "MODHOOK-AC-03",
+      "title": "Hooks and generic actions",
+      "checked": null,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/mods_hooks.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "MODHOOK-AC-04",
+      "title": "Programs in the sandbox",
+      "checked": null,
+      "status": "not in the gate",
+      "reason": "no gate test names it",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "MODHOOK-AC-05",
+      "title": "Blocklist",
+      "checked": null,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/mods_hooks.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "MODHOOK-AC-06",
+      "title": "Overtune (rules in the system prompt)",
+      "checked": null,
+      "status": "owner/live/device-only",
+      "reason": "its Verify needs the owner (an owner check)",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "MODHOOK-AC-07",
+      "title": "Caveman (style)",
+      "checked": null,
+      "status": "not in the gate",
+      "reason": "no gate test names it",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "MODHOOK-AC-08",
+      "title": "Less tool noise / RTK (pinned program)",
+      "checked": null,
+      "status": "not in the gate",
+      "reason": "no gate test names it",
+      "stages": [],
+      "files": [],
+      "optional": []
+    },
+    {
+      "id": "MODHOOK-AC-09",
+      "title": "tstack (skills)",
+      "checked": null,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/mods_compare.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "MODHOOK-AC-10",
+      "title": "An MCP server mod",
+      "checked": null,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/mods_hooks_claude.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "MODHOOK-AC-11",
+      "title": "A Claude Code hooks mod",
+      "checked": null,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/mods_hooks_claude.rs"
+      ],
+      "optional": []
+    },
+    {
+      "id": "MODHOOK-AC-12",
+      "title": "Migration without disruption",
+      "checked": null,
+      "status": "gate",
+      "reason": null,
+      "stages": [
+        "Rust (cargo nextest run --workspace)"
+      ],
+      "files": [
+        "daemon/tests/mods_overtune.rs"
+      ],
+      "optional": []
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+# An account switch on the phone is Continuity's card, as on the Mac (AC-318):
+# its mark and "Continuity", then "Switched this agent to" the account's logo and name.
+appId: ${APP}
+---
+- launchApp:
+    stopApp: true
+- runFlow: to-agents.yaml
+- tapOn:
+    text: "${TASK}"
+    retryTapIfNoChange: true
+# The card is one element for a screen reader: "Continuity. Switched this agent to <account> (was …): why".
+- scrollUntilVisible:
+    element:
+      text: "Continuity\\. Switched this agent to ${ACCOUNT} .*"
+    direction: DOWN
+    centerElement: true
+    timeout: 30000
+- assertNotVisible: "Continuity: switched this agent to.*"
+- waitForAnimationToEnd:
+    timeout: 3000
+- takeScreenshot: phone-switch-card-${THEME}

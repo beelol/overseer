@@ -1,0 +1,28 @@
+const assert = require('assert');
+const { SurfacePanel } = require('../../extension/src/agent-surface-panel');
+(async()=>{
+ const sent=[], received=[];
+ const parent={visible:true,webview:{cspSource:'resource:',asWebviewUri:x=>x,postMessage:async m=>sent.push(m)}};
+ const panel=new SurfacePanel(parent,'a',()=>({draft:'</script>'}));
+ panel.webview.onDidReceiveMessage(m=>received.push(m));
+ panel.webview.html='<head><meta http-equiv="Content-Security-Policy" content="script-src \'nonce-NONCE\'"><title>Agent</title></head><body></body>';
+ assert(sent[0].html.includes('acquireVsCodeApi'));assert(!sent[0].html.includes('"</script>"'));
+ await panel.receive({key:'wrong',message:{type:'land'}});assert.equal(received.length,0);
+ await panel.receive({key:panel.key,message:{type:'ready'}});assert.equal(received.length,1);
+ assert.equal(await panel.ready,true);
+ const cancelled=new SurfacePanel(parent,'cancelled');cancelled.dispose();assert.equal(await cancelled.ready,false);
+ let disposed=0;panel.onDidDispose(()=>disposed++);panel.dispose();panel.dispose();assert.equal(disposed,1);
+ await panel.receive({key:panel.key,message:{type:'ready'}});assert.equal(received.length,1);
+ assert.equal(await panel.webview.postMessage({type:'snapshot'}),false);
+ const {JSDOM}=require(process.env.OVERSEER_JSDOM_PATH || '../../phone/node_modules/jsdom');
+ const dom=new JSDOM('<body class="vscode-dark"><iframe></iframe></body>',{runScripts:'outside-only'}),frame=dom.window.document.querySelector('iframe');
+ const script=sent[0].html.match(/<script nonce="[^"]+">([\s\S]*?)<\/script>/)[1];
+ const bridgeMessages=[];dom.window.postMessage=value=>bridgeMessages.push(value);
+ frame.contentWindow.eval(script);frame.contentWindow.acquireVsCodeApi().postMessage({type:'ready'});assert(bridgeMessages.some(m=>m.frameReady),'renderer ready releases buffered host messages even if DOMContentLoaded was already missed');
+ frame.contentWindow.dispatchEvent(new dom.window.Event('DOMContentLoaded'));
+ frame.contentDocument.body.classList.add('nav-collapsed');dom.window.document.body.className='vscode-light';
+ await new Promise(r=>setImmediate(r));
+ assert(frame.contentDocument.body.classList.contains('nav-collapsed'),'theme changes preserve Agent-owned layout classes');
+ assert(frame.contentDocument.body.classList.contains('vscode-light'));dom.window.close();
+ console.log('Scoped shared Agent frame identity, state escaping and disposal PASS');
+})().catch(e=>{console.error(e);process.exitCode=1});

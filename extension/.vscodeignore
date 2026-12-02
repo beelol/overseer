@@ -1,0 +1,16 @@
+**/*
+!package.json
+!README.md
+!LICENSE
+!NOTICE.md
+!media/**
+!themes/**
+!src/**
+!bin/**
+!branch-diff/LICENSE
+!branch-diff/review/comparison.js
+!branch-diff/review/text-decoding.js
+!branch-diff/review/panel.js
+!branch-diff/review/editing.js
+!branch-diff/review/presentation.js
+!branch-diff/dist/**

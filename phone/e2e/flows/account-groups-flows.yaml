@@ -1,0 +1,92 @@
+# Account groups on the phone, asserted (AC-318, AC-321, AC-326): an agent on a Work account says
+# "Work · …" in its header; its "Groups and accounts" sheet ticks Personal into the task's allowed
+# set; Overseer's "Use" chip, changed in its sheet, says the same after the app restarts.
+appId: ${APP}
+---
+- launchApp:
+    stopApp: true
+- runFlow: to-agents.yaml
+- tapOn:
+    text: "${TASK}"
+    retryTapIfNoChange: true
+- extendedWaitUntil:
+    visible:
+      id: "agent.more"
+    timeout: 30000
+- assertVisible:
+    id: "agent.subtitle"
+    text: ".*Work · ${ACCOUNT}.*"
+- takeScreenshot: agent-label-work
+- tapOn:
+    id: "agent.more"
+    retryTapIfNoChange: true
+- tapOn:
+    id: "agent.more.accounts"
+- extendedWaitUntil:
+    visible:
+      id: "agent.accounts.group.personal"
+    timeout: 10000
+- tapOn:
+    id: "agent.accounts.group.personal"
+# The picture once Personal shows ticked: the sheet is opened again, drawn from what the Mac saved.
+- tapOn:
+    id: "agent.accounts.close"
+- tapOn:
+    id: "agent.more"
+    retryTapIfNoChange: true
+- tapOn:
+    id: "agent.more.accounts"
+- extendedWaitUntil:
+    visible:
+      id: "agent.accounts.group.personal"
+    timeout: 15000
+# (Maestro reads "checked" only from native switches; the tick itself is checked on the Mac after
+# this flow, and the sheet following the saved tick by the phone model's tests.)
+- waitForAnimationToEnd:
+    timeout: 3000
+- takeScreenshot: agent-accounts-personal-ticked
+- tapOn:
+    id: "agent.accounts.close"
+- tapOn:
+    id: "agent.back"
+- extendedWaitUntil:
+    visible:
+      id: "agents.screen"
+    timeout: 15000
+- tapOn:
+    id: "agents.back"
+- extendedWaitUntil:
+    visible:
+      id: "overseer.use"
+    timeout: 30000
+- assertVisible:
+    id: "overseer.use"
+    text: ".*Personal.*"
+- tapOn:
+    id: "overseer.use"
+- extendedWaitUntil:
+    visible:
+      id: "overseer.use.sheet.group.${WORK}"
+    timeout: 10000
+- tapOn:
+    id: "overseer.use.sheet.group.${WORK}"
+- tapOn:
+    id: "overseer.use.sheet.close"
+- extendedWaitUntil:
+    visible:
+      id: "overseer.use"
+      text: ".*Any account.*"
+    timeout: 15000
+# The chip after the app restarts: the same choice, read again from the Mac.
+- launchApp:
+    stopApp: true
+- extendedWaitUntil:
+    visible:
+      id: "overseer.screen"
+    timeout: 30000
+- extendedWaitUntil:
+    visible:
+      id: "overseer.use"
+      text: ".*Any account.*"
+    timeout: 30000
+- takeScreenshot: overseer-use-after-restart

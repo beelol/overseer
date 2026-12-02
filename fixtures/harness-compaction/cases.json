@@ -1,0 +1,12 @@
+{
+  "claude": {
+    "auto": { "file": "claude/auto.jsonl", "recorded": false, "expect": { "trigger": "auto", "pre_tokens": 180412, "post_tokens": 30218 } },
+    "manual": { "file": "claude/manual.jsonl", "recorded": false, "expect": { "trigger": "manual", "pre_tokens": 96530, "post_tokens": 18240 } }
+  },
+  "codex-app-server": {
+    "manual": { "file": "codex-app-server/manual.jsonl", "recorded": true, "expect": {} }
+  },
+  "opencode-serve": {
+    "manual": { "file": "opencode-serve/manual.jsonl", "recorded": true, "expect": { "trigger": "manual" } }
+  }
+}

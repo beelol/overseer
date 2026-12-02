@@ -1,0 +1,30 @@
+# Checks run only when explicitly dispatched. PRs and pushes never start jobs.
+name: checks
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  checks:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - name: Overseer's pinned pnpm for the mods build tests
+        run: scripts/fetch-test-pnpm
+      - name: Rust (daemon and TUI)
+        run: cargo test --workspace --no-fail-fast
+      - name: Extension unit tests
+        run: node test/unit/run.js
+      - name: Extension source check
+        run: npm run --silent check --prefix extension

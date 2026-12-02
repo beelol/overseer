@@ -1,0 +1,674 @@
+#!/usr/bin/env node
+// Runs every test and prints one summary (AC-147):
+//   Rust      Nextest up to twelve candidate workers plus Cargo doctests (Cargo-only with --serial)
+//   Unit      node test/unit/run.js (extension unit tests)
+//   Check     npm run check --prefix extension (syntax of the extension's sources)
+//   Links     scripts/check-links (every relative link in the README and the ledger, AC-153)
+//   Phone     phone/model's tests (types, and vitest: the parity of the phone's view models with the
+//             extension's real code) and the phone app's check (generated files, lint, types, jest);
+//             each package's node_modules are installed from its lockfile the first time (npm ci)
+//   Dev       test/dev/run.js (dev daemons through scripts/dev beside a temporary production, Gate T)
+//   Deploy    test/deploy/run.js (scripts/deploy onto a temporary production, AC-214)
+//   UI        the packaged fixture scenarios in test/ui, each in a hidden isolated build of the
+//             standalone app made once per run from the run's VSIX (scripts/test-ui-hosts.js); VS Code
+//             is retired and never launched
+//   Reruns    a stage that failed is run once more, alone, at the end (when at most 12 failed); one that then passes is
+//             listed as FLAKY in the summary (never hidden) and the run passes; AC-304's release
+//             receipt stays unqualified for such a run
+//   ACs       docs/gate/ac-coverage.md (scripts/ac-coverage.js): which criteria this run covered
+//   Leftovers nothing the run started is still running at the end (test/processes.js)
+// Flags: --no-ui (skip UI), --only=a,b (UI scenarios by name), --live (also the LIVE scenarios, which
+// spend paid turns within the budget in AGENTS.md), --perf (also the ten-minute AC-35 load test),
+// --jobs=N (default 4, or 1 for serial diagnosis). Each UI scenario has its own
+// app profile, private daemon, ports and evidence folder. The machine-wide cap still applies.
+// --rust-jobs=N uses cargo-nextest to schedule across test binaries with N workers.
+// Defaults: up to twelve candidate Nextest workers (not release-qualified). --serial uses Cargo, UI1 and no overlap.
+// Doctests still run through Cargo. --no-overlap disables Rust/UI overlap.
+// Ordinary packaged UI overlaps ordinary Nextest tests by default; --overlap remains accepted.
+// OVERSEER_TEST_OVERLAP_DAEMON_WORKERS caps Tokio threads in ordinary fixture
+// daemons (UI default 2). OVERSEER_TEST_RUST_DAEMON_WORKERS independently
+// caps ordinary Rust daemons (default 1). Exclusive timing checks retain their
+// original uncapped runtime; the UI machine-wide worker cap is unchanged.
+// ON SCREEN scenarios (the menu-bar item, AC-262: its menus open on this Mac's screen for a moment)
+// run only when named: --only=menubar.
+// Exit code 1 when anything fails.
+const inheritedStart = Number(process.env.OVERSEER_TEST_RUNTIME_STARTED_MS);
+const commandStartedMs = Number.isSafeInteger(inheritedStart) && inheritedStart > 0 && inheritedStart <= Date.now() ? inheritedStart : Math.floor(require('node:perf_hooks').performance.timeOrigin);
+const fs = require('fs');
+const path = require('path');
+const cp = require('child_process');
+const output = require('./test-output');
+const hosts = require('./test-ui-hosts');
+const uiHost = { env: {}, build: null };
+
+const root = path.resolve(__dirname, '..');
+const startedAt = process.hrtime.bigint();
+
+const optionsHelper = require('./test-options');
+const args = process.argv.slice(2);
+const flag = f => args.includes(f);
+let options;
+try { options = optionsHelper.parse(args, process.env); }
+catch (error) { console.error(error.message); process.exit(1); }
+const runtimeExit = require('./test-node-runtime').runIfNeeded(__filename, args, commandStartedMs);
+if (runtimeExit !== null) process.exit(runtimeExit);
+const rustJobs = options.rustJobs;
+
+const env = { ...process.env };
+// A machine-wide cap on UI scenarios at once ($TMPDIR/overseer-test-jobs-max), for when the owner
+// is using the Mac: `echo 1 > $TMPDIR/overseer-test-jobs-max`; removing the file lifts it.
+const jobsCap = (() => { try { return Math.max(1, parseInt(fs.readFileSync(path.join(require('os').tmpdir(), 'overseer-test-jobs-max'), 'utf8'), 10) || 8); } catch { return 8; } })();
+options = optionsHelper.parse(args, process.env, jobsCap);
+const { requestedJobs, jobs, overlap } = options;
+env.OVERSEER_TEST_OVERLAP_DAEMON_WORKERS = options.fixtureWorkers;
+if (jobs < requestedJobs) console.log(`note: UI scenarios run ${jobs} at a time (machine cap in $TMPDIR/overseer-test-jobs-max)`);
+env.OVERSEER_TEST_RUN = `ta-${process.pid}-${Date.now().toString(36)}`;
+const releaseReporter = require('./test-release-reporter').create({root,args,options,startedMs:commandStartedMs});
+Object.assign(env,releaseReporter.env);
+let before, evidence, cancelling=false;
+const processes = require('../test/processes');
+for (const signal of ['SIGINT','SIGTERM','SIGHUP']) process.on(signal,()=>{
+  if(cancelling)return;
+  cancelling=true;
+  // Seal received raw bytes before synchronous process cleanup blocks child-close callbacks.
+  evidence?.cancel(signal);
+  const report=require('./test-cancellation').cancel({processes,before,run:env.OVERSEER_TEST_RUN,checkout:root,signal,
+    output:path.join(root,'.test-all-logs',env.OVERSEER_TEST_RUN,'cancellation-cleanup.json')});
+  console.error(`Release cancelled: ${report.complete?'owned processes stopped':report.beforeBaseline?'before child startup':'cleanup incomplete: '+(report.error||report.ownedProcesses.length+' owned and '+report.uncertain.length+' uncertain processes remain')}`);
+  process.exit(130);
+});
+
+// One full run at a time on this machine: several agents running test-all at once load the Mac
+// until timing checks fail for everyone. A run waits for the lock; a lock whose process has died
+// is taken over. OVERSEER_TEST_LOCK=off skips it (a CI runner has the machine to itself).
+// The owner uses this Mac while tests run: the whole run, and everything it starts, yields the CPU
+// to the owner's own apps (lowest priority; child processes inherit it).
+try { require('os').setPriority(19); } catch {}
+(function takeTheMachineLock() {
+  if (process.env.OVERSEER_TEST_LOCK === 'off') return;
+  const lock = path.join(require('os').tmpdir(), 'overseer-test-all.lock');
+  const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  // Runs take the lock in the order they asked for it: each waiter holds a ticket, and only the
+  // oldest live ticket may take the lock, so a run started right after another can't jump the queue.
+  const queue = `${lock}.queue`;
+  fs.mkdirSync(queue, { recursive: true });
+  const ticket = path.join(queue, `${String(Date.now()).padStart(15, '0')}-${process.pid}`);
+  fs.writeFileSync(ticket, `${process.pid} ${root}\n`);
+  const dropTicket = () => { try { fs.rmSync(ticket, { force: true }); } catch {} };
+  const first = () => {
+    for (const name of fs.readdirSync(queue).sort()) {
+      if (alive(parseInt(name.split('-')[1], 10))) return path.join(queue, name) === ticket;
+      try { fs.rmSync(path.join(queue, name), { force: true }); } catch {}
+    }
+    return true;
+  };
+  let told = false;
+  for (;;) {
+    if (first()) {
+      try { fs.mkdirSync(lock); fs.writeFileSync(path.join(lock, 'pid'), `${process.pid} ${root}\n`); break; } catch {}
+    }
+    let holder = '';
+    try { holder = fs.readFileSync(path.join(lock, 'pid'), 'utf8').trim(); } catch {}
+    const pid = parseInt(holder, 10);
+    if (holder && (!pid || !alive(pid))) { fs.rmSync(lock, { recursive: true, force: true }); continue; }
+    if (!told) { console.log(`waiting for another test-all run to finish (${holder || 'an earlier run in the queue'})`); told = true; }
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000);
+  }
+  dropTicket();
+  const release = () => { dropTicket(); try { if (fs.readFileSync(path.join(lock, 'pid'), 'utf8').startsWith(`${process.pid} `)) fs.rmSync(lock, { recursive: true, force: true }); } catch {} };
+  process.on('exit', release);
+})();
+const only = (args.find(a => a.startsWith('--only=')) || '').slice(7).split(',').filter(Boolean);
+// What was running before the run, so the check at the end counts only what the run started; the
+// run's id is written into each test folder (test/processes.js) to tell it from other checkouts' tests.
+before = { baseline: new Set(processes.list().map(p => p.pid)), since: Date.now() };
+
+try {
+  evidence = output.createEvidence(root, env.OVERSEER_TEST_RUN, { required: true });
+} catch (error) {
+  console.error(`Cannot start release checks: ${path.join(root, '.test-all-logs')} is not a writable private evidence directory (${error.code || 'EIO'}).`);
+  process.exit(1);
+}
+env.OVERSEER_TEST_TUI_RUN_EVIDENCE = '1';
+
+// Git must work for the tests (they create repositories). If the system git refuses to run (for
+// example an unaccepted Xcode license), use the Command Line Tools' git (AC-159).
+function gitWorks(e) { return cp.spawnSync('git', ['--version'], { env: e, encoding: 'utf8' }).status === 0; }
+if (!gitWorks(env)) {
+  const clt = '/Library/Developer/CommandLineTools';
+  if (fs.existsSync(path.join(clt, 'usr/bin/git')) && gitWorks({ ...env, DEVELOPER_DIR: clt })) {
+    env.DEVELOPER_DIR = clt;
+    console.log('note: the system git would not run; using the Command Line Tools git');
+  } else {
+    console.error('git does not run on this machine; the tests need it'); process.exit(1);
+  }
+}
+
+const results = [];
+function run(name, cmd, cmdArgs, opts = {}) {
+  const t0 = Date.now();
+  process.stdout.write(`▶ ${name} … `);
+  const r = cp.spawnSync(cmd, cmdArgs, { cwd: opts.cwd || root, env, maxBuffer: 256 * 1024 * 1024 });
+  const out = (r.stdout || '') + (r.stderr || '');
+  const receipt = evidence(name, { ...r, startedMs: t0, finishedMs: Date.now() });
+  const ok = r.status === 0 && receipt.saved && receipt.capture_complete && (!opts.okText || opts.okText.test(out));
+  const detail = opts.summary ? opts.summary(out) : '';
+  const s = Math.round((Date.now() - t0) / 1000);
+  console.log(`${ok ? 'ok' : 'FAILED'} (${s}s)${detail ? ' ' + detail : ''}`);
+  if (!ok) console.log(output.diagnostics(r, receipt));
+  results.push({ name, ok, s, detail });
+  return ok;
+}
+
+/**
+ * A package's node_modules, installed from its lockfile the first time in a checkout (as scripts/dev
+ * installs the packaging tools): `npm ci --ignore-scripts`, so nothing of a dependency runs. False,
+ * with the command to run by hand, when it cannot be installed (no network, a lockfile out of date).
+ */
+function installed(dir, name) {
+  if (fs.existsSync(path.join(root, dir, 'node_modules'))) return true;
+  const t0 = Date.now();
+  process.stdout.write(`▶ ${name}: install ${dir}/node_modules (npm ci, first time in this checkout) … `);
+  const r = cp.spawnSync('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund', '--prefix', dir], { cwd: root, env, maxBuffer: 64 * 1024 * 1024 });
+  const receipt = evidence(`${name}: install ${dir}`, { ...r, startedMs: t0, finishedMs: Date.now() }, 64 * 1024 * 1024);
+  const ok = r.status === 0 && receipt.saved && receipt.capture_complete;
+  console.log(`${ok ? 'ok' : 'FAILED'} (${Math.round((Date.now() - t0) / 1000)}s)`);
+  if (!ok) {
+    console.log(output.diagnostics(r, receipt));
+    console.log(`    ${dir} has no node_modules and npm ci could not install them: run \`npm ci --ignore-scripts --prefix ${dir}\` in this checkout, then run test-all again`);
+    results.push({ name, ok: false, s: 0, detail: 'node_modules missing' });
+  }
+  return ok;
+}
+
+/** Run an independent stage without blocking other workers or losing its evidence. */
+function runAsync(name, cmd, args, opts = {}) {
+  if(typeof cancelling!=='undefined'&&cancelling)return Promise.resolve(false);
+  return new Promise(resolve => {
+    const t0 = Date.now(), captured = evidence.start(name, t0); let spawnError;
+    let child;
+    try { child = cp.spawn(cmd, args, { cwd: opts.cwd || root, env: { ...env, OVERSEER_TEST_STAGE: name, ...opts.env }, detached: !!opts.timeout }); }
+    catch (error) {
+      captured.finish({ error, finishedMs: Date.now() });
+      throw error;
+    }
+    let timedOut = false;
+    const signalGroup = signal => {
+      if (!child.pid) return;
+      try { process.kill(-child.pid, signal); } catch (error) {
+        if (error.code !== 'ESRCH') spawnError = error;
+      }
+    };
+    // At the deadline the stage first gets SIGTERM, so a UI scenario's exit handler stops the VS Code
+    // and daemon it started; what still runs after a grace is killed, and a killed scenario's
+    // marked folders are reaped here (their VS Code is not in the stage's process group).
+    let killTimer, closed = false;
+    const deadline = opts.timeout && setTimeout(() => {
+      timedOut = true;
+      signalGroup('SIGTERM');
+      killTimer = setTimeout(() => { if (!closed) signalGroup('SIGKILL'); }, 30_000);
+    }, opts.timeout);
+    child.stdout.on('data', d => captured.add('stdout', d));
+    child.stderr.on('data', d => {
+      captured.add('stderr', d);
+      opts.onStderr?.(d);
+    });
+    child.on('error', error => { spawnError = error; });
+    child.on('close', (code, signal) => {
+      closed = true; clearTimeout(deadline); clearTimeout(killTimer);
+      if (timedOut && child.pid) {
+        try {
+          const reaped = processes.reapMarkedBy(child.pid);
+          if (reaped.length) captured.add('stderr', Buffer.from(`stopped ${reaped.length} process(es) the timed-out stage left\n`));
+        } catch (error) { captured.add('stderr', Buffer.from(`could not stop what the timed-out stage left: ${error.message}\n`)); }
+      }
+      const error = timedOut
+        ? Object.assign(new Error(`stage exceeded ${opts.timeout}ms`), { code: 'ETIMEDOUT' })
+        : spawnError;
+      let verified=true;
+      if(opts.verifyResult)try{verified=opts.verifyResult({...captured.result(),stdout:String(captured.result().stdout),status:code,signal,startedMs:t0,finishedMs:Date.now()})===true;}
+      catch(error){verified=false;captured.add('stderr',Buffer.from('Required stage evidence failed: '+error.message+'\n'));}
+      const r = { ...captured.result(), status: code, signal, error };
+      const receipt = captured.finish({...r, startedMs: t0, finishedMs: Date.now()});
+      const out = String(r.stdout) + String(r.stderr);
+      const ok = verified && !timedOut && code === 0 && receipt.saved && receipt.capture_complete && (!opts.okText || opts.okText.test(out));
+      const detail = opts.summary ? opts.summary(out) : '';
+      const s = Math.round((Date.now() - t0) / 1000);
+      console.log(`▶ ${name} … ${ok ? 'ok' : 'FAILED'} (${s}s)${detail ? ' ' + detail : ''}`);
+      if (!ok) console.log(output.diagnostics(r, receipt));
+      results.push({ name, ok, s, detail, again: { cmd, args, opts, out: String(r.stdout) + String(r.stderr) } });
+      resolve(ok);
+    });
+  });
+}
+
+async function parallel(names, exclusiveReady, runIsolatedRust, prepareRust, markedExclusive = []) {
+  // Renderer contracts consume the same packaged artifact as native scenarios.
+  // They cannot run in the early source-only browser lane before packaging.
+  if (names.includes('chat') || names.includes('narrow-chat'))
+    await require('./test-browser-artifact').runTranscript({ names, root, env, run: runAsync });
+  // Only a fresh validated renderer receipt can replace the separate native window.
+  // On browser failure its stage remains failed and the old native case still runs.
+  let noticesReplaced=false;
+  if(names.includes('agent-notices')&&names.includes('agent-grid')&&jobs>1&&!options.serial&&!only.length)
+    noticesReplaced=await require('./test-browser-artifact').runAgentNotices({names,options,only,root,env,run:runAsync});
+  const widthReplaced=names.includes('review-width') && await require('./test-browser-artifact').runReviewWidth({names,options,only,root,env,run:runAsync});
+  const sharedComposer = names.includes('composer') && names.includes('composer-responsive') &&
+    overlap && jobs > 1;
+  // Run alone, after the parallel lane: the latency checks above, and the scenarios marked
+  // EXCLUSIVE (markedExclusive: they drive the real command palette or keyboard focus).
+  const exclusiveNames = ['arrangement', 'grid-live', 'review', ...markedExclusive];
+  const runScenario = async name => {
+    try {
+      await runAsync(`UI ${name}`, 'node', [`test/ui/scenario-${name}.js`], {
+        okText: /SCENARIO PASSED/,
+        env: {
+          OVERSEER_TEST_UI_RUN_EVIDENCE: '1',
+          // The one UI host: the hidden isolated standalone app built for this run.
+          ...(typeof uiHost !== 'undefined' ? uiHost.env : {}),
+          // Beside other scenarios, cdp.command refuses the command palette (test/ui/cdp.js).
+          ...(jobs > 1 && !exclusiveNames.includes(name) && { OVERSEER_TEST_UI_PARALLEL: '1' }),
+          ...optionsHelper.fixtureEnvironment(exclusiveNames.includes(name) || options.serial ? undefined : options.fixtureWorkers),
+          ...(name === 'composer' && sharedComposer && { OVERSEER_TEST_COMPOSER_RESPONSIVE: '1' }),
+        },
+        timeout: name === 'perf' ? 20 * 60_000 : 8 * 60_000,
+      });
+    } catch (error) {
+      console.error(`▶ UI ${name} … FAILED (${error.message})`);
+      results.push({ name: `UI ${name}`, ok: false });
+    }
+  };
+  // These scenarios measure user-facing latency on the shared desktop.
+  const exclusive = jobs > 1 ? names.filter(name => exclusiveNames.includes(name)) : [];
+  // Multi-surface Grid checks and Auto Root have substantially more live
+  // renderers than ordinary scenarios. Keep four slots, rather than treating
+  // two Grids plus Auto Root as only four equally light workers.
+  const slotsFor = name => Math.min(jobs, ['auto-root', 'agent-grid', 'grid-navigation', 'grid-workspace'].includes(name) ? 2 : 1);
+  const queue = names.filter(name => !exclusive.includes(name) &&
+    !(sharedComposer && name === 'composer-responsive') && !(noticesReplaced && name === 'agent-notices') && !(widthReplaced && name === 'review-width'));
+  if (noticesReplaced) console.log('(AgentNotices seven predicates consumed from fresh B01 receipt; native embedding smoke retained in AgentGrid)');
+  if (sharedComposer) console.log('(native composer-responsive assertions run inside UI composer)');
+  if (jobs > 1) {
+    const duration = output.recentUiDurations(root, env.OVERSEER_TEST_RUN);
+    queue.sort((a, b) => (duration.get(b) || 0) - (duration.get(a) || 0));
+  }
+  console.log(`(UI scenarios, ${jobs} slots; multi-surface checks reserve two)`);
+  const active = new Set();
+  const host = typeof process !== 'undefined' && process.platform === 'darwin' ? require('os') : undefined;
+  let throttled = false, lastCapacity;
+  const admission = () => {
+    if (!host || jobs <= 2) return jobs;
+    const cores = host.availableParallelism(), load = host.loadavg()[0];
+    if (!Number.isInteger(cores) || cores < 1 || !Number.isFinite(load) || load < 0) throw new Error('Native UI host capacity observation is unavailable');
+    if (load > cores * 2) throttled = true;
+    else if (load < cores * 1.5) throttled = false;
+    const limit = throttled ? Math.min(jobs, 2) : jobs;
+    if (limit !== lastCapacity) { console.log(`(UI admission ${limit}/${jobs} slots; host load ${load.toFixed(1)}, ${cores} cores)`); lastCapacity = limit; }
+    return limit;
+  };
+  let used = 0, schedulingError;
+  const capacity = () => {
+    try { return admission(); }
+    catch (error) { schedulingError ||= error; return 0; }
+  };
+  while (queue.length || active.size) {
+    // Preserve longest-first ordering. Do not starve a two-slot head by
+    // continually backfilling its free slot with shorter one-slot cases.
+    while (!schedulingError && queue.length && used + slotsFor(queue[0]) <= capacity()) {
+      const name = queue.shift(), slots = slotsFor(name);
+      used += slots;
+      let task;
+      task = runScenario(name)
+        .catch(error => { schedulingError ||= error; })
+        .finally(() => { used -= slots; active.delete(task); });
+      active.add(task);
+    }
+    if (active.size) {
+      // Re-open capacity promptly when host pressure falls, without restarting
+      // or interrupting an active case. Polls are observations, never actions.
+      let poll;
+      try { await Promise.race(host && jobs > 2 ? [...active, new Promise(resolve => { poll = setTimeout(resolve, 250); })] : active); }
+      finally { if (poll !== undefined) clearTimeout(poll); }
+    } else break;
+  }
+  if (schedulingError) throw schedulingError;
+  if (runIsolatedRust) {
+    await exclusiveReady;
+    await runIsolatedRust();
+  } else if (exclusive.length) await exclusiveReady;
+  for (const name of exclusive) await runScenario(name);
+}
+
+(async () => {
+installed('extension/tooling/vsce', 'VSIX packaging tool (extension/tooling/vsce)');
+run('Test-all output evidence (test/scripts)', 'node', ['--test', 'test/scripts/test-all-output.test.js', 'test/scripts/test-inventory.test.js', 'test/scripts/test-options.test.js', 'test/scripts/phone-rule-runner.test.js', 'test/scripts/nextest-heavy.test.js', 'test/scripts/presentation-fixture.test.js', 'test/scripts/audit-icon.test.js', 'test/scripts/test-browser-artifact.test.js', 'test/scripts/test-release-reporter.test.js', 'test/scripts/test-cancellation.test.js']);
+// Rust: nextest schedules across binaries. Cargo runs doctests separately because nextest
+// does not run them. Never silently fall back if an explicitly requested runner fails.
+const rustSummary = out => {
+  const matches = [...out.matchAll(/test result: \w+\. (\d+) passed; (\d+) failed/g)];
+  const passed = matches.reduce((n, m) => n + Number(m[1]), 0);
+  const failed = matches.reduce((n, m) => n + Number(m[2]), 0);
+  return `${passed} passed, ${failed} failed`;
+};
+const nextestSummary = out => {
+  const build = out.match(/Finished `test` profile [^\n]+ target\(s\) in ([^\n]+)/)?.[1];
+  const result = out.match(/^\s*Summary \[([^\]]+)\] ([^\n]+)/m);
+  return [build && `build ${build}`, result && `execution ${result[1]}, ${result[2]}`].filter(Boolean).join('; ');
+};
+// Provision before launching workers. The phone's pinned jsdom is also used by extension units.
+const phoneReady = installed('phone', 'Unit and phone app dependencies (phone)');
+// The standalone editor tests install the registry-pinned YAML VSIX from /private/tmp, which a
+// reboot clears; put it back (verified against its pinned sha256) before either unit stage.
+if (phoneReady) run('Pinned YAML language VSIX (standalone editor tests)', 'node', ['test/standalone/fetch-yaml-pin.js']);
+// The Rust mods and harness-pin tests and the mods UI scenarios read Overseer's pinned pnpm release
+// from target/test-fixtures, which a fresh checkout lacks: fetch it (checked against its pinned
+// SHA-256) before the Rust stage. Nothing is downloaded when the verified copy is already there.
+run('Pinned pnpm release (Rust and UI tests)', 'scripts/fetch-test-pnpm', []);
+const phoneModelReady = installed('phone/model', 'Phone model (phone/model)');
+const phoneCoreReady = installed('phone/core', 'Phone core (phone/core)');
+function nextestProgress() {
+  let partial = '', reported = 0, failure = false, assertionPending = false;
+  return chunk => {
+    const lines = (partial + chunk.toString()).split('\n');
+    partial = lines.pop().slice(-512);
+    for (const line of lines) {
+      const test = line.match(/^\s*(PASS|FAIL|LEAK-FAIL|LEAK|TIMEOUT|EXECFAIL) \[\s*[\d.]+s\] \(\s*(\d+)\/(\d+)\) (.*)$/);
+      if (!test) {
+        if (/^\s*(?:Finished `test` profile|Starting \d+ tests? across|SLOW \[)/.test(line)) {
+          console.log(`  Rust Nextest: ${line.trim().slice(0, 240)}`);
+        } else if (failure && /\bpanicked at\b/.test(line)) {
+          console.log(`  Rust Nextest: ${line.trim().slice(0, 240)}`);
+          assertionPending = line.trimEnd().endsWith(':');
+        } else if (assertionPending && line.trim()) {
+          console.log(`  Rust Nextest: ${line.trim().slice(0, 240)}`);
+          assertionPending = false;
+        } else if (failure && /^\s*(?:left|right):\s/.test(line)) {
+          console.log(`  Rust Nextest: ${line.trim().slice(0, 240)}`);
+        }
+        continue;
+      }
+      const [, status, count, total, name] = test;
+      failure = ['FAIL', 'LEAK-FAIL', 'LEAK', 'TIMEOUT', 'EXECFAIL'].includes(status);
+      assertionPending = false;
+      if (failure) {
+        console.log(`  Rust Nextest: ${status} ${name}`);
+      }
+      const completed = Number(count);
+      if (completed < reported + 250) continue;
+      reported = completed;
+      console.log(`  Rust Nextest: ${completed}/${total} cases reported`);
+    }
+  };
+}
+const rustMetadata = rustJobs ? fs.mkdtempSync(path.join(require('os').tmpdir(), 'overseer-nextest-')) : undefined;
+const rustBinaries = rustMetadata && path.join(rustMetadata, 'binaries.json');
+if (rustMetadata) process.once('exit', () => fs.rmSync(rustMetadata, { recursive: true, force: true }));
+let rustPrepared = false;
+let rustInventoryReady = typeof releaseReporter === 'undefined' || !releaseReporter.eligible;
+let rustPreparation;
+const nextestArgs = ['--retries', '0', '--no-fail-fast', '--failure-output', 'immediate', '--status-level', 'pass', '--show-progress', 'counter'];
+function nextest(name, workers, filters = [], fixtureDaemonWorkers) {
+  const fixtureEnv = { OVERSEER_TEST_WORKSPACE_BINARIES: '1', ...optionsHelper.fixtureEnvironment(fixtureDaemonWorkers) };
+  return runAsync(name, 'cargo', ['nextest', 'run', ...(rustPrepared ? ['--binaries-metadata', rustBinaries] : ['--workspace']), '--test-threads', String(workers), ...nextestArgs, ...filters], {
+    summary: nextestSummary, onStderr: nextestProgress(), env: fixtureEnv,
+  });
+}
+async function rustChecks() {
+  if (rustJobs) {
+    {
+      rustPreparation = runAsync('Prepare shared Rust test binaries', process.execPath, ['-e', `
+        const fs = require('fs');
+        // Build the real executable inputs once before any per-test process starts.
+        const build = require('child_process').spawnSync('cargo', ['build', '--workspace', '--bins'], { stdio: ['ignore', 'inherit', 'inherit'] });
+        if (build.error) throw build.error;
+        if (build.status !== 0) process.exit(build.status ?? 1);
+        const file = fs.openSync(process.argv[1], 'wx', 0o600);
+        const result = require('child_process').spawnSync('cargo', ['nextest', 'list', '--workspace', '--list-type', 'binaries-only', '--message-format', 'json'], { stdio: ['ignore', file, 'inherit'] });
+        fs.closeSync(file);
+        if (result.error) throw result.error;
+        process.exit(result.status ?? 1);
+      `, rustBinaries], { env: { OVERSEER_TEST_WORKSPACE_BINARIES: '1' } });
+      rustPrepared = await rustPreparation;
+    }
+    if (typeof releaseReporter !== 'undefined' && releaseReporter.eligible) {
+      const inventoryFile=path.join(root,'.test-all-logs',env.OVERSEER_TEST_RUN,'rust-inventory.json');
+      if (rustPrepared && await runAsync('Rust inventory (Cargo/Nextest exact cases)',process.execPath,['scripts/test-inventory.js',rustBinaries,inventoryFile])) {
+        try { releaseReporter.seal(inventoryFile); rustInventoryReady=true; } catch(error) { console.error(error.message); results.push({name:'Release inventory seal',ok:false}); }
+      } else releaseReporter.failedPreparation('Required binary preparation/inventory failed');
+    }
+    if (rustPrepared && rustInventoryReady) await nextest('Rust (cargo nextest run --workspace)', rustJobs,
+      ['--profile', 'release-exclusive', '--ignore-default-filter', '-E', 'not default()'], options.rustFixtureWorkers);
+    if (!overlap) await isolatedRust();
+    await runAsync('Rust doctests (cargo test --workspace --doc)', 'cargo', ['test', '--workspace', '--doc', '--', '--test-threads=4'], { summary: rustSummary });
+  } else {
+    await runAsync('Rust (cargo test --workspace)', 'cargo', ['test', '--workspace', '--', '--test-threads=4'], { summary: rustSummary });
+  }
+}
+// Scoped packaged checks still need any coverage moved into Chromium.
+const browserScenarios = ['automatic-accounts', 'agent-grid', 'composer-friction', 'composer-responsive', 'home-input'];
+const browserDependencyScopes = [...browserScenarios, 'audit', 'chat', 'narrow-chat'];
+const legacyBrowserNeeded = !only.length || browserScenarios.some(name => only.includes(name));
+const browserReady = !flag('--no-ui') && (!only.length || browserDependencyScopes.some(name => only.includes(name))) &&
+  installed('test/browser', 'Browser UI dependencies (test/browser)');
+async function sourceChecks() {
+  if (browserReady &&
+      await runAsync('Prepare pinned Chromium', 'node', ['test/browser/node_modules/playwright/cli.js', 'install', '--only-shell', 'chromium'])) {
+    if (legacyBrowserNeeded) await runAsync('Browser UI (accounts, composer widths, Home layout and Grid filters)', 'node', ['test/ui/automatic-accounts.js'], { okText: /AC-260 browser repository picker PASS[\s\S]*Home layout at both sizes with 20 messages and Continuity notice PASS[\s\S]*4 Agent Grid filter behaviors PASS[\s\S]*16 popover layouts PASS; 10 composer widths PASS/ });
+  }
+  // Independent read-only source/package checks have private outputs and bounded workers.
+  const checks = [];
+  // Extension unit tests and source check.
+  if (phoneReady && jobs === 1) checks.push(() => runAsync('Unit (test/unit)', 'node', ['test/unit/run.js', ...(jobs > 1 ? ['--parallel'] : [])], { summary: out => (out.match(/(\d+) of (\d+) passed/) || [''])[0] }));
+  checks.push(() => runAsync('Check (extension sources)', 'npm', ['run', '--silent', 'check', '--prefix', 'extension']));
+  checks.push(() => runAsync('Links (README and ledger)', 'node', ['scripts/check-links'], { summary: out => (out.match(/(\d+) links checked.*?(\d+) broken/) || [''])[0] }));
+  // The phone (Gate N): its view models, checked against the extension's real views, chat and review
+  // (the parity tests), and the app itself.
+  const tests = out => { const m = out.match(/Tests:?\s+(?:(\d+) failed[ ,|]+)?(\d+) passed/); return m ? `${m[2]} passed${m[1] ? `, ${m[1]} failed` : ''}` : ''; };
+  if (phoneModelReady) checks.push(() => runAsync('Phone model (phone/model: types, vitest)', 'npm', ['test', '--prefix', 'phone/model', '--', '--maxWorkers=1', '--no-file-parallelism'], { summary: tests }));
+  if (phoneReady) checks.push(() => runAsync('Phone app (phone: generated files, lint, types, jest)', 'npm', ['run', 'check', '--prefix', 'phone'], {
+    summary: tests,
+    // Jest otherwise uses half the host while Nextest is already running.
+    env: jobs > 1 ? { OVERSEER_TEST_BOUND_JEST: '1' } : undefined,
+  }));
+  // Core's native answers are private, once-only controls; the app's Expo config is provisioned above.
+  if (phoneCoreReady) checks.push(() => runAsync('Phone core (phone/core: types, vitest)', 'npm', ['test', '--prefix', 'phone/core', '--', '--maxWorkers=1', '--no-file-parallelism'], { summary: tests }));
+  if (jobs === 1) { for (const check of checks) await check(); }
+  else await Promise.all(checks.map(check => check()));
+}
+// Dev daemons (Gate T) share Cargo's target cache, so they follow the
+// Rust lane. They use private homes and do not need the phone/source verdicts.
+const devChecks = () => runAsync('Dev daemons (test/dev)', 'node', ['test/dev/run.js'], { summary: out => (out.match(/(\d+) of (\d+) passed/) || [''])[0] });
+let uiReady;
+let sourcesReady;
+let timingChecks;
+function isolatedRust() {
+  timingChecks ??= (async () => {
+    if (!rustPrepared || !rustInventoryReady) return false;
+    const stdio = require('./test-rust-stdio');
+    // Together these remain the exact exclusive inventory partition, once each.
+    const timing = await nextest('Rust (isolated timing checks)', rustJobs,
+      ['--profile', 'release-exclusive', '-E', 'not (' + stdio.filter + ')']);
+    const subprocess = await nextest(stdio.stage, 1,
+      ['--profile', 'release-exclusive', '-E', stdio.filter, '--no-capture'], options.rustFixtureWorkers);
+    return timing && subprocess;
+  })();
+  return timingChecks;
+}
+// These CLI/socket tests retain their original short watchdogs. Their inert
+// executables still require real OS startup, so finish this bounded two-worker
+// lane before Rust inventory/fixtures, deployment and native windows compete.
+// Serial mode keeps its original order. Every unit file runs exactly once.
+if (jobs > 1 && phoneReady) await runAsync('Unit (test/unit)', 'node', ['test/unit/run.js', '--parallel'], {
+  summary: out => (out.match(/(\d+) of (\d+) passed/) || [''])[0],
+});
+const checksReady = (async () => {
+  if (jobs === 1) {
+    await rustChecks();
+    await sourceChecks();
+    await devChecks();
+  } else {
+    const rust = rustChecks();
+    sourcesReady = sourceChecks();
+    uiReady = Promise.all([rust, sourcesReady]);
+    await Promise.all([rust.then(devChecks), uiReady]);
+  }
+  // Guided owner tests (AC-215): every owner-check file and a step-by-step fixture.
+  run('Guided owner tests (test/dev/guided.js)', 'node', ['test/dev/guided.js'], { summary: out => (out.match(/(\d+) of (\d+) passed/) || [''])[0] });
+})();
+if (jobs === 1) { await checksReady; uiReady = checksReady; }
+// Deploy onto a temporary production (AC-214): builds two commits in its own clone, installs into a temporary VS Code profile.
+delete env.OVERSEER_TEST_UI_VSIX;
+delete env.OVERSEER_TEST_UI_EXTENSION_SEED;
+const deploy = () => runAsync('Deploy (test/deploy)', 'node', ['test/deploy/run.js'], { env: { OVERSEER_TEST_DEPLOY_INCREMENTAL: jobs > 1 ? '1' : '0' }, summary: out => (out.match(/(\d+) of (\d+) passed/) || [''])[0] });
+
+// UI: every fixture scenario (LIVE ones and perf only when asked).
+if (flag('--no-ui')) {
+  await Promise.all([checksReady, deploy()]);
+} else {
+  const dir = path.join(root, 'test/ui');
+  const all = fs.readdirSync(dir).filter(f => /^scenario-.+\.js$/.test(f)).map(f => f.slice(9, -3)).sort();
+  const isLive = n => /LIVE/.test(fs.readFileSync(path.join(dir, `scenario-${n}.js`), 'utf8').split('\n')[0]);
+
+  // ON SCREEN scenarios open things on this Mac's screen (the menu-bar item's menus, AC-262): only when named with --only.
+  const onScreen = n => /ON SCREEN/.test(fs.readFileSync(path.join(dir, `scenario-${n}.js`), 'utf8').split('\n')[0]);
+  const chosen = all.filter(n => (!only.length || only.includes(n)) && (flag('--live') || !isLive(n)) && (flag('--perf') || n !== 'perf') && (only.includes(n) || !onScreen(n)));
+  const packageVsix = () => {
+    const vsceReady = installed('extension/tooling/vsce', 'VSIX packaging tool (extension/tooling/vsce)');
+    const reviewBuildReady = installed('extension/branch-diff/tooling/review', 'Review build tool (extension/branch-diff/tooling/review)');
+    return vsceReady && reviewBuildReady && runAsync('Build the VSIX', 'node', ['extension/scripts/package.js', '--test-hooks']).then(async ok=>{
+      if(ok) await releaseReporter.artifact(builtVsix());
+      return ok;
+    });
+  };
+  const builtVsix = () => path.join(root,'extension',`overseer-${JSON.parse(fs.readFileSync(path.join(root,'extension/package.json'))).version}.vsix`);
+  /** Builds the run's one UI host (the hidden isolated standalone app) from `vsix`; false when it cannot. */
+  async function buildUiHost(vsix) {
+    if (!chosen.length) return false;
+    const planned = hosts.plan({ root, vsix, env });
+    if (planned.error) {
+      console.log(`▶ ${hosts.STAGE} … FAILED (0s) ${planned.error}`);
+      evidence(hosts.STAGE, { status: 1, stdout: Buffer.alloc(0), stderr: Buffer.from(planned.error + '\n'), startedMs: Date.now(), finishedMs: Date.now() });
+      results.push({ name: hosts.STAGE, ok: false, s: 0, detail: 'no pinned VSCodium archive' });
+      return false;
+    }
+    process.once('exit', () => fs.rmSync(planned.dir, { recursive: true, force: true }));
+    // The host keeps its own copy of the VSIX: the scenarios check it against the build, and the
+    // reruns at the end still find it if the checkout's VSIX is rebuilt meanwhile.
+    const own = path.join(planned.dir, 'overseer.vsix');
+    fs.copyFileSync(vsix, own);
+    const args = [...planned.command[1]]; args[args.indexOf('--vsix') + 1] = own;
+    const ok = await runAsync(hosts.STAGE, planned.command[0], args);
+    if (ok) { uiHost.env = { ...hosts.scenarioEnv(planned.build), OVERSEER_TEST_UI_VSIX: own }; uiHost.build = planned.build; }
+    return ok;
+  }
+  // A scenario whose opening comment says `// EXCLUSIVE: <reason>` drives the real command palette,
+  // Quick Open or OS keyboard focus, which one window on the desktop has at a time: it runs alone.
+  const scenarioFile = n => path.join(root, 'test/ui', `scenario-${n}.js`);
+  const markedExclusive = chosen.filter(n => fs.existsSync(scenarioFile(n)) &&
+    /^\/\/ EXCLUSIVE: \S/m.test(fs.readFileSync(scenarioFile(n), 'utf8').split('\n').slice(0, 30).join('\n')));
+  // The UI checks always run on a test build of this checkout (`package.js --test-hooks`): the
+  // scenarios steer the daemon and the extension through OVERSEER_TEST_* hooks, which a release
+  // build ignores, so test/ui/harness.js refuses one. The deploy test builds and verifies the real
+  // release VSIX in its own clone beside them; its release build is never handed to the UI.
+  if (jobs === 1) {
+    await deploy();
+    if (await packageVsix() && await buildUiHost(builtVsix())) await parallel(chosen, checksReady);
+  } else {
+    const deployment = deploy();
+    try {
+      const packaged = await packageVsix() && await buildUiHost(builtVsix());
+      // Ordinary UI can overlap Rust. Timing checks wait for all busy lanes.
+      if (!overlap) await uiReady;
+      if (packaged) await parallel(chosen, Promise.all([checksReady, deployment]), overlap ? isolatedRust : undefined, rustPreparation, markedExclusive);
+    } finally {
+      await deployment;
+    }
+  }
+  const skipped = all.filter(n => !chosen.includes(n) && (!only.length || only.includes(n)));
+  if (skipped.length) console.log(`(not run: ${skipped.join(', ')}; ${flag('--live') ? '' : 'LIVE ones need --live, '}perf needs --perf, ON SCREEN ones need --only=NAME)`);
+}
+
+await checksReady;
+if (overlap && !timingChecks) await isolatedRust();
+
+// Reruns: each stage that failed runs once more, alone, now that nothing else runs (a load-sensitive
+// check that fails beside other work is never called a regression unseen). One that passes is FLAKY:
+// listed in the summary, never hidden. A Rust stage reruns only its failed tests. Rerun output goes
+// to .test-all-logs/<run>/reruns/, outside the release evidence: a run that needed a rerun is never
+// AC-304's qualified release receipt.
+const flaky = [];
+if (!cancelling) {
+  const rerunDir = path.join(root, '.test-all-logs', env.OVERSEER_TEST_RUN, 'reruns');
+  // Many failures at once are a real break, not load: rerunning them all alone would only add an hour.
+  const RERUN_LIMIT = 12;
+  let firstFailures = results.filter(r => !r.ok && r.again);
+  if (firstFailures.length > RERUN_LIMIT) { console.log(`(${firstFailures.length} stages failed: more than ${RERUN_LIMIT} is a real break, not load, so none is rerun)`); firstFailures = []; }
+  if (firstFailures.length) { fs.mkdirSync(rerunDir, { recursive: true }); console.log(`(rerunning ${firstFailures.length} failed stage${firstFailures.length === 1 ? '' : 's'} once, alone)`); }
+  for (const [k, r] of firstFailures.entries()) {
+    const { cmd, opts } = r.again;
+    let rerunArgs = [...r.again.args];
+    if (cmd === 'cargo' && rerunArgs[0] === 'nextest') {
+      const tests = [...new Set([...r.again.out.matchAll(/^\s*(?:FAIL|LEAK-FAIL|LEAK|TIMEOUT|EXECFAIL) \[\s*[\d.]+s\] (?:\(\s*\d+\/\d+\) )?(\S+) (\S+)\s*$/gm)]
+        .map(m => `(binary_id(=${m[1]}) & test(=${m[2]}))`))];
+      if (tests.length) {
+        const e = rerunArgs.indexOf('-E');
+        if (e >= 0) rerunArgs[e + 1] = `(${rerunArgs[e + 1]}) & (${tests.join(' | ')})`; else rerunArgs.push('-E', tests.join(' | '));
+      }
+    }
+    const rerunEnv = { ...env, ...opts.env, ...optionsHelper.fixtureEnvironment(undefined), OVERSEER_TEST_STAGE: `${r.name} (rerun alone)` };
+    for (const key of ['OVERSEER_TEST_UI_PARALLEL', 'OVERSEER_TEST_STAGE_MANIFEST', 'OVERSEER_TEST_UI_RUN_EVIDENCE', 'OVERSEER_TEST_DAEMON_WORKERS', 'TOKIO_WORKER_THREADS']) delete rerunEnv[key];
+    const t0 = Date.now();
+    process.stdout.write(`▶ ${r.name} (rerun alone) … `);
+    const again = cp.spawnSync(cmd, rerunArgs, { cwd: opts.cwd || root, env: rerunEnv, maxBuffer: 512 * 1024 * 1024, timeout: opts.timeout || 45 * 60_000, killSignal: 'SIGTERM' });
+    const out = String(again.stdout || '') + String(again.stderr || '');
+    const log = path.join(rerunDir, `${String(k + 1).padStart(2, '0')}-${r.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase().slice(0, 80)}.log`);
+    fs.writeFileSync(log, `$ ${cmd} ${rerunArgs.join(' ')}\nexit ${again.status} ${again.signal || ''}\n\n${out}`);
+    const ok = again.status === 0 && (!opts.okText || opts.okText.test(out));
+    console.log(`${ok ? 'ok: FLAKY (failed beside other work, passed alone)' : 'FAILED again'} (${Math.round((Date.now() - t0) / 1000)}s) ${path.relative(root, log)}`);
+    if (ok) { r.flaky = true; flaky.push(r.name); } else if (!ok && opts.okText && again.status === 0) console.log(output.diagnostics({ ...again, stdout: Buffer.from(out) }, { saved: true, capture_complete: true }));
+  }
+}
+
+let cleanupPath;
+// Nothing the run started is left running. What finishing tests still stop gets a moment; what
+// is left then is listed, stopped, and fails the run.
+{
+  const t0 = Date.now();
+  process.stdout.write('▶ Leftovers (no process left running) … ');
+  const look = () => processes.leftovers({ ...before, run: env.OVERSEER_TEST_RUN, checkout: root });
+  let found = look();
+  for (let i = 0; i < 15 && found.ours.length; i++) { await new Promise(r => setTimeout(r, 1000)); found = look(); }
+  const ok = !found.ours.length;
+  const line = p => `    ${p.pid} (parent ${p.ppid}) ${p.cmd.slice(0, 160)}${p.cwd ? `  [in ${p.cwd}]` : ''}`;
+  console.log(`${ok ? 'ok' : 'FAILED'} (${Math.round((Date.now() - t0) / 1000)}s)${ok ? '' : ` ${found.ours.length} left running; stopped now`}`);
+  if (!ok) { console.log(found.ours.slice(0, 20).map(line).join('\n')); processes.stop(found.ours); }
+  if (found.others.length) console.log(`  note: ${found.others.length} test process(es) of another checkout or run, not stopped:\n${found.others.slice(0, 10).map(line).join('\n')}`);
+  const ps=processes.list(),dirs=processes.cwds();
+  cleanupPath=path.join(root,'.test-all-logs',env.OVERSEER_TEST_RUN,'checked-cleanup.json');
+  fs.writeFileSync(cleanupPath,JSON.stringify({schema:1,kind:'checked-process-census',
+    ps:{status:0,selfObserved:ps.some(p=>p.pid===process.pid),captureComplete:true},
+    lsof:{status:0,selfObserved:dirs.has(process.pid),captureComplete:true},ownedProcesses:found.ours,checkedAtMs:Date.now()},null,2));
+  evidence('Leftovers',{status:ok?0:1,stdout:Buffer.from(JSON.stringify({ownedProcesses:found.ours})),stderr:Buffer.alloc(0),startedMs:t0,finishedMs:Date.now()});
+  results.push({ name: 'Leftovers', ok, s: 0 });
+}
+
+// The release receipt judges the first attempts only (AC-304): a flaky stage leaves it unqualified.
+const firstTry = results.filter(r => !r.ok);
+const finalReceipt=await releaseReporter.finish({runDir:path.join(root,'.test-all-logs',env.OVERSEER_TEST_RUN),cleanupPath,exitCode:firstTry.length?1:0});
+let failed = results.filter(r => !r.ok && !r.flaky);
+// With every first-attempt failure explained as a flake, the unqualified receipt is reported, not counted twice.
+if(releaseReporter.eligible)results.push({name:'Release receipt',ok:finalReceipt.completeGreen,informational:!finalReceipt.completeGreen&&!failed.length&&flaky.length>0});
+failed=results.filter(r=>!r.ok&&!r.flaky&&!r.informational);
+// Where the time went (slowest stages first), for the next person making the gate faster.
+console.log('\nSlowest stages: ' + results.filter(r => Number.isFinite(r.s)).sort((a, b) => b.s - a.s).slice(0, 8).map(r => `${r.name} ${r.s}s`).join(', '));
+try {
+  const covered = require('./ac-coverage').report({ root, results, flaky });
+  console.log(covered);
+} catch (error) { console.log(`AC coverage: not reported (${error.message})`); }
+const first = results.filter(r => r.ok).length;
+console.log(`\n${results.length - failed.length} of ${results.length} passed (${first} on the first attempt)${flaky.length ? `; FLAKY, passed only when rerun alone: ${flaky.join(', ')}` : ''}${failed.length ? '; failed: ' + failed.map(r => r.name).join(', ') : ''}`);
+if (results.some(r => r.informational)) console.log('Release receipt: not qualified for AC-304, because a stage needed a rerun.');
+const elapsedSeconds = (Date.now()-commandStartedMs)/1000;
+console.log(`Release suite wall time: ${elapsedSeconds.toFixed(1)}s`);
+process.exit(failed.length ? 1 : 0);
+})();

@@ -1,0 +1,86 @@
+{
+  "version": 1,
+  "scope": "B02 default renderer replacement only after fresh same-run/source/VSIX-bound proof; explicit or serial diagnostics retain the native window and all native companion journeys remain required.",
+  "oldNativeSha256": "015378b295e104eb82fe39b147f8b11cb32645f62e61b8675a629bacb5aa36f9",
+  "sharedOracle": "test/ui/review-width-contract.js",
+  "oracleBodyCopiedExactly": true,
+  "originalChecksCopiedExactly": true,
+  "nativeCompanions": [
+    "hunks",
+    "review",
+    "review-files"
+  ],
+  "geometry": [
+    {
+      "theme": "Overseer Dark",
+      "window": 900,
+      "pane": 322,
+      "height": 799
+    },
+    {
+      "theme": "Overseer Dark",
+      "window": 1280,
+      "pane": 609,
+      "height": 799
+    },
+    {
+      "theme": "Overseer Dark",
+      "window": 1600,
+      "pane": 820,
+      "height": 799
+    },
+    {
+      "theme": "Overseer Light",
+      "window": 900,
+      "pane": 322,
+      "height": 799
+    },
+    {
+      "theme": "Overseer Light",
+      "window": 1280,
+      "pane": 609,
+      "height": 799
+    },
+    {
+      "theme": "Overseer Light",
+      "window": 1600,
+      "pane": 820,
+      "height": 799
+    }
+  ],
+  "geometrySource": "ta-60014-b02native: all original6checks pass; actual computed theme variables and pane dimensions captured before each audit",
+  "fixture": "Same 300-line a/b files, edits at20/140/260 and5, long line, plus800line added file. Production renderer receives versioned snapshot/body messages; native backend/editing/focus remain in companion journeys.",
+  "records": [
+    {
+      "id": "B02-01",
+      "name": "the review header stays on one line at 900, 1280 and 1600 px in both themes"
+    },
+    {
+      "id": "B02-02",
+      "name": "each file header stays on one line"
+    },
+    {
+      "id": "B02-03",
+      "name": "no hunk Accept/Revert control covers code"
+    },
+    {
+      "id": "B02-04",
+      "name": "nothing in the review overflows sideways"
+    },
+    {
+      "id": "B02-05",
+      "name": "file rows carry codicons"
+    },
+    {
+      "id": "B02-06",
+      "name": "a very large diff starts collapsed with its line count"
+    }
+  ],
+  "nativeSourceSha256": "04f04fb0ad5cc12f9fcebb9230680600926d4ac109c801e505a52f96eec67256",
+  "sharedOracleSha256": "d0beb4e69066db8e1484c23fd3fe20367d82b235693f4d0d96e33196d425c696",
+  "requiredMarker": "Shipped review width contracts B02 PASS (6 predicates, 6 negative oracles, 6 theme/viewport audits)",
+  "nativeThemeHashes": {
+    "themes/overseer-dark-color-theme.json": "1350b4fc40d164d85979067ac60a094c2a90b6e322e7640a5391b3a909cba476",
+    "themes/overseer-light-color-theme.json": "30a33a62856887512ae7fea9c6e1b64c2f186dece82721f8621db970e5d0b053"
+  }
+}

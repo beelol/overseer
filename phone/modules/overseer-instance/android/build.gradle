@@ -1,0 +1,18 @@
+apply plugin: 'com.android.library'
+apply plugin: 'expo-module-gradle-plugin'
+
+group = 'expo.modules.overseerinstance'
+version = '0.1.0'
+
+android {
+  namespace 'expo.modules.overseerinstance'
+  defaultConfig {
+    versionCode 1
+    versionName project.version.toString()
+  }
+  buildFeatures { buildConfig true }
+  buildTypes {
+    debug { buildConfigField 'boolean', 'OVERSEER_DEVELOPMENT_BUILD', 'true' }
+    release { buildConfigField 'boolean', 'OVERSEER_DEVELOPMENT_BUILD', 'false' }
+  }
+}

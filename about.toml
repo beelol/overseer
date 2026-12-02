@@ -1,0 +1,13 @@
+# cargo-about: the Rust part of THIRD_PARTY_NOTICES.md, rendered by the shared licence check
+# (scripts/release/licenses). A crate offered under several licences is taken under the first one in
+# `accepted` that it offers. Apache-2.0 comes first, so dual-licensed crates share one Apache-2.0
+# text and the notices stay short. cargo-deny (deny.toml) is the gate; this list only has to cover
+# what deny.toml allows.
+accepted = [
+  "Apache-2.0", "MIT", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause", "ISC",
+  "Zlib", "Unicode-3.0", "CDLA-Permissive-2.0", "Unlicense", "BSL-1.0", "0BSD", "CC0-1.0",
+]
+targets = ["aarch64-apple-darwin", "x86_64-apple-darwin"]
+ignore-build-dependencies = false
+ignore-dev-dependencies = true
+workarounds = ["ring", "rustls"]

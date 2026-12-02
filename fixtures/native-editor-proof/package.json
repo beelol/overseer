@@ -1,0 +1,31 @@
+{
+  "name": "native-editor-proof",
+  "publisher": "overseer-fixture",
+  "version": "0.0.1",
+  "private": true,
+  "license": "UNLICENSED",
+  "engines": {
+    "vscode": "^1.136.0"
+  },
+  "main": "./extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false
+    },
+    "virtualWorkspaces": false
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "overseer.nativeEditor.snapshot",
+        "title": "Native editor fixture snapshot"
+      }
+    ]
+  },
+  "files": [
+    "extension.js"
+  ]
+}

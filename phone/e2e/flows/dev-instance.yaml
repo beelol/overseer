@@ -1,0 +1,51 @@
+# AC-210's native developer build. scripts/dev phone already launched the app with the exact
+# instance pin, so this flow deliberately never relaunches it without those native arguments.
+appId: ${APP}
+---
+- extendedWaitUntil:
+    visible:
+      id: "pair.code"
+    timeout: 90000
+- tapOn:
+    id: "pair.name"
+- eraseText: 40
+- inputText: ${NAME}
+- tapOn:
+    id: "pair.code"
+- inputText: ${CODE}
+- tapOn:
+    id: "pair.submit"
+- extendedWaitUntil:
+    visible:
+      id: "pair.notifications.reason|overseer.screen"
+    timeout: 90000
+- runFlow:
+    when:
+      visible:
+        id: "pair.notifications.reason"
+    commands:
+      - tapOn:
+          id: "pair.notifications.later"
+# A fresh disposable simulator can still be finishing the pairing transition when the first
+# press lands. Re-press only if the same onboarding view is still present; this is idempotent.
+- runFlow:
+    when:
+      visible:
+        id: "pair.notifications.reason"
+    commands:
+      - tapOn:
+          id: "pair.notifications.later"
+- extendedWaitUntil:
+    visible:
+      id: "overseer.screen"
+    timeout: 90000
+- runFlow: to-agents.yaml
+- assertVisible:
+    id: "agents.row.${DEV_RUN}"
+- assertNotVisible:
+    id: "agents.row.${STANDARD_SHOWCASE}"
+- assertNotVisible:
+    id: "agents.row.${STANDARD_NESTED}"
+- assertNotVisible:
+    id: "agents.row.${STANDARD_PERMISSION}"
+- takeScreenshot: dev-a-only-while-standard-code-open

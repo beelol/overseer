@@ -1,0 +1,16 @@
+{
+  "name": "branch-diff-local-review-build",
+  "version": "1.0.0",
+  "private": true,
+  "license": "MIT OR Apache-2.0",
+  "description": "Pinned Monaco and build tools; only reviewed browser bundles are shipped.",
+  "dependencies": {
+    "monaco-editor": "0.56.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  },
+  "overrides": {
+    "dompurify": "3.4.17"
+  }
+}

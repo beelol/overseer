@@ -1,0 +1,48 @@
+/* Voice Mode's stage (Gate R, AC-227): on top of the conversation with Overseer while Voice Mode is
+   on. Tokens only (tokens.css); the mark's glow is the accent. */
+.voice { display: flex; flex-direction: column; align-items: center; box-sizing: border-box; gap: var(--ov-space-2); width: 100%; }
+.voice[hidden] { display: none; }
+.voice-strip { display: flex; align-items: center; gap: var(--ov-space-2); min-height: 28px; align-self: stretch; }
+.voice-strip .grow { flex: 1; }
+.voice-state { font-size: var(--ov-font-sm); font-weight: var(--ov-weight-semibold); letter-spacing: .04em; text-transform: uppercase; color: var(--ov-accent); }
+.voice-state[data-state="off"], .voice-state[data-state="muted"], .voice-state[data-state="failed"] { color: var(--ov-muted); }
+.voice-target { font: inherit; font-size: var(--ov-font-sm); color: var(--ov-text); background: var(--ov-raised); border: 1px solid var(--ov-border-strong); border-radius: var(--ov-radius-pill); padding: 2px var(--ov-space-3); cursor: pointer; max-width: 40ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.voice-target:focus-visible, .voice-strip button:focus-visible { outline: 1px solid var(--ov-focus); outline-offset: 2px; }
+#voice-mute, .voice-icon { background: transparent; border: 0; color: var(--ov-icon); width: 28px; height: 28px; border-radius: var(--ov-radius-control); cursor: pointer; display: grid; place-items: center; }
+#voice-mute:hover, .voice-icon:hover { background: var(--ov-hover); }
+#voice-mute[aria-pressed="true"], .voice-icon.on { color: var(--ov-accent); }
+/* Voice settings (AC-218, AC-222, AC-223): under the strip, only while open. */
+.voice-settings { align-self: stretch; display: flex; flex-direction: column; gap: var(--ov-space-2); margin: 0 auto; width: min(100%, 520px); box-sizing: border-box; padding: var(--ov-space-3); background: var(--ov-raised); border: 1px solid var(--ov-border); border-radius: var(--ov-radius-card); font-size: var(--ov-font-sm); color: var(--ov-text); }
+.voice-settings[hidden] { display: none; }
+.voice-setting-voice { display: flex; align-items: center; gap: var(--ov-space-2); }
+.voice-setting-voice label { color: var(--ov-muted); flex: none; }
+.voice-setting-voice select { flex: 1; min-width: 0; font: inherit; color: var(--ov-input-fg); background: var(--ov-input-bg); border: 1px solid var(--ov-border-strong); border-radius: var(--ov-radius-control); padding: 2px var(--ov-space-2); }
+#voice-preview { flex: none; border: 1px solid var(--ov-border-strong); background: var(--ov-raised-2); }
+.voice-check { display: flex; align-items: flex-start; gap: var(--ov-space-2); cursor: pointer; }
+.voice-check input { margin: 2px 0 0; accent-color: var(--ov-accent); flex: none; }
+.voice-check span { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.voice-check b { font-weight: var(--ov-weight-medium); }
+.voice-check small { color: var(--ov-muted); font-size: var(--ov-font-xs); }
+.voice-settings-note { margin: 0; min-height: 1.2em; color: var(--ov-muted); font-size: var(--ov-font-xs); }
+.voice-settings-note:empty { display: none; }
+.voice-settings select:focus-visible, .voice-settings button:focus-visible, .voice-check input:focus-visible { outline: 1px solid var(--ov-focus); outline-offset: 2px; }
+#voice-cancel, #voice-yes, #voice-no { font: inherit; font-size: var(--ov-font-sm); background: var(--ov-raised); color: var(--ov-text); border: 1px solid var(--ov-border-strong); border-radius: var(--ov-radius-control); padding: 2px var(--ov-space-3); cursor: pointer; }
+#voice-yes { background: var(--ov-accent); color: var(--ov-accent-fg); border-color: var(--ov-accent); }
+#voice-cancel[hidden], #voice-yes[hidden], #voice-no[hidden] { display: none; }
+.voice-stage { display: flex; flex-direction: column; align-items: center; gap: var(--ov-space-2); padding-top: var(--ov-space-4); }
+.voice-mark { position: relative; width: min(300px, 60vw, 28vh); aspect-ratio: 1; }
+.voice-mark canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.voice[data-state="muted"] .voice-mark canvas, .voice[data-state="off"] .voice-mark canvas,
+.voice[data-state="paused"] .voice-mark canvas, .voice[data-state="failed"] .voice-mark canvas { filter: grayscale(1); opacity: .45; }
+.voice-sign { position: absolute; right: 18%; bottom: 18%; width: 40px; height: 40px; border-radius: var(--ov-radius-pill); background: var(--ov-raised); border: 1px solid var(--ov-border-strong); color: var(--ov-text); display: grid; place-items: center; }
+.voice-heard { min-height: 2.8em; max-width: 60ch; margin: 0; text-align: center; font-size: var(--ov-font-xl); line-height: var(--ov-line-tight); color: var(--ov-muted); }
+.voice-heard.final { color: var(--ov-text); }
+.voice-heard.aside { color: var(--ov-faint); font-style: italic; }
+.voice-said { margin: 0; max-width: 60ch; text-align: center; font-size: var(--ov-font-sm); color: var(--ov-muted); min-height: 1.4em; }
+.voice-error { margin: 0; max-width: 60ch; text-align: center; font-size: var(--ov-font-sm); color: var(--ov-failed); }
+.voice-error[hidden] { display: none; }
+.voice-meter { width: min(240px, 60vw); height: 6px; border-radius: var(--ov-radius-pill); background: var(--ov-raised-2); overflow: hidden; }
+.voice-meter i { display: block; height: 100%; width: 0; background: var(--ov-accent); }
+.voice-off { text-align: center; color: var(--ov-muted); display: flex; flex-direction: column; align-items: center; gap: var(--ov-space-3); }
+.voice-off button { font: inherit; background: var(--ov-accent-bg); color: var(--ov-accent-fg); border: 0; border-radius: var(--ov-radius-control); padding: var(--ov-space-1) var(--ov-space-4); cursor: pointer; }
+@media (max-width: 480px) { .voice-mark { width: min(260px, 70vw, 36vh); } }

@@ -1,0 +1,18 @@
+{
+  "ios": {
+    "at": "2026-11-23T22:05:15.321Z",
+    "first.interactive.p95": 215,
+    "first.interactive.p50": 202.9,
+    "door.opening.p50": 983.3,
+    "javascript.loaded.p50": 29.1,
+    "door.dropped.share": 0
+  },
+  "android": {
+    "at": "2026-11-24T05:12:47.045Z",
+    "first.interactive.p95": 842.7,
+    "first.interactive.p50": 671.2,
+    "door.opening.p50": 1000,
+    "javascript.loaded.p50": 160,
+    "door.dropped.share": 0
+  }
+}

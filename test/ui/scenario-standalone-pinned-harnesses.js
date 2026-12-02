@@ -1,0 +1,152 @@
+// Pinned agent tools (AC-346): on first start the daemon installs Overseer's pnpm
+// and then Codex, Claude Code and OpenCode by itself, and the app says so only through its own
+// notifications: one progress notification while they install, and one error notification
+// "OpenCode needs installing" with a Retry when one could not be installed. An agent started
+// before its tool is there waits ("Installing Claude Code…" in its view) and then runs. The agent
+// picker shows only the versions. Everything comes from a local stand-in registry (fixture
+// tarballs, the real pinned pnpm release from scripts/fetch-test-pnpm): nothing is downloaded.
+// Overseer Dark and Overseer Light; hidden standalone test host only, no paid turn.
+const fs = require('fs'), path = require('path'), http = require('http'), zlib = require('zlib'), crypto = require('crypto');
+const { Session, makeRepo, latestVsix, delay, until, repoRoot } = require('./harness');
+const THEMES = [['Overseer Dark', 'dark', `document.querySelector('.monaco-workbench').classList.contains('vs-dark')`],
+  ['Overseer Light', 'light', `document.querySelector('.monaco-workbench').classList.contains('vs') && !document.querySelector('.monaco-workbench').classList.contains('vs-dark')`]];
+const CODEX = '0.165.0-alpha.1.2', CLAUDE = '2.1.311', OPENCODE = '1.15.13';
+(async () => {
+  const s = new Session('standalone-pinned-harnesses'), result = { checks: [], shots: [] };
+  if (!process.env.OVERSEER_STANDALONE_TEST_BUILD) {
+    result.skipped = 'standalone app only'; s.note('SKIP standalone app only'); s.writeLog();
+    fs.writeFileSync(path.join(s.evidence, 'result.json'), JSON.stringify(result, null, 2));
+    console.log('SCENARIO PASSED (skipped outside the standalone app)', s.root); process.exit(0);
+  }
+  const check = (name, ok, detail) => { result.checks.push({ name, ok: !!ok, detail }); s.note(`${ok ? 'PASS' : 'FAIL'} ${name}`, detail); if (!ok) throw Error(name); };
+  const out = process.env.PINS_OUT; if (out) fs.mkdirSync(out, { recursive: true });
+  const shot = async name => { const file = await s.screenshot(name); if (out) fs.copyFileSync(file, path.join(out, name + '.png')); result.shots.push(name); };
+  let server;
+  try {
+    // The stand-in registry and GitHub release, with Claude Code's tarball held until released.
+    const pnpmArchive = process.env.OVERSEER_TEST_PNPM_ARCHIVE || path.join(repoRoot, 'target/test-fixtures/pnpm-12.24.0-darwin-arm64.tar.gz');
+    if (!fs.existsSync(pnpmArchive)) throw Error(`${pnpmArchive} is missing: run scripts/fetch-test-pnpm`);
+    const files = new Map([['/github.com/pnpm/pnpm/releases/download/v12.24.0/pnpm-darwin-arm64.tar.gz', fs.readFileSync(pnpmArchive)],
+      ['/registry.npmjs.org/-/npm/v1/security/advisories/bulk', Buffer.from('{}')]]);
+    let holdClaude = true;
+    server = http.createServer((req, res) => {
+      const send = () => { const body = files.get(req.url.split('?')[0]); if (!body) { res.writeHead(404); res.end(); return; } res.writeHead(200, { 'content-length': body.length }); res.end(body); };
+      req.resume();
+      if (req.url.includes('/claude-') && holdClaude) { const t = setInterval(() => { if (!holdClaude) { clearInterval(t); send(); } }, 100); return; }
+      send();
+    });
+    await new Promise(r => server.listen(0, '127.0.0.1', r));
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const cpu = process.arch === 'arm64' ? 'arm64' : 'x64', platform = `darwin-${cpu}`;
+    const tar = entries => { // a ustar archive of [name, Buffer, mode], gzipped
+      const blocks = [];
+      for (const [name, data, mode] of entries) {
+        const h = Buffer.alloc(512);
+        h.write(name, 0, 100); h.write(mode.toString(8).padStart(7, '0') + '\0', 100); h.write('0000000\0', 108); h.write('0000000\0', 116);
+        h.write(data.length.toString(8).padStart(11, '0') + '\0', 124); h.write('00000000000\0', 136); h.write('        ', 148); h.write('0', 156); h.write('ustar\0', 257); h.write('00', 263);
+        let sum = 0; for (const b of h) sum += b; h.write(sum.toString(8).padStart(6, '0') + '\0 ', 148);
+        blocks.push(h, data, Buffer.alloc((512 - data.length % 512) % 512));
+      }
+      return zlib.gzipSync(Buffer.concat([...blocks, Buffer.alloc(1024)]));
+    };
+    const fixture = path.join(repoRoot, 'fixtures/fake-harness/claude-fixture.js');
+    const pins = { schema: 2, tools: {} }, served = {};
+    for (const [tool, version, reports, binary] of [['codex', CODEX, `codex-cli ${CODEX}`, 'vendor/bin/codex'], ['claude', CLAUDE, `${CLAUDE} (Claude Code)`, 'claude'], ['opencode', OPENCODE, OPENCODE, 'bin/opencode']]) {
+      const name = `@fixture/${tool}-${platform}`;
+      const script = Buffer.from(`#!/bin/sh\nif [ "$1" = --version ]; then echo '${reports}'; exit 0; fi\nexec node '${fixture}' "$@"\n`);
+      const bytes = tar([['package/package.json', Buffer.from(JSON.stringify({ name, version, os: ['darwin'], cpu: [cpu] })), 0o644], [`package/${binary}`, script, 0o755]]);
+      const url = `/registry.npmjs.org/${name}/-/${tool}-${platform}-${version}.tgz`;
+      served[tool] = { url, bytes };
+      files.set(url, bytes);
+      pins.tools[tool] = { name: { codex: 'Codex', claude: 'Claude Code', opencode: 'OpenCode' }[tool], version, reports, platforms: { [platform]: {
+        package: name, package_version: version, integrity: 'sha512-' + crypto.createHash('sha512').update(bytes).digest('base64'), binary, os: 'darwin', cpu } } };
+    }
+    // OpenCode's tarball is served with other bytes than its pin names, until the scenario fixes it.
+    files.set(served.opencode.url, Buffer.concat([served.opencode.bytes, Buffer.from('tampered')]));
+    const pinsFile = path.join(s.root, 'harness-pins.json'); fs.writeFileSync(pinsFile, JSON.stringify(pins, null, 2));
+
+    const repo = makeRepo(path.join(s.root, 'repo'), { dirty: false });
+    s.settings({ 'workbench.colorTheme': THEMES[0][0], 'overseer.home.sendTo': 'agent', 'overseer.followNewRuns': true });
+    s.install(latestVsix());
+    // No OVERSEER_<TOOL>_PATH for the pinned tools: the daemon runs only what it installed.
+    s.launch(repo, { OVERSEER_CODEX_PATH: undefined, OVERSEER_CLAUDE_PATH: undefined, OVERSEER_OPENCODE_PATH: undefined, OVERSEER_GEMINI_PATH: '/nonexistent/gemini',
+      OVERSEER_TEST_HARNESS_PINS: pinsFile, OVERSEER_TEST_URL_BASE: base, OVERSEER_TEST_HARNESS_BACKOFF_MS: '200,200',
+      OVERSEER_UI_REQUIRE_HIDDEN: '1', OVERSEER_GATEWAY_MDNS: 'off' });
+    const cdp = await s.connect();
+    const tools = () => Object.fromEntries(s.ctl('harness.pins').tools.map(t => [t.tool, t]));
+    const setTheme = async t => { await s.colorTheme(cdp, t[0], t[2]); await delay(1200); };
+    const toasts = () => cdp.evalWorkbench(`[...document.querySelectorAll('.notifications-toasts .notification-toast')].filter(t => t.getClientRects().length).map(t => t.innerText.replace(/\\s+/g, ' ').trim())`);
+    const closeMenus = `(() => { if (document.querySelector('.menu-agent')) document.querySelector('[data-chip=target]').click(); document.querySelectorAll('[popover]:popover-open').forEach(e => e.hidePopover()); return true; })()`;
+    await until(() => tools(), t => t.codex.state === 'installed' && t.claude.state === 'installing', 90000, 250);
+    const composer = `!!document.querySelector('[data-chip=target]') && !!document.querySelector('#task')`;
+    const home = await s.editorView(composer, 60000);
+
+    // 1. While the tools install: one progress notification, nothing in the picker.
+    for (const t of THEMES) {
+      await setTheme(t);
+      await home.eval(closeMenus);
+      const shown = await until(() => toasts(), l => l && l.some(x => /Installing (Codex, )?Claude Code and OpenCode/.test(x)), 20000, 250);
+      check(`${t[1]}: one progress notification says the tools are installing`, shown.filter(x => /Installing/.test(x)).length === 1 && shown.some(x => /Installing (Codex, )?Claude Code and OpenCode/.test(x)), shown);
+      await shot(`pins-installing-${t[1]}`);
+    }
+    // 2. An agent started now waits for Claude Code ("Installing Claude Code…") and then runs.
+    const created = s.ctl('task.create', { repo, harness: 'claude', profile_id: 'system-claude', prompt: 'Say hello.', title: 'Say hello' });
+    check('the agent waits for its tool instead of failing', created.installing === 'claude' && created.run.status === 'queued', { installing: created.installing, status: created.run.status });
+    const runId = created.run.id;
+    await s.selectRun(runId);
+    for (const t of THEMES) {
+      await setTheme(t);
+      const v = await s.agentView(runId, { view: 'chat' });
+      const line = await until(() => v.eval(`document.querySelector('.harness-install')?.textContent || ''`), x => /Installing Claude Code/.test(x), 20000, 250);
+      check(`${t[1]}: the agent says it is installing Claude Code`, /Installing Claude Code…/.test(line), line);
+      await shot(`pins-agent-waits-${t[1]}`);
+    }
+    holdClaude = false;
+    const done = await until(() => s.ctl('state').runs.find(r => r.id === runId), r => r && !['queued', 'starting', 'running'].includes(r.status), 90000, 300);
+    check('then the agent ran on the installed Claude Code', done.status === 'completed', done.status);
+    // 3. OpenCode could not be installed (bounded attempts): one error notification with Retry.
+    const failed = await until(() => tools(), t => t.opencode.state === 'failed', 90000, 300);
+    check('OpenCode was refused for its integrity after its bounded attempts', /integrity/.test(failed.opencode.error || '') && failed.opencode.attempts_failed === 3, failed.opencode);
+    for (const t of THEMES) {
+      await setTheme(t);
+      await home.eval(closeMenus);
+      const shown = await until(() => toasts(), l => l && l.some(x => /OpenCode needs installing/.test(x)), 20000, 250);
+      check(`${t[1]}: one error notification "OpenCode needs installing" with Retry`, shown.filter(x => /needs installing/.test(x)).length === 1 && shown.some(x => /OpenCode needs installing/.test(x) && /\bRetry\b/.test(x)), shown);
+      await shot(`pins-failed-${t[1]}`);
+    }
+    // 4. The right tarball is back; the notification's Retry installs it.
+    files.set(served.opencode.url, served.opencode.bytes);
+    const retry = await cdp.waitFor(`(() => { const t = [...document.querySelectorAll('.notification-toast')].find(t => /OpenCode needs installing/.test(t.innerText)); const b = t && [...t.querySelectorAll('.monaco-button')].find(b => b.textContent.trim() === 'Retry'); if (!b) return null; const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`, 20000, 'Retry');
+    await cdp.click(retry.x, retry.y);
+    const settled = await until(() => tools(), t => Object.values(t).every(x => x.state === 'installed'), 60000, 300);
+    check('Retry installed OpenCode', settled.opencode.state === 'installed', settled.opencode);
+    for (const t of THEMES) {
+      await setTheme(t);
+      const shown = await until(() => toasts(), l => l && !l.some(x => /needs installing|Installing/.test(x)), 20000, 250);
+      check(`${t[1]}: no install notification is left`, true, shown);
+      await shot(`pins-installed-${t[1]}`);
+    }
+    // 5. The picker, open (no notification left to cover it): only the versions, nothing about installs.
+    for (const t of THEMES) {
+      await setTheme(t);
+      const seen = await until(async () => { await home.eval(`(() => { if (!document.querySelector('.menu-agent')) document.querySelector('[data-chip=target]').click(); return true; })()`); await delay(300);
+        return home.eval(`({ hints: Object.fromEntries([...document.querySelectorAll('.menu-agent .menu-group-toggle')].map(e => [e.querySelector('.menu-label')?.textContent, e.querySelector('.menu-hint')?.textContent || ''])), text: document.querySelector('.menu-agent')?.textContent || '' })`); },
+        x => x && x.hints.Codex !== undefined, 15000, 250);
+      check(`${t[1]}: the picker names each version and nothing about installs`, seen.hints.Codex === CODEX && seen.hints['Claude Code'] === CLAUDE && seen.hints.OpenCode === OPENCODE && !/install failed|installing|Retry|checksum|integrity/i.test(seen.text), seen);
+      await shot(`pins-picker-open-${t[1]}`);
+      await home.eval(closeMenus);
+    }
+    const list = s.ctl('harness.list');
+    for (const [h, version] of [['codex', `codex-cli ${CODEX}`], ['claude', `${CLAUDE} (Claude Code)`], ['opencode', OPENCODE]]) {
+      const x = list.find(e => e.harness === h);
+      check(`${h} runs the pinned binary in Overseer's folder`, x.installed && x.version === version && /\/harnesses\//.test(x.program || ''), { program: x.program, version: x.version });
+    }
+    check('Overseer installed its own pnpm', fs.existsSync(path.join(s.home, 'mods/pnpm/12.24.0/pnpm')));
+  } catch (error) { result.error = error.message; s.note('ERROR ' + error.stack); try { await s.screenshot('failure'); } catch {} }
+  finally {
+    s.writeLog(); fs.writeFileSync(path.join(s.evidence, 'result.json'), JSON.stringify(result, null, 2));
+    await s.quit().catch(() => {}); s.stopDaemon(); if (server) server.close();
+    const failed = result.error || result.checks.some(c => !c.ok);
+    console.log(failed ? 'SCENARIO FAILED' : 'SCENARIO PASSED', s.root); process.exit(failed ? 1 : 0);
+  }
+})();

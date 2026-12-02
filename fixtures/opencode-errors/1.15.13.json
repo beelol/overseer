@@ -1,0 +1,73 @@
+{
+  "about": "OpenCode 1.15.13 errors as it reports them, built from its source at tag v1.15.13 (not recorded from a live run): each is NamedError.toObject() ({name, data}, packages/core/src/util/error.ts) with the data MessageV2.fromError (packages/opencode/src/session/message-v2.ts) and ProviderError.parseAPICallError (packages/opencode/src/provider/error.ts) give it. `opencode run --format json` prints one as {type: \"error\", timestamp, sessionID, error} (src/cli/cmd/run.ts, emit); the server sends it as session.error's properties.error.",
+  "errors": {
+    "connection_reset": {
+      "source": "fromError, the ECONNRESET branch",
+      "error": {"name": "APIError", "data": {"message": "Connection reset by server", "isRetryable": true, "metadata": {"code": "ECONNRESET", "syscall": "read", "message": "read ECONNRESET"}}}
+    },
+    "header_timeout": {
+      "source": "fromError, ProviderError.HeaderTimeoutError",
+      "error": {"name": "APIError", "data": {"message": "Provider response headers timed out after 300000ms", "isRetryable": true, "metadata": {"code": "ProviderHeaderTimeoutError", "timeoutMs": "300000"}}}
+    },
+    "stream_broken": {
+      "source": "fromError, ProviderError.ResponseStreamError",
+      "error": {"name": "APIError", "data": {"message": "The response stream ended early", "isRetryable": true, "metadata": {"code": "ProviderResponseStreamError"}}}
+    },
+    "too_many_requests": {
+      "source": "fromError, an APICallError with status 429 through parseAPICallError (message() gives STATUS_CODES[429] when the call's message is empty and it has no body)",
+      "error": {"name": "APIError", "data": {"message": "Too Many Requests", "statusCode": 429, "isRetryable": true, "responseHeaders": {"retry-after": "7"}, "metadata": {"url": "http://127.0.0.1:11434/v1/chat/completions"}}}
+    },
+    "unavailable": {
+      "source": "fromError, an APICallError with status 503 through parseAPICallError",
+      "error": {"name": "APIError", "data": {"message": "Service Unavailable", "statusCode": 503, "isRetryable": true, "responseHeaders": {"retry-after-ms": "1500"}, "metadata": {"url": "http://127.0.0.1:11434/v1/chat/completions"}}}
+    },
+    "server_error": {
+      "source": "fromError, an APICallError with status 500 through parseAPICallError",
+      "error": {"name": "APIError", "data": {"message": "Internal Server Error", "statusCode": 500, "isRetryable": true, "metadata": {"url": "http://127.0.0.1:11434/v1/chat/completions"}}}
+    },
+    "unauthorized": {
+      "source": "fromError, an APICallError with status 401 through parseAPICallError",
+      "error": {"name": "APIError", "data": {"message": "Unauthorized", "statusCode": 401, "isRetryable": false, "metadata": {"url": "http://127.0.0.1:1234/v1/chat/completions"}}}
+    },
+    "model_not_found": {
+      "source": "fromError, an APICallError with status 404 and a body through parseAPICallError (message() joins the call's message and the body's error)",
+      "error": {"name": "APIError", "data": {"message": "Not Found: model \"qwen3-coder:30b\" not found, try pulling it first", "statusCode": 404, "isRetryable": false, "responseBody": "{\"error\":\"model \\\"qwen3-coder:30b\\\" not found, try pulling it first\"}", "metadata": {"url": "http://127.0.0.1:11434/v1/chat/completions"}}}
+    },
+    "bad_request_with_limit_words": {
+      "source": "fromError, an APICallError with status 400 and a body through parseAPICallError; its words name a limit, its status does not",
+      "error": {"name": "APIError", "data": {"message": "Bad Request: rate limit and usage limit settings are invalid", "statusCode": 400, "isRetryable": false, "responseBody": "{\"error\":\"rate limit and usage limit settings are invalid\"}", "metadata": {"url": "http://127.0.0.1:11434/v1/chat/completions"}}}
+    },
+    "stream_error_not_retryable": {
+      "source": "fromError, the default branch: ProviderError.parseStreamError's invalid_prompt",
+      "error": {"name": "APIError", "data": {"message": "Invalid prompt.", "isRetryable": false, "responseBody": "{\"type\":\"error\",\"error\":{\"code\":\"invalid_prompt\"}}"}}
+    },
+    "auth": {
+      "source": "fromError, LoadAPIKeyError as AuthError (src/session/message-error.ts)",
+      "error": {"name": "ProviderAuthError", "data": {"providerID": "lmstudio", "message": "API key is missing"}}
+    },
+    "aborted": {
+      "source": "fromError, a DOMException AbortError as AbortedError",
+      "error": {"name": "MessageAbortedError", "data": {"message": "The operation was aborted."}}
+    },
+    "context_overflow": {
+      "source": "fromError, parseAPICallError's context_overflow (Ollama's explicit overflow)",
+      "error": {"name": "ContextOverflowError", "data": {"message": "Bad Request: prompt too long; exceeded max context length by 1024 tokens", "responseBody": "{\"error\":\"prompt too long; exceeded max context length by 1024 tokens\"}"}}
+    },
+    "output_length": {
+      "source": "OutputLengthError (src/session/message-error.ts), returned by fromError as it is",
+      "error": {"name": "MessageOutputLengthError", "data": {}}
+    },
+    "quota_stream": {
+      "source": "fromError, the default branch: ProviderError.parseStreamError's insufficient_quota",
+      "error": {"name": "APIError", "data": {"message": "Quota exceeded. Check your plan and billing details.", "isRetryable": false, "responseBody": "{\"type\":\"error\",\"error\":{\"code\":\"insufficient_quota\"}}"}}
+    },
+    "quota_http": {
+      "source": "fromError, an APICallError with status 429 and the provider's insufficient_quota body through parseAPICallError (message() joins the call's message and the body's error.message)",
+      "error": {"name": "APIError", "data": {"message": "Too Many Requests: You exceeded your current quota.", "statusCode": 429, "isRetryable": true, "responseBody": "{\"error\":{\"message\":\"You exceeded your current quota.\",\"type\":\"insufficient_quota\",\"code\":\"insufficient_quota\"}}", "metadata": {"url": "http://127.0.0.1:8080/v1/chat/completions"}}}
+    },
+    "unknown_with_quota_words": {
+      "source": "fromError, any other Error as NamedError.Unknown; its words name a usage limit, its type does not",
+      "error": {"name": "UnknownError", "data": {"message": "You've hit your usage limit. Quota exceeded; network is down"}}
+    }
+  }
+}

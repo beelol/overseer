@@ -1,0 +1,17 @@
+# Accounts, as the Mac knows them.
+appId: ${APP}
+---
+- launchApp:
+    stopApp: true
+- runFlow: to-agents.yaml
+- tapOn:
+    id: "agents.menu"
+    retryTapIfNoChange: true
+- tapOn:
+    id: "agents.menu.accounts"
+- extendedWaitUntil:
+    visible:
+      id: "accounts.screen"
+    timeout: 30000
+- assertVisible:
+    id: "accounts.list"

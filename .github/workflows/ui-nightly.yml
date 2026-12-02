@@ -1,0 +1,50 @@
+# Packaged UI fixtures run only when explicitly dispatched; no nightly schedule. They run in the
+# standalone app built from the pinned VSCodium archive (scripts/test-ui-hosts.js), never VS Code,
+# so nothing installs VS Code here.
+name: ui-nightly
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ui:
+    runs-on: macos-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - name: Tooling for the VSIX
+        run: |
+          npm ci --prefix extension/branch-diff/tooling/review --ignore-scripts
+          npm ci --prefix extension/tooling/vsce --ignore-scripts
+      - name: Every test
+        run: scripts/test-all
+      - name: Collect this run's evidence
+        id: collect
+        if: always()
+        # Only files this run created or changed (git sees them as new or modified), never the
+        # tracked evidence already in the checkout (AC-335). Scenarios use synthetic accounts only.
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/ui-evidence"
+          mkdir -p "$out"
+          git ls-files --others --modified --exclude-standard -- docs/verification/evidence/ui > "$RUNNER_TEMP/ui-evidence.list"
+          while IFS= read -r f; do
+            [ -f "$f" ] || continue
+            mkdir -p "$out/$(dirname "$f")"
+            cp "$f" "$out/$f"
+          done < "$RUNNER_TEMP/ui-evidence.list"
+          echo "$(wc -l < "$RUNNER_TEMP/ui-evidence.list") files from this run"
+      - name: Evidence
+        if: always() && steps.collect.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ui-evidence
+          path: ${{ runner.temp }}/ui-evidence
+          if-no-files-found: warn

@@ -1,0 +1,27 @@
+# Secret scanning for the release tree (CI: release-hygiene).
+# The default rules apply; the allowlist below names reviewed synthetic test values only.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Synthetic tokens and hashes in tests and fixtures"
+regexTarget = "match"
+regexes = [
+  '''0123456789abcdef(0123456789abcdef)*''',
+  '''00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff''',
+  '''Bearer alice-test''',
+  '''KEYS = '123456789abc'?''',
+  '''editor\.secretToken''',
+  '''req-[0-9a-f]{32}''',
+]
+
+[[allowlists]]
+description = "Content hashes and schema names that look like keys"
+regexTarget = "line"
+regexes = [
+  '''hostApiSha256''',
+  '''API_(SOURCE|SHA256)=''',
+  '''ChatgptAuthTokensRefreshParams\.json''',
+  '''tokens\.css''',
+  '''Declined items and executor ruling''',
+]

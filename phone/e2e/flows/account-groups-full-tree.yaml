@@ -1,0 +1,46 @@
+# The full tree as a setting, as on the Mac (AC-310, AC-320): every provider under each group,
+# "No accounts" where a group has none; switched back, the short tree again.
+appId: ${APP}
+---
+- launchApp:
+    stopApp: true
+- runFlow: to-agents.yaml
+- tapOn:
+    id: "agents.menu"
+    retryTapIfNoChange: true
+- tapOn:
+    id: "agents.menu.settings"
+- scrollUntilVisible:
+    element:
+      id: "settings.accounts.fullTree"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: "settings.accounts.fullTree"
+- tapOn:
+    id: "settings.back"
+- tapOn:
+    id: "agents.menu"
+    retryTapIfNoChange: true
+- tapOn:
+    id: "agents.menu.accounts"
+- scrollUntilVisible:
+    element:
+      id: "accounts.provider.${WORK}.openai.empty"
+    direction: DOWN
+    timeout: 15000
+- takeScreenshot: account-groups-full-tree
+- tapOn:
+    id: "accounts.back"
+- tapOn:
+    id: "agents.menu"
+    retryTapIfNoChange: true
+- tapOn:
+    id: "agents.menu.settings"
+- scrollUntilVisible:
+    element:
+      id: "settings.accounts.fullTree"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: "settings.accounts.fullTree"

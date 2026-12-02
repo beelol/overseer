@@ -1,0 +1,75 @@
+# Account groups on the phone, for the layout previews (AC-320, AC-321, AC-324, AC-326): the
+# Accounts screen grouped with each group's and account's checkbox and Move, Overseer's "Use" chip and its sheet,
+# and an agent's "Groups and accounts" sheet from its More menu.
+appId: ${APP}
+---
+- launchApp:
+    stopApp: true
+- runFlow: to-agents.yaml
+- tapOn:
+    id: "agents.menu"
+    retryTapIfNoChange: true
+- tapOn:
+    id: "agents.menu.accounts"
+- extendedWaitUntil:
+    visible:
+      id: "accounts.group.${WORK}.check"
+    timeout: 30000
+- takeScreenshot: accounts-${THEME}
+- scrollUntilVisible:
+    element:
+      id: "accounts.move.open.${WORK_ACCOUNT}"
+    direction: DOWN
+    centerElement: true
+    timeout: 15000
+- takeScreenshot: accounts-work-${THEME}
+- tapOn:
+    id: "accounts.move.open.${WORK_ACCOUNT}"
+- extendedWaitUntil:
+    visible:
+      id: "accounts.move.personal"
+    timeout: 10000
+- takeScreenshot: accounts-move-${THEME}
+- tapOn:
+    id: "accounts.move.close"
+- tapOn:
+    id: "accounts.back"
+- extendedWaitUntil:
+    visible:
+      id: "agents.screen"
+    timeout: 15000
+- tapOn:
+    id: "agents.back"
+- extendedWaitUntil:
+    visible:
+      id: "overseer.use"
+    timeout: 30000
+- takeScreenshot: overseer-use-${THEME}
+- tapOn:
+    id: "overseer.use"
+- extendedWaitUntil:
+    visible:
+      id: "overseer.use.sheet.group.${WORK}"
+    timeout: 10000
+- takeScreenshot: overseer-use-open-${THEME}
+- tapOn:
+    id: "overseer.use.sheet.close"
+- runFlow: to-agents.yaml
+- tapOn:
+    text: "${TASK}"
+    retryTapIfNoChange: true
+- extendedWaitUntil:
+    visible:
+      id: "agent.more"
+    timeout: 30000
+- takeScreenshot: agent-head-${THEME}
+- tapOn:
+    id: "agent.more"
+    retryTapIfNoChange: true
+- tapOn:
+    id: "agent.more.accounts"
+- extendedWaitUntil:
+    visible:
+      id: "agent.accounts.group.${WORK}"
+    timeout: 10000
+- takeScreenshot: agent-accounts-${THEME}

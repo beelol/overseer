@@ -1,0 +1,794 @@
+//! Pinned agent tools: Overseer runs the exact versions of
+//! Codex, Claude Code and OpenCode named in `daemon/harness-pins.json`, never whatever is on the Mac.
+//!
+//! - **Pins.** One checked-in file: per tool the version and, per platform, the npm platform
+//!   package (name, version, the registry's sha512 integrity) and the binary's path in it. Each
+//!   pin's pnpm lockfile is that one package, limited to its platform (`supportedArchitectures`),
+//!   generated from the pin and checked in beside it (`daemon/harness-pins/`). The owner bumps
+//!   pins by hand; there is no updater.
+//! - **Install.** On start the daemon installs Overseer's pinned pnpm (`mods::pnpm`), then the three
+//!   tools, in the background, through the same path as npm mods (`mods::build::pnpm_install`):
+//!   the registry's advisories for the locked set (fail closed), each tarball checked against its
+//!   integrity, a loopback mirror, `pnpm install --offline --frozen-lockfile` in the sandbox, into
+//!   `<data>/harnesses/<tool>/<version>/`. The binary must report the pinned version; its SHA-256
+//!   and file identity are kept in a receipt. No sudo; nothing on the owner's PATH or global
+//!   installs is read, run or changed; once installed nothing needs the network.
+//! - **Deterministic repair.** Before each launch the binary is checked against its receipt (its
+//!   metadata, else its SHA-256). A missing or changed binary, or one that cannot be executed,
+//!   is reinstalled from the kept, verified tarball and the launch tried once more. A launch
+//!   waits for an install rather than failing. A failed install is tried again after fixed
+//!   delays (5 s, 30 s, 2 min); after the last one the owner gets one alert with a Retry.
+//! - **A changed pin** installs the new version the same way; launches switch once it verified;
+//!   the old version is removed once no run of that tool is active.
+
+use crate::daemon::{now, Daemon};
+use crate::mods::build::{self as pbuild, Locked, Package};
+use crate::paths;
+use anyhow::{anyhow, bail, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, VecDeque};
+use std::io::Read;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+pub const PINS_JSON: &str = include_str!("../harness-pins.json");
+pub const TOOLS: &[&str] = &["codex", "claude", "opencode"];
+/// The checked-in lockfiles, which must be what `lockfile` makes of each pin.
+pub const LOCKS: &[(&str, &str, &str)] = &[
+    ("codex", "darwin-arm64", include_str!("../harness-pins/codex-darwin-arm64.pnpm-lock.yaml")),
+    ("codex", "darwin-x64", include_str!("../harness-pins/codex-darwin-x64.pnpm-lock.yaml")),
+    ("claude", "darwin-arm64", include_str!("../harness-pins/claude-darwin-arm64.pnpm-lock.yaml")),
+    ("claude", "darwin-x64", include_str!("../harness-pins/claude-darwin-x64.pnpm-lock.yaml")),
+    ("opencode", "darwin-arm64", include_str!("../harness-pins/opencode-darwin-arm64.pnpm-lock.yaml")),
+    ("opencode", "darwin-x64", include_str!("../harness-pins/opencode-darwin-x64.pnpm-lock.yaml")),
+];
+/// Fixed delays before the second, third and fourth attempt of a failed install.
+const BACKOFF_MS: &[u64] = &[5_000, 30_000, 120_000];
+const INSTALL_DEADLINE: Duration = Duration::from_secs(20 * 60);
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Platform {
+    pub package: String,
+    pub package_version: String,
+    pub integrity: String,
+    pub binary: String,
+    pub os: String,
+    pub cpu: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_engine: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Tool {
+    pub name: String,
+    pub version: String,
+    /// What `--version` prints for this version (shown; the check is that it names `version`).
+    pub reports: String,
+    pub platforms: BTreeMap<String, Platform>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Pins {
+    pub schema: u32,
+    #[serde(default)]
+    pub about: String,
+    pub tools: BTreeMap<String, Tool>,
+}
+
+fn safe_relative(text: &str) -> Result<PathBuf> {
+    let path = Path::new(text);
+    if text.is_empty() || text.len() > 1024 || path.components().any(|c| !matches!(c, Component::Normal(_))) {
+        bail!("{text:?} is not a plain relative path");
+    }
+    Ok(path.to_path_buf())
+}
+
+/// Parses and checks a pin file: known tools, plain versions, registry packages, sha512 integrity.
+pub fn parse(text: &str) -> Result<Pins> {
+    let pins: Pins = serde_json::from_str(text).map_err(|e| anyhow!("the harness pin file does not parse: {e}"))?;
+    if pins.schema != 2 {
+        bail!("the harness pin file has schema {}, not 2", pins.schema);
+    }
+    let plain = |v: &str| !v.is_empty() && v.len() <= 64 && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-');
+    for (id, tool) in &pins.tools {
+        if !TOOLS.contains(&id.as_str()) {
+            bail!("the harness pin file names an unknown tool {id:?}");
+        }
+        if !plain(&tool.version) {
+            bail!("{id}: version {:?} is not a plain version", tool.version);
+        }
+        if tool.platforms.is_empty() {
+            bail!("{id}: no platform is pinned");
+        }
+        for (platform, p) in &tool.platforms {
+            if !plain(&p.package_version) || !p.package_version.starts_with(&tool.version) {
+                bail!("{id} {platform}: package version {:?} is not version {}", p.package_version, tool.version);
+            }
+            let name_ok = p.package.len() <= 214 && p.package.split('/').count() <= 2
+                && p.package.trim_start_matches('@').split('/').all(|s| !s.is_empty() && !s.starts_with('.') && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-_.".contains(&b)));
+            if !name_ok {
+                bail!("{id} {platform}: {:?} is not an npm package name", p.package);
+            }
+            let b64 = p.integrity.strip_prefix("sha512-").ok_or_else(|| anyhow!("{id} {platform}: integrity is not sha512"))?;
+            use base64::Engine as _;
+            if base64::engine::general_purpose::STANDARD.decode(b64).map(|b| b.len()).ok() != Some(64) {
+                bail!("{id} {platform}: integrity is not a sha512 digest");
+            }
+            safe_relative(&p.binary).map_err(|e| anyhow!("{id} {platform}: binary {e}"))?;
+            if !["darwin", "linux"].contains(&p.os.as_str()) || !["arm64", "x64"].contains(&p.cpu.as_str()) {
+                bail!("{id} {platform}: os {} / cpu {} is not a platform Overseer runs on", p.os, p.cpu);
+            }
+            if p.node_engine.as_deref().is_some_and(|e| e.contains('\'') || e.contains('\n')) {
+                bail!("{id} {platform}: node_engine is not plain");
+            }
+        }
+    }
+    Ok(pins)
+}
+
+/// A pin's pnpm lockfile: its one platform package, from the registry by integrity.
+pub fn lockfile(p: &Platform) -> String {
+    let key = if p.package.starts_with('@') { format!("'{}'", p.package) } else { p.package.clone() };
+    let entry = if p.package.starts_with('@') { format!("'{}@{}'", p.package, p.package_version) } else { format!("{}@{}", p.package, p.package_version) };
+    let engines = p.node_engine.as_ref().map(|e| format!("    engines: {{node: '{e}'}}\n")).unwrap_or_default();
+    format!("lockfileVersion: '9.0'\n\nsettings:\n  autoInstallPeers: true\n  excludeLinksFromLockfile: false\n\nimporters:\n\n  .:\n    dependencies:\n      {key}:\n        specifier: {v}\n        version: {v}\n\npackages:\n\n  {entry}:\n    resolution: {{integrity: {i}}}\n{engines}    cpu: [{cpu}]\n    os: [{os}]\n\nsnapshots:\n\n  {entry}: {{}}\n",
+        v = p.package_version, i = p.integrity, cpu = p.cpu, os = p.os)
+}
+
+/// The project pnpm installs: the package, only for its own platform, with no install scripts.
+fn project(p: &Platform) -> (String, String) {
+    let manifest = json!({"name": "overseer-harness", "private": true, "dependencies": {p.package.clone(): p.package_version.clone()}});
+    let workspace = format!("nodeLinker: hoisted\npackageImportMethod: copy\nstrictDepBuilds: true\nminimumReleaseAge: 0\n\
+        verifyStoreIntegrity: true\nsideEffectsCache: false\nenablePrePostScripts: false\nautoInstallPeers: true\nexcludeLinksFromLockfile: false\n\
+        supportedArchitectures:\n  os: [{}]\n  cpu: [{}]\n", p.os, p.cpu);
+    (format!("{}\n", serde_json::to_string_pretty(&manifest).unwrap_or_default()), workspace)
+}
+
+/// The pins this daemon uses: the checked-in file, or (a dev or test daemon only) the file
+/// `OVERSEER_TEST_HARNESS_PINS` names.
+pub fn pins() -> &'static std::result::Result<Pins, String> {
+    static PINS: OnceLock<std::result::Result<Pins, String>> = OnceLock::new();
+    PINS.get_or_init(|| {
+        let text = match test_env("OVERSEER_TEST_HARNESS_PINS") {
+            Some(file) => std::fs::read_to_string(&file).map_err(|e| format!("{file}: {e}"))?,
+            None => PINS_JSON.to_string(),
+        };
+        parse(&text).map_err(|e| e.to_string())
+    })
+}
+
+/// A test hook, honoured only by a dev or test daemon (never the standard one).
+fn test_env(key: &str) -> Option<String> {
+    if !paths::separate_instance() && !cfg!(test) {
+        return None;
+    }
+    crate::test_hooks::var(key).ok().filter(|v| !v.is_empty())
+}
+
+pub fn platform_key() -> &'static str {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "aarch64") => "darwin-arm64",
+        ("macos", "x86_64") => "darwin-x64",
+        _ => "unsupported",
+    }
+}
+
+/// The pinned tool a harness runs.
+pub fn tool_for(harness: &str) -> Option<&'static str> {
+    match harness {
+        "codex" | "codex-app" => Some("codex"),
+        "claude" => Some("claude"),
+        "opencode" | "opencode-serve" => Some("opencode"),
+        _ => None,
+    }
+}
+
+fn harnesses_of(tool: &str) -> &'static [&'static str] {
+    match tool {
+        "codex" => &["codex", "codex-app"],
+        "claude" => &["claude"],
+        "opencode" => &["opencode", "opencode-serve"],
+        _ => &[],
+    }
+}
+
+pub fn root() -> PathBuf {
+    paths::data_dir().join("harnesses")
+}
+
+fn pin(tool: &str) -> Result<(&'static Tool, &'static Platform)> {
+    let pins = pins().as_ref().map_err(|e| anyhow!("{e}"))?;
+    let t = pins.tools.get(tool).ok_or_else(|| anyhow!("{tool} is not pinned"))?;
+    let p = t.platforms.get(platform_key()).ok_or_else(|| anyhow!("{} {} is not pinned for {}", t.name, t.version, platform_key()))?;
+    Ok((t, p))
+}
+
+/// Whether a launch override (`OVERSEER_<TOOL>_PATH`) stands in for the pin: tests and dev daemons.
+pub fn overridden(tool: &str) -> bool {
+    std::env::var_os(format!("OVERSEER_{}_PATH", tool.to_ascii_uppercase())).is_some()
+}
+
+/// Whether a launch of `harness` goes through a pinned tool (no override stands in).
+pub fn pinned(harness: &str) -> Option<&'static str> {
+    tool_for(harness).filter(|t| !overridden(t) && pin(t).is_ok())
+}
+
+// ------------------------------------------------------------------ the receipt and its check
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+struct Receipt {
+    schema: u32,
+    tool: String,
+    version: String,
+    package: String,
+    package_version: String,
+    integrity: String,
+    lock_sha256: String,
+    binary: String,
+    binary_sha256: String,
+    /// The binary's identity when it was last checked in full: length, modified, changed, inode.
+    identity: (u64, i64, i64, u64),
+    reported: String,
+    pnpm: String,
+    advisories: Value,
+    installed_ms: i64,
+    duration_ms: u64,
+    phases_ms: BTreeMap<String, u64>,
+}
+
+fn identity(meta: &std::fs::Metadata) -> (u64, i64, i64, u64) {
+    (meta.len(), meta.mtime() * 1_000_000_000 + meta.mtime_nsec(), meta.ctime() * 1_000_000_000 + meta.ctime_nsec(), meta.ino())
+}
+
+fn sha256_file(path: &Path) -> Result<String> {
+    let mut f = std::fs::File::open(path)?;
+    let mut h = Sha256::new();
+    let mut buf = vec![0u8; 1 << 16];
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+    }
+    Ok(format!("{:x}", h.finalize()))
+}
+
+fn version_dir(tool: &str, version: &str) -> PathBuf {
+    root().join(tool).join(version)
+}
+
+fn binary_in(dir: &Path, p: &Platform) -> PathBuf {
+    dir.join("package/node_modules").join(&p.package).join(&p.binary)
+}
+
+/// Why the installed binary in `dir` cannot be used, if it cannot: its receipt must match the pin,
+/// and the binary its receipt (by identity, else by SHA-256, recorded again when it matches).
+fn check_dir(dir: &Path, tool: &str) -> std::result::Result<PathBuf, String> {
+    check_install(dir, tool, true)
+}
+
+/// `check_dir` for an install this daemon may only read (the standard Overseer's, from a dev
+/// daemon): a binary that matches by SHA-256 is used, and its receipt is left as it is.
+fn check_dir_read_only(dir: &Path, tool: &str) -> std::result::Result<PathBuf, String> {
+    check_install(dir, tool, false)
+}
+
+fn check_install(dir: &Path, tool: &str, record: bool) -> std::result::Result<PathBuf, String> {
+    let (t, p) = pin(tool).map_err(|e| e.to_string())?;
+    let receipt_path = dir.join("receipt.json");
+    let mut receipt: Receipt = std::fs::read(&receipt_path).ok().and_then(|b| serde_json::from_slice(&b).ok()).ok_or("not installed")?;
+    if receipt.schema != 2 || receipt.tool != tool || receipt.version != t.version || receipt.integrity != p.integrity || receipt.binary != p.binary
+        || receipt.lock_sha256 != format!("{:x}", Sha256::digest(lockfile(p).as_bytes())) {
+        return Err("installed for another pin".into());
+    }
+    let binary = binary_in(dir, p);
+    let meta = std::fs::symlink_metadata(&binary).map_err(|_| "its binary is missing".to_string())?;
+    if !meta.is_file() {
+        return Err("its binary is not a file".into());
+    }
+    if std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o100 == 0 {
+        return Err("its binary cannot be executed".into());
+    }
+    if identity(&meta) == receipt.identity {
+        return Ok(binary);
+    }
+    if sha256_file(&binary).ok().as_deref() != Some(receipt.binary_sha256.as_str()) {
+        return Err("its binary changed after it was installed".into());
+    }
+    if record {
+        receipt.identity = identity(&meta);
+        let _ = std::fs::write(&receipt_path, serde_json::to_vec_pretty(&receipt).unwrap_or_default());
+    }
+    Ok(binary)
+}
+
+/// The pinned binary, when that exact version is installed and still what was installed: in this
+/// daemon's own folder, or (a dev daemon with `OVERSEER_HARNESS_FROM_STANDARD=1`, as `scripts/dev`
+/// sets for the owner's logins) the standard Overseer's, read only.
+pub fn installed(tool: &str) -> Option<PathBuf> {
+    let (t, _) = pin(tool).ok()?;
+    check_dir(&version_dir(tool, &t.version), tool).ok().or_else(|| {
+        (paths::separate_instance() && std::env::var("OVERSEER_HARNESS_FROM_STANDARD").ok().as_deref() == Some("1"))
+            .then(|| check_dir_read_only(&paths::standard_data_dir().join("harnesses").join(tool).join(&t.version), tool).ok()).flatten()
+    })
+}
+
+// ------------------------------------------------------------------ state
+
+#[derive(Default, Clone)]
+struct ToolState {
+    installing: bool,
+    /// The last attempt's failure, and how many attempts in a row failed.
+    error: Option<String>,
+    failures: usize,
+    /// After the bounded attempts: waits for the owner's Retry (one alert).
+    gave_up: bool,
+}
+
+struct Shared {
+    tools: Mutex<BTreeMap<String, ToolState>>,
+    changed: Condvar,
+    queue: Mutex<Option<std::sync::mpsc::Sender<String>>>,
+}
+
+fn shared() -> &'static Shared {
+    static S: OnceLock<Shared> = OnceLock::new();
+    S.get_or_init(|| Shared { tools: Mutex::new(BTreeMap::new()), changed: Condvar::new(), queue: Mutex::new(None) })
+}
+
+fn with_state<R>(tool: &str, f: impl FnOnce(&mut ToolState) -> R) -> R {
+    let mut map = shared().tools.lock().unwrap_or_else(|e| e.into_inner());
+    let r = f(map.entry(tool.to_string()).or_default());
+    shared().changed.notify_all();
+    r
+}
+
+fn enqueue(request: &str) -> bool {
+    let queue = shared().queue.lock().unwrap_or_else(|e| e.into_inner());
+    queue.as_ref().is_some_and(|tx| tx.send(request.to_string()).is_ok())
+}
+
+/// A launch needs `tool`: install (or repair) it in the background. Never blocks.
+pub fn wanted(tool: &str) {
+    if overridden(tool) || installed(tool).is_some() {
+        return;
+    }
+    let start = with_state(tool, |s| { let go = !s.installing && !s.gave_up; if go { s.installing = true; } go });
+    if start && !enqueue(tool) {
+        with_state(tool, |s| s.installing = false);
+    }
+}
+
+/// What every surface shows about a tool's pin: its version and whether it is ready.
+pub fn status(tool: &str) -> Value {
+    let (t, p) = match pin(tool) {
+        Ok(found) => found,
+        Err(e) => return json!({"tool": tool, "state": "unpinned", "error": e.to_string()}),
+    };
+    let s = shared().tools.lock().unwrap_or_else(|e| e.into_inner()).get(tool).cloned().unwrap_or_default();
+    let ready = installed(tool);
+    // A tool an override stands in for (OVERSEER_<TOOL>_PATH: a dev or test daemon's fixture) is
+    // never installed by this daemon, so it is neither missing nor installing.
+    let state_word = if ready.is_some() { "installed" } else if overridden(tool) { "overridden" } else if s.gave_up { "failed" } else if s.installing { "installing" } else { "missing" };
+    json!({
+        "tool": tool, "name": t.name, "version": t.version, "reports": t.reports, "state": state_word,
+        "program": ready, "error": s.error, "attempts_failed": s.failures,
+        "source": {"package": p.package, "package_version": p.package_version, "integrity": p.integrity},
+    })
+}
+
+// ------------------------------------------------------------------ install
+
+/// Whether this daemon may fetch from the registry now; the reason when not.
+fn may_download() -> Result<()> {
+    if cfg!(test) {
+        bail!("unit tests never download");
+    }
+    let fixture = crate::test_hooks::var_os("OVERSEER_TEST_GITHUB_BASE").is_some() && crate::test_hooks::var_os("OVERSEER_TEST_URL_BASE").is_some();
+    if paths::separate_instance() && !fixture && std::env::var("OVERSEER_HARNESS_DOWNLOADS").ok().as_deref() != Some("1") {
+        bail!("a dev or test daemon does not download agent tools (OVERSEER_HARNESS_DOWNLOADS=1 allows it)");
+    }
+    Ok(())
+}
+
+fn reported_version(binary: &Path) -> Result<String> {
+    let mut child = std::process::Command::new(binary).arg("--version").current_dir(crate::adapters::neutral_dir()).env_clear()
+        .envs(crate::adapters::probe_env(&binary.display().to_string()))
+        .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn()
+        .map_err(|e| anyhow!("the installed binary could not be run: {e}"))?;
+    let started = Instant::now();
+    while child.try_wait()?.is_none() {
+        if started.elapsed() > Duration::from_secs(30) {
+            let _ = child.kill();
+            let _ = child.wait();
+            bail!("the installed binary did not say its version within 30 seconds");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let mut text = String::new();
+    if let Some(mut out) = child.stdout.take() {
+        let _ = out.read_to_string(&mut text);
+    }
+    Ok(text.lines().next().unwrap_or_default().trim().to_string())
+}
+
+/// Installs the pinned version of `tool` with Overseer's pnpm. Blocking; the worker calls it.
+/// `force` reinstalls even a version that checks out (a launch could not execute it).
+pub fn install(tool: &str, force: bool) -> Result<PathBuf> {
+    let (t, p) = pin(tool)?;
+    let final_dir = version_dir(tool, &t.version);
+    if !force {
+        if let Ok(ready) = check_dir(&final_dir, tool) {
+            return Ok(ready);
+        }
+    }
+    let started = Instant::now();
+    let lock = lockfile(p);
+    let locked: Vec<Locked> = pbuild::read_lock(&lock, &Package { name: p.package.clone(), version: p.package_version.clone(), integrity: p.integrity.clone() })?;
+    if locked.len() != 1 {
+        bail!("a harness lockfile locks exactly its platform package");
+    }
+    let phases = std::cell::RefCell::new(BTreeMap::new());
+    let mut lap = Instant::now();
+    let mut mark = |name: &str| { phases.borrow_mut().insert(name.to_string(), lap.elapsed().as_millis() as u64); lap = Instant::now(); };
+    // Reinstalling from the kept, verified tarball needs no network; a first install does.
+    let kept = paths::mods_dir().join("build-inputs/packages").join(format!("{}.tgz", blake3::hash(p.integrity.as_bytes()).to_hex()));
+    if !kept.is_file() {
+        may_download()?;
+    }
+    let advisories = match pbuild::check_advisories(&locked) {
+        Ok(a) => a,
+        // A repair from the kept tarball was checked when it was first installed.
+        Err(_) if kept.is_file() && final_dir.join("receipt.json").is_file() => json!({"offline_repair": true}),
+        Err(e) => return Err(e),
+    };
+    mark("advisories");
+    let pnpm = crate::mods::pnpm::ensure()?;
+    mark("pnpm");
+    let dir = root().join(tool);
+    paths::ensure_private_dir(&dir)?;
+    let stage = dir.join(format!(".staging-{}", uuid::Uuid::new_v4().simple()));
+    paths::ensure_private_dir(&stage)?;
+    let result = (|| -> Result<PathBuf> {
+        let stage = std::fs::canonicalize(&stage)?;
+        let runtime = stage.join("runtime");
+        paths::ensure_private_dir(&runtime)?;
+        let (manifest, workspace) = project(p);
+        pbuild::pnpm_install(&pbuild::PnpmProject { stage: &stage, runtime: &runtime, manifest: &manifest, workspace: &workspace,
+            lock: &lock, locked: &locked, deadline: Instant::now() + INSTALL_DEADLINE }, &pnpm, &mut mark)?;
+        let _ = std::fs::remove_dir_all(stage.join("scratch"));
+        let _ = std::fs::remove_dir_all(&runtime);
+        let binary = binary_in(&stage, p);
+        let meta = std::fs::symlink_metadata(&binary).map_err(|_| anyhow!("the package has no {}", p.binary))?;
+        if !meta.is_file() {
+            bail!("{} in the package is not a file", p.binary);
+        }
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755))?;
+        }
+        let reported = reported_version(&binary)?;
+        if !reported.split(|c: char| c.is_whitespace() || c == '(' || c == ')').any(|w| w == t.version) {
+            bail!("the installed binary says {reported:?}, not version {}", t.version);
+        }
+        mark("check");
+        let receipt = Receipt {
+            schema: 2, tool: tool.into(), version: t.version.clone(), package: p.package.clone(), package_version: p.package_version.clone(),
+            integrity: p.integrity.clone(), lock_sha256: format!("{:x}", Sha256::digest(lock.as_bytes())), binary: p.binary.clone(),
+            binary_sha256: sha256_file(&binary)?, identity: (0, 0, 0, 0), reported, pnpm: pnpm.version.clone(), advisories,
+            installed_ms: now(), duration_ms: started.elapsed().as_millis() as u64, phases_ms: phases.borrow().clone(),
+        };
+        std::fs::write(stage.join("receipt.json"), serde_json::to_vec_pretty(&receipt)?)?;
+        if final_dir.exists() {
+            let old = dir.join(format!(".replaced-{}", uuid::Uuid::new_v4().simple()));
+            std::fs::rename(&final_dir, &old)?;
+            let _ = std::fs::remove_dir_all(&old);
+        }
+        std::fs::rename(&stage, &final_dir)?;
+        check_dir(&final_dir, tool).map_err(|e| anyhow!("the installed {} {} does not verify: {e}", t.name, t.version))
+    })();
+    let _ = std::fs::remove_dir_all(&stage);
+    result
+}
+
+/// Removes versions of `tool` other than the pinned one, unless a run of that tool is active;
+/// returns what was removed.
+pub fn remove_old(tool: &str, active: bool) -> Vec<String> {
+    let Ok((t, _)) = pin(tool) else { return vec![] };
+    if active || check_dir(&version_dir(tool, &t.version), tool).is_err() {
+        return vec![];
+    }
+    let busy = shared().tools.lock().unwrap_or_else(|e| e.into_inner()).get(tool).is_some_and(|s| s.installing);
+    let mut removed = vec![];
+    if let Ok(entries) = std::fs::read_dir(root().join(tool)) {
+        for e in entries.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            if name == t.version || (busy && name.starts_with('.')) {
+                continue;
+            }
+            if std::fs::remove_dir_all(e.path()).or_else(|_| std::fs::remove_file(e.path())).is_ok() {
+                removed.push(name);
+            }
+        }
+    }
+    removed
+}
+
+fn active_runs(d: &Daemon, tool: &str) -> bool {
+    let harnesses = harnesses_of(tool);
+    let store = d.store.lock().unwrap_or_else(|e| e.into_inner());
+    let list = harnesses.iter().map(|h| format!("'{h}'")).collect::<Vec<_>>().join(",");
+    store.conn.query_row(
+        &format!("SELECT COUNT(*) FROM runs WHERE harness IN ({list}) AND status IN ('starting','running','waiting_for_user','waiting_for_connection','waiting_for_memory','unknown','disconnected')"),
+        [], |r| r.get::<_, i64>(0)).map(|n| n > 0).unwrap_or(true)
+}
+
+fn emit(d: &Daemon, payload: Value) {
+    let _ = d.emit(None, None, "harness_install", "daemon", "exact", payload);
+}
+
+fn backoff() -> Vec<u64> {
+    test_env("OVERSEER_TEST_HARNESS_BACKOFF_MS").map(|v| v.split(',').filter_map(|n| n.trim().parse().ok()).collect()).unwrap_or_else(|| BACKOFF_MS.to_vec())
+}
+
+/// One tool, installed (or repaired) with the bounded, fixed retries.
+fn run_one(d: &Daemon, tool: &str, force: bool) {
+    if overridden(tool) || pin(tool).is_err() {
+        with_state(tool, |s| s.installing = false);
+        return;
+    }
+    let name = pin(tool).map(|(t, _)| format!("{} {}", t.name, t.version)).unwrap_or_default();
+    with_state(tool, |s| { s.installing = true; s.gave_up = false; });
+    emit(d, json!({"tool": tool, "installing": true, "name": name}));
+    let delays = backoff();
+    let mut attempt = 0usize;
+    let result = loop {
+        match install(tool, force && attempt == 0) {
+            Ok(p) => break Ok(p),
+            Err(e) => {
+                let message = crate::redact::redact(&e.to_string());
+                crate::log(&format!("harnesses: {name} attempt {} failed: {message}", attempt + 1));
+                with_state(tool, |s| { s.error = Some(message.clone()); s.failures = attempt + 1; });
+                if attempt >= delays.len() {
+                    break Err(message);
+                }
+                std::thread::sleep(Duration::from_millis(delays[attempt]));
+                attempt += 1;
+            }
+        }
+    };
+    match result {
+        Ok(program) => {
+            with_state(tool, |s| *s = ToolState::default());
+            crate::log(&format!("harnesses: {name} installed at {}", program.display()));
+            emit(d, json!({"tool": tool, "installed": true, "name": name}));
+            let removed = remove_old(tool, active_runs(d, tool));
+            if !removed.is_empty() {
+                crate::log(&format!("harnesses: removed {tool} {}", removed.join(", ")));
+            }
+        }
+        Err(message) => {
+            with_state(tool, |s| { s.installing = false; s.gave_up = true; });
+            emit(d, json!({"tool": tool, "failed": message, "name": name}));
+        }
+    }
+}
+
+fn request_of(text: String) -> (String, bool) {
+    match text.strip_prefix("repair:") { Some(t) => (t.to_string(), true), None => (text, false) }
+}
+
+/// Starts the worker: every pinned tool not installed yet, one at a time, Overseer's pnpm first
+/// (the first install brings it); later requests (a launch, a repair, a Retry) come through the
+/// queue.
+pub fn start(d: Arc<Daemon>) {
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    *shared().queue.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
+    let mut pending: VecDeque<(String, bool)> = TOOLS.iter().filter(|t| pinned(t).is_some() && installed(t).is_none())
+        .map(|t| (t.to_string(), false)).collect();
+    for (t, _) in pending.iter() {
+        with_state(t, |s| s.installing = true);
+    }
+    let _ = std::thread::Builder::new().name("harness-pins".into()).spawn(move || {
+        if !pending.is_empty() {
+            emit(&d, json!({"starting": pending.iter().map(|(t, _)| t.clone()).collect::<Vec<_>>()}));
+            // Overseer's pnpm before any tool; a failure here is retried with the first tool.
+            if let Err(e) = crate::mods::pnpm::ensure() {
+                crate::log(&format!("harnesses: Overseer's pnpm was not installed yet: {e}"));
+            }
+        }
+        for t in TOOLS {
+            if installed(t).is_some() {
+                remove_old(t, active_runs(&d, t));
+            }
+        }
+        let sweep = test_env("OVERSEER_TEST_HARNESS_SWEEP_MS").and_then(|v| v.parse().ok()).unwrap_or(600_000u64);
+        loop {
+            while let Ok(request) = rx.try_recv() {
+                let (tool, force) = request_of(request);
+                match pending.iter_mut().find(|(t, _)| *t == tool) {
+                    Some(entry) => entry.1 |= force,
+                    None => pending.push_back((tool, force)),
+                }
+            }
+            if let Some((tool, force)) = pending.pop_front() {
+                if force || installed(&tool).is_none() {
+                    run_one(&d, &tool, force);
+                } else {
+                    with_state(&tool, |s| *s = ToolState::default());
+                }
+                continue;
+            }
+            match rx.recv_timeout(Duration::from_millis(sweep)) {
+                Ok(request) => pending.push_back(request_of(request)),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    for tool in TOOLS {
+                        if installed(tool).is_some() {
+                            remove_old(tool, active_runs(&d, tool));
+                        }
+                    }
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
+    });
+}
+
+/// Waits until `tool` is installed and checks out, installing or repairing it first; the launch
+/// path calls it, so a launch never runs a tool that is not there. `repair` reinstalls even a
+/// binary that checks out (it could not be executed).
+pub fn ready(tool: &str, repair: bool, timeout: Duration) -> Result<PathBuf> {
+    if !repair {
+        if let Some(p) = installed(tool) {
+            return Ok(p);
+        }
+    }
+    let (t, _) = pin(tool)?;
+    let busy = with_state(tool, |s| { let busy = s.installing; s.gave_up = false; s.installing = true; busy });
+    if (!busy || repair) && !enqueue(&if repair { format!("repair:{tool}") } else { tool.to_string() }) {
+        with_state(tool, |s| s.installing = false);
+        bail!("{} {} is not installed and the install worker is not running", t.name, t.version);
+    }
+    let deadline = Instant::now() + timeout;
+    let mut map = shared().tools.lock().unwrap_or_else(|e| e.into_inner());
+    loop {
+        let s = map.get(tool).cloned().unwrap_or_default();
+        if !s.installing {
+            drop(map);
+            if let Some(p) = installed(tool) {
+                return Ok(p);
+            }
+            bail!("{} {} needs installing: {}", t.name, t.version, s.error.unwrap_or_else(|| "it could not be installed".into()));
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            bail!("{} {} is still installing", t.name, t.version);
+        }
+        map = shared().changed.wait_timeout(map, left.min(Duration::from_secs(1))).unwrap_or_else(|e| e.into_inner()).0;
+    }
+}
+
+/// Whether a launch error means the binary itself could not be executed (not a model error).
+pub fn launch_failure(error: &str) -> bool {
+    let e = error.to_ascii_lowercase();
+    ["executable not found", "no such file or directory", "permission denied", "exec format error", "bad cpu type", "os error 2)", "os error 8)", "os error 13)"]
+        .iter().any(|w| e.contains(w))
+}
+
+pub fn handles(method: &str) -> bool {
+    matches!(method, "harness.pins" | "harness.install")
+}
+
+pub fn dispatch(_d: &Arc<Daemon>, method: &str, p: &Value) -> Result<Value> {
+    Ok(match method {
+        "harness.pins" => json!({"platform": platform_key(), "root": root(), "tools": TOOLS.iter().map(|t| status(t)).collect::<Vec<_>>()}),
+        // The owner's Retry: the bounded attempts start again.
+        "harness.install" => {
+            let harness = p["harness"].as_str().or(p["tool"].as_str()).unwrap_or_default();
+            let tool = tool_for(harness).or_else(|| TOOLS.iter().copied().find(|t| *t == harness)).ok_or_else(|| anyhow!("{harness:?} has no pinned tool"))?;
+            pin(tool)?;
+            if installed(tool).is_none() {
+                let busy = with_state(tool, |s| { let busy = s.installing; if !busy { s.gave_up = false; s.failures = 0; s.error = None; s.installing = true; } busy });
+                if !busy && !enqueue(tool) {
+                    with_state(tool, |s| s.installing = false);
+                    bail!("the install worker is not running");
+                }
+            }
+            status(tool)
+        }
+        other => bail!("unknown method {other}"),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_checked_in_pins_parse_and_name_qualified_versions() {
+        let pins = parse(PINS_JSON).unwrap();
+        assert_eq!(pins.tools.keys().collect::<Vec<_>>(), vec!["claude", "codex", "opencode"]);
+        assert_eq!(pins.tools["codex"].version, "0.165.0-alpha.1.2");
+        assert_eq!(pins.tools["claude"].version, "2.1.311");
+        assert_eq!(pins.tools["opencode"].version, "1.15.13");
+        for tool in pins.tools.values() {
+            assert!(tool.platforms.contains_key("darwin-arm64"), "{} has darwin-arm64", tool.name);
+        }
+        for (harness, tool) in [("codex-app", "codex"), ("claude", "claude")] {
+            let caps = crate::adapters::capabilities_for(harness, Some(&pins.tools[tool].reports));
+            assert!(caps["native_pending_requests"].as_str().unwrap().starts_with("qualified"), "{harness}: {caps}");
+        }
+    }
+
+    #[test]
+    fn the_checked_in_lockfiles_are_the_pins_and_pass_the_mods_lock_check() {
+        let pins = parse(PINS_JSON).unwrap();
+        for (tool, platform, text) in LOCKS {
+            let p = &pins.tools[*tool].platforms[*platform];
+            assert_eq!(*text, lockfile(p), "daemon/harness-pins/{tool}-{platform}.pnpm-lock.yaml is not its pin's lockfile");
+            let locked = pbuild::read_lock(text, &Package { name: p.package.clone(), version: p.package_version.clone(), integrity: p.integrity.clone() }).unwrap();
+            assert_eq!(locked.len(), 1, "{tool} {platform} locks only its platform package");
+        }
+        assert_eq!(LOCKS.len(), pins.tools.values().map(|t| t.platforms.len()).sum::<usize>(), "every pinned platform has a lockfile");
+    }
+
+    #[test]
+    fn a_bad_pin_file_is_refused() {
+        let good: Value = serde_json::from_str(PINS_JSON).unwrap();
+        let refused = |edit: &dyn Fn(&mut Value)| { let mut v = good.clone(); edit(&mut v); parse(&v.to_string()).unwrap_err().to_string() };
+        assert!(refused(&|v| v["schema"] = json!(1)).contains("schema"));
+        assert!(refused(&|v| v["tools"]["gemini"] = v["tools"]["codex"].clone()).contains("unknown tool"));
+        assert!(refused(&|v| v["tools"]["codex"]["platforms"]["darwin-arm64"]["package"] = json!("@x/../evil")).contains("npm package name"));
+        assert!(refused(&|v| v["tools"]["codex"]["platforms"]["darwin-arm64"]["integrity"] = json!("sha256-abc")).contains("sha512"));
+        assert!(refused(&|v| v["tools"]["codex"]["platforms"]["darwin-arm64"]["integrity"] = json!("sha512-AAAA")).contains("sha512 digest"));
+        assert!(refused(&|v| v["tools"]["codex"]["platforms"]["darwin-arm64"]["binary"] = json!("../../bin/codex")).contains("plain relative"));
+        assert!(refused(&|v| v["tools"]["codex"]["platforms"]["darwin-arm64"]["binary"] = json!("/usr/local/bin/codex")).contains("plain relative"));
+        assert!(refused(&|v| v["tools"]["codex"]["version"] = json!("1.0; rm -rf")).contains("plain version"));
+        assert!(refused(&|v| v["tools"]["codex"]["extra"] = json!(1)).contains("parse"));
+    }
+
+    #[test]
+    fn launch_failures_are_told_from_other_errors() {
+        assert!(launch_failure("claude executable not found"));
+        assert!(launch_failure("No such file or directory (os error 2)"));
+        assert!(launch_failure("Permission denied (os error 13)"));
+        assert!(launch_failure("Exec format error (os error 8)"));
+        assert!(!launch_failure("rate limit reached for gpt-6"));
+    }
+
+    /// A dev daemon reads the standard Overseer's install and never writes there: a binary that
+    /// matches its receipt by SHA-256 only (its file identity changed) is used, and the receipt is
+    /// rewritten only for the daemon's own install.
+    #[test]
+    fn an_install_read_from_elsewhere_keeps_its_receipt() {
+        let (t, p) = pin("claude").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let binary = binary_in(dir.path(), p);
+        std::fs::create_dir_all(binary.parent().unwrap()).unwrap();
+        std::fs::write(&binary, b"#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(&binary, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let receipt = Receipt { schema: 2, tool: "claude".into(), version: t.version.clone(), package: p.package.clone(), package_version: p.package_version.clone(),
+            integrity: p.integrity.clone(), lock_sha256: format!("{:x}", Sha256::digest(lockfile(p).as_bytes())), binary: p.binary.clone(),
+            binary_sha256: sha256_file(&binary).unwrap(), identity: (0, 0, 0, 0), reported: t.reports.clone(), pnpm: "12.24.0".into(),
+            advisories: json!({}), installed_ms: 1, duration_ms: 0, phases_ms: BTreeMap::new() };
+        let written = serde_json::to_vec_pretty(&receipt).unwrap();
+        std::fs::write(dir.path().join("receipt.json"), &written).unwrap();
+        assert_eq!(check_dir_read_only(dir.path(), "claude").unwrap(), binary);
+        assert_eq!(std::fs::read(dir.path().join("receipt.json")).unwrap(), written, "read only: the receipt is left as it is");
+        assert_eq!(check_dir(dir.path(), "claude").unwrap(), binary);
+        assert_ne!(std::fs::read(dir.path().join("receipt.json")).unwrap(), written, "its own install: the identity is recorded again");
+    }
+
+    #[test]
+    fn unit_tests_never_download() {
+        assert!(may_download().unwrap_err().to_string().contains("never download"));
+    }
+}

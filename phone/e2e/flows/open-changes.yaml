@@ -1,0 +1,27 @@
+# An agent's changed files at the comparison since its task started (the tap experiment goes on from it).
+appId: ${APP}
+---
+- launchApp:
+    stopApp: true
+- runFlow: to-agents.yaml
+- runFlow: open-agent.yaml
+- extendedWaitUntil:
+    visible:
+      id: "agent.changes"
+    timeout: 30000
+- tapOn:
+    id: "agent.changes"
+    retryTapIfNoChange: true
+- extendedWaitUntil:
+    visible:
+      id: "changes.comparison"
+    timeout: 30000
+- tapOn:
+    id: "changes.comparison"
+    retryTapIfNoChange: true
+- tapOn:
+    id: "changes.comparison.menu.task_start"
+- extendedWaitUntil:
+    visible:
+      id: "changes.row.${FILE}"
+    timeout: 30000

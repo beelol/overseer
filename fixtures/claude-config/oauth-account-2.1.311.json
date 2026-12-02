@@ -1,0 +1,25 @@
+{
+  "oauthAccount": {
+    "accountUuid": "00000000-0000-4000-8000-000000000001",
+    "emailAddress": "work-claude@example.invalid",
+    "organizationUuid": "00000000-0000-4000-8000-000000000002",
+    "hasExtraUsageEnabled": false,
+    "billingType": "stripe_subscription",
+    "accountCreatedAt": "2026-01-01T00:00:00.000Z",
+    "subscriptionCreatedAt": "2026-01-01T00:00:00.000Z",
+    "ccOnboardingFlags": {},
+    "claudeCodeTrialEndsAt": null,
+    "claudeCodeTrialDurationDays": null,
+    "seatTier": null,
+    "planDisplayName": "Ultra",
+    "displayName": "Fixture",
+    "fullName": "Fixture Owner",
+    "profileFetchedAt": 1767225600000,
+    "organizationRole": "admin",
+    "workspaceRole": null,
+    "organizationName": "fixture@example.invalid's Organization",
+    "organizationType": "claude_max",
+    "organizationRateLimitTier": "default_claude_max_20x",
+    "userRateLimitTier": null
+  }
+}

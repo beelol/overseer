@@ -1,0 +1,92 @@
+# The same daemon-owned Overseer conversation continued from the phone, where the app opens.
+appId: ${APP}
+---
+- launchApp:
+    stopApp: true
+- extendedWaitUntil:
+    visible:
+      id: "overseer.screen"
+    timeout: 30000
+- assertVisible:
+    id: "overseer.mark"
+- assertVisible:
+    id: "overseer.agents"
+# The page opens on the newest thing: the Mac's message may sit above the cards proposed after it.
+- scrollUntilVisible:
+    element: ".*${MAC_MESSAGE}.*"
+    direction: UP
+    timeout: 10000
+- scrollUntilVisible:
+    element:
+      id: "overseer.proposal.${DECLINE_PROPOSAL}"
+    direction: DOWN
+    timeout: 10000
+- assertVisible: ".*${DECLINE_LINE}.*"
+- takeScreenshot: overseer-from-mac
+# Overseer's replies keep arriving below the cards while the page follows them: a tap can land
+# where the card was a moment before. Tapped again, the card found anew, until it is answered.
+- repeat:
+    times: 5
+    while:
+      notVisible: ".*Declined: nothing was done.*"
+    commands:
+      - scrollUntilVisible:
+          element:
+            id: "overseer.proposal.${DECLINE_PROPOSAL}.no"
+          direction: UP
+          timeout: 10000
+          centerElement: true
+          optional: true
+      - tapOn:
+          id: "overseer.proposal.${DECLINE_PROPOSAL}.no"
+          optional: true
+      - extendedWaitUntil:
+          visible: ".*Declined: nothing was done.*"
+          timeout: 3000
+          optional: true
+- scrollUntilVisible:
+    element:
+      id: "overseer.proposal.${ACCEPT_PROPOSAL}"
+    direction: DOWN
+    timeout: 10000
+- assertVisible: ".*${ACCEPT_LINE}.*"
+- repeat:
+    times: 5
+    while:
+      notVisible: ".*Done: sent.*"
+    commands:
+      - scrollUntilVisible:
+          element:
+            id: "overseer.proposal.${ACCEPT_PROPOSAL}.yes"
+          direction: UP
+          timeout: 10000
+          centerElement: true
+          optional: true
+      - tapOn:
+          id: "overseer.proposal.${ACCEPT_PROPOSAL}.yes"
+          optional: true
+      - extendedWaitUntil:
+          visible: ".*Done: sent.*"
+          timeout: 3000
+          optional: true
+- extendedWaitUntil:
+    visible: ".*Done:.*"
+    timeout: 10000
+- scrollUntilVisible:
+    element:
+      id: "overseer.proposal.${ACCEPT_PROPOSAL}"
+    direction: DOWN
+    timeout: 10000
+- assertVisible: ".*${ACCEPT_LINE}.*"
+- assertVisible: ".*Done:.*"
+- takeScreenshot: overseer-approved-on-phone
+- tapOn:
+    id: "overseer.composer.text"
+- inputText: ${PHONE_MESSAGE}
+- tapOn:
+    id: "overseer.composer.send"
+# The page follows the bottom, where what was just sent is.
+- extendedWaitUntil:
+    visible: ".*${PHONE_MESSAGE}.*"
+    timeout: 10000
+- takeScreenshot: overseer-from-phone

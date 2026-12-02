@@ -1,0 +1,44 @@
+# The permission select on the phone is the Mac's (AC-328). With Accept edits set on the Mac, New
+# agent's select opens on Accept edits and offers every mode, Auto too; the phone chooses Auto,
+# which changes Overseer's one mode (the scenario checks the Mac reads Auto).
+appId: ${APP}
+---
+- launchApp:
+    stopApp: true
+- runFlow: to-agents.yaml
+- tapOn:
+    id: "agents.new"
+- extendedWaitUntil:
+    visible:
+      id: "new.task"
+    timeout: 30000
+- extendedWaitUntil:
+    visible:
+      id: "new.mode"
+      text: ".*Accept edits.*"
+    timeout: 15000
+- tapOn:
+    id: "new.mode"
+- extendedWaitUntil:
+    visible:
+      id: "new.mode.manual"
+    timeout: 10000
+- waitForAnimationToEnd:
+    timeout: 5000
+- assertVisible:
+    id: "new.mode.auto"
+    text: ".*Works without asking · default.*"
+- assertVisible:
+    id: "new.mode.auto"
+    enabled: true
+- takeScreenshot: new-select-open-${THEME}
+- tapOn:
+    id: "new.mode.auto"
+- extendedWaitUntil:
+    visible:
+      id: "new.mode"
+      text: ".*Auto.*"
+    timeout: 15000
+- waitForAnimationToEnd:
+    timeout: 5000
+- takeScreenshot: new-phone-chose-auto-${THEME}

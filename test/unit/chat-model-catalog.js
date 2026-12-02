@@ -1,0 +1,95 @@
+// G9: the agent chat's model list is the account's own catalogue, as the New Agent composer shows
+// it: the harness's names and versions ("Default (recommended)", "Opus"), never the raw aliases
+// "sonnet / opus / haiku", and "Other model…" for any other name.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { JSDOM } = require(process.env.OVERSEER_JSDOM_PATH || '../../phone/node_modules/jsdom');
+
+const media = name => fs.readFileSync(path.join(__dirname, '../../extension/media', name), 'utf8');
+const dom = new JSDOM('<main><div id="bar"></div><textarea id="prompt"></textarea><div id="tray"></div></main>', { runScripts: 'outside-only' });
+try {
+  const { window } = dom;
+  for (const name of ['ui.js', 'prompt-tools.js']) window.eval(media(name));
+  const d = window.document, posted = [];
+  // The catalogue as the composer's model discovery normalizes Claude Code's `initialize` models.
+  let catalog = { models: [
+    { id: '', label: 'Default (recommended)', resolved: 'claude-fixture-default-1', isDefault: true },
+    { id: 'opus', label: 'Opus', resolved: 'claude-opus-4-9' },
+    { id: 'haiku', label: 'Haiku', resolved: 'claude-haiku-4-7' }], checked: 1, stale: false };
+  const tools = window.OverseerPromptTools.create(d.getElementById('prompt'), d.getElementById('bar'), d.getElementById('tray'),
+    { post: m => posted.push(JSON.parse(JSON.stringify(m))), harness: () => 'claude', target: () => null, catalog: () => catalog });
+  const open = () => { window.OverseerUI.closeMenu(); d.querySelector('#bar [data-action="tune"]').click(); };
+  const models = () => {
+    let head = '';
+    return [...d.querySelectorAll('.menu .menu-head, .menu .menu-item')].flatMap(e => {
+      if (e.classList.contains('menu-head')) { head = e.textContent; return []; }
+      return head === 'Model' ? [[e.querySelector('.menu-label').textContent, e.querySelector('.menu-hint')?.textContent || '', e.getAttribute('aria-checked')]] : [];
+    });
+  };
+  open();
+  assert.deepEqual(models(), [
+    ['Default (recommended)', 'claude-fixture-default-1', 'true'],
+    ['Opus', 'claude-opus-4-9', 'false'],
+    ['Haiku', 'claude-haiku-4-7', 'false'],
+    ['Other model…', '', null]], 'the catalogue, with Default first and Other model… last');
+  assert(!models().some(([label]) => /^(sonnet|opus|haiku)$/.test(label)), 'no raw alias');
+  [...d.querySelectorAll('.menu .menu-item')].find(b => b.textContent.includes('Opus')).click();
+  assert.equal(tools.take().options.model, 'opus', 'the turn goes with the model id');
+  assert.match(d.getElementById('tray').textContent, /Opus/, 'the chip names it as the list does');
+  open();
+  [...d.querySelectorAll('.menu .menu-item')].find(b => b.textContent.includes('Other model…')).click();
+  assert.deepEqual(posted.pop(), { type: 'chatModel', harness: 'claude', current: 'opus' });
+  tools.setModel('claude-opus-4-9[1m]');
+  assert.equal(tools.take().options.model, 'claude-opus-4-9[1m]', 'a typed name is sent as typed');
+  open();
+  assert.deepEqual(models().find(([label]) => label === 'claude-opus-4-9[1m]'), ['claude-opus-4-9[1m]', '', 'true'], 'a typed name stays listed and checked');
+  // Not read yet: Default and Other model…, never the aliases.
+  catalog = undefined; tools.setModel('');
+  open();
+  assert.deepEqual(models().map(([label]) => label), ['Default model', 'Reading the model list…', 'Other model…']);
+  // Efforts: Claude Code's documented levels until a model reports its own; a Codex model's own
+  // levels from its account's list, and none before the list is read (no list kept here).
+  const effortsShown = () => {
+    let head = '';
+    return [...d.querySelectorAll('.menu .menu-head, .menu .menu-item')].flatMap(e => {
+      if (e.classList.contains('menu-head')) { head = e.textContent; return []; }
+      return head === 'Reasoning effort' ? [e.querySelector('.menu-label').textContent] : [];
+    });
+  };
+  assert.deepEqual(effortsShown(), ['Default', 'low', 'medium', 'high', 'xhigh', 'max']);
+  window.OverseerUI.closeMenu();
+  let codexCatalog;
+  const bar2 = d.createElement('div'), prompt2 = d.createElement('textarea'), tray2 = d.createElement('div');
+  bar2.id = 'bar2'; d.body.append(bar2, prompt2, tray2);
+  const codex = window.OverseerPromptTools.create(prompt2, bar2, tray2,
+    { post: () => {}, harness: () => 'codex', target: () => null, catalog: () => codexCatalog });
+  const openCodex = () => { window.OverseerUI.closeMenu(); bar2.querySelector('[data-action="tune"]').click(); };
+  openCodex();
+  assert.deepEqual(effortsShown(), [], 'no Codex effort list before its catalogue is read');
+  codexCatalog = { models: [
+    { id: 'gpt-6.1-sol', label: 'GPT-6.1-Sol', isDefault: true, efforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'] },
+    { id: 'gpt-6-luna', label: 'GPT-6-Luna', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] }], stale: false };
+  openCodex();
+  assert.deepEqual(effortsShown(), ['Default', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'], "the default model's own levels");
+  assert(!models().some(([label]) => /gpt-5/.test(label)), 'no model the account does not list');
+  codex.setModel('gpt-6-luna');
+  openCodex();
+  assert.deepEqual(effortsShown(), ['Default', 'low', 'medium', 'high', 'xhigh', 'max'], "the chosen model's own levels");
+  window.OverseerUI.closeMenu();
+  // The New Agent composer picks its model in its agent menu (noModel, ctx.model): the efforts follow it.
+  let composerModel = '';
+  const bar3 = d.createElement('div'), prompt3 = d.createElement('textarea'), tray3 = d.createElement('div');
+  d.body.append(bar3, prompt3, tray3);
+  window.OverseerPromptTools.create(prompt3, bar3, tray3, { post: () => {}, noModel: true, harness: () => 'codex', target: () => null, catalog: () => codexCatalog, model: () => composerModel });
+  const openComposer = () => { window.OverseerUI.closeMenu(); bar3.querySelector('[data-action="tune"]').click(); };
+  openComposer();
+  assert.deepEqual(effortsShown(), ['Default', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'], "the composer: the account's default model's levels");
+  assert.deepEqual(models(), [], 'the composer lists no models in this menu');
+  composerModel = 'gpt-6-luna'; openComposer();
+  assert.deepEqual(effortsShown(), ['Default', 'low', 'medium', 'high', 'xhigh', 'max'], "the composer: the model chosen in its agent menu");
+  window.OverseerUI.closeMenu();
+  console.log('agent chat model list: the account catalogue with Default and Other model… PASS');
+} finally {
+  dom.window.close();
+}

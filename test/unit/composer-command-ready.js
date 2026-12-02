@@ -1,0 +1,23 @@
+const assert=require('node:assert/strict'),vm=require('node:vm'),prepare=require('../ui/composer-command-ready');
+const flush=()=>new Promise(resolve=>setImmediate(resolve));
+(async()=>{
+ const listeners=new Set(),polls=new Set(),frames=[];const task={checkVisibility:()=>true},body={dataset:{mode:'composer',ready:'1'}};
+ const document={body,activeElement:task,getElementById:id=>id==='task'?task:null,querySelector:()=>({textContent:'fixture repo'}),hasFocus:()=>true};
+ const window={addEventListener:(type,fn)=>listeners.add(fn),removeEventListener:(type,fn)=>listeners.delete(fn)};
+ const context=vm.createContext({window,document,requestAnimationFrame:fn=>frames.push(fn)});
+ const frame={context:{sessionId:'primary',id:1},eval:async code=>vm.runInContext(code,context),waitFor:(code,ms)=>{assert(ms>0&&ms<=15000);return new Promise(resolve=>{const poll=()=>{if(vm.runInContext(code,context)){polls.delete(poll);resolve(true)}};polls.add(poll);poll()})}};
+ const emit=data=>{for(const fn of listeners)fn({data});for(const poll of [...polls])poll()};
+ const ready=await prepare({webviews:async()=>[frame]});let done=false;const waiting=ready.wait().then(()=>done=true);await flush();
+ assert(!done,'already-focused old composer cannot prove completion');
+ emit({type:'focus',target:'composer'});await flush();assert(!done,'focus before this command target receipt is not completion');
+ emit({type:'composerTarget',target:'agent'});emit({type:'focus',target:'chat'});await flush();assert(!done,'another focus target cannot qualify');
+ document.activeElement=body;emit({type:'focus',target:'composer'});await flush();assert.equal(frames.length,1);assert(!done);
+ frames.shift()();await flush();frames.shift()();await flush();assert(!done,'receipt plus two paints still requires actual task keyboard ownership');
+ document.activeElement=task;for(const poll of [...polls])poll();await waiting;assert(done);await ready.stop();assert.equal(listeners.size,0);assert.equal(window.__overseerComposerCommand,undefined);
+ let created=false,create,waitCalls=0;
+ const fresh=await prepare({webviews:async()=>created?[frame]:[],webview:async(_probe,ms)=>{assert(ms>0&&ms<=15000);waitCalls++;await new Promise(resolve=>create=()=>{created=true;resolve()});return frame}});
+ let freshDone=false;const opening=fresh.wait().then(()=>freshDone=true);await flush();assert.equal(waitCalls,1);assert(!freshDone,'first-use command waits for actual primary creation');
+ document.activeElement=body;create();await flush();frames.shift()();await flush();frames.shift()();await opening;assert(freshDone);await fresh.stop();
+ await assert.rejects(prepare({webviews:async()=>[frame,frame]}),/Multiple primary/);
+ console.log('New Agent completion requires ordered host receipt, painted focus and listener cleanup PASS');
+})().catch(e=>{console.error(e);process.exitCode=1});

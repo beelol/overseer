@@ -1,0 +1,16 @@
+const assert=require('assert'),{page,qualifiedExtensions}=require('../../standalone/compatibility');
+const artifact={overseerCommit:'a'.repeat(40),base:{codeOssCommit:'b'.repeat(40)},vsixSha256:'c'.repeat(64)};
+const bundled={id:'vscode.git',version:'1.0.0',license:'MIT',source:'Bundled upstream notices',manifestSha256:'d'.repeat(64)};
+const external={id:'fixture.language',version:'2.0.0',license:'MIT',source:'https://open-vsx.org/fixture',manifestSha256:'e'.repeat(64),result:'passed',evidence:'Actual completion and diagnostics'};
+const proof={sourceCommit:artifact.overseerCommit,codeOssCommit:artifact.base.codeOssCommit,artifactVsixSha256:artifact.vsixSha256,extensions:[external]};
+assert(page([bundled]).includes('Not yet qualified'));
+assert(page([bundled],proof,artifact).includes('fixture.language (external)'));
+assert(page([bundled],proof,artifact).includes('Qualified: Actual completion and diagnostics'));
+for(const key of ['sourceCommit','codeOssCommit','artifactVsixSha256'])assert.throws(()=>page([bundled],{...proof,[key]:'different'},artifact),/match this source/);
+assert.throws(()=>page([bundled],proof),/match this source/);
+assert.throws(()=>qualifiedExtensions({...proof,extensions:[external,external]},artifact),/Duplicate/);
+assert.throws(()=>qualifiedExtensions({...proof,extensions:[{...external,manifestSha256:''}]},artifact),/fingerprint/);
+const stale={...bundled,result:'passed',evidence:'old manifest',manifestSha256:'f'.repeat(64)};
+assert(page([bundled],{...proof,extensions:[stale]},artifact).includes('Not yet qualified'));
+const unsafe={...external,id:'<script>',evidence:'<img src=x>'};const html=page([bundled],{...proof,extensions:[unsafe]},artifact);assert(!html.includes('<script>'));assert(!html.includes('<img src=x>'));
+console.log('Exact artifact-bound bundled/external compatibility records, stale refusal and escaping PASS');

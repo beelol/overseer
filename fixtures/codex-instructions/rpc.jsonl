@@ -1,0 +1,10 @@
+{"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "probe", "version": "0"}}}
+{"method": "initialized"}
+{"id": 2, "method": "thread/start", "params": {"cwd": "$CODEX_HOME/work", "approvalPolicy": "never", "sandbox": "read-only", "developerInstructions": "MARK-START"}}
+{"id": 11, "method": "turn/start", "params": {"threadId": "01a23437-5589-7743-8c0d-957d2c64b28b", "input": [{"type": "text", "text": "MARK-TURN-1", "text_elements": []}]}}
+{"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "probe", "version": "0"}}}
+{"method": "initialized"}
+{"id": 3, "method": "thread/resume", "params": {"threadId": "01a23437-5589-7743-8c0d-957d2c64b28b", "cwd": "$CODEX_HOME/work", "approvalPolicy": "never", "sandbox": "read-only", "developerInstructions": "MARK-RESUME"}}
+{"id": 12, "method": "turn/start", "params": {"threadId": "01a23437-5589-7743-8c0d-957d2c64b28b", "input": [{"type": "text", "text": "MARK-TURN-2", "text_elements": []}]}}
+{"id": 4, "method": "thread/inject_items", "params": {"threadId": "01a23437-5589-7743-8c0d-957d2c64b28b", "items": [{"type": "message", "role": "developer", "content": [{"type": "input_text", "text": "MARK-INJECT"}]}]}}
+{"id": 13, "method": "turn/start", "params": {"threadId": "01a23437-5589-7743-8c0d-957d2c64b28b", "input": [{"type": "text", "text": "MARK-TURN-3", "text_elements": []}]}}

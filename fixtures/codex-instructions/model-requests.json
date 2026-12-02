@@ -1,0 +1,61 @@
+{
+  "codex": "codex-cli 0.165.0-alpha.1.2",
+  "inject_items_result": {},
+  "model_requests": [
+    {
+      "instructions_has_marker": false,
+      "messages": [
+        {
+          "role": "developer",
+          "marker": "MARK-START"
+        },
+        {
+          "role": "user",
+          "marker": "MARK-TURN-1"
+        }
+      ]
+    },
+    {
+      "instructions_has_marker": false,
+      "messages": [
+        {
+          "role": "developer",
+          "marker": "MARK-START"
+        },
+        {
+          "role": "user",
+          "marker": "MARK-TURN-1"
+        },
+        {
+          "role": "user",
+          "marker": "MARK-TURN-2"
+        }
+      ]
+    },
+    {
+      "instructions_has_marker": false,
+      "messages": [
+        {
+          "role": "developer",
+          "marker": "MARK-START"
+        },
+        {
+          "role": "user",
+          "marker": "MARK-TURN-1"
+        },
+        {
+          "role": "user",
+          "marker": "MARK-TURN-2"
+        },
+        {
+          "role": "developer",
+          "marker": "MARK-INJECT"
+        },
+        {
+          "role": "user",
+          "marker": "MARK-TURN-3"
+        }
+      ]
+    }
+  ]
+}

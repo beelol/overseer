@@ -1,0 +1,49 @@
+#!/usr/bin/env node
+// Checks relative Markdown links: each points at a file or folder that exists. Prints the broken
+// ones and exits 1 when there are any.
+//
+//   scripts/check-links              the README and the verification ledger (AC-153); the ledger is
+//                                    skipped where it is absent (the public release leaves it out)
+//   scripts/check-links --tree DIR   every Markdown file under DIR, links outside fenced code; used
+//                                    on the release tree (scripts/release/check), where a link into
+//                                    a folder `.gitattributes` leaves out is broken
+const fs = require('fs');
+const path = require('path');
+
+function markdownUnder(dir) {
+  const out = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (['.git', 'node_modules', 'target'].includes(entry.name)) continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...markdownUnder(full));
+    else if (entry.isFile() && entry.name.endsWith('.md')) out.push(full);
+  }
+  return out;
+}
+
+const tree = process.argv[2] === '--tree' ? path.resolve(process.argv[3] || '') : null;
+const root = tree || path.resolve(__dirname, '..');
+let files;
+if (tree) {
+  files = markdownUnder(root);
+} else {
+  const ledger = path.join(root, 'docs/verification');
+  files = [path.join(root, 'README.md'), ...(fs.existsSync(ledger) ? fs.readdirSync(ledger).filter(f => f.endsWith('.md')).map(f => path.join(ledger, f)) : [])];
+}
+let checked = 0; const broken = [];
+for (const file of files) {
+  let text = fs.readFileSync(file, 'utf8');
+  if (tree) text = text.replace(/^(```|~~~)[^\n]*\n[\s\S]*?^\1[^\n]*$/gm, '');
+  for (const m of text.matchAll(/\]\(([^)\s]+)\)/g)) {
+    const href = m[1];
+    if (/^([a-z][a-z0-9+.-]*:|#)/i.test(href)) continue;
+    let target;
+    try { target = decodeURIComponent(href.split('#')[0]); } catch { target = href.split('#')[0]; }
+    if (!target) continue;
+    checked++;
+    if (!fs.existsSync(path.resolve(path.dirname(file), target))) broken.push(`${path.relative(root, file)}: ${href}`);
+  }
+}
+console.log(`${checked} links checked in ${files.length} files; ${broken.length} broken`);
+for (const b of broken) console.log('  ' + b);
+process.exit(broken.length ? 1 : 0);

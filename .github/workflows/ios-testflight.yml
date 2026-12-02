@@ -1,0 +1,195 @@
+name: iOS TestFlight
+
+# Builds the Overseer phone app and uploads it to TestFlight.
+# Runs only on explicit manual dispatch; merging never uploads a build.
+#
+# Signing is isolated from contributor builds (AC-335): the job runs only from main, in the
+# protected `testflight` environment, and nothing it stages outlives the run.
+#
+# Prerequisites (release maintainer, one-time — the job fails clearly if anything is missing):
+#   • `gh auth refresh -s workflow` so this file can be pushed at all (AC-148).
+#   • Settings → Environments → `testflight`: required reviewers, deployment branch `main` only.
+#     Put the secrets below in that environment, not in repository secrets, so no other workflow
+#     or pull request can read them.
+#   • Variables (environment or repository): APPLE_TEAM_ID (the Apple Developer team id);
+#     optional IOS_BUNDLE_ID and IOS_PROFILE_NAME. No account identifier is in this file.
+#   • Secrets:
+#       ASC_KEY_ID              App Store Connect API key id (App Manager)
+#       ASC_ISSUER_ID           App Store Connect API issuer id
+#       ASC_API_KEY_P8          the API key .p8, base64-encoded  (base64 -i AuthKey_XXXX.p8 | pbcopy)
+#       IOS_DIST_CERT_P12       "Apple Distribution" cert+key exported as .p12, base64-encoded
+#       IOS_DIST_CERT_PASSWORD  the password set when exporting that .p12
+#       IOS_PROVISION_PROFILE   the "Overseer App Store" .mobileprovision, base64-encoded
+#       KEYCHAIN_PASSWORD       any string; used for the throwaway CI keychain
+#
+# Build number: stamped as YYYYMMDDHHMM (UTC) so every upload is strictly increasing and never
+# collides — see the build-number rule in AGENTS.md.
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: ios-testflight
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  testflight:
+    if: github.ref == 'refs/heads/main'
+    environment: testflight
+    # The app's Swift packages need Swift 6.2 (Xcode 26 or later); macos-15's default Xcode 16.4
+    # has Swift 6.1 and fails to resolve them.
+    runs-on: macos-26
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: phone
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Select Xcode 26 or later
+        run: |
+          xcode=$(ls -d /Applications/Xcode_2[6-9]*.app 2>/dev/null | grep -v -i beta | sort -V | tail -1)
+          if [ -z "$xcode" ]; then
+            echo "::error::No Xcode 26 or later on this runner (the app needs Swift 6.2). Installed: $(ls -d /Applications/Xcode*.app | tr '\n' ' ')"
+            exit 1
+          fi
+          sudo xcode-select -s "$xcode/Contents/Developer"
+          xcodebuild -version
+
+      - name: Check required secrets
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_API_KEY_P8: ${{ secrets.ASC_API_KEY_P8 }}
+          IOS_DIST_CERT_P12: ${{ secrets.IOS_DIST_CERT_P12 }}
+          IOS_DIST_CERT_PASSWORD: ${{ secrets.IOS_DIST_CERT_PASSWORD }}
+          IOS_PROVISION_PROFILE: ${{ secrets.IOS_PROVISION_PROFILE }}
+          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        run: |
+          missing=()
+          for v in ASC_KEY_ID ASC_ISSUER_ID ASC_API_KEY_P8 IOS_DIST_CERT_P12 \
+                   IOS_DIST_CERT_PASSWORD IOS_PROVISION_PROFILE KEYCHAIN_PASSWORD APPLE_TEAM_ID; do
+            [ -n "${!v}" ] || missing+=("$v")
+          done
+          if [ ${#missing[@]} -ne 0 ]; then
+            echo "::error::Missing required secrets or variables: ${missing[*]}"
+            echo "Add them to the testflight environment (names are in this workflow's header)."
+            exit 1
+          fi
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: phone/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Import signing certificate and profile
+        env:
+          IOS_DIST_CERT_P12: ${{ secrets.IOS_DIST_CERT_P12 }}
+          IOS_DIST_CERT_PASSWORD: ${{ secrets.IOS_DIST_CERT_PASSWORD }}
+          IOS_PROVISION_PROFILE: ${{ secrets.IOS_PROVISION_PROFILE }}
+          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          runner_tmp="${RUNNER_TEMP:-/tmp}"
+          cert="$runner_tmp/dist.p12"
+          profile="$runner_tmp/overseer.mobileprovision"
+          keychain="$runner_tmp/overseer-signing.keychain-db"
+          echo "$IOS_DIST_CERT_P12" | base64 --decode > "$cert"
+          echo "$IOS_PROVISION_PROFILE" | base64 --decode > "$profile"
+
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$keychain"
+          security import "$cert" -P "$IOS_DIST_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$keychain"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | sed s/\"//g)
+
+          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+          uuid=$(/usr/libexec/PlistBuddy -c "Print :UUID" /dev/stdin <<< "$(security cms -D -i "$profile")")
+          cp "$profile" "$HOME/Library/MobileDevice/Provisioning Profiles/$uuid.mobileprovision"
+
+      - name: Stage App Store Connect API key
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_API_KEY_P8: ${{ secrets.ASC_API_KEY_P8 }}
+        run: |
+          set -euo pipefail
+          # In the run's own temporary folder, never the home folder; altool reads it from
+          # API_PRIVATE_KEYS_DIR.
+          keys="$RUNNER_TEMP/private_keys"
+          mkdir -m 700 "$keys"
+          echo "$ASC_API_KEY_P8" | base64 --decode > "$keys/AuthKey_$ASC_KEY_ID.p8"
+          chmod 600 "$keys/AuthKey_$ASC_KEY_ID.p8"
+          echo "API_PRIVATE_KEYS_DIR=$keys" >> "$GITHUB_ENV"
+
+      - name: Generate brand assets and native project
+        run: |
+          set -euo pipefail
+          BUILD_NUMBER=$(date -u +%Y%m%d%H%M)
+          echo "BUILD_NUMBER=$BUILD_NUMBER" >> "$GITHUB_ENV"
+          node scripts/gen-assets.mjs
+          # phone/app.config.ts takes the build number from OVERSEER_BUILD_NUMBER; prebuild writes it into Info.plist.
+          OVERSEER_BUILD_NUMBER="$BUILD_NUMBER" npx expo prebuild -p ios --clean
+          stamped=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" ios/Overseer/Info.plist)
+          [ "$stamped" = "$BUILD_NUMBER" ] || { echo "Info.plist has build $stamped, not $BUILD_NUMBER" >&2; exit 1; }
+
+      - name: Archive, export and upload to TestFlight
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          PROFILE_NAME: ${{ vars.IOS_PROFILE_NAME || 'Overseer App Store' }}
+          IOS_BUNDLE_ID: ${{ vars.IOS_BUNDLE_ID }}
+        run: |
+          set -euo pipefail
+          echo "Build number: $BUILD_NUMBER"
+          BUNDLE_ID="${IOS_BUNDLE_ID:-$(sed -n "s/^const IDENTIFIER = '\(.*\)';/\1/p" app.config.ts)}"
+          work="$RUNNER_TEMP/tf"; mkdir -p "$work"
+
+          xcodebuild -workspace ios/Overseer.xcworkspace -scheme Overseer -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -archivePath "$work/Overseer.xcarchive" \
+            DEVELOPMENT_TEAM="$TEAM_ID" CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY="Apple Distribution" \
+            PROVISIONING_PROFILE_SPECIFIER="$PROFILE_NAME" \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            archive
+
+          cat > "$work/ExportOptions.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>teamID</key><string>$TEAM_ID</string>
+            <key>signingStyle</key><string>manual</string>
+            <key>signingCertificate</key><string>Apple Distribution</string>
+            <key>provisioningProfiles</key><dict>
+              <key>$BUNDLE_ID</key><string>$PROFILE_NAME</string>
+            </dict>
+            <key>uploadSymbols</key><true/>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict></plist>
+          PLIST
+
+          xcodebuild -exportArchive -archivePath "$work/Overseer.xcarchive" \
+            -exportPath "$work/export" -exportOptionsPlist "$work/ExportOptions.plist"
+
+          ipa="$(ls "$work"/export/*.ipa | head -1)"
+          xcrun altool --validate-app -f "$ipa" -t ios --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
+          xcrun altool --upload-app  -f "$ipa" -t ios --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
+
+      - name: Remove signing material
+        if: always()
+        run: |
+          # Nothing from this run stays on the runner: the keychain, the profile and the key.
+          keychain="$RUNNER_TEMP/overseer-signing.keychain-db"
+          if [ -f "$keychain" ]; then security delete-keychain "$keychain" || true; fi
+          rm -f "$HOME/Library/MobileDevice/Provisioning Profiles/"*.mobileprovision
+          rm -rf "$RUNNER_TEMP/private_keys" "$RUNNER_TEMP/dist.p12" "$RUNNER_TEMP/overseer.mobileprovision" "$RUNNER_TEMP/tf"

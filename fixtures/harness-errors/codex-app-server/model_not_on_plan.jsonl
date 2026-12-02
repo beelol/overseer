@@ -1,0 +1,4 @@
+{"method":"error","params":{"error":{"message":"model_not_found","codexErrorInfo":"modelNotFound","additionalDetails":null,"misalignment":null},"willRetry":false,"threadId":"thr-1","turnId":"turn-1"}}
+{"method":"turn/completed","params":{"threadId":"thr-1","turn":{"id":"turn-1","status":"failed","error":{"message":"model_not_found","codexErrorInfo":"modelNotFound","additionalDetails":null,"misalignment":null}}}}
+{"method":"error","params":{"error":{"message":"redacted response body","codexErrorInfo":"other","additionalDetails":null,"misalignment":null},"willRetry":false,"threadId":"thr-1","turnId":"turn-1"}}
+{"method":"turn/completed","params":{"threadId":"thr-1","turn":{"id":"turn-1","status":"failed","error":{"message":"redacted response body","codexErrorInfo":"other","additionalDetails":null,"misalignment":null}}}}
