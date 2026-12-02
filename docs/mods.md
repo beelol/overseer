@@ -6,6 +6,7 @@ In VS Code, open the Command Palette and choose **Overseer: Mods**. The same lib
 | --- | --- | --- |
 | **Clear prose** | Requests concise, complete replies that stand alone. | Text-style Mod. Delivery is implemented; the controlled quality/savings comparison is still AC270. |
 | **Caveman** | Requests terse, fact-focused replies while preserving exact code and numbers. | Text-style Mod. |
+| **Rust structure** | Asks agents to write Rust as small separate crates, with files named for what they do, shared code reused and tests in their own files. | Text Mod, off until you turn it on. Its rules apply only to Rust work. |
 | **Trail Code** | Adds bounded structural code context from an isolated snapshot of the agent's workspace. | Pinned0.21.1 package. AC299 records qualification. |
 | **Less tool noise (RTK)** | Compresses supported successful test output while preserving a recoverable original. | PinnedRTK0.51.0. Currently OpenCode cargo-test output on macOS Apple silicon. Claude and Codex transformation remain unsupported; see AC298. |
 | **tstack** | Makes nine upstream skills available on demand. | Pinned upstream revision. Supported native discovery, delivery and review routes are qualified under AC302 and AC303; unsupported transports stay explicit. |
