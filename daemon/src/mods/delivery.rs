@@ -2,7 +2,7 @@
 use super::{
     bindings::{self, ModContext, ModPlan},
     error, library,
-    manifest::DELIVERY_LIMIT,
+    manifest::{DELIVERY_LIMIT, NATIVE_DELIVERY_LIMIT},
     revision,
 };
 use crate::{
@@ -25,6 +25,10 @@ pub fn text_delivery(harness: &str) -> &'static str {
         _ => "message_text",
     }
 }
+/// The most Mods text one turn of this harness takes; more than that is left out whole.
+pub fn text_limit(harness: &str) -> usize {
+    if text_delivery(harness) == "message_text" { DELIVERY_LIMIT } else { NATIVE_DELIVERY_LIMIT }
+}
 
 pub struct PreparedMods {
     pub plan: ModPlan,
@@ -32,6 +36,8 @@ pub struct PreparedMods {
     pub message_preface: Option<String>,
     pub context_delivery: Option<Value>,
     pub digest: String,
+    /// The size of the turn's Mods text when it was left out for being over the harness's limit.
+    pub text_over_limit: Option<usize>,
 }
 fn plan_fingerprint(plan: &ModPlan) -> String {
     let bytes = serde_json::to_vec(plan).expect("Mod plans contain only serializable values");
@@ -78,15 +84,21 @@ fn prepare_inner(
     } else {
         None
     };
+    let over_limit = rendered.as_ref().map(String::len).filter(|bytes| *bytes > text_limit(&c.harness));
     let unqualified = plan.decisions.iter().find(|d| d.status == "unqualified");
+    let is_unqualified = unqualified.is_some();
     let reason = if let Some(d) = unqualified {
         Some(d.reason)
     } else if c.local_model_selection && selected_text {
         Some("Mods admission precedes local model selection; this route is unqualified and optional text is bypassed whole")
     } else if !supported && selected_text {
         Some("Text delivery to this transport or observed native child is unsupported")
-    } else if rendered.as_ref().is_some_and(|s| s.len() > DELIVERY_LIMIT) {
-        Some("Optional mod text exceeds the 32-KiB delivery limit; delivery is bypassed without truncation")
+    } else if over_limit.is_some() {
+        Some(if text_limit(&c.harness) == DELIVERY_LIMIT {
+            "Optional mod text exceeds the 32-KiB delivery limit; delivery is bypassed without truncation"
+        } else {
+            "Optional mod text exceeds the 128-KiB delivery limit; delivery is bypassed without truncation"
+        })
     } else {
         None
     };
@@ -115,6 +127,7 @@ fn prepare_inner(
             decision.delivery = text_delivery(&c.harness);
         }
     }
+    let text_over_limit = over_limit.filter(|_| !is_unqualified && supported && !c.local_model_selection);
     let message_preface = if reason.is_some() { None } else { rendered };
     let digest = format!(
         "{:x}",
@@ -126,6 +139,7 @@ fn prepare_inner(
         message_preface,
         context_delivery: None,
         digest,
+        text_over_limit,
     })
 }
 
@@ -411,6 +425,7 @@ pub(super) fn applied_from_store(store: &Store, run_id: &str) -> Result<Value> {
     };
     Ok(crate::daemon::redact_value(
         json!({"context":context,"desired":prepared.plan,"last_turn":visible_last,"pending":pending,
+        "text_over_limit":prepared.text_over_limit.map(|bytes| json!({"bytes":bytes,"limit":text_limit(&run.harness)})),
         "inheritance":inheritance,"result_measurement":result_measurement,
         "user_settings_folder":super::builtin::run_folder(store, &run.harness, run.profile_id.as_deref())?,
         "support":support(),
@@ -554,6 +569,33 @@ mod tests {
             }],
         };
         prepare(plan, &context).unwrap()
+    }
+
+    fn with_rules(harness: &str, bytes: usize) -> PreparedMods {
+        let mut base = prepared();
+        base.context.harness = harness.into();
+        base.plan.rules_text = "r".repeat(bytes);
+        prepare(base.plan, &base.context).unwrap()
+    }
+
+    #[test]
+    fn a_native_instructions_channel_takes_more_mods_text_than_a_message() {
+        for harness in ["claude", "codex", "codex-app"] {
+            let sent = with_rules(harness, 100 * 1024);
+            assert!(sent.message_preface.unwrap().contains(&"r".repeat(100 * 1024)), "{harness}");
+            assert_eq!(sent.text_over_limit, None, "{harness}");
+            let over = with_rules(harness, 128 * 1024);
+            assert!(over.message_preface.is_none(), "{harness}");
+            assert!(over.text_over_limit.unwrap() > 128 * 1024, "{harness}");
+            assert!(over.plan.decisions[0].reason.contains("128-KiB"), "{harness}");
+        }
+        for harness in ["opencode", "opencode-serve", "gemini", "generic"] {
+            assert!(with_rules(harness, 30 * 1024).message_preface.is_some(), "{harness}");
+            let over = with_rules(harness, 32 * 1024);
+            assert!(over.message_preface.is_none(), "{harness}");
+            assert!(over.text_over_limit.is_some(), "{harness}");
+            assert!(over.plan.decisions[0].reason.contains("32-KiB"), "{harness}");
+        }
     }
 
     #[test]

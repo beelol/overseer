@@ -360,6 +360,8 @@ fn oversize_optional_text_is_bypassed_whole_and_required_text_refuses_before_spa
         .as_str()
         .unwrap()
         .contains("without truncation"));
+    assert_eq!(why["text_over_limit"]["limit"], 32 * 1024);
+    assert!(why["text_over_limit"]["bytes"].as_u64().unwrap() > 32 * 1024, "{}", why["text_over_limit"]);
     let mut required = scoped;
     required.as_object_mut().unwrap().remove("actor");
     required.as_object_mut().unwrap().remove("changed_ms");
