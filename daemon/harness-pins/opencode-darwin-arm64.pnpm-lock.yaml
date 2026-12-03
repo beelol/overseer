@@ -9,16 +9,16 @@ importers:
   .:
     dependencies:
       opencode-darwin-arm64:
-        specifier: 1.15.13
-        version: 1.15.13
+        specifier: 1.19.6
+        version: 1.19.6
 
 packages:
 
-  opencode-darwin-arm64@1.15.13:
-    resolution: {integrity: sha512-/6LSBPUdhNdev0JwOOZePOS8QSrH5XPj2bCkZUeoSyab3i0VMFlbW1hyi93pvsyEFd68OwThoAcy9I4f6TGslQ==}
+  opencode-darwin-arm64@1.19.6:
+    resolution: {integrity: sha512-GZjEsOTlr/e8fUF+lsFtTJGNIyHfUZcN9+iN6uXAbsH6t1PJABZrWE+5Lu2raX7g/EUXXCCB9NJ9L0AyMcWkKA==}
     cpu: [arm64]
     os: [darwin]
 
 snapshots:
 
-  opencode-darwin-arm64@1.15.13: {}
+  opencode-darwin-arm64@1.19.6: {}

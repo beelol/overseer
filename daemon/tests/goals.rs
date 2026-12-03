@@ -24,6 +24,9 @@ use std::time::{Duration, Instant};
 use world::World;
 
 const CONDITION: &str = "Three work steps are complete.";
+// The goal time limit, out of reach (the daemon's longest), for every test whose subject is not the
+// time limit: a busy machine must never turn a goal's work into "Goal time limit reached."
+const NO_TIME_LIMIT: i64 = 24 * 60 * 60 * 1000;
 const CHECK: &str = "node goal-check.js";
 
 #[test]
@@ -42,7 +45,7 @@ fn ac224_generic_agent_owner_goal_waits_and_continues_until_owner_holds() {
     let configured=d.call("goal.set",json!({"run_id":run,
         "condition":"The generic agent has completed two work steps.",
         "check":{"kind":"owner"},
-        "limits":{"continuations":3,"duration_ms":60000}}));
+        "limits":{"continuations":3,"duration_ms":NO_TIME_LIMIT}}));
     assert_eq!(configured["state"],"working");
     let first=owner_wait(&d,&run,1);
     assert_eq!(first["continuations"],0);
@@ -80,7 +83,7 @@ fn ac224_opencode_owner_goal_continues_until_owner_holds() {
     assert!(unqualified.contains("command checks are not yet qualified"),"{unqualified}");
     let configured=d.call("goal.set",json!({"run_id":run,
         "condition":"The owner says the OpenCode work is complete.",
-        "check":{"kind":"owner"},"limits":{"continuations":3,"duration_ms":60000}}));
+        "check":{"kind":"owner"},"limits":{"continuations":3,"duration_ms":NO_TIME_LIMIT}}));
     let first=owner_wait(&d,&run,1);
     assert_eq!(first["revision"],configured["revision"]);
     d.call("goal.answer",json!({"run_id":run,"revision":first["revision"],
@@ -126,7 +129,7 @@ fn ac224_local_opencode_serve_owner_goal_continues_until_owner_holds() {
     assert!(unqualified.contains("command checks are not yet qualified"),"{unqualified}");
     let configured=d.call("goal.set",json!({"run_id":run,
         "condition":"The owner says local OpenCode work is complete.",
-        "check":{"kind":"owner"},"limits":{"continuations":3,"duration_ms":60000}}));
+        "check":{"kind":"owner"},"limits":{"continuations":3,"duration_ms":NO_TIME_LIMIT}}));
     let first=owner_wait(&d,&run,1);
     assert_eq!(first["revision"],configured["revision"]);
     d.call("goal.answer",json!({"run_id":run,"revision":first["revision"],
@@ -242,7 +245,7 @@ fn start_with(checkout:&Path,scratch:&Path,extra:&[(&str,&str)]) -> (Daemon,Stri
     (d, run)
 }
 fn set(d: &Daemon, run: &str) -> Value {
-    set_limits(d,run,json!({"continuations":3,"duration_ms":60000}))
+    set_limits(d,run,json!({"continuations":3,"duration_ms":NO_TIME_LIMIT}))
 }
 fn set_limits(d:&Daemon,run:&str,limits:Value) -> Value {
     let result = d.try_call("goal.set", json!({"run_id":run,"condition":CONDITION,
@@ -325,7 +328,7 @@ fn ac292_owner_approved_missing_directory_is_repaired_once_across_restart() {
         "condition":"The fixture-cache directory exists.",
         "check":{"kind":"command","command":CHECK,"execution":"harness"},
         "repair":{"kind":"create_directory","path":"fixture-cache"},
-        "limits":{"continuations":1,"duration_ms":60000}}));
+        "limits":{"continuations":1,"duration_ms":NO_TIME_LIMIT}}));
     std::fs::write(scratch.path().join("release-initial"),"release").unwrap();
     let (checker,request)=until("first exact command approval",||pending(&d));
     d.call("agent.hold",json!({"run_id":run,"reason":"restart before bounded repair","by":"owner"}));
@@ -384,7 +387,7 @@ fn ac292_repair_rejects_unsafe_paths_and_an_unconfirmed_missing_directory() {
     let goal=d.call("goal.set",json!({"run_id":run,"condition":"Directory exists",
         "check":{"kind":"command","command":CHECK,"execution":"harness"},
         "repair":{"kind":"create_directory","path":"fixture-cache"},
-        "limits":{"continuations":1,"duration_ms":60000}}));
+        "limits":{"continuations":1,"duration_ms":NO_TIME_LIMIT}}));
     std::fs::write(scratch.path().join("release-initial"),"release").unwrap();
     let (checker,request)=until("unconfirmed cause command approval",||pending(&d));
     approve(&d,&checker,&request);
@@ -409,7 +412,7 @@ fn ac292_repair_requires_matching_evidence_and_owner_approval() {
             "console.log('OVERSEER_MISSING_DIRECTORY: {marker}'); process.exit(1);\n")).unwrap();
         let mut input=json!({"run_id":run,"condition":"Directory exists",
             "check":{"kind":"command","command":CHECK,"execution":"harness"},
-            "limits":{"continuations":1,"duration_ms":60000}});
+            "limits":{"continuations":1,"duration_ms":NO_TIME_LIMIT}});
         if approved {input["repair"]=json!({"kind":"create_directory","path":"fixture-cache"});}
         d.call("goal.set",input);
         std::fs::write(scratch.path().join("release-initial"),"release").unwrap();
@@ -435,7 +438,7 @@ fn ac292_denied_native_command_cannot_authorize_repair() {
     d.call("goal.set",json!({"run_id":run,"condition":"Directory exists",
         "check":{"kind":"command","command":CHECK,"execution":"harness"},
         "repair":{"kind":"create_directory","path":"fixture-cache"},
-        "limits":{"continuations":1,"duration_ms":60000}}));
+        "limits":{"continuations":1,"duration_ms":NO_TIME_LIMIT}}));
     std::fs::write(scratch.path().join("release-initial"),"release").unwrap();
     let (checker,request)=until("command awaiting owner decision",||pending(&d));
     let vectors:Vec<Value>=serde_json::from_str(include_str!("../../fixtures/transcripts/ac274/native-vectors.json")).unwrap();
@@ -503,7 +506,7 @@ fn ac292_owner_approved_failing_test_is_repaired_once_across_post_write_crash() 
         "condition":"The exact fixture test passes.",
         "check":{"kind":"command","command":CHECK,"execution":"harness"},
         "repair":file_repair("fixture-value.txt",&before,&after,"right\n"),
-        "limits":{"continuations":1,"duration_ms":60000}}));
+        "limits":{"continuations":1,"duration_ms":NO_TIME_LIMIT}}));
     assert_eq!(configured["approved_repair"]["kind"],"replace_exact_text");
     assert_eq!(configured["approved_repair"]["path"],"fixture-value.txt");
     assert_eq!(configured["approved_repair"]["before_sha256"],before);
@@ -577,7 +580,7 @@ fn ac292_exact_text_repair_refuses_untrusted_ambiguous_or_unsafe_authority() {
             2=>{std::fs::write(checkout.join("outside.txt"),"wrong\n").unwrap();std::os::unix::fs::symlink("outside.txt",checkout.join("fixture-value.txt")).unwrap();},
             3=>{let _listener=std::os::unix::net::UnixListener::bind(checkout.join("fixture-value.txt")).unwrap();
                 std::fs::write(checkout.join("goal-check.js"),format!("console.log({}); process.exit(1);\n",serde_json::to_string(output.trim()).unwrap())).unwrap();
-                d.call("goal.set",json!({"run_id":run,"condition":"Test passes","check":{"kind":"command","command":CHECK,"execution":"harness"},"repair":file_repair("fixture-value.txt",&before,&after,"right\n"),"limits":{"continuations":1,"duration_ms":60000}}));
+                d.call("goal.set",json!({"run_id":run,"condition":"Test passes","check":{"kind":"command","command":CHECK,"execution":"harness"},"repair":file_repair("fixture-value.txt",&before,&after,"right\n"),"limits":{"continuations":1,"duration_ms":NO_TIME_LIMIT}}));
                 std::fs::write(scratch.path().join("release-initial"),"release").unwrap();let (checker,request)=until("unsafe repair check",||pending(&d));d.call("agent.hold",json!({"run_id":run,"reason":"inspect refusal","by":"owner"}));approve(&d,&checker,&request);
                 let checked=until("unsafe repair refused",||{let g=d.call("goal.get",json!({"run_id":run}));(g["checks"].as_array().is_some_and(|v|v.len()==1)).then_some(g)});assert!(checked["repairs"].as_array().unwrap().is_empty(),"{name}: {checked}");continue;},
             _=>unreachable!(),
@@ -586,7 +589,7 @@ fn ac292_exact_text_repair_refuses_untrusted_ambiguous_or_unsafe_authority() {
         d.call("goal.set",json!({"run_id":run,"condition":"Test passes",
             "check":{"kind":"command","command":CHECK,"execution":"harness"},
             "repair":file_repair("fixture-value.txt",&before,&after,"right\n"),
-            "limits":{"continuations":1,"duration_ms":60000}}));
+            "limits":{"continuations":1,"duration_ms":NO_TIME_LIMIT}}));
         std::fs::write(scratch.path().join("release-initial"),"release").unwrap();
         let (checker,request)=until("untrusted repair check",||pending(&d));
         d.call("agent.hold",json!({"run_id":run,"reason":"inspect refusal","by":"owner"}));approve(&d,&checker,&request);
@@ -608,7 +611,7 @@ fn ac292_exact_text_repair_blocks_changed_content_or_changed_permission_before_e
         d.call("goal.set",json!({"run_id":run,"condition":"Test passes",
             "check":{"kind":"command","command":CHECK,"execution":"harness"},
             "repair":file_repair("fixture-value.txt",&before,&after,"right\n"),
-            "limits":{"continuations":1,"duration_ms":60000}}));
+            "limits":{"continuations":1,"duration_ms":NO_TIME_LIMIT}}));
         std::fs::write(scratch.path().join("release-initial"),"release").unwrap();
         let (checker,request)=until("repair check before owner hold",||pending(&d));
         d.call("agent.hold",json!({"run_id":run,"reason":"change authority before effect","by":"owner"}));
@@ -919,7 +922,7 @@ fn ac224_no_progress_counts_three_real_continuations_not_initial_check() {
     let _serial = serial_goal_test();
     let scratch=tmp();let checkout=repo(&scratch.path().join("repo"));
     let (d,run)=start_with(&checkout,scratch.path(),&[("GOAL_FIXTURE_NO_PROGRESS","1")]);
-    set_limits(&d,&run,json!({"continuations":10,"duration_ms":60000}));
+    set_limits(&d,&run,json!({"continuations":10,"duration_ms":NO_TIME_LIMIT}));
     std::fs::write(scratch.path().join("release-initial"),"release").unwrap();
     let final_goal=until_observed("three unchanged actual work continuations",||{
         if let Some((checker,request))=pending(&d) {approve(&d,&checker,&request);}
@@ -965,7 +968,7 @@ fn ac224_changed_continuation_does_not_count_as_no_file_change_try() {
     let scratch=tmp();let checkout=repo(&scratch.path().join("repo"));
     let (d,run)=start_with(&checkout,scratch.path(),&[("GOAL_FIXTURE_NO_PROGRESS","after-first-change")]);
     std::fs::write(checkout.join("goal-check.js"),"console.log('not yet: the same condition'); process.exit(1);\n").unwrap();
-    set_limits(&d,&run,json!({"continuations":10,"duration_ms":60000}));
+    set_limits(&d,&run,json!({"continuations":10,"duration_ms":NO_TIME_LIMIT}));
     std::fs::write(scratch.path().join("release-initial"),"release").unwrap();
     let final_goal=until_observed("one changed then three unchanged actual continuations",||{
         if let Some((checker,request))=pending(&d) {approve(&d,&checker,&request);}
@@ -985,7 +988,7 @@ fn ac224_changed_continuation_does_not_count_as_no_file_change_try() {
 // the synthetic assistant's completed text is deliberately not a goal answer.
 fn set_owner(d: &Daemon, run: &str, revision: Option<&Value>) -> Value {
     let mut input=json!({"run_id":run,"condition":CONDITION,"check":{"kind":"owner"},
-        "limits":{"continuations":3,"duration_ms":60000}});
+        "limits":{"continuations":3,"duration_ms":NO_TIME_LIMIT}});
     if let Some(revision)=revision { input["revision"]=revision.clone(); }
     let result=d.try_call("goal.set",input);
     assert!(result.is_ok(),"explicit owner-check goal must be accepted durably: {result:?}");
@@ -1101,7 +1104,7 @@ fn ac224_owner_answer_cannot_bypass_continuation_or_duration_limits() {
     let scratch=tmp();let checkout=repo(&scratch.path().join("repo"));
     let (d,run)=start(&checkout,scratch.path());
     let configured=d.call("goal.set",json!({"run_id":run,"condition":CONDITION,
-        "check":{"kind":"owner"},"limits":{"continuations":1,"duration_ms":60000}}));
+        "check":{"kind":"owner"},"limits":{"continuations":1,"duration_ms":NO_TIME_LIMIT}}));
     std::fs::write(scratch.path().join("release-initial"),"release").unwrap();
     let first=owner_wait(&d,&run,1);
     d.call("goal.answer",json!({"run_id":run,"revision":configured["revision"],
@@ -1200,7 +1203,7 @@ fn read_environment<'a>(mode: &'a Path, gate: &'a Path, claude: &'a Path) -> Vec
 }
 fn read_goal(d:&Daemon,run:&str,revision:Option<&Value>) -> Value {
     let mut input=json!({"run_id":run,"condition":CONDITION,"check":{"kind":"read"},
-        "limits":{"continuations":3,"duration_ms":120000}});
+        "limits":{"continuations":3,"duration_ms":NO_TIME_LIMIT}});
     if let Some(revision)=revision {input["revision"]=revision.clone();}
     let actual=d.try_call("goal.set",input);
     assert!(actual.is_ok(),"explicit Overseer read-work goal must be accepted: {actual:?}");
@@ -1300,7 +1303,7 @@ fn ac280_ac293_agent_dependency_part_announces_once_then_resumes_exact_part() {
         "parts":[
             {"id":"dependency","condition":"Use the owner SDK.","dependency_id":"fixture-sdk"},
             {"id":"reachable","condition":"Finish the reachable work."}],
-        "limits":{"continuations":3,"duration_ms":120000}}));
+        "limits":{"continuations":3,"duration_ms":NO_TIME_LIMIT}}));
     assert_eq!(configured["parts"].as_array().unwrap().len(),2);
     assert_eq!(configured["parts"][0]["state"],"active");
     std::fs::write(&catalog,json!({"version":1,"dependencies":[{

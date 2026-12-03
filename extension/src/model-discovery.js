@@ -2,6 +2,18 @@
 const { spawn } = require('child_process');
 const fs = require('fs'), os = require('os'), path = require('path');
 const valid = v => typeof v === 'string' && v.length <= 256 && /^[a-zA-Z0-9][a-zA-Z0-9._:/[\]-]*$/.test(v);
+/**
+ * An Antigravity account's models, as agy offered them to the account check's no-turn session
+ * (the daemon's `antigravity.catalog`): its `model` option's values, each with agy's name. The
+ * thought levels agy offers belong to the model that was current then; for another model they are
+ * not reported, so it lists none.
+ */
+function antigravityModels(catalog) {
+  if (!catalog || !Array.isArray(catalog.models)) throw Error('Antigravity has not reported its models yet');
+  const efforts = (Array.isArray(catalog.efforts) ? catalog.efforts : []).map(e => e && e.id);
+  return normalize(catalog.models.map(m => ({ model: m.id, displayName: m.name, ...(m.id === catalog.model ? { efforts } : {}) })));
+}
+
 function normalize(raw) {
   const seen = new Set();
   return (Array.isArray(raw) ? raw : []).slice(0, 2048).flatMap(m => {
@@ -71,7 +83,10 @@ class ModelDiscovery {
   read(account) {
     if(this.pending.has(account.id)) return this.pending.get(account.id);
     const now=this.now(), cached=this.cache.get(account.id);
-    if(cached && now>=cached.checked && now-cached.checked<300000) return Promise.resolve(cached);
+    // An Antigravity account with no list yet (agy had not answered the account check) is asked
+    // again soon: its list is one call to the daemon, never a process.
+    const keep=cached && cached.stale && !cached.models.length && account.harnesses?.includes('antigravity') ? 5000 : 300000;
+    if(cached && now>=cached.checked && now-cached.checked<keep) return Promise.resolve(cached);
     const task=this.collect(account).then(models=>({models,checked:this.now(),stale:false}),()=>({models:cached?.models || [],checked:this.now(),stale:true}))
       .then(result=>{this.cache.set(account.id,result);return result}).finally(()=>this.pending.delete(account.id));
     this.pending.set(account.id,task);return task;
@@ -82,6 +97,7 @@ class ModelDiscovery {
       const result=await this.client.request('auto.models.refresh',{profile_id:account.id,timeout_ms:4000});
       return normalize(result.catalog?.models);
     }
+    if(account.harnesses?.includes('antigravity')) return antigravityModels((await this.client.request('antigravity.catalog',{profile_id:account.id})).catalog);
     const harness=account.harnesses?.includes('claude') ? 'claude' : account.harnesses?.includes('opencode') ? 'opencode' : undefined;
     if(!harness) throw Error('Model discovery unavailable');
     // This existing RPC only supplies executable/profile paths. Its login argv is never executed.

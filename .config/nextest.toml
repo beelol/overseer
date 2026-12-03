@@ -116,15 +116,6 @@ filter = 'package(overseerd) & binary(auto_inference) & (test(=one_bounded_infer
 threads-required = 'num-test-threads'
 priority = -20
 
-# This real eight-turn command/permission journey retains its 20-second
-# observation deadline. It passed alone in 6.74s after expiring amid the full
-# native/phone/Rust load. Reserve the existing exclusive lane, without retries.
-[[profile.default.overrides]]
-filter = 'package(overseerd) & binary(=goals) & test(=ac224_no_progress_counts_three_real_continuations_not_initial_check)'
-threads-required = 'num-test-threads'
-priority = -20
-test-group = 'goal-fixtures'
-
 # These real CLI fixtures share process-startup capacity and assert the original
 # five-second metadata deadline. Serialize only their fixture bursts, retaining
 # that deadline and the global Rust pool for all unrelated cases.
@@ -214,7 +205,6 @@ default-filter = '''
 (binary(mods_runner) & (test(=runner_empty_success_is_distinct_from_failure_and_invalid_text) | test(=runner_executes_opened_source_after_parent_path_replacement) | test(=runner_blocked_stdin_and_separate_floods_are_bounded) | test(=runner_executes_private_readonly_stage_distinct_from_scratch))) |
 (binary(swarm_evaluation) & test(=local_parallel_pair_finishes_faster_at_equal_fixture_acceptance)) |
 (package(overseerd) & binary(auto_inference) & (test(=one_bounded_inference_call_supplies_requirements_and_cannot_claim_route_authority) | test(=unsafe_unavailable_or_over_budget_inference_pauses_without_worker_or_retry))) |
-(package(overseerd) & binary(=goals) & test(=ac224_no_progress_counts_three_real_continuations_not_initial_check)) |
 (package(overseerd) & binary(=voice) & test(=ac172_an_attention_cue_waits_for_the_thought_and_nothing_overlaps)) |
 (package(overseerd) & binary(=overseerd) & (
   test(=mods::references::tests::confirmed_program_reinstall_has_new_turn_authority_and_never_revives_old_capture) |

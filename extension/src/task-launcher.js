@@ -14,7 +14,7 @@ const { execFile } = require('child_process');
 const { ModelDiscovery } = require('./model-discovery');
 const WorkspaceChoice = require('../media/workspace-choice.js');
 
-const INSTALL = { claude: 'https://docs.anthropic.com/en/docs/claude-code/setup', codex: 'https://developers.openai.com/codex/cli', opencode: 'https://opencode.ai/docs' };
+const INSTALL = { claude: 'https://docs.anthropic.com/en/docs/claude-code/setup', codex: 'https://developers.openai.com/codex/cli', opencode: 'https://opencode.ai/docs', antigravity: 'https://antigravity.google/docs/install' };
 
 function gitRoot(dir) {
   return new Promise(resolve => execFile('git', ['rev-parse', '--show-toplevel'], { cwd: dir }, (err, out) => resolve(err ? undefined : out.trim())));

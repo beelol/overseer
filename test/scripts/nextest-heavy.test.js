@@ -67,7 +67,7 @@ function lockedNames(file, helper) {
 }
 test('process-heavy groups retain exact source selections and exclusive reservations', () => {
   const goals=overrides.filter(block=>block.includes("binary(=goals)"));
-  assert.equal(goals.length,2);assert.match(goals[1],/test-group = 'goal-fixtures'/);
+  assert.equal(goals.length,1);assert.match(goals[0],/test-group = 'goal-fixtures'/);
   assert.match(config,/^goal-fixtures = \{ max-threads = 1 \}$/m);
   assert(lockedNames('daemon/tests/goals.rs','serial_goal_test').length>0,'real source lock remains present');
   for(const [binary,group]of [['overseer','heavy-fixtures'],['overseer_brain','brain-fixtures']]){
@@ -91,16 +91,12 @@ test('process-heavy groups retain exact source selections and exclusive reservat
   assert.match(labSource,/let _isolation = ISOLATION_LOCK/,'actual nested-lab isolation lock is mapped');
 });
 
-// Preserve the original observer and every continuation assertion while moving only
-// this measured load-sensitive case, never the whole goals binary, out of overlap.
-test('goal no-progress deadline has one exact exclusive reservation without widening its observer', () => {
-  const name = 'ac224_no_progress_counts_three_real_continuations_not_initial_check';
-  const selected = overrides.filter(block => block.includes('test(=' + name + ')'));
-  assert.equal(selected.length, 1);
-  assert.match(selected[0], /threads-required = 'num-test-threads'/);
-  assert.match(selected[0], /test-group = 'goal-fixtures'/);
+// The goal tests set the goal time limit out of reach (daemon/tests/goals.rs NO_TIME_LIMIT), so
+// no goal test needs the whole machine: none is reserved or kept out of overlap any more.
+test('no goal test is reserved for the whole machine', () => {
+  for (const block of overrides.filter(block => block.includes('binary(=goals)'))) assert.doesNotMatch(block, /threads-required/);
   const timing = config.split('[profile.release-exclusive]')[1];
-  assert.equal(timing.split(name).length - 1, 1);
+  assert(!timing.includes('binary(=goals)'), 'no goal test in the exclusive partition');
   const source = fs.readFileSync(path.resolve(__dirname, '../../daemon/tests/goals.rs'), 'utf8');
-  assert.match(source, /fn until_observed[\s\S]*?Duration::from_secs\(20\)/);
+  assert.doesNotMatch(source, /"duration_ms":(60000|120000)\b/, 'goal tests keep their time limit out of reach');
 });

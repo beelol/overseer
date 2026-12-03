@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 const CODEX: &str = "0.165.0-alpha.1.2";
 const CLAUDE: &str = "2.1.311";
-const OPENCODE: &str = "1.15.13";
+const OPENCODE: &str = "1.19.6";
 const PNPM_URL: &str = "https://github.com/pnpm/pnpm/releases/download/v12.24.0/pnpm-darwin-arm64.tar.gz";
 const ADVISORIES: &str = "https://registry.npmjs.org/-/npm/v1/security/advisories/bulk";
 
@@ -175,8 +175,11 @@ fn wait_tools(d: &Daemon, done: impl Fn(&BTreeMap<String, Value>) -> bool, secs:
         std::thread::sleep(Duration::from_millis(50));
     }
 }
+/// The three tools these tests pin. Their pins leave Antigravity out: it comes from an archive, which
+/// harness_pins' own unit tests cover.
 fn all_installed(t: &BTreeMap<String, Value>) -> bool {
-    t.values().all(|t| t["state"] == "installed")
+    assert_eq!(t["antigravity"]["state"], "unpinned");
+    ["claude", "codex", "opencode"].iter().all(|name| t[*name]["state"] == "installed")
 }
 
 fn binary(d: &Daemon, tool: &str, version: &str, rel: &str) -> PathBuf {

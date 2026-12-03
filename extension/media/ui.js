@@ -60,7 +60,7 @@
     if (email) out.push(ui.el('span', 'account-email', email));
     return out;
   };
-  ui.HARNESS = { claude: 'Claude Code', codex: 'Codex', 'codex-app': 'Codex', opencode: 'OpenCode', generic: 'Program' };
+  ui.HARNESS = { claude: 'Claude Code', codex: 'Codex', 'codex-app': 'Codex', opencode: 'OpenCode', antigravity: 'Antigravity', generic: 'Program' };
 
   /** ~/…/last/two for paths; the full path belongs in a tooltip. */
   ui.shortPath = (p, keep = 2) => {
@@ -91,8 +91,9 @@
     const reported = at ? ` · as of ${at}` : '';
     return (current.length ? current.map(w => `${w.label} ${Math.round(w.used * 100)}% used`).join(' · ') : 'Usage outdated') + reported;
   };
-  ui.usageDetail = u => {
-    if (!u || !u.reported) return 'Usage: not reported by this harness';
+  /** An account's usage for its tooltip; `harness` names who did not report it (Antigravity has no typed usage). */
+  ui.usageDetail = (u, harness) => {
+    if (!u || !u.reported) return `Usage: not reported by ${(ui.HARNESS && ui.HARNESS[harness]) || 'this harness'}`;
     const at = ms => (ms ? new Date(ms).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : '');
     return ['Usage (' + (u.source || 'reported') + ')', ...u.windows.map(w => `${w.label}: ${Math.round(w.used * 100)}% used${w.resets_at_ms ? ', resets ' + at(w.resets_at_ms) : ''}`), u.observed_ms ? `As of ${at(u.observed_ms)}` : ''].filter(Boolean).join('\n');
   };

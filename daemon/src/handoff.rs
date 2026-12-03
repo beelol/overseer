@@ -146,6 +146,7 @@ pub fn harness_name(harness: &str) -> &'static str {
         "codex" | "codex-app" => "Codex",
         "opencode" | "opencode-serve" => "OpenCode",
         "gemini" => "Gemini",
+        "antigravity" => "Antigravity",
         _ => "the agent",
     }
 }
@@ -190,10 +191,11 @@ pub fn next_account_target(d: &Daemon, run: &Run) -> Option<Target> {
 
 /// Whether a task whose account was signed out moves by itself: its harness reports the sign-out in
 /// typed fields (Codex's app server, `codexErrorInfo`; Claude Code, its `error` / `api_error_status`,
-/// `adapters::claude_error_class`), Continuity is on, and another signed-in account the task may
-/// use is there (`next_account_target`). Otherwise the run ends with "Agent needs you to sign in".
+/// `adapters::claude_error_class`; Antigravity, its JSON-RPC error -32000, `gemini_bridge::agy_error_class`),
+/// Continuity is on, and another signed-in account the task may use is there (`next_account_target`).
+/// Otherwise the run ends with "Agent needs you to sign in".
 fn signed_out_moves(d: &Daemon, run: &Run) -> bool {
-    matches!(run.harness.as_str(), "codex-app" | "claude") && continuity_would_move(d, run)
+    matches!(run.harness.as_str(), "codex-app" | "claude" | "antigravity") && continuity_would_move(d, run)
 }
 
 /// The account Overseer sends a task's next turn to when its account reached its usage limit, with
@@ -265,7 +267,9 @@ pub fn park(
             "the system reported critical memory pressure; the local model was unloaded"
                 .to_string(),
         )
-    } else if !KNOWN_PROVIDERS.contains(&provider) {
+    } else if !KNOWN_PROVIDERS.contains(&provider) && !(class == "auth" && signed_out_moves(d, run)) {
+        // Continuity's failover covers the providers it watches; a typed sign-out moves to another
+        // account of the same agent whatever its provider (`signed_out_moves`), with no network check.
         return Ok(false);
     } else if stalled {
         // The marker carries the reason the turn was interrupted (offline silence, or reconnecting in vain).
@@ -667,7 +671,7 @@ fn targets_in_order(d: &Daemon, run: &Run, status: Option<&Status>, same_provide
         // checked (found by the UI scenario, where Continuity's probes are off: a Claude task was
         // told no other account was on while a Codex account was). Gemini's hosts are not probed:
         // it is offered unless its runs report it unreachable.
-        let probed = !same_provider && provider != gemini_bridge::PROVIDER;
+        let probed = !same_provider && provider != gemini_bridge::PROVIDER && provider != "antigravity";
         let left_out = |h: Option<&continuity::Health>| if probed { h.is_none_or(|h| h.reachable != Some(true)) } else { h.is_some_and(|h| h.reachable == Some(false)) };
         if status.is_some_and(|status| left_out(status.providers.get(&provider)))
             && !(same_provider && provider == failing)
@@ -679,6 +683,7 @@ fn targets_in_order(d: &Daemon, run: &Run, status: Option<&Status>, same_provide
             "openai" => "codex-app",
             "anthropic" => "claude",
             "google" => gemini_bridge::HARNESS,
+            "antigravity" => "antigravity",
             _ => continue,
         };
         if crate::adapters::resolve_program(harness).is_none() {
@@ -852,7 +857,7 @@ pub fn unavailable_accounts(d: &Daemon, run: &Run) -> Vec<Value> {
     let left = left_accounts(&d.store.lock().unwrap().conn, run);
     let profiles = d.store.lock().unwrap().profiles().unwrap_or_default();
     let mut out = Vec::new();
-    for harness in ["claude", "codex-app", gemini_bridge::HARNESS] {
+    for harness in ["claude", "codex-app", gemini_bridge::HARNESS, "antigravity"] {
         if crate::adapters::resolve_program(harness).is_none() {
             continue;
         }

@@ -574,10 +574,19 @@ pub fn integrate(store: &mut Store, p: &Value) -> Result<Value> {
     if p["fixture_fault"] == "after_apply" {
         bail!("fixture interruption after patch apply");
     }
-    if let Some(delay) = p.get("fixture_delay_before_commit_ms") {
-        let millis = delay.as_u64().ok_or_else(|| anyhow!("invalid fixture integration delay"))?;
-        if millis > 5000 { bail!("fixture integration delay exceeds limit"); }
-        std::thread::sleep(std::time::Duration::from_millis(millis));
+    // Test builds only: hold the integration just before its commit, so a test can act while it is
+    // in flight (stop it, open a conflict) however slow the machine is. The integration writes
+    // `<gate>.waiting` when it arrives and goes on once the test creates `<gate>`.
+    if let Some(gate) = p.get("fixture_gate_before_commit") {
+        if !crate::test_hooks::ENABLED { bail!("the fixture integration gate is for test builds only"); }
+        let gate = std::path::PathBuf::from(gate.as_str().ok_or_else(|| anyhow!("invalid fixture integration gate"))?);
+        std::fs::write(gate.with_extension("waiting"), b"waiting")?;
+        // A hang guard only: the test releases the gate as soon as it has acted.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(300);
+        while !gate.exists() {
+            if std::time::Instant::now() >= deadline { bail!("the fixture integration gate was not released"); }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
     }
     ensure_current(store, run, job, generation, revision)?;
     ensure_no_active_commit_hooks(&root)?;

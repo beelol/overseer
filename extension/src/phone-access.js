@@ -84,10 +84,7 @@ class Looking {
     const run = this.agent() || null;
     if (this.sent === run) return;
     this.sent = run;
-    this.client.request('ui.focus', { run_id: run, focused: !!run }).then(() => this.say(run ? `looking at ${run}` : 'looking at no agent'), error => {
-      // A daemon from before this method: nothing to tell.
-      if (!(error.code === 'unknown_method' || /unknown method/i.test(error.message))) { this.sent = undefined; this.say('ui.focus: ' + error.message); }
-    });
+    this.client.request('ui.focus', { run_id: run, focused: !!run }).then(() => this.say(run ? `looking at ${run}` : 'looking at no agent'), error => { this.sent = undefined; this.say('ui.focus: ' + error.message); });
   }
 }
 
@@ -96,8 +93,8 @@ class PhoneAccess {
     this.context = context; this.client = client; this.say = say; this.requireTrust = requireTrust;
     this.standalone = standalone;
     if (looking) this.looking = new Looking(context, client, { ...looking, say });
-    this.available = true;
     this.status = undefined;
+    this.failed = false; // the last gateway.status failed (its error is logged, never shown)
     this.addressPrompts = new Set();
     this.asked = new Map(); // pairing request id -> { name, open, over }
     this.pairing = undefined; // what the pairing panel shows (only in the window that started it)
@@ -154,12 +151,11 @@ class PhoneAccess {
     try {
       const status = await this.client.request('gateway.status');
       if (mine !== this.asking) return;
-      this.status = status; this.available = true; this.seen = Date.now();
+      this.status = status; this.failed = false; this.seen = Date.now();
     } catch (error) {
       if (mine !== this.asking) return;
-      // A daemon from before Gate N has no phone access: say nothing rather than something false.
-      if (error.code === 'unknown_method' || /unknown method/i.test(error.message)) { this.available = false; this.status = undefined; }
-      else this.say('gateway.status: ' + error.message);
+      this.failed = true;
+      this.say('gateway.status: ' + error.message);
     }
     this.render();
     const pending = this.status?.address_requests || [];
@@ -183,7 +179,7 @@ class PhoneAccess {
 
   render() {
     const online = this.client.connected;
-    const bar = words.statusBar(this.status, { online, available: this.available });
+    const bar = words.statusBar(this.status, { online });
     if (bar.show) {
       this.item.text = bar.text; this.item.tooltip = bar.tooltip;
       this.item.accessibilityInformation = { label: bar.label, role: 'button' };
@@ -191,7 +187,7 @@ class PhoneAccess {
     } else this.item.hide();
     this.view.description = bar.show && bar.on && bar.phones ? `${bar.phones} connected` : undefined;
     const set = (key, value) => vscode.commands.executeCommand('setContext', key, value);
-    set('overseer.phoneAccessAvailable', online && this.available);
+    set('overseer.phoneAccessAvailable', online);
     set('overseer.phoneAccessOn', !!this.status?.enabled || this.status?.mode === 'tailnet');
     set('overseer.phoneNotificationsOn', this.status?.settings?.notifications !== false);
     this.devices.refresh();
@@ -201,7 +197,7 @@ class PhoneAccess {
   /** The Phone Access window's access line, address requests and Devices list; sent only when it would read differently. */
   pushAccess(force = false) {
     if (!this.panel) return;
-    const access = words.accessPanel(this.status, { online: this.client.connected, available: this.available });
+    const access = words.accessPanel(this.status, { online: this.client.connected, failed: this.failed });
     const sig = JSON.stringify([access, this.status?.name]);
     if (!force && sig === this.accessShown) return;
     this.accessShown = sig;
@@ -286,7 +282,7 @@ class PhoneAccess {
   /** The status bar item's menu: what makes sense now. */
   async menu() {
     await this.refresh();
-    if (!this.client.connected || !this.available) { vscode.window.showInformationMessage(this.client.connected ? 'This Overseer daemon has no phone access. Restart the daemon to update it.' : 'Overseer is not connected to its daemon.'); return; }
+    if (!this.client.connected) { vscode.window.showInformationMessage('Overseer is not connected to its daemon.'); return; }
     const s = this.status || {};
     const here = words.connected(s).length, all = words.paired(s).length;
     const notify = s.settings?.notifications !== false;
@@ -366,7 +362,6 @@ class PhoneAccess {
 
   async pair() {
     await this.refresh();
-    if (!this.available) throw new Error('This Overseer daemon has no phone access. Restart the daemon to update it.');
     if (!this.status?.enabled && this.status?.mode === 'tailnet') {
       vscode.window.showInformationMessage(words.tailnetStatus(this.status));
       return;

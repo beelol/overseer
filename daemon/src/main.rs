@@ -61,6 +61,7 @@ mod harness_pins;
 mod mlx_runtime;
 mod opencode_bridge;
 mod gemini_bridge;
+mod antigravity;
 mod overseer;
 mod paths;
 mod pending_requests;
@@ -225,6 +226,8 @@ fn main() {
         Some("opencode-bridge") => std::process::exit(opencode_bridge::main(&args[2..])),
         // The bridge between a run's supervisor and `gemini --acp` (the gemini harness).
         Some("gemini-bridge") => std::process::exit(gemini_bridge::main(&args[2..])),
+        // The bridge between a run's supervisor and `agy acp` (the antigravity harness).
+        Some("antigravity-bridge") => std::process::exit(gemini_bridge::main_for(&args[2..], gemini_bridge::Flavor::Antigravity)),
         // One account's Codex app server, and one agent's connection to it (codex_host).
         Some("codex-host") => std::process::exit(codex_host::host_main(&args[2..])),
         Some("codex-attach") => std::process::exit(codex_host::attach_main(&args[2..])),

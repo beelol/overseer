@@ -33,9 +33,29 @@ const { ModelDiscovery, normalize, readCLI } = require('../../extension/src/mode
   const request=JSON.parse(fs.readFileSync(log,'utf8'));
   assert.equal(request.type,'control_request');assert.equal(request.request.subtype,'initialize');
   assert(!request.message && !request.prompt,'discovery sends no user prompt');
-  fs.writeFileSync(program,'#!/usr/bin/env node\nsetInterval(()=>{},1000);');
+ fs.writeFileSync(program,'#!/usr/bin/env node\nsetInterval(()=>{},1000);');
   await assert.rejects(readCLI(program,'claude',{},50),/timed out/);
  } finally {fs.rmSync(dir,{recursive:true,force:true})}
+ // Antigravity: the daemon's catalog of what agy offered the account check's no-turn session
+ // (recorded session/new): its model option with agy's name, and its thought levels as efforts.
+ const opened=fs.readFileSync(path.join(__dirname,'../../fixtures/transcripts/antigravity-acp/session.jsonl'),'utf8').split('\n').filter(Boolean).map(l=>JSON.parse(l))
+  .find(r=>r.dir==='in'&&r.msg.result&&r.msg.result.configOptions).msg.result;
+ const option=id=>opened.configOptions.find(o=>o.id===id), values=o=>o.options.map(v=>({id:v.value,name:v.name}));
+ const catalog={models:values(option('model')),model:option('model').currentValue,efforts:values(option('thought_level')),effort:option('thought_level').currentValue,tier:opened._meta.antigravity.tier.name};
+ const agyAccount={id:'agy',installed:true,harnesses:['antigravity']};
+ const asked=[];
+ const agyModels=await new ModelDiscovery({request:async(method,params)=>{asked.push([method,params]);return {catalog};}}).collect(agyAccount);
+ assert.deepEqual(agyModels,[{id:'gemini-4-hydrogen',label:'Gemini 4 Hydrogen',resolved:undefined,isDefault:false,efforts:['low','medium','high','xhigh']}]);
+ assert.deepEqual(asked,[['antigravity.catalog',{profile_id:'agy'}]],'no agy process and no name parsing in the extension');
+ await assert.rejects(new ModelDiscovery({request:async()=>({catalog:null})}).collect(agyAccount),/not reported its models yet/);
+ // Read while agy had not answered yet (signed out): asked again a few seconds later, not after five minutes.
+ let clock=1000,reported=null;
+ const soon=new ModelDiscovery({request:async()=>({catalog:reported})},()=>clock);
+ assert.deepEqual((await soon.read(agyAccount)).models,[]);
+ reported=catalog; clock+=1000;
+ assert.deepEqual((await soon.read(agyAccount)).models,[],'not asked again at once');
+ clock+=5000;
+ assert.deepEqual((await soon.read(agyAccount)).models.map(m=>m.id),['gemini-4-hydrogen'],'the list agy gave once signed in');
  const Module=require('module'),load=Module._load;
  Module._load=function(name,...args){return name==='vscode'?{}:load.call(this,name,...args)};
  const {TaskLauncher}=require('../../extension/src/task-launcher');Module._load=load;

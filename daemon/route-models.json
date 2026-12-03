@@ -104,7 +104,7 @@
     }
   },
   "opencode": {
-    "pinned": "1.15.13",
+    "pinned": "1.19.6",
     "about": "Local models only (account governance). A model OpenCode lists joins when it reports tool calling and is either verified with OpenCode in Overseer's local catalogue (daemon/src/local) or named here.",
     "open_weight": {
       "gpt-oss-120b": {

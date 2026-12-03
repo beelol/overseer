@@ -5,7 +5,7 @@
 // the meter turns to the waiting tone, and at its auto-compact point to the failed tone.
 (function (global) {
   const k = n => n >= 1e6 ? `${+(n / 1e6).toFixed(n % 1e6 ? 1 : 0)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n);
-  const NAMES = { claude: 'Claude Code', codex: 'Codex', 'codex-app': 'Codex', opencode: 'OpenCode' };
+  const NAMES = { claude: 'Claude Code', codex: 'Codex', 'codex-app': 'Codex', opencode: 'OpenCode', antigravity: 'Antigravity' };
 
   /** payload -> { percent, fraction, tone: 'ok'|'warn'|'full', label, tip } or null when unknown. */
   function reading(p) {

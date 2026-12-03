@@ -103,6 +103,16 @@
       // Plan mode: the plan itself shows on its card, to approve; the row names it by its title.
       case 'ExitPlanMode': return { icon: 'checklist', verb: 'Proposed a plan', pending: 'Approve the plan', target: ui.firstLine(String(i.plan || '').replace(/^#+\s*/, ''), 80), full: i.plan };
       case 'Agent': case 'Task': case 'task': return { icon: 'hubot', verb: 'Delegated', target: i.description || ui.firstLine(i.prompt, 80), full: i.prompt };
+      // Antigravity's own tools, by their typed input (agy acp 1.5.21: fixtures/transcripts/antigravity-acp).
+      case 'read_file': return { icon: 'file', verb: 'Read', target: ui.basename(i.Path), full: i.Path };
+      case 'write_file':
+        // A plan agy writes for the owner to review (plan mode) is the plan, as Claude Code's is.
+        if (i.ArtifactMetadata && i.ArtifactMetadata.UserFacing) return { icon: 'checklist', verb: 'Proposed a plan', target: ui.firstLine(String(i.Content || '').replace(/^#+\s*/, ''), 80), full: i.Content };
+        return { icon: 'new-file', verb: 'Created', pending: 'Create', target: ui.basename(i.Path), full: i.Path, added: lines(i.Content) };
+      case 'edit_file': return { icon: 'edit', verb: 'Edited', pending: 'Edit', target: ui.basename(i.Path), full: i.Path, added: lines(i.Replacement), removed: lines(i.Target) };
+      case 'run_command': return { icon: 'terminal', verb: 'Ran', pending: 'Run', target: ui.firstLine(i.CommandLine, 80), full: i.toolSummary ? `${i.toolSummary}\n${i.CommandLine}` : i.CommandLine, code: true };
+      case 'invoke_subagent': return { icon: 'hubot', verb: 'Delegated', target: i.Role || ui.firstLine(i.Prompt, 80), full: i.Prompt };
+      case 'update_steps': return { icon: 'checklist', verb: 'Updated the plan', target: Array.isArray(i.steps) ? `${i.steps.length} items` : '' };
       default:
         if (/^collab:spawn_agent|^spawn_agent/.test(n)) return { icon: 'hubot', verb: 'Delegated', target: ui.firstLine(summary, 80), full: summary };
         if (/^collab:/.test(n)) return { icon: 'watch', verb: n.replace('collab:', '').replace(/_/g, ' ').replace(/^\w/, c => c.toUpperCase()), target: '' };
@@ -556,7 +566,9 @@
       const exited = !failed && code !== null && code !== 0;
       const running = !st || /running|started|inProgress|in_progress/.test(st);
       const r = card.statusEl; r.className = 'tool-result'; r.replaceChildren();
-      if (failed) { r.classList.add('bad'); r.append(ui.icon('error', 'xs'), el('span', null, 'failed')); }
+      // A declined step never ran: the harness or the user refused it.
+      if (failed && st === 'declined') { r.classList.add('bad'); r.append(ui.icon('circle-slash', 'xs'), el('span', null, 'refused')); }
+      else if (failed) { r.classList.add('bad'); r.append(ui.icon('error', 'xs'), el('span', null, 'failed')); }
       else if (exited) { r.classList.add('exited'); r.append(el('span', null, `exit ${code}`)); }
       else if (running && !this.finishedTurn(card)) { r.classList.add('run'); r.append(el('span', 'mini-dot')); }
       else if (card.desc && (card.desc.added || card.desc.removed)) { r.append(el('span', 'add', `+${card.desc.added || 0}`), el('span', 'del', `−${card.desc.removed || 0}`)); }
@@ -606,7 +618,7 @@
       card.classList.add('auto-decision');
       const details = [];
       if (route) {
-        const harness = { 'codex-app': 'Codex', claude: 'Claude Code', opencode: 'OpenCode' }[route.harness] || route.harness;
+        const harness = { 'codex-app': 'Codex', claude: 'Claude Code', opencode: 'OpenCode', antigravity: 'Antigravity' }[route.harness] || route.harness;
         details.push(`${harness || 'Agent'}${route.provider ? ` · ${route.provider}` : ''}`);
         const quota = { observed_non_exhausted: 'reported available', not_applicable: 'not applicable for this local route', exhausted: 'exhausted', unknown: 'unknown' }[route.quota] || 'unknown';
         details.push(`Allowance: ${quota}`);
@@ -847,16 +859,19 @@
           const t = this.turn(); t.foot.hidden = false; t.ended = true;
           // A turn the user stopped reads "Stopped"; a failed one shows its reason once.
           const stopped = !p.ok && this.stopping;
-          const label = p.ok ? 'Done' : stopped ? 'Stopped' : 'Failed';
+          // A harness that cannot ask refused something by itself: the turn says so, never just "Done".
+          const refused = typeof p.refused === 'string' ? p.refused : '';
+          const label = refused || (p.ok ? 'Done' : stopped ? 'Stopped' : 'Failed');
           const said = t => (window.OverseerPlain ? window.OverseerPlain.plain(t, 400) : t);
-          const reason = !p.ok && !stopped && !t.hadError && p.summary ? said(String(p.summary).split('\n')[0]).slice(0, 160) : '';
-          t.done.replaceChildren(ui.icon(p.ok ? 'check' : stopped ? 'circle-slash' : 'error', 'xs'), el('span', null, reason ? `${label}: ${reason}` : label));
-          t.done.className = 'done ' + (p.ok ? 'ok' : stopped ? 'stopped' : 'fail');
+          const reason = !refused && !p.ok && !stopped && !t.hadError && p.summary ? said(String(p.summary).split('\n')[0]).slice(0, 160) : '';
+          t.done.replaceChildren(ui.icon(refused ? 'circle-slash' : p.ok ? 'check' : stopped ? 'circle-slash' : 'error', 'xs'), el('span', null, reason ? `${label}: ${reason}` : label));
+          t.done.className = 'done ' + (refused ? 'refused' : p.ok ? 'ok' : stopped ? 'stopped' : 'fail');
           if (p.summary && !p.ok) t.done.title = said(p.summary);
           // A failed turn offers Retry: the same turn sent once more (never a second copy of the
           // message). Only the latest turn has it; a new turn or the retry itself takes it away.
           this.dropRetry();
-          if (!p.ok && !stopped && !(this.limitCard && !this.limitCard.closed)) {
+          // Not a refused one: sent again, it is refused again.
+          if (!refused && !p.ok && !stopped && !(this.limitCard && !this.limitCard.closed)) {
             const retry = el('button', 'link turn-retry', 'Retry'); retry.type = 'button'; retry.dataset.action = 'retry-turn';
             retry.title = 'Send this turn again'; retry.setAttribute('aria-label', 'Retry: send this turn again');
             retry.addEventListener('click', () => { retry.disabled = true; this.opts.post({ type: 'retryTurn' }); });

@@ -3,7 +3,7 @@
 // DRY_RUN=1 uses the synthetic app-server fixture instead of Codex.
 const fs = require('fs');
 const path = require('path');
-const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
+const { Session, makeRepo, latestVsix, delay, until, repoRoot } = require('./harness');
 
 const PROMPT = 'Run exactly this shell command in the workspace: touch approved.txt. If the command is declined, do not retry anything and reply exactly: declined. Otherwise reply exactly: done';
 
@@ -39,15 +39,23 @@ const PROMPT = 'Run exactly this shell command in the workspace: touch approved.
     await cdp.input('Model (optional)', dry ? '' : 'gpt-6-luna');
     await cdp.pick('Codex approval policy', 'untrusted');
     await cdp.input('What should the agent do?', PROMPT);
-    const r1 = s.ctl('state').runs.find(r => r.harness === 'codex-app');
+    // The window creates the task after the last answer: wait for its run in the daemon's state
+    // (the daemon runs the harness the picker calls Codex as codex-app).
+    const r1 = await until(() => s.ctl('state').runs.find(r => r.harness === 'codex-app'), Boolean, 60000, 200);
+    if (!r1) throw new Error('the task started from the quick picks never reached the daemon');
     const w1 = await waitFor(r1.id, r => r.status === 'waiting_for_user' || !['queued', 'starting', 'running'].includes(r.status));
     check('codex-app run waits for permission (not auto-approved)', w1.status === 'waiting_for_user', { status: w1.status, attention: w1.attention && w1.attention.tool, reason: w1.exit_reason });
-    const output = await cdp.webview(`!!document.querySelector('.perm button')`, 60000);
+    // The request is answered in the agent's own Chat (AC-241), as the owner does.
+    const chatOf = async id => {
+      await s.selectRun(id);
+      const frame = await s.agentView(id, { view: 'chat' });
+      await frame.waitFor(`!!document.querySelector('#perm [data-permission]')`, 60000);
+      return frame;
+    };
+    const output = await chatOf(r1.id);
     await s.screenshot('permission-request');
-    await output.eval(`(() => { const b = [...document.querySelectorAll('.perm button')].find(b => /Allow/.test(b.textContent)); b.id = 'allow-btn'; b.scrollIntoView({ block: 'center' }); })()`);
-    const allow = await s.webviewPoint(output, '#allow-btn');
-    await cdp.click(allow.x, allow.y);
-    const answered = await waitFor(r1.id, r => r.status !== 'waiting_for_user', 20);
+    await output.eval(`document.querySelector('#perm [data-permission="allow"]').click()`);
+    const answered = await waitFor(r1.id, r => r.status !== 'waiting_for_user');
     check('Allow click reached the run', answered.status !== 'waiting_for_user', { status: answered.status });
     const d1 = await waitFor(r1.id, r => !['queued', 'starting', 'running', 'waiting_for_user'].includes(r.status));
     const ws1 = s.ctl('state').workspaces.find(w => w.id === r1.workspace_id).path;
@@ -58,18 +66,9 @@ const PROMPT = 'Run exactly this shell command in the workspace: touch approved.
       const t = s.ctl('task.create', { repo, harness: 'codex-app', profile_id: 'system-codex', model: dry ? undefined : 'gpt-6-luna', prompt: PROMPT, title: `approval ${mode}`, approval_policy: 'untrusted' });
       const w = await waitFor(t.run.id, r => r.status === 'waiting_for_user' || !['queued', 'starting', 'running'].includes(r.status));
       check(`${mode}: waiting for permission`, w.status === 'waiting_for_user', { status: w.status });
-      await s.openOverseerView();
-      const row = await cdp.waitFor(`(() => { const rows = [...document.querySelectorAll('.monaco-list-row')].filter(r => r.offsetParent).sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top); const i = rows.findIndex(r => r.textContent.includes(${JSON.stringify(`approval ${mode}`)})); const r = rows[i + 1]; if (!r) return null; const b = r.getBoundingClientRect(); return { x: b.left + 60, y: b.top + b.height / 2 }; })()`, 20000);
-      await cdp.click(row.x, row.y);
-      const panel = await cdp.webview(`document.getElementById('title')?.textContent.includes(${JSON.stringify(`approval ${mode}`)}) && !!document.querySelector('.perm button')`, 60000);
-      if (mode === 'deny') {
-        await panel.eval(`(() => { const b = [...document.querySelectorAll('.perm button')].find(b => /Deny/.test(b.textContent)); b.id = 'deny-btn'; b.scrollIntoView({ block: 'center' }); })()`);
-        const p = await s.webviewPoint(panel, '#deny-btn');
-        await cdp.click(p.x, p.y);
-      } else {
-        const p = await s.webviewPoint(panel, '#interrupt');
-        await cdp.click(p.x, p.y);
-      }
+      const panel = await chatOf(t.run.id);
+      if (mode === 'deny') await panel.eval(`document.querySelector('#perm [data-permission="deny"]').click()`);
+      else await panel.eval(`document.getElementById('interrupt').click()`);
       const d = await waitFor(t.run.id, r => !['queued', 'starting', 'running', 'waiting_for_user'].includes(r.status));
       const ws = s.ctl('state').workspaces.find(x => x.id === t.run.workspace_id).path;
       if (mode === 'deny') check('Deny: command not run, harness told', d.status === 'completed' && !fs.existsSync(path.join(ws, 'approved.txt')), { status: d.status, reason: d.exit_reason, output: s.ctl('events.list', { run_id: t.run.id }).events.filter(e => e.kind === 'output').map(e => e.payload.text).slice(-2) });

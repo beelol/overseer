@@ -1861,7 +1861,7 @@ fn dispatch_inner(d: &Arc<Daemon>, method: &str, p: &Value) -> Result<Value> {
         "voice.read_back" => crate::voice::request::read_back(d, p)?,
         "voice.answer" => crate::voice::request::answer(d, p)?,
         "harness.list" => {
-            let list: Vec<Value> = ["codex-app", "claude", "opencode", "opencode-serve", "gemini", "generic"]
+            let list: Vec<Value> = ["codex-app", "claude", "opencode", "opencode-serve", "gemini", "antigravity", "generic"]
                 .iter()
                 .map(|h| {
                     let program = crate::adapters::resolve_program(h);
@@ -3437,6 +3437,13 @@ fn dispatch_inner(d: &Arc<Daemon>, method: &str, p: &Value) -> Result<Value> {
             store.put_auto_model_catalog(&profile.id, &catalog)?;
             json!({"profile_id":profile.id,"catalog":catalog})
         }
+        // What an Antigravity account offers (models, thought levels, plan), as agy last answered the
+        // account check's no-turn session; null until it has answered once.
+        "antigravity.catalog" => {
+            let profile = d.profile(s(p, "profile_id")?)?;
+            let stored = crate::continuity::meta_get(d, &format!("antigravity.catalog.{}", profile.id));
+            json!({"profile_id": profile.id, "catalog": stored.and_then(|v| serde_json::from_str::<Value>(&v).ok())})
+        }
         "auto.models.list" => {
             let profile = d.profile(s(p, "profile_id")?)?;
             let recorded = d.store.lock().unwrap().auto_model_catalog(&profile.id)?;
@@ -3949,29 +3956,35 @@ mod auto_collector_tests {
 
     #[test]
     fn concurrent_public_status_reads_share_one_fetch_then_refresh() {
-        const FIXTURE_TIMEOUT: Duration = Duration::from_secs(2);
-        let dir = tempfile::tempdir().unwrap();
-        let program = dir.path().join("fixture-curl");
-        let counter = dir.path().join("status-count");
-        std::fs::write(&program, format!("#!/bin/sh\nsleep 0.25\nprintf 'x\\n' >> '{}'\nprintf '%s' '{{\"components\":[{{\"name\":\"Claude Code\",\"status\":\"operational\"}}]}}'\n", counter.display())).unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let barrier = Barrier::new(3);
+        // The sharing itself (collect_shared), with the fetch held until the second reader has
+        // joined it (it holds the shared flight), so the two always overlap. No process and no
+        // short budget: public_status_json's own two-second bound is not what this proves.
+        const HANG_GUARD: Duration = Duration::from_secs(120);
+        let flights: Mutex<std::collections::BTreeMap<&str, Arc<AutoFlight<u64>>>> = Mutex::new(Default::default());
+        let fetches = AtomicUsize::new(0);
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let held = Mutex::new(held);
+        let fetch = || {
+            held.lock().unwrap().recv_timeout(HANG_GUARD).expect("the fetch was never released");
+            Ok(fetches.fetch_add(1, Ordering::SeqCst) as u64 + 1)
+        };
+        // The map's own reference, the fetching reader's and the joined reader's.
+        let joined = || flights.lock().unwrap().get("anthropic").is_some_and(|flight| Arc::strong_count(flight) == 3);
         let readings = std::thread::scope(|scope| {
-            let first = scope.spawn(|| {
-                barrier.wait();
-                collect_public_status_shared(&program, "anthropic", FIXTURE_TIMEOUT).unwrap()
-            });
-            let second = scope.spawn(|| {
-                barrier.wait();
-                collect_public_status_shared(&program, "anthropic", FIXTURE_TIMEOUT).unwrap()
-            });
-            barrier.wait();
+            let first = scope.spawn(|| collect_shared(&flights, "anthropic", HANG_GUARD, fetch).unwrap());
+            let second = scope.spawn(|| collect_shared(&flights, "anthropic", HANG_GUARD, fetch).unwrap());
+            let guard = Instant::now() + HANG_GUARD;
+            while !joined() {
+                assert!(Instant::now() < guard, "the second reader never joined the fetch in flight");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            release.send(()).unwrap();
             [first.join().unwrap(), second.join().unwrap()]
         });
-        assert_eq!(readings[0].observed_ms, readings[1].observed_ms);
-        assert_eq!(std::fs::read_to_string(&counter).unwrap().lines().count(), 1);
-        collect_public_status_shared(&program, "anthropic", FIXTURE_TIMEOUT).unwrap();
-        assert_eq!(std::fs::read_to_string(&counter).unwrap().lines().count(), 2,
+        assert_eq!(readings, [1, 1], "both readers got the one fetch");
+        assert_eq!(fetches.load(Ordering::SeqCst), 1);
+        release.send(()).unwrap();
+        assert_eq!(collect_shared(&flights, "anthropic", HANG_GUARD, fetch).unwrap(), 2,
             "a later decision must fetch fresh public status");
     }
 

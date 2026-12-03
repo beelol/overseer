@@ -5,7 +5,7 @@
 // A port of extension/media/plain-words.js, which VS Code's chat, side bar and dialogs use.
 // test/plain.test.ts runs the real file on the same texts and compares.
 
-const HARNESS: Readonly<Record<string, string>> = { claude: 'Claude Code', codex: 'Codex', 'codex-app': 'Codex', opencode: 'OpenCode', 'opencode-serve': 'Local model', generic: 'Program' };
+const HARNESS: Readonly<Record<string, string>> = { claude: 'Claude Code', codex: 'Codex', 'codex-app': 'Codex', opencode: 'OpenCode', 'opencode-serve': 'Local model', antigravity: 'Antigravity', generic: 'Program' };
 const TOKENS: Readonly<Record<string, string>> = {
   NOT_FOR_OVERSEER: 'not meant for Overseer', already_answered: 'already answered', waiting_for_user: 'waiting for you', waiting_for_connection: 'waiting for a connection', waiting_for_memory: 'waiting for memory',
   not_sent: 'not sent', not_for_overseer: 'not meant for Overseer', partly_sent: 'partly sent', picked_up: 'picked up', merge_back: 'merge', pull_request: 'pull request', ask_first: 'Ask first', every_turn: 'every turn',

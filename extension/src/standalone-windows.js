@@ -210,13 +210,19 @@ class StandaloneWindows {
     }, { propagate: true });
   }
   /**
-   * A file Overseer shows on its own (Show Daemon Log: the standalone app has no Output panel): in a
-   * window of its own, never a slot, scrolled to its end. Asked again, that window comes forward.
+   * A file Overseer shows on its own (Show Daemon Log: the standalone app has no Output panel; Show
+   * Harness Capabilities' read-only page): in a window of its own, never a slot, scrolled to its end
+   * unless `end` is false. Asked again, that window comes forward.
    */
-  openDocumentWindow(uri) {
+  openDocumentWindow(uri, { end = true } = {}) {
     return this.enqueue(async () => {
       const key = uri.toString(), holds = group => !!group && vscode.window.tabGroups.all.includes(group) && group.tabs.some(t => t.input?.uri?.toString() === key);
-      const toEnd = editor => { const end = editor.document.lineCount; editor.revealRange(new vscode.Range(end, 0, end, 0), vscode.TextEditorRevealType.Default); };
+      const toEnd = editor => {
+        if (!end) return;
+
+        const last = editor.document.lineCount;
+        editor.revealRange(new vscode.Range(last, 0, last, 0), vscode.TextEditorRevealType.Default);
+      };
       if (holds(this.documentGroup)) {
         await this.focusGroup(this.documentGroup).catch(() => {});
         toEnd(await vscode.window.showTextDocument(uri, { viewColumn: this.documentGroup.viewColumn, preview: false })); return;

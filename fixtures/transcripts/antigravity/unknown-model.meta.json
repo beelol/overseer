@@ -1,0 +1,6 @@
+{
+ "exit": 1,
+ "agy_version": "1.5.21",
+ "model": "gemini-4-hydrogen-low",
+ "stderr": "error: invalid model selection (--model \"no-such-model\" --effort \"\"): model no-such-model is not recognized as a known model or custom model in settings\nAvailable models:\n  Gemini 4 Hydrogen (High)\n  Gemini 4 Hydrogen (XHigh)\n  Gemini 4 Hydrogen (Medium)\n  Gemini 4 Hydrogen (Low)\n"
+}

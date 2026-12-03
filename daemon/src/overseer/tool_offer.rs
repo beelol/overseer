@@ -24,9 +24,16 @@ pub(crate) fn shows_tools(harness: &str) -> bool {
 
 /// The harnesses an agent's channel back to Overseer goes to (an agent elsewhere has none; it is
 /// not a run of the daemon's own). An agent Continuity moves to a local model on OpenCode's local
-/// server keeps its channel there, as on OpenCode's command line.
+/// server keeps its channel there, as on OpenCode's command line. Antigravity takes it as an ACP
+/// `mcpServers` entry of each session (agy 1.5.21 runs such a server's tools, recorded in
+/// `fixtures/transcripts/antigravity-acp/session-2.jsonl`).
 pub(crate) fn takes_channel(harness: &str) -> bool {
-    matches!(harness, "claude" | "codex-app" | "opencode" | "opencode-serve")
+    matches!(harness, "claude" | "codex-app" | "opencode" | "opencode-serve" | "antigravity")
+}
+
+/// The name agy gives a tool of an ACP MCP server: `mcp_<server>_<tool>` (recorded: `mcp_probe_ping`).
+pub(crate) fn agy_tool_name(tool: &str) -> String {
+    format!("mcp_overseer_{tool}")
 }
 
 /// Claude Code's built-in tools that Overseer's chat (and a read-only watcher) never has: no shell,
@@ -130,6 +137,15 @@ pub(crate) fn offer(harness: &str, server: &Server, tools: &[String]) -> Result<
     })
 }
 
+/// An agent's channel on Antigravity (never Overseer's own chat, which `shows_tools` keeps off
+/// agy): the ACP `mcpServers` entry each of its sessions gets (`env` as `[{name, value}]`), and
+/// agy's names of the channel's tools, which the bridge allows without asking.
+pub(crate) fn acp_channel(server: &Server, tools: &[String]) -> (Value, Vec<String>) {
+    let env: Vec<Value> = server.env.iter().map(|(k, v)| json!({"name": k, "value": v})).collect();
+    let entry = json!({"name": "overseer", "command": server.command, "args": server.args, "env": env});
+    (entry, tools.iter().map(|t| agy_tool_name(t)).collect())
+}
+
 /// Refuses a finished launch that would not show its model every tool in `tools` from the
 /// `overseer` server: the server must be there, start the daemon's `mcp`, and offer and show each
 /// tool the way `offer` does for the harness.
@@ -231,6 +247,15 @@ fn missing_tools(harness: &str, launch: &crate::adapters::Launch, cwd: &Path, to
             let hidden = |t: &str| config["tools"].as_object().is_some_and(|m| m.iter().any(|(k, v)| v == false && (k == &format!("overseer_{t}") || k == "overseer*" || k == "overseer_*")));
             tools.iter().filter(|t| hidden(t)).cloned().collect()
         }
+        "antigravity" => {
+            // The bridge's channel file (`acp_channel`): the `overseer` server and the tools it allows.
+            let file = launch.env.get(crate::gemini_bridge::ACP_MCP_ENV)
+                .and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice::<Value>(&b).ok()).unwrap_or(Value::Null);
+            let server = file["mcpServers"].as_array().into_iter().flatten().find(|s| s["name"] == "overseer");
+            if !server.is_some_and(|s| starts_mcp(s.get("command"), s.get("args"))) { return Ok(all()); }
+            let allowed: Vec<&str> = file["allowed"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+            tools.iter().filter(|t| !allowed.contains(&agy_tool_name(t).as_str())).cloned().collect()
+        }
         _ => return Err(refused(not_shown_words(harness))),
     })
 }
@@ -268,7 +293,7 @@ mod tests {
         let channel: Vec<String> = super::super::channel::CHANNEL_TOOLS.iter().map(|s| s.to_string()).collect();
         let roles = [("overseer", names("overseer")), ("watcher", names("watcher")), ("channel", channel)];
         let server = Server { command: "/bin/overseerd".into(), args: vec!["mcp".into(), "--socket".into(), "/tmp/s".into()], env: BTreeMap::new() };
-        for harness in ["claude", "codex", "codex-app", "opencode", "opencode-serve", "gemini", "generic"] {
+        for harness in ["claude", "codex", "codex-app", "opencode", "opencode-serve", "gemini", "antigravity", "generic"] {
             for (role, tools) in &roles {
                 assert!(!tools.is_empty());
                 match offer(harness, &server, tools) {
@@ -443,4 +468,32 @@ mod tests {
             if let Some(t) = twin(claude) { assert!(OPENCODE_BUILTINS_OFF.contains(&t), "{claude} → {t}"); }
         }
     }
+
+    /// An agent's channel on Antigravity is one ACP stdio server, `overseer`, with the token as an
+    /// ACP `env` pair, and every channel tool by agy's name (AC-372).
+    #[test]
+    fn an_antigravity_channel_is_one_acp_server_with_every_channel_tool() {
+        let channel: Vec<String> = super::super::channel::CHANNEL_TOOLS.iter().map(|s| s.to_string()).collect();
+        let server = Server { command: "/bin/overseerd".into(), args: vec!["mcp".into(), "--socket".into(), "/tmp/s".into()],
+            env: [("OVERSEER_MCP_TOKEN".to_string(), "t".to_string())].into() };
+        let (entry, allowed) = acp_channel(&server, &channel);
+        assert_eq!(entry, json!({"name": "overseer", "command": "/bin/overseerd", "args": ["mcp", "--socket", "/tmp/s"],
+            "env": [{"name": "OVERSEER_MCP_TOKEN", "value": "t"}]}));
+        assert_eq!(allowed, channel.iter().map(|t| format!("mcp_overseer_{t}")).collect::<Vec<_>>());
+        assert!(takes_channel("antigravity") && !shows_tools("antigravity"), "an agent's channel, never Overseer's own chat");
+        // The guard reads the bridge's channel file back: every tool there passes, one left out is refused.
+        let dir = tempfile::tempdir().unwrap();
+        let launch_with = |allowed: &[String]| {
+            let file = dir.path().join(format!("acp-{}.json", allowed.len()));
+            std::fs::write(&file, json!({"mcpServers": [entry], "allowed": allowed}).to_string()).unwrap();
+            let mut launch = crate::adapters::Launch { program: "x".into(), args: Vec::new(), env: BTreeMap::new(), initial_stdin: None, close_stdin: true, thread_config: Value::Null };
+            launch.env.insert(crate::gemini_bridge::ACP_MCP_ENV.into(), file.display().to_string());
+            launch
+        };
+        require_shown("antigravity", &launch_with(&allowed), dir.path(), &channel).unwrap();
+        assert!(require_shown("antigravity", &launch_with(&allowed[1..]), dir.path(), &channel).is_err());
+        let bare = crate::adapters::Launch { program: "x".into(), args: Vec::new(), env: BTreeMap::new(), initial_stdin: None, close_stdin: true, thread_config: Value::Null };
+        assert!(require_shown("antigravity", &bare, dir.path(), &channel).is_err(), "no channel file, refused");
+    }
+
 }

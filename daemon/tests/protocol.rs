@@ -199,18 +199,19 @@ fn opencode_profile_probe_queued_launch_defers_without_waiting_for_metadata_gate
     std::fs::remove_file(r.path().join("probe-entered")).unwrap();
     std::thread::scope(|scope| {
         let probe = scope.spawn(|| d.try_call("profile.status", json!({"id":profile["id"]})));
-        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        let deadline = std::time::Instant::now() + gate::HANG_GUARD;
         while !r.path().join("probe-entered").exists() && std::time::Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
         }
         let entered = r.path().join("probe-entered").exists();
         let launch = scope.spawn(|| d.try_call("task.create", json!({"repo":repo,"harness":"opencode",
             "profile_id":profile["id"],"prompt":"fixture"})));
-        let deadline = std::time::Instant::now() + Duration::from_secs(3);
-        while d.runs().is_empty() && std::time::Instant::now() < deadline {
+        let deadline = std::time::Instant::now() + gate::HANG_GUARD;
+        let is_queued = || d.runs().iter().any(|run| run["status"] == "queued");
+        while !is_queued() && std::time::Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
         }
-        let queued = d.runs().iter().any(|run| run["status"] == "queued");
+        let queued = is_queued();
         let started = std::time::Instant::now();
         let during = d.try_call("profile.status", json!({"id":profile["id"]}));
         let elapsed = started.elapsed();
@@ -1732,8 +1733,8 @@ fn ac46_accounts_by_provider_fixed_vs_desktop_linked_and_isolated_resign_in_and_
     let d = &lab.d;
     let list = d.call("account.list", json!({}));
     let providers: Vec<_> = list["providers"].as_array().unwrap().iter().map(|p| (p["id"].as_str().unwrap().to_string(), p["available"] == true)).collect();
-    assert_eq!(providers.iter().map(|p| p.0.as_str()).collect::<Vec<_>>(), ["openai", "anthropic", "local", "google", "devin"]);
-    assert!(!providers[4].1, "Devin has no account login");
+    assert_eq!(providers.iter().map(|p| p.0.as_str()).collect::<Vec<_>>(), ["openai", "anthropic", "local", "google", "antigravity", "devin"]);
+    assert!(!providers[5].1, "Devin has no account login");
     assert!(d.try_call("account.create", json!({"provider": "devin", "name": "x"})).is_err());
     let sys_codex = list["accounts"].as_array().unwrap().iter().find(|a| a["id"] == "system-codex").unwrap().clone();
     assert_eq!(sys_codex["kind"], "follows-app");

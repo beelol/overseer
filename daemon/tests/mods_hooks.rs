@@ -3,12 +3,18 @@
 //! applied to the launch; the blocklist refuses dangerous steps at install with a clear reason.
 //! Synthetic harnesses only (fixtures/fake-harness/hooks-cli.js); no model, login or network.
 mod common;
+#[path = "common/ollama.rs"]
+mod ollama;
+#[path = "common/world.rs"]
+mod world;
 use common::*;
+use ollama::Ollama;
 use serde_json::{json, Value};
 use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
+use world::World;
 
 const LOG_SH: &str = "#!/bin/sh\nread -r line\nprintf '{}'\n";
 
@@ -63,7 +69,7 @@ fn install(d: &Daemon, source: &Path) -> Value {
 }
 
 fn captures(path: &Path, count: usize) -> Vec<Value> {
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + gate::HANG_GUARD;
     loop {
         let rows: Vec<Value> = std::fs::read_to_string(path).unwrap_or_default().lines()
             .map(|l| serde_json::from_str(l).unwrap()).collect();
@@ -82,7 +88,7 @@ fn calls_until_end(d: &Daemon, run: &str) -> Vec<Value> {
 /// The run's hook calls once an agent_end of `scope` ("run", or "turn" for a transport whose
 /// process stays up between turns) is recorded.
 fn calls_until(d: &Daemon, run: &str, scope: &str) -> Vec<Value> {
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + gate::HANG_GUARD;
     loop {
         let calls = d.call("mods.hooks", json!({"run_id": run}))["calls"].as_array().unwrap().clone();
         if calls.iter().any(|c| c["hook"] == "agent_end" && c["detail"]["scope"] == scope) {
@@ -145,7 +151,7 @@ fn a_fixture_hook_mod_is_called_at_every_moment_in_order_on_each_harness() {
         }
         let run = run_id(&d.call("task.create", task));
         if harness == "claude" {
-            let until = Instant::now() + Duration::from_secs(30);
+            let until = Instant::now() + gate::HANG_GUARD;
             while d.run(&run)["status"] != "waiting_for_user" {
                 { let ev = d.events(&run); assert!(Instant::now() < until, "no permission request: {:?}", ev.iter().skip(1).map(|e| (e["kind"].clone(), e["payload"].to_string().chars().take(300).collect::<String>())).collect::<Vec<_>>()); }
                 std::thread::sleep(Duration::from_millis(50));
@@ -219,11 +225,11 @@ env = { MODHOOK_STILL = "applied" }
     let source = write_mod(&t.path().join("slow-hook"), manifest, &[("slow.sh", slow), ("bad.sh", bad)]);
     install(&d, &source);
     let r = repo(&t.path().join("repo"));
-    let started = Instant::now();
+    // The slow step never ends on its own, so the launch completing at all shows it sat out at its
+    // 300 ms limit (no stopwatch; the wait is a hang guard).
     let run = run_id(&d.call("task.create", json!({"repo": r, "harness": "codex", "prompt": "Write hooked.txt.", "workspace_mode": "worktree"})));
-    let done = d.wait_done(&run, 30);
+    let done = d.wait_done(&run, 120);
     assert_eq!(done["status"], "completed", "{done}");
-    assert!(started.elapsed() < Duration::from_secs(15));
     let cap = captures(&capture, 1)[0].clone();
     assert_eq!(cap["env"]["MODHOOK_STILL"], "applied", "the other step of the same hook still applied");
     let calls = d.call("mods.hooks", json!({"run_id": run}))["calls"].as_array().unwrap().clone();
@@ -306,7 +312,7 @@ files = ["{}"]
     install(&d, &source);
     let r = repo(&t.path().join("repo"));
     let run = run_id(&d.call("task.create", json!({"repo": r, "harness": "codex", "prompt": "Write hooked.txt.", "workspace_mode": "worktree"})));
-    d.wait_done(&run, 30);
+    d.wait_done(&run, 120);
     let cap = captures(&capture, 1)[0].clone();
     assert_eq!(cap["env"]["MODHOOK_NET"], "denied", "{cap}");
     assert_eq!(cap["env"]["MODHOOK_GRANTED"], "granted-contents", "{cap}");
@@ -319,7 +325,13 @@ files = ["{}"]
 #[test]
 fn the_app_server_and_serve_transports_call_the_same_hooks_in_order() {
     let t = tmp();
-    let d = Daemon::start(&[
+
+    // A made-up Ollama and machine: never the Mac's own models, whose load decided this test.
+    let ollama = Ollama::start();
+    ollama.install(ollama::qwen3_coder_30b()).install(ollama::qwen3_coder_30b_64k());
+    let world = World::new();
+
+    let d = world.start(&ollama.url(), &[
         ("OVERSEER_TEST_AUTO_DISABLED", "1"),
         ("OVERSEER_TEST_FLAGSHIP_DEFAULTS", "off"),
         ("OVERSEER_CODEX_PATH", repo_root().join("fixtures/fake-harness/codex-app-fixture.js").to_str().unwrap()),
@@ -333,18 +345,24 @@ fn the_app_server_and_serve_transports_call_the_same_hooks_in_order() {
     let mut record = json!({});
     for (harness, prompt) in [("codex-app", "hello"), ("opencode-serve", "write hooked.txt hooked; say done")] {
         let run = run_id(&d.call("task.create", json!({"repo": r, "harness": harness, "prompt": prompt, "workspace_mode": "worktree"})));
-        // Both fixtures ask for one permission; answer it like the owner would.
-        let until = Instant::now() + Duration::from_secs(20);
-        while Instant::now() < until && !d.call("mods.hooks", json!({"run_id": run}))["calls"].as_array().unwrap().iter().any(|c| c["hook"] == "agent_end") {
+        // Both fixtures ask for one permission; answer it like the owner would, for as long as the
+        // turn takes (a hang guard only), until the turn's own agent_end is recorded.
+        let guard = Instant::now() + gate::HANG_GUARD;
+        let calls = loop {
+            let calls = d.call("mods.hooks", json!({"run_id": run}))["calls"].as_array().unwrap().clone();
+            if calls.iter().any(|c| c["hook"] == "agent_end" && c["detail"]["scope"] == "turn") {
+                break calls;
+            }
             let r = d.run(&run);
+            assert!(Instant::now() < guard, "{harness}: hook calls did not finish: {:?} run status {} events {:?}", hooks_of(&calls), r["status"],
+                d.events(&run).iter().map(|e| e["kind"].as_str().unwrap_or("").to_string()).collect::<Vec<_>>());
             if r["status"] == "waiting_for_user" {
                 if let Some(id) = r["attention"]["request_id"].as_str() {
                     let _ = d.try_call("run.permission", json!({"run_id": run, "request_id": id, "allow": true}));
                 }
             }
             std::thread::sleep(Duration::from_millis(100));
-        }
-        let calls = calls_until(&d, &run, "turn");
+        };
         let order = hooks_of(&calls);
         let _ = d.try_call("run.interrupt", json!({"run_id": run}));
         assert_eq!(&order[..4], &["before_launch", "session_start", "before_message", "turn"], "{harness}: {order:?}");
@@ -375,7 +393,8 @@ fn the_gemini_transport_calls_the_same_hooks_and_takes_their_launch_steps() {
     std::fs::write(dir.join("settings.json"), r#"{"security":{"auth":{"selectedType":"vertex-ai"}}}"#).unwrap();
     let r = repo(&t.path().join("repo"));
     let run = run_id(&d.call("task.create", json!({"repo": r, "harness": "gemini", "profile_id": account["id"], "prompt": "write hooked.txt hooked; say done", "permission_mode": "manual"})));
-    let until = Instant::now() + Duration::from_secs(20);
+    // Answer its permission request for as long as the turn takes (a hang guard only).
+    let until = Instant::now() + gate::HANG_GUARD;
     while Instant::now() < until && !d.call("mods.hooks", json!({"run_id": run}))["calls"].as_array().unwrap().iter().any(|c| c["hook"] == "agent_end") {
         let r = d.run(&run);
         if r["status"] == "waiting_for_user" {

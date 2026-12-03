@@ -568,6 +568,18 @@ enum SwarmLaunchIdentity<'a> {
 }
 
 impl Daemon {
+    /// A new run's capability list: the harness's, and for Antigravity what the account's own agy
+    /// said over its protocol when Overseer last checked the account (AC-374).
+    pub(crate) fn run_capabilities(&self, harness: &str, profile_id: Option<&str>) -> Value {
+        let base = adapters::capabilities(harness);
+        if harness != "antigravity" {
+            return base;
+        }
+        let catalog = profile_id.and_then(|id| crate::continuity::meta_get(self, &format!("antigravity.catalog.{id}")))
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok());
+        crate::antigravity::session_capabilities(base, catalog.as_ref())
+    }
+
     fn reserve_agent_slot(&self) -> Result<AgentSlotReservation<'_>> {
         let store = self.store.lock().unwrap();
         match store.hold_app_slot("start")? {
@@ -671,7 +683,7 @@ impl Daemon {
     fn ensure_system_profiles(&self) -> Result<()> {
         let store = self.store.lock().unwrap();
         let existing = store.profiles()?;
-        for harness in ["codex", "claude", "opencode"] {
+        for harness in ["codex", "claude", "opencode", "antigravity"] {
             // Every account has a label on disk: this computer's sign-in starts
             // as its provider's name and becomes its account's email once it is read. One saved
             // before labels existed simply gets that label written.
@@ -694,8 +706,8 @@ impl Daemon {
     }
 
     pub fn create_profile(&self, name: &str, harness: &str) -> Result<Profile> {
-        if !["codex", "claude", "opencode", "gemini"].contains(&harness) {
-            bail!("profiles are only needed for account-based harnesses (codex, claude, opencode, gemini)");
+        if !["codex", "claude", "opencode", "gemini", "antigravity"].contains(&harness) {
+            bail!("profiles are only needed for account-based harnesses (codex, claude, opencode, gemini, antigravity)");
         }
         let name = name.trim();
         if name.is_empty() || name.len() > 80 {
@@ -707,9 +719,19 @@ impl Daemon {
         let profile = Profile { id, name: name.into(), harness: harness.into(), home: Some(home.display().to_string()), is_system: false, created_ms: now(), account: None };
         // Create the harness credential folder now (0700), so a sign-in never starts without it.
         let _ = Self::profile_env(&profile);
+        if let Some(account) = Self::antigravity_home(&profile) {
+            account.create()?;
+        }
         self.store.lock().unwrap().insert_profile(&profile)?;
         self.emit(None, None, "profile", "daemon", "exact", json!({"profile": profile}))?;
         Ok(profile)
+    }
+
+    /// An added Antigravity account's own home folder; none for this Mac's own sign-in.
+    pub fn antigravity_home(profile: &Profile) -> Option<crate::antigravity::AccountHome> {
+        let folder = profile.home.as_deref().filter(|_| profile.harness == "antigravity")?;
+        let real = std::env::var("HOME").unwrap_or_default();
+        Some(crate::antigravity::AccountHome::new(Path::new(folder), Path::new(&real)))
     }
 
     pub fn profile_env(profile: &Profile) -> BTreeMap<String, String> {
@@ -736,6 +758,7 @@ impl Daemon {
                 env.extend(paths::system_opencode_env());
             }
         }
+        env.extend(Self::antigravity_home(profile).map(|account| account.env()).unwrap_or_default());
         if let Some(home) = &profile.home {
             let home = Path::new(home);
             match profile.harness.as_str() {
@@ -841,9 +864,19 @@ impl Daemon {
             "claude" => vec!["auth", "login"],
             // Gemini CLI signs in from its own first screen; the owner picks the method there.
             "gemini" => vec![],
+            // "Log in with Google interactively, then exit": agy's own sign-in without its chat.
+            "antigravity" => vec!["acp", "--login"],
             _ => bail!("no login flow"),
         };
-        Ok(json!({"program": program, "args": args, "env": Self::profile_env(&profile), "profile": profile}))
+        let mut env = Self::profile_env(&profile);
+        // The pinned agy never updates itself, at sign-in either (harness_pins).
+        if profile.harness == "antigravity" {
+            env.insert("AGY_CLI_DISABLE_AUTO_UPDATE".into(), "true".into());
+        }
+        if let Some(account) = Self::antigravity_home(&profile) {
+            account.unlock()?;
+        }
+        Ok(json!({"program": program, "args": args, "env": env, "profile": profile}))
     }
 
     pub fn logout(&self, id: &str) -> Result<Value> {
@@ -861,6 +894,13 @@ impl Daemon {
                 let removed = crate::accounts::gemini_sign_out(&dir)?;
                 self.emit(None, None, "profile", "daemon", "exact", json!({"profile_id": id, "action": "logout", "exit": 0}))?;
                 return Ok(json!({"exit": 0, "output": if removed { "Signed out of Gemini for this account." } else { "This Gemini account was not signed in." }}));
+            }
+            "antigravity" => {
+                // agy signs out only from its own chat: this account's sign-in is its own keychain.
+                let account = Self::antigravity_home(&profile).ok_or_else(|| anyhow!("this Antigravity account has no folder of its own"))?;
+                account.sign_out()?;
+                self.emit(None, None, "profile", "daemon", "exact", json!({"profile_id": id, "action": "logout", "exit": 0}))?;
+                return Ok(json!({"exit": 0, "output": "Signed out of Antigravity for this account."}));
             }
             _ => bail!("logout for {} is done with its own auth command", profile.harness),
         };
@@ -1041,6 +1081,44 @@ impl Daemon {
                 }
                 self.record_account(id, seen["email"].as_str(), None)?;
             }
+            "antigravity" => {
+                // agy answers a new session with the account's models, thought levels and plan, or
+                // with its typed sign-in error (antigravity::probe); it makes no turn. AGY does not
+                // say who is signed in, and its sign-in is in a keychain, which Overseer never reads.
+                // An answer that is neither (offline) keeps the last one, so a lost connection is
+                // never a sign-out.
+                let key = format!("antigravity.signed_in.{id}");
+                if let Some(account) = Self::antigravity_home(&profile) {
+                    account.unlock()?;
+                }
+                let mut full = adapters::base_env(&program.display().to_string());
+                full.extend(env.clone());
+                let bridge = std::env::current_exe()?;
+                let probe = crate::antigravity::probe(&bridge, &program, &full, std::time::Duration::from_secs(20));
+                if let Some(catalog) = &probe.catalog {
+                    crate::continuity::meta_set(self, &format!("antigravity.catalog.{id}"), &catalog.to_string())?;
+                    self.record_account(id, None, catalog["tier"].as_str())?;
+                }
+                let seen = match probe.sign_in {
+                    crate::antigravity::SignIn::In => Some(true),
+                    crate::antigravity::SignIn::Out => Some(false),
+                    crate::antigravity::SignIn::Unknown => None,
+                };
+                if let Some(signed_in) = seen {
+                    crate::continuity::meta_set(self, &key, if signed_in { "1" } else { "0" })?;
+                }
+                let logged_in = seen.or_else(|| crate::continuity::meta_get(self, &key).map(|v| v == "1"));
+                result["logged_in"] = json!(logged_in);
+                result["method"] = json!("antigravity-sign-in");
+                if seen.is_none() { result["deferred"] = json!(true); }
+                result["detail"] = json!(match (seen, logged_in) {
+                    (Some(true), _) if profile.is_system => "Signed in with Antigravity's own sign-in on this computer.",
+                    (Some(true), _) => "Signed in with Antigravity's own sign-in, in this account's own folder.",
+                    (Some(false), _) => "Not signed in.",
+                    (None, Some(_)) => "Antigravity did not answer just now; this is its last answer.",
+                    (None, None) => "Antigravity has not said yet whether it is signed in.",
+                });
+            }
             "opencode" => {
                 let mut full_env = adapters::base_env(&program.display().to_string());
                 full_env.extend(env.clone());
@@ -1145,7 +1223,7 @@ impl Daemon {
         let asked_harness = p["harness"].as_str().unwrap_or("codex");
         let exec_alias = asked_harness == "codex";
         let harness = if exec_alias { "codex-app" } else { asked_harness };
-        if !["codex-app", "claude", "opencode", "opencode-serve", "gemini", "generic"].contains(&harness) {
+        if !["codex-app", "claude", "opencode", "opencode-serve", "gemini", "antigravity", "generic"].contains(&harness) {
             bail!("unknown harness {harness}");
         }
         // Gemini has no desktop login Overseer follows: a Gemini task names one of its own accounts.
@@ -1159,7 +1237,7 @@ impl Daemon {
         let ordinary_task = swarm_identity.is_none() && p["role"].is_null()
             && p.get("mod_experiment").is_none_or(Value::is_null) && p["approval_policy"].is_null()
             && p["sandbox"].is_null() && p["audit_read_only"] != true
-            && matches!(harness, "claude" | "codex" | "codex-app" | "opencode" | "opencode-serve" | "gemini");
+            && matches!(harness, "claude" | "codex" | "codex-app" | "opencode" | "opencode-serve" | "gemini" | "antigravity");
         let named_mode = p["permission_mode"].as_str().filter(|m| !m.is_empty());
         // A name that is no mode (bypassPermissions among them) is kept as given, so the launch
         // refuses it with the harness's own list; it never becomes Auto.
@@ -1168,11 +1246,11 @@ impl Daemon {
             Some(m) => crate::overseer::modes::overseer_mode(harness, Some(m)),
             None => crate::overseer::modes::task_default(&self.store.lock().unwrap().conn),
         });
-        // The mode kept with the task: the one named, as this harness takes it. A Gemini task keeps
-        // the default it started in too: its bridge's own default is Ask first, so its later turns
+        // The mode kept with the task: the one named, as this harness takes it. A Gemini or Antigravity
+        // task keeps the default it started in too: their own default is Ask first, so its later turns
         // and a move off it carry the mode it really ran in, never a looser one.
         let kept_mode: Option<String> = if ordinary_task && !known { named_mode.map(str::to_string) } else {
-            task_mode.filter(|_| (named_mode.is_some() || harness == crate::gemini_bridge::HARNESS) && !matches!(harness, "codex-app" | "opencode"))
+            task_mode.filter(|_| (named_mode.is_some() || matches!(harness, crate::gemini_bridge::HARNESS | "antigravity")) && !matches!(harness, "codex-app" | "opencode"))
                 .map(|m| crate::overseer::modes::harness_mode(harness, m)) };
         let effort = match p.get("effort") {
             None | Some(Value::Null) => None,
@@ -1616,7 +1694,7 @@ impl Daemon {
             title: title.clone(),
             relation_source: None,
             relation_confidence: None,
-            capabilities: adapters::capabilities(harness),
+            capabilities: self.run_capabilities(harness, profile.as_ref().map(|p| p.id.as_str())),
             process_generation: 0,
             attention: None,
         };
@@ -2119,7 +2197,7 @@ impl Daemon {
             exit_reason: None, created_ms: now(), ended_ms: None, title: title.into(),
             relation_source: Some("managed-delegation".into()),
             relation_confidence: Some("exact (Overseer-created work unit)".into()),
-            capabilities: adapters::capabilities(harness), process_generation: 0, attention: None,
+            capabilities: self.run_capabilities(harness, Some(&profile.id)), process_generation: 0, attention: None,
         };
         let saved = (|| -> Result<()> {
             let store = self.store.lock().unwrap();
@@ -2345,7 +2423,7 @@ impl Daemon {
             exit_reason: None, created_ms: now(), ended_ms: None, title: source.title.clone(),
             relation_source: Some("managed-continuation".into()),
             relation_confidence: Some("exact (completed checkpoint)".into()),
-            capabilities: adapters::capabilities(harness), process_generation: 0, attention: None,
+            capabilities: self.run_capabilities(harness, Some(&profile.id)), process_generation: 0, attention: None,
         };
         {
             let store = self.store.lock().unwrap();
@@ -4382,7 +4460,8 @@ impl Daemon {
                 // A turn that ends because the user interrupted it (Claude reports it as an error
                 // result) is interrupted, not failed.
                 store.finish_open_turns(&run.id, if ok { "completed" } else if interrupted { "interrupted" } else { "failed" }, now())?;
-                ev("turn_done", "harness", "exact", json!({"ok": ok, "summary": summary}), None)?;
+                let done = json!({"ok": ok, "summary": summary});
+                ev("turn_done", "harness", "exact", done, None)?;
                 // The turn after a usage limit's decision: its outcome in the limit log.
                 crate::limit_capture::log_outcome(&run.id, ok, if ok { "completed" } else if interrupted { "interrupted" } else { "failed" });
                 if run.harness == "claude" || run.harness == "codex-app" {

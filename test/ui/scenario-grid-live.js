@@ -193,44 +193,12 @@ function metrics(){
   // The standalone app's fixed slots cannot be maximized (STANDALONE-AC-03): the captures show the grid at its slot width.
   await s.screenshot('four-live-agent-views');
   check('renderer exceptions remain empty',cdp.errors.length===0,cdp.errors);
-  // Observe retained Notifications Center history after both requests and follow-ups settled.
-  // Only the real Show pointer click may open the target; no selection/open/view helper here.
-  const showDeadline=Date.now()+20000,showRemaining=()=>Math.max(1,showDeadline-Date.now());
-  const settled=s.ctl('state').runs;
-  if(![A,B].every(item=>settled.find(r=>r.id===item.run.id)?.status==='completed'))throw Error('Both notification agents must be completed before Show');
-  const toastMessage='“Live 0” requested permission to use Write.';
-  try{
-  // Installed VS Code registers notifications.showList with this command-palette title.
+  // No VSCodium pop-up about an agent: the answered permissions left nothing in Notifications.
   await cdp.command('Notifications: Show Notifications');
-  if(Date.now()>=showDeadline)throw Error('Opening Notifications Center exceeded the Show deadline');
-  const toastShow=await cdp.waitFor(`(()=>{
-   const t=[...document.querySelectorAll('.notifications-center .notification-list-item')].find(n=>n.querySelector('.notification-list-item-message')?.textContent.trim()===${JSON.stringify(toastMessage)});
-   const b=t&&[...t.querySelectorAll('.monaco-button')].find(b=>b.textContent.trim()==='Show');
-   if(!t?.checkVisibility()||!b?.checkVisibility())return null;
-   const r=b.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
-   if(!r.width||!r.height||!b.contains(document.elementFromPoint(x,y)))return null;
-   return {x,y,message:t.querySelector('.notification-list-item-message').textContent.trim()};
-  })()`,showRemaining(),'retained Live 0 historical notification and Show hit target');
-  await cdp.click(toastShow.x,toastShow.y);
-  const shownAgent=await cdp.webview("document.body.dataset.embedded!=='true'&&document.body.dataset.runId==="+JSON.stringify(A.run.id)+"&&document.body.dataset.rendererState==='ready'&&!!document.querySelector('#view-mode')",showRemaining());
-  // No tab strip in the standalone app (STANDALONE-AC-03): the active editor comes from the host probe.
-  {const end=Date.now()+showRemaining();let ok=false;while(!ok&&Date.now()<end){ok=(await s.hostProbe.tabs()).some(t=>t.active&&/^Agent: Live 0$/.test(t.label));if(!ok)await delay(200);}if(!ok)throw Error('Timed out waiting for Show activates Live 0 native Agent');}
-  const shownOrigin=shownAgent.context.origin;
-  const shownVisible=await cdp.evalWorkbench("[...document.querySelectorAll('iframe.webview')].some(f=>f.src.startsWith("+JSON.stringify(shownOrigin||'no-agent-origin')+")&&f.checkVisibility()&&f.getBoundingClientRect().width>0&&f.getBoundingClientRect().height>0)");
-  check('resolved historical toast Show opens its exact native Agent without taking over primary chat',Date.now()<=showDeadline&&toastShow.message===toastMessage&&shownVisible&&await shownAgent.eval("document.body.dataset.runId==="+JSON.stringify(A.run.id)+"&&document.body.dataset.embedded!=='true'")&&await home.eval("window.__overseer.mode()==='composer'&&document.querySelector('#task').value==='Keep live-grid orchestration draft'"),{message:toastShow.message,runId:A.run.id,visible:shownVisible});
-  await s.screenshot('resolved-notification-show');
-  }catch(error){
-   // Notification-only fixture diagnostics: bounded text/labels/visibility/hit tags, never raw DOM or input values.
-   result.notificationShowDiagnostics=await cdp.evalWorkbench(`(()=>{
-    const rows=[...document.querySelectorAll('.notifications-center .notification-list-item,.notifications-toasts .notification-list-item')];
-    return {centerVisible:!!document.querySelector('.notifications-center')?.checkVisibility(),total:rows.length,
-     fixtureMessages:rows.filter(n=>/Live [0-9]/.test(n.querySelector('.notification-list-item-message')?.textContent||'')).slice(0,8).map(n=>({
-      source:n.closest('.notifications-center')?'center':'toast',visible:n.checkVisibility(),message:(n.querySelector('.notification-list-item-message')?.textContent||'').trim().slice(0,160),
-      buttons:[...n.querySelectorAll('.monaco-button')].slice(0,4).map(b=>{const r=b.getBoundingClientRect(),hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);return {label:b.textContent.trim().slice(0,32),visible:b.checkVisibility(),width:Math.round(r.width),height:Math.round(r.height),hitTag:hit?.tagName||null,hitInside:!!hit&&b.contains(hit)};})
-     }))};
-   })()`).catch(()=>({unavailable:true}));
-   s.note('notification Show diagnostics',result.notificationShowDiagnostics);throw error;
-  }
+  await delay(500);
+  const popups=await cdp.evalWorkbench(`[...document.querySelectorAll('.notifications-center .notification-list-item,.notifications-toasts .notification-list-item')].map(n=>(n.querySelector('.notification-list-item-message')?.textContent||'').trim()).filter(t=>/Live [0-9]|requested permission/.test(t))`);
+  check('answered permissions left no VSCodium notification',Array.isArray(popups)&&popups.length===0,{popups});
+  await cdp.command('Notifications: Hide Notifications').catch(()=>{});
 
  }catch(error){result.error=error.message;s.note('ERROR '+error.stack);try{await s.screenshot('error')}catch{}}
  finally{

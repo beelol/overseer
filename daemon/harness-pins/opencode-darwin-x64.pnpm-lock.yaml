@@ -9,16 +9,16 @@ importers:
   .:
     dependencies:
       opencode-darwin-x64:
-        specifier: 1.15.13
-        version: 1.15.13
+        specifier: 1.19.6
+        version: 1.19.6
 
 packages:
 
-  opencode-darwin-x64@1.15.13:
-    resolution: {integrity: sha512-Qzthj88M8ieMhzuhOi1al6MU0SVyBWWKLtKkmjDabotn+XSlg1dfA2T1Pap5RqV9Z8rH+6LEt4hP4SNFrJGaew==}
+  opencode-darwin-x64@1.19.6:
+    resolution: {integrity: sha512-70AIcsjh9ywsh+cuRmSkMziKm/doJ0u9J/5BvU/ZCBpRYPWlKupGNWFRNua3xfjMqSjGuAmbQI2HjFpN+1OPyg==}
     cpu: [x64]
     os: [darwin]
 
 snapshots:
 
-  opencode-darwin-x64@1.15.13: {}
+  opencode-darwin-x64@1.19.6: {}
