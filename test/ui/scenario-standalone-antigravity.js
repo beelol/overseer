@@ -34,6 +34,8 @@ if (process.argv.some(a => a.includes('rev-parse'))) {
   process.stdout.write(read('command-refused.jsonl')); process.stderr.write(JSON.parse(read('command-refused.meta.json')).stderr);
   process.exit(0);
 }
+// Two commands in agy's sandbox, as recorded.
+if (process.argv.some(a => a.includes('commit it'))) { process.stdout.write(read('sandbox-commit.jsonl')); process.exit(0); }
 const file = path.join(process.cwd(), 'hello.txt');
 fs.writeFileSync(file, 'hi\\n');
 const rows = read('tool-write.jsonl').trim().split('\\n').map(l => JSON.parse(l)), first = {};
@@ -125,6 +127,18 @@ for (const r of rows) console.log(JSON.stringify(r).split('{{CWD}}').join(file))
     const marks = (await s.agentRows()).filter(r => r.label === 'Save the commit id').map(r => r.aria || '');
     check('the agents list does not show it as completed', marks.length && marks.every(a => /failed/i.test(a) && !/completed/i.test(a)), marks);
     await s.screenshot('refused');
+
+    // ---------- Auto: commands that ran in agy's sandbox.
+    const yes = s.ctl('task.create', { repo, harness: 'antigravity', profile_id: 'system-antigravity', model: 'gemini-4-hydrogen-low', permission_mode: 'auto', prompt: 'Write the commit id to head.txt and commit it.', title: 'Commit the id' }).run.id;
+    await until(() => s.ctl('state').runs.find(r => r.id === yes)?.status, v => v === 'completed', 20000, 300);
+    await s.selectAgent('Commit the id', { settle: 500 });
+    const ran = await cdp.webview(`document.body.dataset.runId === ${JSON.stringify(yes)} && !!document.querySelector('#view-mode')`);
+    await ran.eval(`document.querySelector('[data-view="chat"]')?.click()`);
+    const end = await ran.waitFor(`[...document.querySelectorAll('.turn-foot .done')].map(e => e.textContent.trim()).filter(Boolean).pop() || null`, 15000).catch(() => null);
+    check('commands that ran in the sandbox end as Done', end === 'Done', end);
+    await ran.eval(`document.querySelector('.steps-fold') && (document.querySelector('.steps-fold').open = true)`);
+    await delay(300);
+    await s.screenshot('sandbox');
   } catch (e) { result.error = String(e && e.stack || e); s.note('ERROR', result.error); await s.screenshot('error').catch(() => {}); }
   finally {
     s.writeLog(); s.writeScenarioResult(result);

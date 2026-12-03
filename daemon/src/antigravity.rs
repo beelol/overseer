@@ -359,6 +359,22 @@ mod tests {
         assert!(matches!(unknown.last(), Some(Norm::TurnDone { ok: false, .. })));
     }
 
+    /// One turn Overseer ran in Auto: both commands ran in agy's sandbox, with nothing refused.
+    #[test]
+    fn recorded_commands_in_the_sandbox_read_as_run() {
+        let text = include_str!("../../fixtures/transcripts/antigravity/sandbox-commit.jsonl");
+        let init: Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
+        assert_eq!(init["init"]["permission_mode"], "proceed-in-sandbox");
+        let out = recorded(text);
+        let ran: Vec<_> = out.iter().filter_map(|n| match n {
+            Norm::ToolDetail { input: Some(i), output: Some(o), status: Some(s), is_error: false, .. } => Some((i["CommandLine"].as_str()?, o.contains("exited with code 0"), s.as_str())),
+            _ => None,
+        }).collect();
+        assert_eq!(ran, [("git rev-parse HEAD > head.txt", true, "completed"), ("git add head.txt && git commit -m \"add head.txt\"", true, "completed")]);
+        assert!(!out.iter().any(|n| matches!(n, Norm::Refused(_))));
+        assert_eq!(out.last(), Some(&Norm::TurnDone { ok: true, summary: None }));
+    }
+
     #[test]
     fn a_recorded_refusal_is_said_before_the_turn_ends() {
         let out = recorded(include_str!("../../fixtures/transcripts/antigravity/command-refused.jsonl"));

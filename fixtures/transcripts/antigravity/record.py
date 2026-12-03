@@ -8,23 +8,26 @@ run once, never retried. It runs the official, unmodified agy CLI the way Overse
 stream-json), in a new empty folder under the scratch folder, never in a repository.
 
 What it writes here, for each case: `<case>.jsonl`, with what agy printed on stdout in order,
-and `<case>.meta.json`, with the exit code, agy's version and its stderr. Emails, paths and
+and `<case>.meta.json`, with the exit code, agy's version and its stderr. Emails, paths, times and
 UUIDs are replaced, and each conversation id becomes {{CONVERSATION}}. `models.stdout.txt`
 holds what `agy models` printed, which is not a turn; `models-signed-out.stderr.txt` is the same
 command's answer with an empty home folder. `command-refused` is not made here: it is the end of one
-turn Overseer ran, whose command agy refused."""
+turn Overseer ran, whose command agy refused. `sandbox-commit` is a whole turn Overseer ran in Auto:
+two commands in agy's sandbox, in a repository under the Mac's temporary folder."""
 import json, os, re, signal, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MODEL = 'gemini-4-hydrogen-low'
 UUID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')
 EMAIL = re.compile(r'[\w.+-]+@[\w-]+(\.[\w-]+)+')
+TIME = re.compile(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d')
 PATH = re.compile(r'(/private/tmp|/tmp|/Users|/var/folders)[^"\s,)]*')
 
 
 def scrub(text, conversations):
     for c in conversations:
         text = text.replace(c, '{{CONVERSATION}}')
+    text = TIME.sub('2000-01-01T00:00:00+00:00', text)
     text = EMAIL.sub('owner@example.invalid', text)
     text = PATH.sub('{{CWD}}', text)
     return UUID.sub('00000000-0000-4000-8000-000000000000', text)
