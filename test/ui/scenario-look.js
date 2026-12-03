@@ -24,7 +24,7 @@ const THEMES = ['Overseer Dark', 'Overseer Light', 'Default High Contrast'];
   try {
     // Licenses shipped in the VSIX (AC-65).
     const listing = cp.execFileSync('unzip', ['-l', latestVsix()], { encoding: 'utf8' });
-    const shipped = ['extension/NOTICE.md', 'extension/media/vendor/licenses/simple-icons-LICENSE.md', 'extension/media/vendor/licenses/lobehub-icons-LICENSE.txt', 'extension/media/logos.js', 'extension/media/logos/openai-dark.svg', 'extension/media/logos/claudecode-light.svg'].map(f => [f, listing.includes(f)]);
+    const shipped = ['extension/NOTICE.md', 'extension/media/vendor/licenses/simple-icons-LICENSE.md', 'extension/media/vendor/licenses/lobehub-icons-LICENSE.txt', 'extension/media/vendor/licenses/opencode-LICENSE.txt', 'extension/media/logos.js', 'extension/media/logos/openai-dark.svg', 'extension/media/logos/claudecode-light.svg'].map(f => [f, listing.includes(f)]);
     const notice = fs.readFileSync(path.join(repoRoot, 'extension/NOTICE.md'), 'utf8');
     check('the VSIX ships the third-party notices and the license of every bundled logo source', shipped.every(([, ok]) => ok) && /Simple Icons 16\.32\.0 \| CC0-1\.0/.test(notice) && /LobeHub Icons .* \| MIT/.test(notice), shipped);
 
@@ -96,8 +96,8 @@ const THEMES = ['Overseer Dark', 'Overseer Light', 'Default High Contrast'];
       await s.screenshot(`dashboard-diff-${slug}`);
       await cdp.command('Overseer: Toggle Agent Grid');
       await grid.waitFor(`document.querySelectorAll('.agent-grid-tile-head svg.logo').length===2`,20000);
-      const marks=await grid.eval(`[...document.querySelectorAll('.agent-grid-tile-head svg.logo')].map(e=>({class:e.getAttribute('class'),fill:e.getAttribute('fill'),color:getComputedStyle(e).color,width:e.getBoundingClientRect().width}))`);
-      check(`provider marks render crisply in ${theme}`,marks.length===2&&marks.every(m=>m.fill==='currentColor'&&m.width===14&&m.color!== 'rgba(0, 0, 0, 0)'),marks);
+      const marks=await grid.eval(`[...document.querySelectorAll('.agent-grid-tile-head svg.logo')].map(e=>({class:e.getAttribute('class'),fill:getComputedStyle(e.querySelector('path')).fill,width:e.getBoundingClientRect().width}))`);
+      check(`provider marks render crisply in ${theme}`,marks.length===2&&marks.every(m=>m.width===14&&m.fill===(/claudecode/.test(m.class)?'rgb(217, 119, 87)':/Light/.test(theme)?'rgb(0, 0, 0)':'rgb(255, 255, 255)')),marks);
       await s.screenshot(`grid-${slug}`);
       await cdp.command('Overseer: New Agent');
       await dash.eval(`document.querySelector('[data-chip="target"]').click()`);

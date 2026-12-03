@@ -1,0 +1,7 @@
+The GitHub logo is a trademark and copyrighted work of GitHub, Inc. It is not covered by Overseer's
+own licence, and Overseer claims no rights to it.
+
+The files under this reference are GitHub's Invertocat from its own logo kit
+(https://brand.github.com/GitHub_Logos.zip), in the shape and colours GitHub publishes. Overseer shows
+it only to tell people that a feature works with GitHub, as GitHub's logo page allows
+(https://brand.github.com/foundations/logo). To use the logo elsewhere, follow that page.

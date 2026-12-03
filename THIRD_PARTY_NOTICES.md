@@ -19118,12 +19118,13 @@ The files in this repository that are not its own work, from `REUSE.toml` (check
 Their licence texts, from `LICENSES/`, follow.
 
 <a id="file-extension/media/logos.js"></a>
+<a id="file-phone/src/ui/logos.generated.ts"></a>
 
-### (MIT OR Apache-2.0) AND CC0-1.0 AND MIT: 2023 LobeHub; STATION 42 INTERACTIVE LLC; Simple Icons Collaborators
+### (MIT OR Apache-2.0) AND CC0-1.0 AND MIT AND LicenseRef-GitHub-Logo: 2023 LobeHub; 2025 opencode; GitHub, Inc.; STATION 42 INTERACTIVE LLC; Simple Icons Collaborators
 
-Files: `extension/media/logos.js`.
+Files: `extension/media/logos.js`, `phone/src/ui/logos.generated.ts`.
 
-Licence: [Apache-2.0](#licence-Apache-2.0), [CC0-1.0](#licence-CC0-1.0), [MIT](#licence-MIT).
+Licence: [Apache-2.0](#licence-Apache-2.0), [CC0-1.0](#licence-CC0-1.0), [LicenseRef-GitHub-Logo](#licence-LicenseRef-GitHub-Logo), [MIT](#licence-MIT).
 
 <a id="file-extension/media/vendor/licenses/dompurify-LICENSE.txt"></a>
 <a id="file-extension/media/vendor/purify.min.js"></a>
@@ -19169,28 +19170,29 @@ Files: `extension/media/vendor/codicons/codicon.ttf`, `extension/media/vendor/li
 
 Licence: [CC-BY-4.0](#licence-CC-BY-4.0).
 
-<a id="file-extension/design/logo-sources/anthropic.svg"></a>
 <a id="file-extension/design/logo-sources/claude.svg"></a>
 <a id="file-extension/design/logo-sources/claudecode.svg"></a>
-<a id="file-extension/design/logo-sources/github.svg"></a>
-<a id="file-extension/design/logo-sources/opencode.svg"></a>
-<a id="file-extension/media/logos/anthropic-dark.svg"></a>
-<a id="file-extension/media/logos/anthropic-light.svg"></a>
 <a id="file-extension/media/logos/claude-dark.svg"></a>
 <a id="file-extension/media/logos/claude-light.svg"></a>
 <a id="file-extension/media/logos/claudecode-dark.svg"></a>
 <a id="file-extension/media/logos/claudecode-light.svg"></a>
-<a id="file-extension/media/logos/github-dark.svg"></a>
-<a id="file-extension/media/logos/github-light.svg"></a>
-<a id="file-extension/media/logos/opencode-dark.svg"></a>
-<a id="file-extension/media/logos/opencode-light.svg"></a>
 <a id="file-extension/media/vendor/licenses/simple-icons-LICENSE.md"></a>
 
 ### CC0-1.0: Simple Icons Collaborators
 
-Files: `extension/design/logo-sources/anthropic.svg`, `extension/design/logo-sources/claude.svg`, `extension/design/logo-sources/claudecode.svg`, `extension/design/logo-sources/github.svg`, `extension/design/logo-sources/opencode.svg`, `extension/media/logos/anthropic-dark.svg`, `extension/media/logos/anthropic-light.svg`, `extension/media/logos/claude-dark.svg`, `extension/media/logos/claude-light.svg`, `extension/media/logos/claudecode-dark.svg`, `extension/media/logos/claudecode-light.svg`, `extension/media/logos/github-dark.svg`, `extension/media/logos/github-light.svg`, `extension/media/logos/opencode-dark.svg`, `extension/media/logos/opencode-light.svg`, `extension/media/vendor/licenses/simple-icons-LICENSE.md`.
+Files: `extension/design/logo-sources/claude.svg`, `extension/design/logo-sources/claudecode.svg`, `extension/media/logos/claude-dark.svg`, `extension/media/logos/claude-light.svg`, `extension/media/logos/claudecode-dark.svg`, `extension/media/logos/claudecode-light.svg`, `extension/media/vendor/licenses/simple-icons-LICENSE.md`.
 
 Licence: [CC0-1.0](#licence-CC0-1.0).
+
+<a id="file-extension/design/logo-sources/github.svg"></a>
+<a id="file-extension/media/logos/github-dark.svg"></a>
+<a id="file-extension/media/logos/github-light.svg"></a>
+
+### LicenseRef-GitHub-Logo: GitHub, Inc.
+
+Files: `extension/design/logo-sources/github.svg`, `extension/media/logos/github-dark.svg`, `extension/media/logos/github-light.svg`.
+
+Licence: [LicenseRef-GitHub-Logo](#licence-LicenseRef-GitHub-Logo).
 
 <a id="file-extension/media/vendor/licenses/marked-LICENSE.md"></a>
 <a id="file-extension/media/vendor/marked.umd.js"></a>
@@ -19221,6 +19223,18 @@ Licence: [MIT](#licence-MIT).
 ### MIT: 2023 LobeHub
 
 Files: `extension/design/logo-sources/codex.svg`, `extension/design/logo-sources/openai.svg`, `extension/media/logos/codex-dark.svg`, `extension/media/logos/codex-light.svg`, `extension/media/logos/openai-dark.svg`, `extension/media/logos/openai-light.svg`, `extension/media/vendor/licenses/lobehub-icons-LICENSE.txt`.
+
+Licence: [MIT](#licence-MIT).
+
+<a id="file-extension/design/logo-sources/opencode-dark.svg"></a>
+<a id="file-extension/design/logo-sources/opencode-light.svg"></a>
+<a id="file-extension/media/logos/opencode-dark.svg"></a>
+<a id="file-extension/media/logos/opencode-light.svg"></a>
+<a id="file-extension/media/vendor/licenses/opencode-LICENSE.txt"></a>
+
+### MIT: 2025 opencode
+
+Files: `extension/design/logo-sources/opencode-dark.svg`, `extension/design/logo-sources/opencode-light.svg`, `extension/media/logos/opencode-dark.svg`, `extension/media/logos/opencode-light.svg`, `extension/media/vendor/licenses/opencode-LICENSE.txt`.
 
 Licence: [MIT](#licence-MIT).
 
@@ -19653,6 +19667,21 @@ express Statement of Purpose.
  d. Affirmer understands and acknowledges that Creative Commons is not a
     party to this document and has no duty or obligation with respect to
     this CC0 or use of the Work.
+~~~~
+
+
+<a id="licence-LicenseRef-GitHub-Logo"></a>
+
+### Licence text: LicenseRef-GitHub-Logo
+
+~~~~text
+The GitHub logo is a trademark and copyrighted work of GitHub, Inc. It is not covered by Overseer's
+own licence, and Overseer claims no rights to it.
+
+The files under this reference are GitHub's Invertocat from its own logo kit
+(https://brand.github.com/GitHub_Logos.zip), in the shape and colours GitHub publishes. Overseer shows
+it only to tell people that a feature works with GitHub, as GitHub's logo page allows
+(https://brand.github.com/foundations/logo). To use the logo elsewhere, follow that page.
 ~~~~
 
 

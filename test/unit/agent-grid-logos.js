@@ -9,7 +9,7 @@ try{
  grid.open();
  for(const [id,name]of [['r0','codex'],['r1','claudecode'],['r2','opencode'],['r4','opencode']]){
   const svg=w.document.querySelector(`[data-run="${id}"] .agent-grid-tile-head svg.logo-${name}`);
-  assert(svg,'grid header missing licensed '+name+' logo');assert.equal(svg.getAttribute('fill'),'currentColor');assert.equal(svg.getAttribute('aria-hidden'),'true');assert(svg.querySelector('path'));
+  assert(svg,'grid header missing licensed '+name+' logo');const path0=svg.querySelector('path');assert.equal(path0.style.getPropertyValue('--logo-dark'),{codex:'#FFFFFF',claudecode:'#D97757',opencode:'#EEEEEE'}[name],name+' keeps its own colour');assert.equal(path0.style.getPropertyValue('--logo-light'),{codex:'#000000',claudecode:'#D97757',opencode:'#1F1F1F'}[name]);assert.equal(svg.getAttribute('aria-hidden'),'true');assert(svg.querySelector('path'));
  }
  assert(w.document.querySelector('[data-run="r3"] .agent-grid-tile-head .codicon-terminal'),'program uses neutral fallback');
  const frame=w.document.querySelector('[data-run="r0"] iframe');state={...state,runs:state.runs.map(r=>r.id==='r0'?{...r,harness:'claude'}:r)};grid.open();

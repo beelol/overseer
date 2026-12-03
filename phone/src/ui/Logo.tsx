@@ -10,7 +10,7 @@ const FILES: Readonly<Record<string, string>> = {
   claude: 'claude',
   'claude-code': 'claudecode',
   claudecode: 'claudecode',
-  anthropic: 'anthropic',
+  anthropic: 'claude',
   codex: 'codex',
   openai: 'openai',
   opencode: 'opencode',

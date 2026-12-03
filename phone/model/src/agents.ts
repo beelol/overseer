@@ -108,7 +108,7 @@ export function runMode(run: Run | undefined): { readonly mode: string; readonly
 }
 
 export type AgentFilter = 'all' | 'active' | 'needs';
-export type LogoKey = 'claudecode' | 'codex' | 'opencode' | 'claude' | 'openai' | 'github' | 'anthropic';
+export type LogoKey = 'claudecode' | 'codex' | 'opencode' | 'claude' | 'openai' | 'github';
 export type BadgeTone = 'blue' | 'yellow' | 'orange' | 'green' | 'red' | 'purple' | 'quiet';
 
 export interface AgentsOptions {

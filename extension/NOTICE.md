@@ -34,15 +34,18 @@ All license texts are in `media/vendor/licenses/`.
 | Markdown parser | `media/vendor/marked.umd.js` | `marked` 14.0.0 | MIT |
 | HTML sanitizer | `media/vendor/purify.min.js` | `dompurify` 3.4.17 | MPL-2.0 OR Apache-2.0 |
 | Syntax highlighting | `media/vendor/highlight.min.js` | `@highlightjs/cdn-assets` 11.12.0 (common languages) | BSD-3-Clause |
-| Claude, Claude Code, Anthropic, OpenCode and GitHub logos | `media/logos.js`, `media/logos/{claude,claudecode,anthropic,opencode,github}-*.svg` | Simple Icons 16.32.0 | CC0-1.0 |
-| OpenAI and Codex logos | `media/logos.js`, `media/logos/{openai,codex}-*.svg` | LobeHub Icons (`@lobehub/icons-static-svg` 1.95.1) | MIT |
+| Claude logo | `media/logos.js`, `media/logos/{claude,claudecode}-*.svg` | Simple Icons 16.32.0 | CC0-1.0 |
+| OpenAI logo | `media/logos.js`, `media/logos/{openai,codex}-*.svg` | LobeHub Icons (`@lobehub/icons-static-svg` 1.95.1) | MIT |
+| OpenCode logo | `media/logos.js`, `media/logos/opencode-*.svg` | OpenCode's own files, https://opencode.ai/brand | MIT |
+| GitHub logo | `media/logos.js`, `media/logos/github-*.svg` | GitHub's own logo kit, https://brand.github.com/foundations/logo | GitHub's, not an open licence (`LICENSES/LicenseRef-GitHub-Logo.txt`) |
 | QR code encoder (Pair a Phone) | `media/vendor/toqr.js` | `toqr` 0.1.1, https://github.com/kitten/toqr (`dist/toqr.js` of the npm package, unchanged; SHA-256 `13ebe3e35afaacfab3d205ef8b6d88169e04805e4fadc9f7a112dd83c541d049`) | MIT |
 
 **About the logos (AC-65):**
-- Each mark identifies the product it names: the harness or provider an agent or account uses, or GitHub for pull requests. This follows those brands' guidelines for referring to their products.
-- Overseer is not affiliated with or endorsed by Anthropic, OpenAI, OpenCode or GitHub, and the marks remain their owners' trademarks.
-- Overseer draws the marks in one color that follows the active theme. It does not recolor, distort or combine them with other marks.
-- Every provider in Overseer has a licensed logo, so no neutral stand-in was needed. Generic programs use the codicon `terminal`.
+- Each logo only says which product an agent or account uses, or that a feature works with GitHub. Claude Code and Codex show Anthropic's Claude mark and OpenAI's mark.
+- Overseer is not affiliated with or endorsed by Anthropic, OpenAI, OpenCode or GitHub. The logos are their owners' trademarks, and Overseer's licence gives no rights to them.
+- The logos keep their companies' own shapes and colours. Overseer does not recolor, distort or combine them with other marks.
+- The licences above cover the drawings, not the trademarks. If you use a logo elsewhere, follow its owner's brand rules. An owner who wants a logo shown differently or removed can open an issue.
+- Products without a logo here get a codicon: `terminal` for generic programs and `hubot` for other agents.
 
 **About the QR code (AC-117):** the pairing code is drawn on this Mac by `toqr`
 (Copyright (c) Phil Pluckthun, Copyright (c) 650 Industries, Inc.), with no network request. Its

@@ -105,23 +105,20 @@ precedence = "override"
 SPDX-FileCopyrightText = ["Phil Pluckthun", "650 Industries, Inc. (aka Expo)"]
 SPDX-License-Identifier = "MIT"
 
-# Product logos from Simple Icons 16.32.0 (https://github.com/simple-icons/simple-icons). The
-# marks stay their owners' trademarks and are used only to name the product (extension/NOTICE.md).
+# Company logos. The marks stay their owners' trademarks and are used only to name the product, in the
+# companies' own shapes and colours (extension/NOTICE.md). Claude: Simple Icons 16.32.0
+# (https://github.com/simple-icons/simple-icons).
 [[annotations]]
 path = [
-  "extension/media/logos/anthropic-*.svg", "extension/media/logos/claude-*.svg",
-  "extension/media/logos/claudecode-*.svg", "extension/media/logos/github-*.svg",
-  "extension/media/logos/opencode-*.svg",
-  "extension/design/logo-sources/anthropic.svg", "extension/design/logo-sources/claude.svg",
-  "extension/design/logo-sources/claudecode.svg", "extension/design/logo-sources/github.svg",
-  "extension/design/logo-sources/opencode.svg",
+  "extension/media/logos/claude-*.svg", "extension/media/logos/claudecode-*.svg",
+  "extension/design/logo-sources/claude.svg", "extension/design/logo-sources/claudecode.svg",
   "extension/media/vendor/licenses/simple-icons-LICENSE.md",
 ]
 precedence = "override"
 SPDX-FileCopyrightText = "Simple Icons Collaborators"
 SPDX-License-Identifier = "CC0-1.0"
 
-# Product logos from LobeHub Icons 1.95.1 (@lobehub/icons-static-svg, https://github.com/lobehub/lobe-icons).
+# OpenAI: LobeHub Icons 1.95.1 (@lobehub/icons-static-svg, https://github.com/lobehub/lobe-icons).
 [[annotations]]
 path = [
   "extension/media/logos/codex-*.svg", "extension/media/logos/openai-*.svg",
@@ -132,12 +129,29 @@ precedence = "override"
 SPDX-FileCopyrightText = "2023 LobeHub"
 SPDX-License-Identifier = "MIT"
 
-# Overseer's logo module, with the Simple Icons and LobeHub paths built in (extension/design/build-logos.js).
+# OpenCode: its own files (https://opencode.ai/brand, https://github.com/anomalyco/opencode).
 [[annotations]]
-path = "extension/media/logos.js"
+path = [
+  "extension/media/logos/opencode-*.svg", "extension/design/logo-sources/opencode-*.svg",
+  "extension/media/vendor/licenses/opencode-LICENSE.txt",
+]
 precedence = "override"
-SPDX-FileCopyrightText = ["STATION 42 INTERACTIVE LLC", "Simple Icons Collaborators", "2023 LobeHub"]
-SPDX-License-Identifier = "(MIT OR Apache-2.0) AND CC0-1.0 AND MIT"
+SPDX-FileCopyrightText = "2025 opencode"
+SPDX-License-Identifier = "MIT"
+
+# GitHub: the Invertocat of its own logo kit (https://brand.github.com/foundations/logo).
+[[annotations]]
+path = ["extension/media/logos/github-*.svg", "extension/design/logo-sources/github.svg"]
+precedence = "override"
+SPDX-FileCopyrightText = "GitHub, Inc."
+SPDX-License-Identifier = "LicenseRef-GitHub-Logo"
+
+# The modules with those marks built in (extension/design/build-logos.js, phone/scripts/gen-icons.mjs).
+[[annotations]]
+path = ["extension/media/logos.js", "phone/src/ui/logos.generated.ts"]
+precedence = "override"
+SPDX-FileCopyrightText = ["STATION 42 INTERACTIVE LLC", "Simple Icons Collaborators", "2023 LobeHub", "2025 opencode", "GitHub, Inc."]
+SPDX-License-Identifier = "(MIT OR Apache-2.0) AND CC0-1.0 AND MIT AND LicenseRef-GitHub-Logo"
 
 # The review UI, derived from Branch Diff (Local) (https://github.com/beelol/branch-diff), a fork of
 # Branch Diff View; the full notice is extension/branch-diff/LICENSE, the changes extension/NOTICE.md.

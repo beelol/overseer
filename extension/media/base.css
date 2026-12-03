@@ -17,6 +17,9 @@ body { font-family: var(--ov-font); font-size: var(--ov-font-md); line-height: v
 .overseer-mark.lg { width: 32px; height: 32px; }
 .overseer-mark.xl { width: 48px; height: 48px; }
 .logo { flex: none; display: block; }
+/* A company's mark keeps its own colours: the ones for dark grounds, or for light ones. */
+.logo path { fill: var(--logo-dark); fill-opacity: var(--logo-dark-opacity); }
+body.vscode-light .logo path, body.vscode-high-contrast-light .logo path { fill: var(--logo-light); fill-opacity: var(--logo-light-opacity); }
 
 /* Focus: one visible ring, inside the control so it never gets clipped. */
 :focus { outline: none; }
@@ -60,7 +63,7 @@ button.chip:hover:not(:disabled) { border-color: var(--ov-border-strong); backgr
 .menu-item { display: flex; align-items: center; gap: var(--ov-space-2); width: 100%; height: 30px; padding: 0 10px; border-radius: var(--ov-radius-control); text-align: left; color: var(--ov-text); white-space: nowrap; }
 .menu-item:hover, .menu-item:focus-visible { background: var(--ov-selected); outline: none; }
 .menu-item.menu-indent { padding-left: calc(10px + var(--ov-space-4)); }
-.menu-item .codicon, .menu-item .logo { color: var(--ov-muted); flex: none; }
+.menu-item .codicon { color: var(--ov-muted); flex: none; }
 .menu-item .menu-label { flex: 1; overflow: hidden; text-overflow: ellipsis; }
 .menu-item .menu-hint { color: var(--ov-muted); font-size: var(--ov-font-sm); }
 /* A label is shown whole (the menu widens to fit it, "Default (recommended)"); a long hint gives way. */
