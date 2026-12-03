@@ -30,7 +30,8 @@ const root = process.env.OVERSEER_ROOT || path.resolve(__dirname, '../..');
       window.messages = [];
       window.OverseerPromptTools = { create: () => ({ refresh() {}, take() { return { prompt: '', options: {} }; } }) };
     });
-    for (const file of ['automatic-accounts.js', 'continuity-text.js', 'continuity.js', 'workspace-choice.js', 'composer.js']) {
+    // The real chat page loads these before the composer too (extension/src/webview-html.js, CHAT_JS).
+    for (const file of ['account-groups-text.js', 'automatic-accounts.js', 'continuity-text.js', 'continuity.js', 'workspace-choice.js', 'composer.js']) {
       const source = path.join(root, 'extension/media', file);
       // Absence is asserted through the rendered behavior, not a loader exception.
       if (fs.existsSync(source)) await page.addScriptTag({ content: fs.readFileSync(source, 'utf8') });
