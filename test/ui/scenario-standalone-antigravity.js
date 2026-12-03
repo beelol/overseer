@@ -57,12 +57,12 @@ for (const r of rows) console.log(JSON.stringify(r).split('{{CWD}}').join(file))
     const row = () => av.eval(`[...document.querySelectorAll('#accounts .atree-row[data-row^="profile:"]')].map(r => r.textContent).find(t => /Antigravity/.test(t)) || ''`);
     const out = await until(row, t => /Not signed in/.test(t), 20000, 300).catch(row);
     check('the account says it is not signed in', /Not signed in/.test(out), out);
-    await crop(av, '#accounts', 'accounts-signed-out');
+    await crop(av, '#accounts', 'accounts-signed-out', 32);
     fs.rmSync(signedOut);
     await cdp.command('Overseer: Refresh Account Status');
     const signedIn = await until(row, t => t && !/Not signed in/.test(t), 20000, 300).catch(row);
     check('the account is signed in once agy lists its models', signedIn && !/Not signed in/.test(signedIn), signedIn);
-    await crop(av, '#accounts', 'accounts-signed-in');
+    await crop(av, '#accounts', 'accounts-signed-in', 32);
 
     // ---------- The agent menu: the account and its models can be chosen.
     await cdp.command('Overseer: New Agent');
@@ -76,6 +76,7 @@ for (const r of rows) console.log(JSON.stringify(r).split('{{CWD}}').join(file))
     const items = await until(menu, list => list.some(i => /Gemini 4 Hydrogen \(Low\)/.test(i.text)), 20000, 700).catch(menu);
     check('the agent menu offers the account and its four models', items.some(i => /^Antigravity/.test(i.text) && !i.off) && items.filter(i => /Gemini 4 Hydrogen/.test(i.text) && !i.off).length === 4, items);
     check('the agent menu offers Add account', items.some(i => /Add account/.test(i.text)), items);
+    await dash.eval(`[...document.querySelectorAll('.menu-agent .menu-item')].find(b => /Gemini 4 Hydrogen \\(Low\\)/.test(b.textContent)).scrollIntoView({ block: 'end' })`);
     await crop(dash, '.menu-agent', 'agent-menu');
     await dash.eval(`[...document.querySelectorAll('.menu-agent .menu-item')].find(b => /Gemini 4 Hydrogen \\(Low\\)/.test(b.textContent)).click()`);
     await delay(400);
@@ -88,6 +89,7 @@ for (const r of rows) console.log(JSON.stringify(r).split('{{CWD}}').join(file))
     const said = await cdp.waitFor(`(() => { const t = [...document.querySelectorAll('.notification-list-item')].map(e => e.textContent).find(t => /already signed in on this computer/.test(t)); return t || null; })()`, 10000).catch(() => null);
     check('adding the account again says it is signed in and offers Switch Account', /Switch Account/.test(said || ''), said);
     check('no sign-in terminal opened', await cdp.evalWorkbench(`![...document.querySelectorAll('.terminal-tabs-entry, .terminal-wrapper')].length`));
+    await delay(1000); // its fade-in
     await s.screenshot('already-signed-in');
     await cdp.command('Notifications: Clear All Notifications').catch(() => {});
 
