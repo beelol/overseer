@@ -2,7 +2,8 @@
 // Plays back what agy 1.5.21 answered over `agy acp` (the recordings in this folder) to whatever
 // asks: the agent side of the protocol, with no model and no account. Each request gets the answer
 // agy gave to the same request in a recording, with the messages agy sent along with it; a prompt is
-// found by its text. A permission request agy made waits, as agy did, for the asker's answer.
+// found by its text. A permission request agy made waits, as agy did, for the asker's answer, and a
+// finished edit is made in the folder, as agy made it.
 //
 //   replay.js acp            (`--version` prints the recorded version)
 //
@@ -58,6 +59,18 @@ const send = m => process.stdout.write(JSON.stringify(m) + '\n');
 const replies = new Map(); // a permission request's id → what to do once it is answered
 let busy = Promise.resolve();
 
+/** A finished edit agy reported, made in the folder as agy made it: the recorded file's new text
+ * (an ACP `diff`, which carries the whole file). Only files in the folder it runs in. */
+function applied(m) {
+  const u = m.method === 'session/update' && m.params.update;
+  if (!u || u.status !== 'completed') return;
+  for (const c of u.content || []) {
+    if (!c || c.type !== 'diff' || typeof c.newText !== 'string' || !String(c.path).startsWith(cwd + '/')) continue;
+    fs.mkdirSync(path.dirname(c.path), { recursive: true });
+    fs.writeFileSync(c.path, c.newText);
+  }
+}
+
 /** Sends what agy sent for `exchange`, as answers to `id`, waiting where agy waited. */
 async function play(exchange, id) {
   for (const row of exchange.after) {
@@ -71,6 +84,7 @@ async function play(exchange, id) {
     }
     if (!m.method) m.id = id; // the answer to the request being played
     send(m);
+    applied(m);
   }
 }
 
