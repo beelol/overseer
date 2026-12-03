@@ -164,9 +164,10 @@
     const tools = window.OverseerPromptTools.create(task, toolsBar, tray, { post, noModel: true, harness: () => form.routing === 'auto' ? 'auto' : form.harness,
       // The chosen account's own model list and the model picked in the agent menu, for the efforts it offers.
       catalog: () => data && data.accounts.find(a => a.id === form.account)?.modelCatalog, model: () => form.model || '', setModel: model => { form.model = model; save(); }, target: () => form.repo ? { repo: form.repo } : null, notice: t => { note.className = 'composer-note error'; note.replaceChildren(ui.icon('warning', 'sm'), el('span', null, t)); }, onChange: () => {} });
-    // G3: "/" offers Claude Code's commands for a new Claude agent (described by the harness in the
-    // chosen repository for the chosen account). Overseer's own conversation and Auto have none.
-    const slash = !window.OverseerSlash ? { setDescribed() {} } : window.OverseerSlash.create(task, { idPrefix: 'composer-', harness: () => target === 'agent' && form.routing !== 'auto' && form.harness === 'claude' && form.account && form.repo ? 'claude' : undefined,
+    // G3: "/" offers the same menu as an agent's reply box, for the chosen harness: Claude Code's
+    // commands (described by the harness in the chosen repository for the chosen account), or Codex's
+    // and OpenCode's note. Overseer's own conversation and Auto have none.
+    const slash = !window.OverseerSlash ? { setDescribed() {} } : window.OverseerSlash.create(task, { idPrefix: 'composer-', harness: () => window.OverseerSlash.composerHarness(target, form),
       runId: () => `${form.account}\n${form.repo}`, post: m => post({ ...m, scope: 'composer', profile_id: form.account, harness: form.harness, repo: form.repo }) });
     const note = el('div', 'composer-note'); note.setAttribute('role', 'status');
     const accountError = el('div', 'composer-note error');

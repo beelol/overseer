@@ -95,5 +95,16 @@ try {
   assert.equal(rows().length, 0);
   assert.match(d.querySelector('.slash-note').textContent, /Codex runs its \/ commands only in its own terminal/);
   harness = 'generic'; menu.reset(); type('/'); assert.equal(menu.open(), false, 'a generic program gets no menu');
+  // The New Agent composer: the chosen harness's menu, as in the reply box, once an account and a folder are chosen.
+  const form = (harness, more) => ({ routing: 'manual', harness, account: 'acct-1', repo: '/repo', ...more });
+  for (const h of ['claude', 'codex-app', 'opencode', 'opencode-serve']) assert.equal(S.composerHarness('agent', form(h)), h, h);
+  assert.equal(S.composerHarness('agent', form('codex-app', { routing: 'auto' })), undefined, 'Auto routing has no harness yet');
+  assert.equal(S.composerHarness('overseer', form('claude')), undefined, "Overseer's own conversation has none");
+  assert.equal(S.composerHarness('agent', form('claude', { repo: '' })), undefined, 'no folder chosen');
+  assert.equal(S.composerHarness('agent', form('codex-app', { account: '' })), undefined, 'no account chosen');
+  harness = S.composerHarness('agent', form('opencode-serve')); menu.reset(); type('/');
+  assert.equal(rows().length, 0);
+  assert.match(d.querySelector('.slash-note').textContent, /OpenCode's \/ commands do not run through Overseer yet/);
+  console.log('PASS the New Agent composer gets the chosen harness\'s "/" menu: Claude Code\'s commands, or Codex\'s and OpenCode\'s note');
   console.log('PASS the "/" menu lists the harness\'s own commands with descriptions, filters, and picks by keyboard');
 } finally { dom.window.close(); }

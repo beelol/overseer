@@ -57,6 +57,15 @@
   }
 
   /**
+   * The harness whose "/" menu a new agent's first message gets in the New Agent composer: the
+   * agent's chosen harness once an account and a folder are chosen, as an agent's reply box gets
+   * its run's. Overseer's own conversation and Auto routing (no harness chosen yet) get none.
+   */
+  function composerHarness(target, form) {
+    return (target === 'agent' && form.routing !== 'auto' && form.account && form.repo && form.harness) || undefined;
+  }
+
+  /**
    * textarea: the reply box. ctx: { harness(), runId(), post(msg) }.
    * Returns { setReported(payload), setDescribed(msg), reset(), open: () => bool }.
    */
@@ -135,5 +144,5 @@
     };
   }
 
-  global.OverseerSlash = { catalog, slashQuery, filter, insert, create, NOTES };
+  global.OverseerSlash = { catalog, slashQuery, filter, insert, composerHarness, create, NOTES };
 })(typeof window === 'object' ? window : globalThis);
