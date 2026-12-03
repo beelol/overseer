@@ -719,4 +719,4 @@ it when it starts. A newer pin shows as an update to review.
 - **Delivery limit.** The pack is about 19 KiB, so the per-turn text limit rose from 16 KiB to
   32 KiB, the same as the limit for one text file. Claude Code and Codex take the text in their own
   instructions channel, so their limit is 128 KiB for all mods together. Text over a harness's limit
-  is left out whole, and the agent's Mods line says so.
+  is left out whole, and the agent's chat says so.

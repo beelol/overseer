@@ -332,6 +332,7 @@ async function handleRunMessage({ client, model, steering }, runId, message, rep
     // The chat's … menu opened: check the remote and what can merge now (the owner may have added a remote).
     case 'refreshLanding': await model.landing?.refresh(runId, { force: true }); return true;
     case 'openReview': await vscode.commands.executeCommand('overseer.openReview', runId); return true;
+    case 'openMods': await vscode.commands.executeCommand('overseer.mods'); return true;
     case 'openAppliedMods': await vscode.commands.executeCommand('overseer.appliedMods', runId); return true;
     case 'openEdit': await vscode.commands.executeCommand('overseer.openEdit', String(message.runId || runId), String(message.path || '')); return true;
     case 'cleanup': await vscode.commands.executeCommand('overseer.cleanupWorkspace', runId); return true;

@@ -70,8 +70,8 @@ function headSummary(data) {
   const items = [...(settings ? [{ name: settings.name, on: settings.on, applied: settings.applied }] : []), ...names.map(name => ({ name, on: true, applied: true }))];
   if (!items.length) return undefined;
   const over = data.text_over_limit, kb = n => `${Math.ceil(n / 1024)} KB`;
-  const label = [...(over ? ['Mod rules not sent: too long'] : []), ...items.map(i => i.on ? i.name : `${i.name} off`)].join(' · ');
-  const title = [...(over ? [`Your mods' rules and style add up to ${kb(over.bytes)}. This agent takes up to ${kb(over.limit)}, so it gets none of them. Turn a mod off to fit.`] : []), 'Mods for the next turn', ...items.map(i => `${i.name}: ${i.on ? 'on' : i.applied ? 'off' : 'off, not applied on this transport'}`), settings?.reason, data.pending ? 'Pending: changes from the next turn' : ''].filter(Boolean).join('\n');
+  const label = over ? 'Mod rules too long' : items.map(i => i.on ? i.name : `${i.name} off`).join(' · ');
+  const title = over ? `Your mods' rules and style add up to ${kb(over.bytes)}. This agent takes up to ${kb(over.limit)}, so it gets none of them. Turn a mod off to fit.` : ['Mods for the next turn', ...items.map(i => `${i.name}: ${i.on ? 'on' : i.applied ? 'off' : 'off, not applied on this transport'}`), settings?.reason, data.pending ? 'Pending: changes from the next turn' : ''].filter(Boolean).join('\n');
   return { label, title, items, warning: !!over, pending: !!data.pending };
 }
 function applied(data) {

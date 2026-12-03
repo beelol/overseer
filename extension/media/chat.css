@@ -13,7 +13,10 @@
 .chat-meta .meta-item { display: inline-flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .chat-meta .meta-item .logo { color: var(--ov-icon); }
 .chat-meta .meta-mods { border: 0; background: none; color: inherit; font: inherit; padding: 0; cursor: pointer; }
-.chat-meta .meta-mods.warning { color: var(--ov-waiting); }
+.chat-meta .meta-mods-warning { flex: none; color: var(--ov-waiting); }
+/* As tall as the line it sits in, so the head keeps its height. */
+.chat-meta .meta-mods-open { flex: none; height: 15px; line-height: 13px; margin-left: 2px; padding: 0 6px; border: 1px solid var(--ov-waiting); border-radius: var(--ov-radius-control); background: none; color: inherit; font-family: inherit; font-size: var(--ov-font-xs); cursor: pointer; }
+.chat-meta .meta-mods-open:hover, .chat-meta .meta-mods-open:focus-visible { background: var(--ov-hover); }
 .chat-meta .meta-mods:hover, .chat-meta .meta-mods:focus-visible { color: var(--ov-link); text-decoration: underline; }
 .chat-actions { flex: none; display: flex; align-items: center; gap: 2px; }
 .chat-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; scroll-behavior: auto; }
