@@ -36,13 +36,38 @@ pub const EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
 /// Auto does in its workspace sandbox: agy's settings for that, for this process only (`--settings`
 /// is never saved). Without a sandbox on the Mac agy falls back to asking, which headless refuses.
 /// Accept edits does not get it: on every agent that mode asks before a command, and agy cannot ask.
-pub const AUTO_SETTINGS: &str = r#"{"enableTerminalSandbox":true,"toolPermission":"proceed-in-sandbox"}"#;
+///
+/// The sandbox blocks `~/Library/Application Support`, where Overseer keeps its worktrees, and makes
+/// a repository's Git data read only. So it is told to allow this run's own `worktree` and its
+/// repository's common Git folder (`git`), and nothing wider. What would make Git run the agent's
+/// own program outside the sandbox stays denied: the hooks, the configuration, and the files that
+/// say where a worktree's Git data is. A commit writes none of them.
+pub fn auto_settings(worktree: &Path, git: Option<&Path>) -> String {
+    // A rule is `action(path)`: a path with a character the rules read as a pattern gets none.
+    let rule = |p: &Path| p.to_str().filter(|s| p.is_absolute() && !s.contains(['(', ')', '*', '?', '[', ']', '{', '}', '\n'])).map(|s| format!("write_file({s})"));
+    let mut settings = json!({"enableTerminalSandbox": true, "toolPermission": "proceed-in-sandbox"});
+    let allow: Vec<String> = [Some(worktree), git].into_iter().flatten().filter_map(rule).collect();
+    let mut kept = Vec::new();
+    if let Some(git) = git {
+        kept.extend([git.join("hooks"), git.join("config"), git.join("config.worktree")]);
+        // A linked worktree: its `.git` is a file that names its own folder in the common one.
+        let link = worktree.join(".git");
+        if let Some(own) = std::fs::read_to_string(&link).ok().and_then(|t| t.strip_prefix("gitdir:").map(|d| Path::new(d.trim()).to_path_buf())) {
+            kept.extend([link, own.join("commondir"), own.join("gitdir"), own.join("config.worktree")]);
+        }
+    }
+    let deny: Vec<String> = kept.iter().filter_map(|p| rule(p)).collect();
+    // Every protected path must be expressible, or Git's folder is not opened at all.
+    let allow = if deny.len() == kept.len() { allow } else { allow.into_iter().take(1).collect() };
+    settings["permissions"] = json!({"allow": allow, "deny": deny});
+    settings.to_string()
+}
 
 fn agy_mode(mode: &str) -> Option<&'static str> {
     match mode {
         // agy's own Auto is not on every account: without it agy only warns on stderr and goes on in
         // a mode that turns edits down (recorded: reply.meta.json). So Auto is Accept edits with its
-        // commands in agy's sandbox (`AUTO_SETTINGS`).
+        // commands in agy's sandbox (`auto_settings`).
         "auto" | "acceptEdits" => Some("accept-edits"),
         "plan" => Some("plan"),
         _ => None,
@@ -60,7 +85,7 @@ pub fn forbidden_arg(arg: &str) -> bool {
 
 /// The arguments for one turn. The prompt goes as `--prompt=<text>`, so text that starts with a
 /// dash is never read as an option.
-pub fn launch_args(prompt: &str, model: Option<&str>, effort: Option<&str>, mode: Option<&str>, resume: Option<&str>) -> Result<Vec<String>> {
+pub fn launch_args(prompt: &str, model: Option<&str>, effort: Option<&str>, mode: Option<&str>, resume: Option<&str>, auto_settings: &str) -> Result<Vec<String>> {
     let mut args = vec![format!("--prompt={prompt}"), "--output-format".into(), "stream-json".into()];
     if let Some(m) = model {
         args.extend(["--model".into(), m.into()]);
@@ -77,7 +102,7 @@ pub fn launch_args(prompt: &str, model: Option<&str>, effort: Option<&str>, mode
         };
         args.extend(["--mode".into(), flag.into()]);
         if m == "auto" {
-            args.extend(["--sandbox".into(), "--settings".into(), AUTO_SETTINGS.into()]);
+            args.extend(["--sandbox".into(), "--settings".into(), auto_settings.into()]);
         }
     }
     if let Some(id) = resume.filter(|id| !id.is_empty()) {
@@ -298,26 +323,45 @@ mod tests {
 
     #[test]
     fn a_turn_passes_prompt_model_effort_mode_and_conversation_as_agy_names_them() {
-        let args = launch_args("-not an option", Some("gemini-4-neon-low"), Some("low"), Some("acceptEdits"), Some("c-1")).unwrap();
+        let args = launch_args("-not an option", Some("gemini-4-neon-low"), Some("low"), Some("acceptEdits"), Some("c-1"), "{}").unwrap();
         assert_eq!(args, ["--prompt=-not an option", "--output-format", "stream-json", "--model", "gemini-4-neon-low",
             "--effort", "low", "--mode", "accept-edits", "--conversation", "c-1"]);
-        assert_eq!(launch_args("hi", None, None, None, None).unwrap(), ["--prompt=hi", "--output-format", "stream-json"]);
+        assert_eq!(launch_args("hi", None, None, None, None, "{}").unwrap(), ["--prompt=hi", "--output-format", "stream-json"]);
     }
 
     #[test]
     fn only_auto_runs_commands_in_agys_sandbox() {
-        let of = |mode| launch_args("hi", None, None, Some(mode), None).unwrap();
-        assert_eq!(of("auto")[3..], ["--mode", "accept-edits", "--sandbox", "--settings", AUTO_SETTINGS]);
-        assert_eq!(serde_json::from_str::<Value>(AUTO_SETTINGS).unwrap(), json!({"enableTerminalSandbox": true, "toolPermission": "proceed-in-sandbox"}));
+        let of = |mode| launch_args("hi", None, None, Some(mode), None, "S").unwrap();
+        assert_eq!(of("auto")[3..], ["--mode", "accept-edits", "--sandbox", "--settings", "S"]);
         assert_eq!(of("acceptEdits")[3..], ["--mode", "accept-edits"]);
         assert_eq!(of("plan")[3..], ["--mode", "plan"]);
     }
 
     #[test]
+    fn the_sandbox_gets_the_worktree_and_its_git_data_and_nothing_that_git_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let (tree, git) = (dir.path().join("Application Support/worktrees/a"), dir.path().join("shop/.git"));
+        let own = git.join("worktrees/a");
+        std::fs::create_dir_all(&tree).unwrap();
+        std::fs::write(tree.join(".git"), format!("gitdir: {}\n", own.display())).unwrap();
+        let read = |text: String| serde_json::from_str::<Value>(&text).unwrap();
+        let w = |p: &Path| format!("write_file({})", p.display());
+        let s = read(auto_settings(&tree, Some(&git)));
+        assert_eq!((s["enableTerminalSandbox"].as_bool(), s["toolPermission"].as_str()), (Some(true), Some("proceed-in-sandbox")));
+        assert_eq!(s["permissions"]["allow"], json!([w(&tree), w(&git)]), "these two folders only");
+        assert_eq!(s["permissions"]["deny"], json!([w(&git.join("hooks")), w(&git.join("config")), w(&git.join("config.worktree")),
+            w(&tree.join(".git")), w(&own.join("commondir")), w(&own.join("gitdir")), w(&own.join("config.worktree"))]));
+        // A path agy would read as a pattern is never opened; the worktree still is.
+        let s = read(auto_settings(&tree, Some(&dir.path().join("shop (old)/.git"))));
+        assert_eq!(s["permissions"]["allow"], json!([w(&tree)]));
+        assert_eq!(read(auto_settings(&tree, None))["permissions"], json!({"allow": [w(&tree)], "deny": []}));
+    }
+
+    #[test]
     fn ask_first_and_unknown_efforts_are_refused_and_bypass_never_passes() {
-        assert!(launch_args("hi", None, None, Some("manual"), None).is_err());
-        assert!(launch_args("hi", None, None, Some("bypassPermissions"), None).is_err());
-        assert!(launch_args("hi", None, Some("turbo"), None, None).is_err());
+        assert!(launch_args("hi", None, None, Some("manual"), None, "{}").is_err());
+        assert!(launch_args("hi", None, None, Some("bypassPermissions"), None, "{}").is_err());
+        assert!(launch_args("hi", None, Some("turbo"), None, None, "{}").is_err());
         for arg in ["--dangerously-skip-permissions", "--mode=auto", "-p", "--prompt=x", "--conversation", "-c", "--output-format=json"] {
             assert!(forbidden_arg(arg), "{arg}");
         }

@@ -760,7 +760,15 @@ pub fn launch(harness: &str, req: &LaunchReq) -> Result<Launch> {
             if let Some(a) = req.extra_args.iter().find(|a| crate::antigravity::forbidden_arg(a)) {
                 bail!("the Antigravity argument {a} is not allowed: Overseer sets the prompt, conversation and mode itself, and never bypass");
             }
-            let args = crate::antigravity::launch_args(req.prompt, model, effort, req.permission_mode, req.resume_session)?;
+            // Read before agy starts, so the rules name the folders as Git has them now.
+            let sandbox = if req.permission_mode == Some("auto") {
+                let tree = match crate::git::toplevel(req.cwd) {
+                    Ok(tree) => tree,
+                    Err(_) => std::fs::canonicalize(req.cwd)?, // not a repository
+                };
+                crate::antigravity::auto_settings(&tree, crate::git::common_dir(req.cwd).ok().as_deref())
+            } else { String::new() };
+            let args = crate::antigravity::launch_args(req.prompt, model, effort, req.permission_mode, req.resume_session, &sandbox)?;
             (args, None, true)
         }
         "generic" => {

@@ -72,6 +72,9 @@ fn a_task_runs_in_accept_edits_shows_each_message_once_and_resumes_its_conversat
     let args = std::fs::read_to_string(a.r.path().join("args")).unwrap();
     assert!(args.contains("--mode\naccept-edits\n--sandbox\n--settings\n"), "Auto, the default, runs its commands in agy's sandbox: {args}");
     assert!(!args.contains("--dangerously-skip-permissions"));
+    let settings: Value = args.lines().find(|l| l.starts_with('{')).map(|l| serde_json::from_str(l).unwrap()).unwrap();
+    let real = |p: PathBuf| format!("write_file({})", std::fs::canonicalize(p).unwrap().display());
+    assert_eq!(settings["permissions"]["allow"], json!([real(ws_path(&a.d, &created)), real(a.repo.join(".git"))]), "the run's worktree and its repository's Git data, nothing wider");
 
     a.d.call("run.follow_up", json!({"run_id": run, "prompt": "which word?"}));
     let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
