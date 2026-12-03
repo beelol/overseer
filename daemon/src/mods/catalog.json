@@ -113,9 +113,9 @@
  {
   "id": "rust-structure",
   "repo": "github.com/beelol/overseer-mod-rust-structure",
-  "ref": "v1.0.0",
-  "commit": "d19a03c71679bddd2532366ab3172ae236a7e99d",
-  "fingerprint": "5a7ee1842a1c5a98ba8bfd1b114fea57b0c9cde046dccb210d92e7664c5aa511",
+  "ref": "v1.1.0",
+  "commit": "7dc4fb2015de548c11ffc4f9ef61d77aacd6acf3",
+  "fingerprint": "028d64d0309d5f80e54a4ee288f8ea92081a42c63d453f4e08dcedf0063470aa",
   "files": [
    {
     "bytes": 32,
@@ -123,14 +123,14 @@
     "sha256": "eab519cbae270cf06cb5e5f55b13e899c9c472f974414efe51bbdf0c686d7b39"
    },
    {
-    "bytes": 321,
+    "bytes": 346,
     "path": "mod.toml",
-    "sha256": "2e410673d1a462634fa8204ec9039ec60cefc2529c20432509d58cdc31e8cc25"
+    "sha256": "c76c594276265bebc2b739a6dadc7bdd4b5cd0bbb0296da172af5372e8a8743c"
    },
    {
-    "bytes": 5526,
+    "bytes": 7601,
     "path": "rules.md",
-    "sha256": "beaeb6a131feb1c01ee0d96eeba595cc6b05e6b9b87c8b5e74c710555e6f256a"
+    "sha256": "59f51542ffb6523b75983484d9d7c65816ae3aaa4cfa616f098034c201c12e56"
    }
   ]
  },
