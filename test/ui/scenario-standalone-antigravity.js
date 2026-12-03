@@ -1,5 +1,5 @@
-// Antigravity in the standalone app: this Mac's account shows as signed in or not as `agy models` says,
-// the agent menu offers it with its own models, and Add account signs in a second one through Google's
+// Antigravity in the standalone app: this Mac's account shows as signed in or not as agy's protocol says
+// (its typed answer to a no-turn session), the agent menu offers it with the models that session offers, and Add account signs in a second one through Google's
 // page and its code, with no terminal. Agents on it, replayed from recorded `agy acp` sessions, show
 // their replies, an Ask-first request, the plan, a picture sent with the prompt and a subagent as other
 // agents do. No Google account is used and no page is opened. Hidden fixture windows only.
@@ -13,18 +13,17 @@ const { Session, makeRepo, latestVsix, delay, until, repoRoot } = require('./har
     console.log('SCENARIO PASSED (skipped outside the standalone app)', s.root); process.exit(0);
   }
   const check = (name, ok, detail) => { result.checks.push({ name, ok: !!ok, detail }); s.note(`${ok ? 'PASS' : 'FAIL'} ${name}`, detail); };
-  const recorded = path.join(repoRoot, 'fixtures/transcripts/antigravity'), agy = path.join(s.root, 'agy'), signedOut = path.join(s.root, 'signed-out');
+  const agy = path.join(s.root, 'agy'), signedOut = path.join(s.root, 'signed-out');
   const LINK = 'https://accounts.google.com/o/oauth2/auth?client_id=stand-in&redirect_uri=https%3A%2F%2Fexample.invalid%2Fcallback';
   fs.writeFileSync(signedOut, '');
   // What opens a page in the person's browser here only writes down the page.
   const browser = path.join(s.root, 'browser'), opened = path.join(s.root, 'opened');
   fs.writeFileSync(browser, `#!/bin/sh\nprintf '%s\\n' "$@" >> "${opened}"\n`, { mode: 0o755 });
   // `agy acp --login` asks for Google's code; `agy acp` plays back recorded ACP sessions
-  // (fixtures/transcripts/antigravity-acp/replay.js); `agy models` prints what agy printed.
+  // (fixtures/transcripts/antigravity-acp/replay.js), signed out as agy answered when signed out.
   const replay = path.join(repoRoot, 'fixtures/transcripts/antigravity-acp/replay.js');
   fs.writeFileSync(agy, `#!/usr/bin/env node
-const fs = require('fs'), path = require('path'), at = ${JSON.stringify(recorded)};
-const read = f => fs.readFileSync(path.join(at, f), 'utf8');
+const fs = require('fs'), path = require('path');
 if (process.argv[2] === '--version') { console.log('1.5.21'); process.exit(0); }
 // An added account has a home folder of its own, and signs in with the code "good-code".
 const added = /[/]profiles[/]/.test(process.env.HOME), own = path.join(process.env.HOME, 'signed-in');
@@ -33,10 +32,7 @@ if (process.argv[2] === 'acp' && process.argv.includes('--login')) {
   process.stdin.once('data', d => { const ok = String(d).trim() === 'good-code'; if (ok) fs.writeFileSync(own, ''); process.exit(ok ? 0 : 1); });
   return;
 }
-if (process.argv[2] === 'models') {
-  if (added ? !fs.existsSync(own) : fs.existsSync(${JSON.stringify(signedOut)})) { process.stderr.write(read('models-signed-out.stderr.txt')); process.exit(1); }
-  process.stdout.write(read('models.stdout.txt')); process.exit(0);
-}
+if (added ? !fs.existsSync(own) : fs.existsSync(${JSON.stringify(signedOut)})) process.env.AGY_REPLAY_SIGNED_OUT = '1';
 require(${JSON.stringify(replay)});
 `, { mode: 0o755 });
   /** A readable crop of one element of a webview, with a margin, once its opening animation ended. */
@@ -67,7 +63,7 @@ require(${JSON.stringify(replay)});
     fs.rmSync(signedOut);
     await cdp.command('Overseer: Refresh Account Status');
     const signedIn = await until(row, t => t && !/Not signed in/.test(t), 20000, 300).catch(row);
-    check('the account is signed in once agy lists its models', signedIn && !/Not signed in/.test(signedIn), signedIn);
+    check('the account is signed in once agy opens a session for it', signedIn && !/Not signed in/.test(signedIn), signedIn);
     await crop(av, '#accounts', 'accounts-signed-in', 32);
 
     // ---------- The agent menu: the account and its models can be chosen.
@@ -125,7 +121,7 @@ require(${JSON.stringify(replay)});
     await dash.eval(`${composer}.querySelector('[data-action="tune"]').click()`);
     await dash.waitFor(`${levels}.some(b => b.querySelector('.menu-label')?.textContent === 'xhigh')`, 5000);
     const offered = await dash.eval(`${levels}.map(b => b.querySelector('.menu-label').textContent + (b.getAttribute('aria-checked') === 'true' ? ' *' : '')).slice(0, 4)`);
-    check('the effort menu offers the four efforts, on medium', JSON.stringify(offered) === JSON.stringify(['low', 'medium *', 'high', 'xhigh']), offered);
+    check('the effort menu offers agy\'s four thought levels', JSON.stringify(offered.map(o => o.replace(' *', ''))) === JSON.stringify(['low', 'medium', 'high', 'xhigh']), offered);
     await crop(dash, '.menu', 'effort-menu');
     await dash.eval(`${levels}.find(b => b.querySelector('.menu-label').textContent === 'low').click()`);
     await dash.eval(`(() => { const task = ${composer}.querySelector('#task'); task.value = 'Create b.txt containing the single letter b. Nothing else.'; task.dispatchEvent(new Event('input', { bubbles: true })); })()`);
@@ -133,7 +129,7 @@ require(${JSON.stringify(replay)});
     await s.screenshot('effort-chosen');
     await dash.eval(`${composer}.querySelector('#start').click()`);
     const started = await until(() => s.ctl('state').runs.find(r => r.harness === 'antigravity'), r => r?.status === 'completed', 20000, 300).catch(() => null);
-    check('the agent starts on the low effort, by the name agy lists', started?.model === 'gemini-4-hydrogen-low', started && started.model);
+    check('the agent starts on agy\'s model at the low thought level', started?.model === 'gemini-4-hydrogen' && started?.effort === 'low', started && [started.model, started.effort]);
 
     // ---------- Recorded agy sessions, replayed: each shows as Claude Code's and Codex's agents do.
     const open = async (run, title) => {

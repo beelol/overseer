@@ -7,9 +7,10 @@
 //   replay.js acp            (`--version` prints the recorded version)
 //
 // The recordings' folder ({{CWD}}) becomes the folder it runs in. With a file named `signed-out` in
-// $HOME, a session cannot start, as agy answered when signed out (signed-out.jsonl). With
-// AGY_REPLAY_LOG set, each process's home folder and arguments, and every message it receives, are
-// added to that file.
+// $HOME, or AGY_REPLAY_SIGNED_OUT=1, a session cannot start, as agy answered when signed out
+// (signed-out.jsonl). With
+// AGY_REPLAY_LOG set, each process's home folder, arguments and OVERSEER_* variable names, and every
+// message it receives, are added to that file.
 'use strict';
 const fs = require('fs'), path = require('path'), readline = require('readline');
 
@@ -19,10 +20,10 @@ if (process.argv[2] !== 'acp') { console.error('replay.js takes only acp'); proc
 const here = __dirname, cwd = process.cwd();
 const read = name => fs.readFileSync(path.join(here, name), 'utf8').split('\n').filter(Boolean)
   .map(line => JSON.parse(line.split('{{CWD}}').join(cwd)));
-const signedOut = fs.existsSync(path.join(process.env.HOME || '', 'signed-out'));
+const signedOut = process.env.AGY_REPLAY_SIGNED_OUT === '1' || fs.existsSync(path.join(process.env.HOME || '', 'signed-out'));
 const recordings = signedOut ? [read('signed-out.jsonl')] : ['session.jsonl', 'session-2.jsonl', 'resume.jsonl'].map(read);
 const log = m => { if (process.env.AGY_REPLAY_LOG) fs.appendFileSync(process.env.AGY_REPLAY_LOG, JSON.stringify(m) + '\n'); };
-log({ home: process.env.HOME, argv: process.argv.slice(2) });
+log({ home: process.env.HOME, argv: process.argv.slice(2), overseer_env: Object.keys(process.env).filter(k => k.startsWith('OVERSEER_')).sort() });
 
 /** Every request Overseer's side sent in a recording, with what agy sent until it answered it. */
 function exchanges(rows) {

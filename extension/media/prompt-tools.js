@@ -13,7 +13,7 @@
     codex: { model: true, efforts: [],
       modes: [['workspace-write', 'Can edit', 'edit'], ['read-only', 'Read only', 'eye']] },
     opencode: { model: false, efforts: [], modes: [] },
-    // Efforts come from the account's list, per model: agy has a name for each one (`variants`).
+    // Models and efforts come from the account's list: agy's model and thought-level options.
     antigravity: { model: true, efforts: [],
       modes: [['acceptEdits', 'Accept edits', 'edit'], ['plan', 'Plan only', 'checklist'], ['auto', 'Auto', 'rocket']] },
   };
@@ -23,15 +23,9 @@
   const LIVE_HARNESSES = ['claude', 'codex', 'codex-app'];
   const MAX_IMAGES = 4, MAX_BYTES = 5 * 1024 * 1024;
 
-  /** The list's entry for a model id: its own id, or agy's name for one of its efforts (`variants`). */
+  /** The list's entry for a model id. */
   function modelEntry(catalog, id) {
-    return (catalog?.models || []).find(m => m.id === id || Object.values(m.variants || {}).includes(id));
-  }
-
-  /** The effort in a model's own name ("gemini-4-hydrogen-low" is low); '' when its name has none. */
-  function namedEffort(catalog, id) {
-    const variants = modelEntry(catalog, id)?.variants || {};
-    return Object.keys(variants).find(effort => variants[effort] === id) || '';
+    return (catalog?.models || []).find(m => m.id === id);
   }
 
   /**
@@ -75,7 +69,7 @@
         c.append(x); c.title = `${img.name || 'image'} · ${Math.round(img.bytes / 1024)} KB`; tray.append(c);
       }
       const o = opts();
-      const effort = namedEffort(catalog(), chosenModel()) || separateEffort();
+      const effort = separateEffort();
       const set = [state.model && modelLabel(state.model), effort && `${effort} effort`, state.mode && (o.modes.find(m => m[0] === state.mode) || [])[1]].filter(Boolean);
       const live = liveOn() && state.live && state.live !== 'manual' ? (LIVE_MODES.find(m => m[0] === state.live) || [])[1] : '';
       if (live) {
@@ -99,33 +93,19 @@
     /** The chosen model's efforts as its list reports them (the default model's when none is chosen). */
     // The New Agent composer picks its model in the agent menu (ctx.model); a chat picks it here.
     const chosenModel = () => ctx.model ? ctx.model() : state.model;
-    /** The model whose name holds the effort: the chosen one, else the one the chat's agent is on. */
-    const namedModel = () => [chosenModel() || ctx.runModel?.()].find(id => namedEffort(catalog(), id)) || '';
-    const efforts = () => effortsFor(ctx.harness(), catalog(), chosenModel() || namedModel());
-    /** The effort to send beside the model: one it offers, and never beside a name that already holds it. */
-    const separateEffort = () => !namedModel() && efforts().includes(state.effort) ? state.effort : '';
+    const efforts = () => effortsFor(ctx.harness(), catalog(), chosenModel() || ctx.runModel?.() || '');
+    /** The effort to send beside the model: one the model offers. */
+    const separateEffort = () => efforts().includes(state.effort) ? state.effort : '';
     const modelLabel = id => modelEntry(catalog(), id)?.label || id;
 
-    /** The "Reasoning effort" items. Where each effort is a model name of its own, a level picks that name. */
-    function effortMenu(levels) {
-      const current = namedModel();
-      if (!current) return effortItems(levels, state.effort, e => { state.effort = e; renderTray(); });
-
-      const { variants } = modelEntry(catalog(), current);
-      const pick = effort => {
-        if (ctx.setModel) ctx.setModel(variants[effort]);
-        else state.model = variants[effort];
-        renderTray();
-      };
-      const items = effortItems(levels, namedEffort(catalog(), current), pick);
-      return items.filter(item => item.label !== 'Default'); // the name always says one
-    }
+    /** The "Reasoning effort" items. */
+    const effortMenu = levels => effortItems(levels, state.effort, e => { state.effort = e; renderTray(); });
     function modelItems() {
       const cat = catalog(), models = cat?.models || [];
       const pick = id => () => { state.model = id; renderTray(); };
       const recommended = models.find(m => m.isDefault);
       const items = [{ head: 'Model' }, { label: recommended?.label && !recommended.id ? recommended.label : 'Default model', hint: recommended?.resolved || '', icon: 'sparkle', checked: !state.model, run: pick('') }];
-      for (const m of models.filter(m => m.id)) items.push({ label: m.label || m.id, hint: [m.resolved || (m.label && m.label !== m.id && !m.variants ? m.id : ''), m.isDefault ? 'recommended' : '', cat.stale ? 'last reported' : ''].filter(Boolean).join(' · '), icon: 'sparkle', checked: !!state.model && modelEntry(cat, state.model) === m, run: pick(m.id) });
+      for (const m of models.filter(m => m.id)) items.push({ label: m.label || m.id, hint: [m.resolved || (m.label && m.label !== m.id ? m.id : ''), m.isDefault ? 'recommended' : '', cat.stale ? 'last reported' : ''].filter(Boolean).join(' · '), icon: 'sparkle', checked: !!state.model && modelEntry(cat, state.model) === m, run: pick(m.id) });
       // A model chosen by name that the list does not hold stays visible and checked.
       if (state.model && !modelEntry(cat, state.model)) items.push({ label: state.model, icon: 'sparkle', checked: true, run: pick(state.model) });
       if (!cat || !models.length) items.push({ label: cat ? 'Model list unavailable' : 'Reading the model list…', icon: 'info', disabled: true, why: 'The account has not reported its models; Other model… takes any name' });

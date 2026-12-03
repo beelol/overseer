@@ -409,6 +409,19 @@ impl Daemon {
         let server = super::tool_offer::Server { command: exe, args: vec!["mcp".into(), "--socket".into(), socket],
             env: [("OVERSEER_MCP_TOKEN".to_string(), token)].into() };
         let tools: Vec<String> = tools.iter().map(|t| t.to_string()).collect();
+        if harness == "antigravity" {
+            // The bridge gives each of agy's sessions this server and allows these tools; the file
+            // (0600) carries the token, so it is never in agy's environment or arguments.
+            let (entry, allowed) = super::tool_offer::acp_channel(&server, &tools);
+            let acp = dir.join("overseer-acp-mcp.json");
+            std::fs::write(&acp, serde_json::to_vec_pretty(&json!({"mcpServers": [entry], "allowed": allowed}))?)?;
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&acp, std::fs::Permissions::from_mode(0o600))?;
+            }
+            env.insert(crate::gemini_bridge::ACP_MCP_ENV.into(), acp.display().to_string());
+            return Ok(Vec::new());
+        }
         Ok(match super::tool_offer::offer(harness, &server, &tools)? {
             super::tool_offer::Offer::Claude { allowed, .. } => vec!["--mcp-config".into(), config.display().to_string(), "--allowedTools".into(), allowed],
             super::tool_offer::Offer::Codex { args } => args,

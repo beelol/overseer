@@ -33,21 +33,21 @@ const { ModelDiscovery, normalize, readCLI } = require('../../extension/src/mode
   const request=JSON.parse(fs.readFileSync(log,'utf8'));
   assert.equal(request.type,'control_request');assert.equal(request.request.subtype,'initialize');
   assert(!request.message && !request.prompt,'discovery sends no user prompt');
-  // `agy models`, as agy 1.5.21 printed it (recorded).
-  const agy=path.join(__dirname,'../../fixtures/transcripts/antigravity/models.stdout.txt');
-  fs.writeFileSync(program,'#!/bin/sh\n[ "$1" = models ] && cat "$FIXTURE_MODELS"\n');
-  // agy lists a model once per effort: one model with its efforts, and agy's own name for each.
- const agyModels=async list=>{fs.writeFileSync(path.join(dir,'agy-models'),list);return normalize(await readCLI(program,'antigravity',{FIXTURE_MODELS:path.join(dir,'agy-models')},120000))};
- const recorded=fs.readFileSync(agy,'utf8');
- assert.deepEqual(await agyModels(recorded),[{id:'gemini-4-hydrogen-medium',label:'Gemini 4 Hydrogen',resolved:undefined,isDefault:false,efforts:['low','medium','high','xhigh'],
-  variants:{low:'gemini-4-hydrogen-low',medium:'gemini-4-hydrogen-medium',high:'gemini-4-hydrogen-high',xhigh:'gemini-4-hydrogen-xhigh'}}]);
- // Without its medium one, or with a name of another shape, a model stays as agy lists it.
- const noMedium=recorded.split('\n').filter(l=>!/medium/.test(l)).join('\n');
- assert.deepEqual((await agyModels(noMedium+'\nmy-model\tMy Model (Fast)\n')).map(m=>[m.label,m.efforts]),
-  [['Gemini 4 Hydrogen (High)',undefined],['Gemini 4 Hydrogen (XHigh)',undefined],['Gemini 4 Hydrogen (Low)',undefined],['My Model (Fast)',undefined]]);
  fs.writeFileSync(program,'#!/usr/bin/env node\nsetInterval(()=>{},1000);');
   await assert.rejects(readCLI(program,'claude',{},50),/timed out/);
  } finally {fs.rmSync(dir,{recursive:true,force:true})}
+ // Antigravity: the daemon's catalog of what agy offered the account check's no-turn session
+ // (recorded session/new): its model option with agy's name, and its thought levels as efforts.
+ const opened=fs.readFileSync(path.join(__dirname,'../../fixtures/transcripts/antigravity-acp/session.jsonl'),'utf8').split('\n').filter(Boolean).map(l=>JSON.parse(l))
+  .find(r=>r.dir==='in'&&r.msg.result&&r.msg.result.configOptions).msg.result;
+ const option=id=>opened.configOptions.find(o=>o.id===id), values=o=>o.options.map(v=>({id:v.value,name:v.name}));
+ const catalog={models:values(option('model')),model:option('model').currentValue,efforts:values(option('thought_level')),effort:option('thought_level').currentValue,tier:opened._meta.antigravity.tier.name};
+ const agyAccount={id:'agy',installed:true,harnesses:['antigravity']};
+ const asked=[];
+ const agyModels=await new ModelDiscovery({request:async(method,params)=>{asked.push([method,params]);return {catalog};}}).collect(agyAccount);
+ assert.deepEqual(agyModels,[{id:'gemini-4-hydrogen',label:'Gemini 4 Hydrogen',resolved:undefined,isDefault:false,efforts:['low','medium','high','xhigh']}]);
+ assert.deepEqual(asked,[['antigravity.catalog',{profile_id:'agy'}]],'no agy process and no name parsing in the extension');
+ await assert.rejects(new ModelDiscovery({request:async()=>({catalog:null})}).collect(agyAccount),/not reported its models yet/);
  const Module=require('module'),load=Module._load;
  Module._load=function(name,...args){return name==='vscode'?{}:load.call(this,name,...args)};
  const {TaskLauncher}=require('../../extension/src/task-launcher');Module._load=load;
