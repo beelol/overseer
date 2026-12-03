@@ -100,6 +100,17 @@ function setup({ fail } = {}) {
       assert.strictEqual(t.sent('ui.window').at(-1).uri_scheme, 'overseer-desktop');
     } finally { delete vscode.env; }
   });
+  // The setting that chooses which kinds, as the app's Settings window shows it: each kind says when
+  // it posts in the app's words (Overseer not in front or closed), never VS Code's.
+  await test('each kind\'s setting says it posts while Overseer is not in front or is closed, with no VS Code', () => {
+    const props = [].concat(require(path.resolve(__dirname, '../../extension/package.json')).contributes.configuration)
+      .flatMap(c => Object.entries(c.properties || {})).filter(([key]) => key.startsWith('overseer.notifications.'));
+    assert.deepStrictEqual(props.map(([key]) => key).sort(), ['overseer.notifications.failed', 'overseer.notifications.finished', 'overseer.notifications.needsYou']);
+    for (const [key, p] of props) {
+      assert.match(p.markdownDescription, /while Overseer is not in front or is closed\. Clicking it opens that agent\.$/, key);
+      assert.doesNotMatch(p.markdownDescription, /VS Code/, key);
+    }
+  });
   console.log(`${passed} passed, ${failures} failed`);
   process.exit(failures ? 1 : 0);
 })();
