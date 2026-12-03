@@ -84,24 +84,24 @@
  {
   "id": "overtune",
   "repo": "github.com/beelol/overseer-mod-overtune",
-  "ref": "v8",
-  "commit": "079d8e0bf8684d9e9c2d80b5814a208f608e09b7",
-  "fingerprint": "6fecbdfff46c3766b62aa481d24eb2a984f1185ee011f8a9425596dd8e3a3a5b",
+  "ref": "v9",
+  "commit": "63727413c42f4d4f8066b533a08f30e76665766a",
+  "fingerprint": "46e63a87d304b6c39f305c264a82d7e681ad780981d535ecafe62c56bb1f5fbb",
   "files": [
    {
     "bytes": 433,
     "path": ".sources.lock",
-    "sha256": "ddf12887585f9e21d5e64cfe0ac8be641743b9c834547db1fc3196133e567308"
+    "sha256": "c52f6f6adf60b55c3451d3ba7adb391bd27f6fbc9d3a7ab80a7f563345c6cd0d"
    },
    {
-    "bytes": 21181,
+    "bytes": 22173,
     "path": ".sources/overtune/AGENTS.md",
-    "sha256": "d89380051e1e18b113d5c0a5d153afe2295b6c7a049d2579062eddeadd36d626"
+    "sha256": "6277ad726f44b748aaca9a3b85ab4265cafc1f292cab1782bcc61fced57b1f81"
    },
    {
     "bytes": 826,
     "path": "mod.toml",
-    "sha256": "999e0d94793a75ccd205964c4ffb121f109f9e286abdc3f2bfb1e200e79c2279"
+    "sha256": "007d24a9d8cfee6ad48fa47141e795748a6b989c84c1e846d5de57832dd9cd16"
    },
    {
     "bytes": 234,

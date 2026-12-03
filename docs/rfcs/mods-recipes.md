@@ -71,7 +71,7 @@ shown from each source's pin.
 
 | Mod | Repository | What its recipe reads |
 |---|---|---|
-| Overtune | `overseer-mod-overtune` (v8) | Its own `overtune-acknowledgment.md`, then `AGENTS.md` of `overtune-rules` at a pinned commit (`track = "none"`: an update is offered only when the mod repository changes). |
+| Overtune | `overseer-mod-overtune` (v9) | Its own `overtune-acknowledgment.md`, then `AGENTS.md` of `overtune-rules` at a pinned commit (`track = "none"`: an update is offered only when the mod repository changes). |
 | Clear prose | `overseer-mod-clear-prose` | Its own `style.md`, in the style slot. |
 | Rust structure | `overseer-mod-rust-structure` | Its own `rules.md`, added to every turn's system text. |
 | No watermarks | `overseer-mod-no-watermarks` | Its own Claude Code settings, git hook checks and rules text. Not in the catalog: installed from GitHub like any mod. |

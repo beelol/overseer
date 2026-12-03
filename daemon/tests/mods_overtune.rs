@@ -16,13 +16,13 @@ use std::{
 const ACK: &str = "FIXTURE-ACK";
 /// The real acknowledgment, which lives in beelol/overseer-mod-overtune.
 const REAL_ACK: &str = "Confirming this task will use Overtune.";
-/// The Overtune pin: beelol/overseer-mod-overtune v8, its recipe over beelol/overtune-rules v0.1.0
-/// at 4ab48f3 (its first public release). Path, bytes and SHA-256.
-const PIN: (&str, &str, &str) = ("v8", "079d8e0bf8684d9e9c2d80b5814a208f608e09b7", "6fecbdfff46c3766b62aa481d24eb2a984f1185ee011f8a9425596dd8e3a3a5b");
+/// The Overtune pin: beelol/overseer-mod-overtune v9, its recipe over beelol/overtune-rules at
+/// 46bc5cf. Path, bytes and SHA-256.
+const PIN: (&str, &str, &str) = ("v9", "63727413c42f4d4f8066b533a08f30e76665766a", "46e63a87d304b6c39f305c264a82d7e681ad780981d535ecafe62c56bb1f5fbb");
 const PIN_FILES: [(&str, u64, &str); 4] = [
-    (".sources.lock", 433, "ddf12887585f9e21d5e64cfe0ac8be641743b9c834547db1fc3196133e567308"),
-    (".sources/overtune/AGENTS.md", 21181, "d89380051e1e18b113d5c0a5d153afe2295b6c7a049d2579062eddeadd36d626"),
-    ("mod.toml", 826, "999e0d94793a75ccd205964c4ffb121f109f9e286abdc3f2bfb1e200e79c2279"),
+    (".sources.lock", 433, "c52f6f6adf60b55c3451d3ba7adb391bd27f6fbc9d3a7ab80a7f563345c6cd0d"),
+    (".sources/overtune/AGENTS.md", 22173, "6277ad726f44b748aaca9a3b85ab4265cafc1f292cab1782bcc61fced57b1f81"),
+    ("mod.toml", 826, "007d24a9d8cfee6ad48fa47141e795748a6b989c84c1e846d5de57832dd9cd16"),
     ("overtune-acknowledgment.md", 234, "f661274c440a7bd799a978ce174e0666fe5acc9547c9dba88ae6de662978a31d"),
 ];
 
@@ -216,7 +216,7 @@ require({transport:?}).serve(process.argv, out => ({{ close() {{}}, onLine(line)
 }
 
 #[test]
-fn the_catalog_pins_overtune_in_its_own_repository_at_v8_with_the_public_rules() {
+fn the_catalog_pins_overtune_in_its_own_repository_at_v9_with_the_public_rules() {
     let entries: Value = serde_json::from_str(include_str!("../src/mods/catalog.json")).unwrap();
     let e = entries.as_array().unwrap().iter().find(|e| e["id"] == "overtune").unwrap();
     assert_eq!(e["repo"], "github.com/beelol/overseer-mod-overtune");
@@ -267,7 +267,7 @@ fn the_real_overtune_pin_delivers_the_acknowledgment_then_the_regenerated_rules(
         std::thread::sleep(Duration::from_millis(100));
     };
     assert_eq!(version["fingerprint"], PIN.2);
-    assert_eq!(version["version"], "8");
+    assert_eq!(version["version"], "9");
     let r = repo(&t.path().join("repo"));
     let run = run_id(&d.call("task.create", json!({"repo":r,"harness":"claude","model":"fixture","prompt":"Hello","workspace_mode":"worktree"})));
     settle(&d, &run);
