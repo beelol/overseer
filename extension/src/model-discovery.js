@@ -83,7 +83,10 @@ class ModelDiscovery {
   read(account) {
     if(this.pending.has(account.id)) return this.pending.get(account.id);
     const now=this.now(), cached=this.cache.get(account.id);
-    if(cached && now>=cached.checked && now-cached.checked<300000) return Promise.resolve(cached);
+    // An Antigravity account with no list yet (agy had not answered the account check) is asked
+    // again soon: its list is one call to the daemon, never a process.
+    const keep=cached && cached.stale && !cached.models.length && account.harnesses?.includes('antigravity') ? 5000 : 300000;
+    if(cached && now>=cached.checked && now-cached.checked<keep) return Promise.resolve(cached);
     const task=this.collect(account).then(models=>({models,checked:this.now(),stale:false}),()=>({models:cached?.models || [],checked:this.now(),stale:true}))
       .then(result=>{this.cache.set(account.id,result);return result}).finally(()=>this.pending.delete(account.id));
     this.pending.set(account.id,task);return task;

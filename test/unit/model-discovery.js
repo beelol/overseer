@@ -48,6 +48,14 @@ const { ModelDiscovery, normalize, readCLI } = require('../../extension/src/mode
  assert.deepEqual(agyModels,[{id:'gemini-4-hydrogen',label:'Gemini 4 Hydrogen',resolved:undefined,isDefault:false,efforts:['low','medium','high','xhigh']}]);
  assert.deepEqual(asked,[['antigravity.catalog',{profile_id:'agy'}]],'no agy process and no name parsing in the extension');
  await assert.rejects(new ModelDiscovery({request:async()=>({catalog:null})}).collect(agyAccount),/not reported its models yet/);
+ // Read while agy had not answered yet (signed out): asked again a few seconds later, not after five minutes.
+ let clock=1000,reported=null;
+ const soon=new ModelDiscovery({request:async()=>({catalog:reported})},()=>clock);
+ assert.deepEqual((await soon.read(agyAccount)).models,[]);
+ reported=catalog; clock+=1000;
+ assert.deepEqual((await soon.read(agyAccount)).models,[],'not asked again at once');
+ clock+=5000;
+ assert.deepEqual((await soon.read(agyAccount)).models.map(m=>m.id),['gemini-4-hydrogen'],'the list agy gave once signed in');
  const Module=require('module'),load=Module._load;
  Module._load=function(name,...args){return name==='vscode'?{}:load.call(this,name,...args)};
  const {TaskLauncher}=require('../../extension/src/task-launcher');Module._load=load;
