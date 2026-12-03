@@ -671,7 +671,7 @@ impl Daemon {
     fn ensure_system_profiles(&self) -> Result<()> {
         let store = self.store.lock().unwrap();
         let existing = store.profiles()?;
-        for harness in ["codex", "claude", "opencode"] {
+        for harness in ["codex", "claude", "opencode", "antigravity"] {
             // Every account has a label on disk: this computer's sign-in starts
             // as its provider's name and becomes its account's email once it is read. One saved
             // before labels existed simply gets that label written.
@@ -694,8 +694,8 @@ impl Daemon {
     }
 
     pub fn create_profile(&self, name: &str, harness: &str) -> Result<Profile> {
-        if !["codex", "claude", "opencode", "gemini"].contains(&harness) {
-            bail!("profiles are only needed for account-based harnesses (codex, claude, opencode, gemini)");
+        if !["codex", "claude", "opencode", "gemini", "antigravity"].contains(&harness) {
+            bail!("profiles are only needed for account-based harnesses (codex, claude, opencode, gemini, antigravity)");
         }
         let name = name.trim();
         if name.is_empty() || name.len() > 80 {
@@ -707,9 +707,19 @@ impl Daemon {
         let profile = Profile { id, name: name.into(), harness: harness.into(), home: Some(home.display().to_string()), is_system: false, created_ms: now(), account: None };
         // Create the harness credential folder now (0700), so a sign-in never starts without it.
         let _ = Self::profile_env(&profile);
+        if let Some(account) = Self::antigravity_home(&profile) {
+            account.create()?;
+        }
         self.store.lock().unwrap().insert_profile(&profile)?;
         self.emit(None, None, "profile", "daemon", "exact", json!({"profile": profile}))?;
         Ok(profile)
+    }
+
+    /// An added Antigravity account's own home folder; none for this Mac's own sign-in.
+    pub fn antigravity_home(profile: &Profile) -> Option<crate::antigravity::AccountHome> {
+        let folder = profile.home.as_deref().filter(|_| profile.harness == "antigravity")?;
+        let real = std::env::var("HOME").unwrap_or_default();
+        Some(crate::antigravity::AccountHome::new(Path::new(folder), Path::new(&real)))
     }
 
     pub fn profile_env(profile: &Profile) -> BTreeMap<String, String> {
@@ -736,6 +746,7 @@ impl Daemon {
                 env.extend(paths::system_opencode_env());
             }
         }
+        env.extend(Self::antigravity_home(profile).map(|account| account.env()).unwrap_or_default());
         if let Some(home) = &profile.home {
             let home = Path::new(home);
             match profile.harness.as_str() {
@@ -841,9 +852,19 @@ impl Daemon {
             "claude" => vec!["auth", "login"],
             // Gemini CLI signs in from its own first screen; the owner picks the method there.
             "gemini" => vec![],
+            // "Log in with Google interactively, then exit": agy's own sign-in without its chat.
+            "antigravity" => vec!["acp", "--login"],
             _ => bail!("no login flow"),
         };
-        Ok(json!({"program": program, "args": args, "env": Self::profile_env(&profile), "profile": profile}))
+        let mut env = Self::profile_env(&profile);
+        // The pinned agy never updates itself, at sign-in either (harness_pins).
+        if profile.harness == "antigravity" {
+            env.insert("AGY_CLI_DISABLE_AUTO_UPDATE".into(), "true".into());
+        }
+        if let Some(account) = Self::antigravity_home(&profile) {
+            account.unlock()?;
+        }
+        Ok(json!({"program": program, "args": args, "env": env, "profile": profile}))
     }
 
     pub fn logout(&self, id: &str) -> Result<Value> {
@@ -861,6 +882,13 @@ impl Daemon {
                 let removed = crate::accounts::gemini_sign_out(&dir)?;
                 self.emit(None, None, "profile", "daemon", "exact", json!({"profile_id": id, "action": "logout", "exit": 0}))?;
                 return Ok(json!({"exit": 0, "output": if removed { "Signed out of Gemini for this account." } else { "This Gemini account was not signed in." }}));
+            }
+            "antigravity" => {
+                // agy signs out only from its own chat: this account's sign-in is its own keychain.
+                let account = Self::antigravity_home(&profile).ok_or_else(|| anyhow!("this Antigravity account has no folder of its own"))?;
+                account.sign_out()?;
+                self.emit(None, None, "profile", "daemon", "exact", json!({"profile_id": id, "action": "logout", "exit": 0}))?;
+                return Ok(json!({"exit": 0, "output": "Signed out of Antigravity for this account."}));
             }
             _ => bail!("logout for {} is done with its own auth command", profile.harness),
         };
@@ -1041,6 +1069,37 @@ impl Daemon {
                 }
                 self.record_account(id, seen["email"].as_str(), None)?;
             }
+            "antigravity" => {
+                // `agy models` lists the account's models when signed in and refuses when not
+                // (antigravity::sign_in); it makes no turn. AGY does not say who is signed in, and
+                // its sign-in is in a keychain, which Overseer never reads. An answer that is
+                // neither (offline) keeps the last one, so a lost connection is never a sign-out.
+                let key = format!("antigravity.signed_in.{id}");
+                if let Some(account) = Self::antigravity_home(&profile) {
+                    account.unlock()?;
+                }
+                let mut full = adapters::base_env(&program.display().to_string());
+                full.extend(env.clone());
+                let seen = match crate::antigravity::sign_in(&program, &full, std::time::Duration::from_secs(10)) {
+                    crate::antigravity::SignIn::In => Some(true),
+                    crate::antigravity::SignIn::Out => Some(false),
+                    crate::antigravity::SignIn::Unknown => None,
+                };
+                if let Some(signed_in) = seen {
+                    crate::continuity::meta_set(self, &key, if signed_in { "1" } else { "0" })?;
+                }
+                let logged_in = seen.or_else(|| crate::continuity::meta_get(self, &key).map(|v| v == "1"));
+                result["logged_in"] = json!(logged_in);
+                result["method"] = json!("antigravity-sign-in");
+                if seen.is_none() { result["deferred"] = json!(true); }
+                result["detail"] = json!(match (seen, logged_in) {
+                    (Some(true), _) if profile.is_system => "Signed in with Antigravity's own sign-in on this computer.",
+                    (Some(true), _) => "Signed in with Antigravity's own sign-in, in this account's own folder.",
+                    (Some(false), _) => "Not signed in.",
+                    (None, Some(_)) => "Antigravity did not answer just now; this is its last answer.",
+                    (None, None) => "Antigravity has not said yet whether it is signed in.",
+                });
+            }
             "opencode" => {
                 let mut full_env = adapters::base_env(&program.display().to_string());
                 full_env.extend(env.clone());
@@ -1145,7 +1204,7 @@ impl Daemon {
         let asked_harness = p["harness"].as_str().unwrap_or("codex");
         let exec_alias = asked_harness == "codex";
         let harness = if exec_alias { "codex-app" } else { asked_harness };
-        if !["codex-app", "claude", "opencode", "opencode-serve", "gemini", "generic"].contains(&harness) {
+        if !["codex-app", "claude", "opencode", "opencode-serve", "gemini", "antigravity", "generic"].contains(&harness) {
             bail!("unknown harness {harness}");
         }
         // Gemini has no desktop login Overseer follows: a Gemini task names one of its own accounts.
@@ -1159,7 +1218,7 @@ impl Daemon {
         let ordinary_task = swarm_identity.is_none() && p["role"].is_null()
             && p.get("mod_experiment").is_none_or(Value::is_null) && p["approval_policy"].is_null()
             && p["sandbox"].is_null() && p["audit_read_only"] != true
-            && matches!(harness, "claude" | "codex" | "codex-app" | "opencode" | "opencode-serve" | "gemini");
+            && matches!(harness, "claude" | "codex" | "codex-app" | "opencode" | "opencode-serve" | "gemini" | "antigravity");
         let named_mode = p["permission_mode"].as_str().filter(|m| !m.is_empty());
         // A name that is no mode (bypassPermissions among them) is kept as given, so the launch
         // refuses it with the harness's own list; it never becomes Auto.
@@ -1168,11 +1227,11 @@ impl Daemon {
             Some(m) => crate::overseer::modes::overseer_mode(harness, Some(m)),
             None => crate::overseer::modes::task_default(&self.store.lock().unwrap().conn),
         });
-        // The mode kept with the task: the one named, as this harness takes it. A Gemini task keeps
-        // the default it started in too: its bridge's own default is Ask first, so its later turns
+        // The mode kept with the task: the one named, as this harness takes it. A Gemini or Antigravity
+        // task keeps the default it started in too: their own default is Ask first, so its later turns
         // and a move off it carry the mode it really ran in, never a looser one.
         let kept_mode: Option<String> = if ordinary_task && !known { named_mode.map(str::to_string) } else {
-            task_mode.filter(|_| (named_mode.is_some() || harness == crate::gemini_bridge::HARNESS) && !matches!(harness, "codex-app" | "opencode"))
+            task_mode.filter(|_| (named_mode.is_some() || matches!(harness, crate::gemini_bridge::HARNESS | "antigravity")) && !matches!(harness, "codex-app" | "opencode"))
                 .map(|m| crate::overseer::modes::harness_mode(harness, m)) };
         let effort = match p.get("effort") {
             None | Some(Value::Null) => None,
@@ -4034,6 +4093,10 @@ impl Daemon {
                     ev("status", "harness", "exact", json!({"status": "running"}), None)?;
                 }
             }
+            // agy writes its refusal on stderr just before its typed result: its stderr waits for that
+            // result, which says whether it is a refusal's (`keep_stderr`).
+            Norm::Text { role, text } if role == "stderr" && run.harness == "antigravity" && state.turn_done.is_none() => state.held_stderr.push(text),
+            Norm::Text { role, text } if role == "stderr" && state.refused.is_some() => ev("output", "harness", "exact", json!({"role": "system", "text": text}), None)?,
             Norm::Text { role, text } => {
                 // The finished words replace what streamed in (Overseer's own run).
                 if role == "assistant" { state.partial.finished(&run.id); }
@@ -4349,6 +4412,15 @@ impl Daemon {
             // same turn; only one still unread when the turn ends brings another turn.
             Norm::MainContinues => state.unread_notices = 0,
             Norm::TurnDone { ok, summary } => {
+                // A turn with a refused step did not do what was asked: it ends as a failed one, saying
+                // what was refused. The refusal's own words (agy's advise its bypass flag) stay in the
+                // log, not the chat: the step and the turn's end already say it.
+                let ok = ok && state.refused.is_none();
+                let summary = state.refused.clone().or(summary);
+                let role = if state.refused.is_some() { "system" } else { "stderr" };
+                for text in crate::antigravity::kept_stderr(std::mem::take(&mut state.held_stderr)) {
+                    ev("output", "harness", "exact", json!({"role": role, "text": text}), None)?;
+                }
                 // Words that never became a finished message are dropped, never kept as one.
                 state.partial.cleared(&run.id);
                 let interrupted = store.run_process(&run.id)?.map(|(dir, _, _)| Path::new(&dir).join("interrupt.requested").exists()).unwrap_or(false);
@@ -4382,7 +4454,10 @@ impl Daemon {
                 // A turn that ends because the user interrupted it (Claude reports it as an error
                 // result) is interrupted, not failed.
                 store.finish_open_turns(&run.id, if ok { "completed" } else if interrupted { "interrupted" } else { "failed" }, now())?;
-                ev("turn_done", "harness", "exact", json!({"ok": ok, "summary": summary}), None)?;
+                let mut done = json!({"ok": ok, "summary": summary});
+                // What the harness refused by itself: every surface says it instead of "Done".
+                if let Some(refused) = &state.refused { done["refused"] = json!(refused); }
+                ev("turn_done", "harness", "exact", done, None)?;
                 // The turn after a usage limit's decision: its outcome in the limit log.
                 crate::limit_capture::log_outcome(&run.id, ok, if ok { "completed" } else if interrupted { "interrupted" } else { "failed" });
                 if run.harness == "claude" || run.harness == "codex-app" {
@@ -4625,6 +4700,56 @@ impl Daemon {
                 }
             }
             Norm::TextDelta(text) => state.partial.delta(store, &run.id, &text),
+            Norm::StepText { text, done } => {
+                state.partial.delta(store, &run.id, &text);
+                state.step_text.push_str(&text);
+                if done {
+                    let text = std::mem::take(&mut state.step_text);
+                    if !text.trim().is_empty() {
+                        state.partial.finished(&run.id);
+                        ev("output", "harness", "exact", json!({"role": "assistant", "text": adapters::truncate(&text, 16384)}), None)?;
+                        state.last_step_text = text;
+                    }
+                }
+            }
+            Norm::FinalText(text) => {
+                state.step_text.clear();
+                if std::mem::take(&mut state.last_step_text).trim() != text.trim() && !text.trim().is_empty() {
+                    state.partial.finished(&run.id);
+                    ev("output", "harness", "exact", json!({"role": "assistant", "text": adapters::truncate(&text, 16384)}), None)?;
+                }
+            }
+            Norm::Refused(actions) => {
+                // agy names the action, not the step. A turn's steps of that kind are marked refused
+                // when it refused at least as many; otherwise which ones is not known, and only the
+                // turn says it.
+                let since: i64 = store.conn.query_row("SELECT COALESCE(MAX(seq), 0) FROM events WHERE run_id=?1 AND kind='turn_started'", [&run.id], |r| r.get(0))?;
+                let steps: Vec<Value> = store.conn.prepare("SELECT payload FROM events WHERE run_id=?1 AND kind='tool' AND seq>?2 ORDER BY seq")?
+                    .query_map(rusqlite::params![run.id, since], |r| r.get::<_, String>(0))?.filter_map(|p| serde_json::from_str(&p.ok()?).ok()).collect();
+                let mut last: Vec<Value> = Vec::new();
+                for step in steps {
+                    last.retain(|s| s["id"] != step["id"]);
+                    last.push(step);
+                }
+                let kinds: std::collections::BTreeSet<&String> = actions.iter().collect();
+                for kind in kinds {
+                    let of_kind: Vec<&Value> = last.iter().filter(|s| crate::antigravity::is_action(s["name"].as_str().unwrap_or_default(), kind)).collect();
+                    if of_kind.len() > actions.iter().filter(|a| *a == kind).count() {
+                        continue;
+                    }
+                    for step in of_kind {
+                        let summary = step["summary"].as_str().unwrap_or_default();
+                        let summary = format!("{} [declined]", summary.rsplit_once(" [").map_or(summary, |(words, _)| words));
+                        ev("tool", "harness", "exact", json!({"name": step["name"], "id": step["id"], "summary": summary}), None)?;
+                        ev("tool_result", "harness", "exact", json!({"id": step["id"], "input": null, "output": null, "status": "declined", "is_error": false, "exit_code": null}), None)?;
+                    }
+                }
+                let words = crate::antigravity::refused_words(&actions);
+                let request = format!("{}:{}", run.process_generation, uuid::Uuid::new_v4().simple());
+                ev("output", "harness", "exact", json!({"role": "system", "declined_request": request, "owner_facing": true,
+                    "text": format!("{words}: it cannot ask you for permission when Overseer runs it, so it did not run. Do that step yourself, or give the task to another agent.")}), None)?;
+                state.refused = Some(words);
+            }
             Norm::TextBlockStart => state.partial.block_start(),
             Norm::Ignored => {}
             Norm::Unparsed(text) => ev("raw_unparsed", "harness", "unknown", json!({"text": text, "parser_version": adapters::PARSER_VERSION}), None)?,
@@ -4703,6 +4828,10 @@ impl Daemon {
         if !self.store.lock().unwrap().run(&run.id)?.is_some_and(|r| r.process_generation == run.process_generation) {
             return Ok(());
         }
+        // agy ended without a result: what it wrote on stderr is all it said.
+        for text in crate::antigravity::kept_stderr(state.held_stderr.clone()) {
+            self.emit(Some(&run.task_id), Some(&run.id), "output", "harness", "exact", json!({"role": "stderr", "text": text}))?;
+        }
         let interrupted = dir.join("interrupt.requested").exists();
         let auto_budget = dir.join("auto-budget.requested").exists();
         let setup_passed = crate::setup_deadline::passed(dir);
@@ -4734,6 +4863,7 @@ impl Daemon {
             match (run.harness.as_str(), state.turn_done.or(durable_turn_done)) {
                 ("generic", _) => ("completed", "exit 0".to_string()),
                 (_, Some(true)) => ("completed", "turn completed; exit 0".to_string()),
+                (_, Some(false)) if state.refused.is_some() => ("failed", state.refused.clone().unwrap_or_default()),
                 (_, Some(false)) => ("failed", format!("turn reported failure{}", error_suffix(state))),
                 (_, None) => ("unknown", "process exited 0 without a turn-completion event".to_string()),
             }
@@ -5720,6 +5850,14 @@ struct TailState {
     context_used: Option<(Option<String>, u64)>,
     /// Overseer's reply as it is written (its own run only).
     partial: crate::overseer::streaming::PartialReply,
+    /// The message being streamed by a harness that never repeats it whole (`Norm::StepText`), and
+    /// the last one stored.
+    step_text: String,
+    last_step_text: String,
+    /// What the harness refused by itself in this turn (`Norm::Refused`), in words for its end.
+    refused: Option<String>,
+    /// What agy wrote on stderr before its result.
+    held_stderr: Vec<String>,
     /// User sends Claude Code still holds in its queue at its latest result (`queued_turn_count`).
     steer_queued: u64,
     /// Whether the run waits on something Overseer cannot see (AC-337).
@@ -5730,7 +5868,7 @@ struct TailState {
 
 impl Default for TailState {
     fn default() -> Self {
-        Self { session: None, turn_done: None, last_error: None, last_display_error: None, limit_resets_ms: None, since_prune: 0, store_polled: std::time::Instant::now(), store_row: 0, store_end: 0, store_prune: Default::default(), close_stdin: false, sends: Vec::new(), background: 0, expected_turns: 1, unread_notices: 0, between_turns: false, backgrounded: Default::default(), context_used: None, partial: Default::default(), steer_queued: 0, stall: Default::default(), setup: Default::default() }
+        Self { session: None, turn_done: None, last_error: None, last_display_error: None, limit_resets_ms: None, since_prune: 0, store_polled: std::time::Instant::now(), store_row: 0, store_end: 0, store_prune: Default::default(), close_stdin: false, sends: Vec::new(), background: 0, expected_turns: 1, unread_notices: 0, between_turns: false, backgrounded: Default::default(), context_used: None, partial: Default::default(), step_text: String::new(), last_step_text: String::new(), refused: None, held_stderr: Vec::new(), steer_queued: 0, stall: Default::default(), setup: Default::default() }
     }
 }
 

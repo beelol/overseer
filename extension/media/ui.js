@@ -60,7 +60,7 @@
     if (email) out.push(ui.el('span', 'account-email', email));
     return out;
   };
-  ui.HARNESS = { claude: 'Claude Code', codex: 'Codex', 'codex-app': 'Codex', opencode: 'OpenCode', generic: 'Program' };
+  ui.HARNESS = { claude: 'Claude Code', codex: 'Codex', 'codex-app': 'Codex', opencode: 'OpenCode', antigravity: 'Antigravity', generic: 'Program' };
 
   /** ~/…/last/two for paths; the full path belongs in a tooltip. */
   ui.shortPath = (p, keep = 2) => {

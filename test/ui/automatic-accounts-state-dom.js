@@ -11,7 +11,7 @@ try {
   const matches = w.Element.prototype.matches;
   w.Element.prototype.matches = function (selector) { return selector === ':popover-open' ? false : matches.call(this, selector); };
   w.HTMLElement.prototype.hidePopover = function () {};
-  w.OverseerPromptTools = { create: () => ({ refresh() {}, take: () => ({ prompt: '', options: {} }) }) };
+  w.OverseerPromptTools = { modelEntry: (catalog, id) => (catalog?.models || []).find(m => m.id === id), create: () => ({ refresh() {}, take: () => ({ prompt: '', options: {} }) }) };
   const messages = []; w.overseerApi = { postMessage: m => messages.push(m) };
   for (const name of ['ui.js', 'automatic-accounts.js', 'workspace-choice.js', 'continuity-text.js', 'continuity.js', 'composer.js'])
     w.eval(fs.readFileSync(path.join(root, 'extension/media', name), 'utf8'));

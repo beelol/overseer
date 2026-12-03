@@ -4,7 +4,7 @@ const vscode = require('vscode');
 const { webviewCommand } = require('./webview-commands');
 const { page, localRoots } = require('./webview-html');
 
-const LABELS = { codex: 'Codex', 'codex-app': 'Codex', claude: 'Claude Code', opencode: 'OpenCode', 'opencode-serve': 'Local model', generic: 'Program' };
+const LABELS = { codex: 'Codex', 'codex-app': 'Codex', claude: 'Claude Code', opencode: 'OpenCode', 'opencode-serve': 'Local model', antigravity: 'Antigravity', generic: 'Program' };
 
 class NewTaskPanel {
   constructor(context, client, model, { selectRun, launcher }) {

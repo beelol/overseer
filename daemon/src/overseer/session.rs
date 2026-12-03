@@ -3291,6 +3291,7 @@ fn account_named(a: &Value) -> String {
         "claude" => "Claude",
         "codex" | "codex-app" => "ChatGPT",
         "gemini" => "Gemini",
+        "antigravity" => "Antigravity",
         "opencode" | "opencode-serve" => "OpenCode",
         _ => "",
     };

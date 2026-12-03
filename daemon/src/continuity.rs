@@ -252,6 +252,7 @@ pub fn provider_name(id: &str) -> String {
         "anthropic" => "Claude".into(),
         "local" => "Local".into(),
         "google" => "Gemini".into(),
+        "antigravity" => "Antigravity".into(),
         other => other.to_string(),
     }
 }

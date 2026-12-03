@@ -119,7 +119,7 @@
         { value: 'start_group', label: 'No', hint: 'A task uses only the group it starts in.' },
       ] };
   }
-  const PROVIDER_SHORT = { openai: 'ChatGPT', anthropic: 'Claude', local: 'OpenCode', google: 'Gemini' };
+  const PROVIDER_SHORT = { openai: 'ChatGPT', anthropic: 'Claude', local: 'OpenCode', google: 'Gemini', antigravity: 'Antigravity' };
   const PROVIDERS = [{ id: 'openai', label: 'OpenAI / ChatGPT', available: true }, { id: 'anthropic', label: 'Anthropic / Claude', available: true }, { id: 'local', label: 'OpenCode (local models)', available: true }];
   /**
    * The Accounts section's tree (AC-310) as plain rows, for the Accounts view and for every select

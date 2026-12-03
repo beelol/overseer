@@ -7,8 +7,8 @@ const media=name=>fs.readFileSync(path.join(__dirname,'../../extension/media',na
 const dom=new JSDOM('<body><section id="host"></section></body>',{runScripts:'outside-only'}),w=dom.window;
 try{
  w.requestAnimationFrame=fn=>fn();
- for(const name of ['ui.js','logos.js','automatic-accounts.js','workspace-choice.js'])w.eval(media(name));
- w.OverseerPromptTools={create:()=>({refresh(){},take(){return{prompt:''}}})};
+ for(const name of ['ui.js','logos.js','automatic-accounts.js','workspace-choice.js','prompt-tools.js'])w.eval(media(name));
+ w.OverseerPromptTools.create=()=>({refresh(){},take(){return{prompt:''}}});
  w.eval(media('composer.js'));
  const posted=[];
  const api=w.OverseerComposer.create(w.document.querySelector('#host'),{post:m=>posted.push(m)});

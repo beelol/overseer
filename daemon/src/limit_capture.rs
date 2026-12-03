@@ -91,7 +91,7 @@ pub fn last_turn(lines: &[Value]) -> Vec<String> {
         }
         for one in d.lines() {
             if let Ok(j) = serde_json::from_str::<Value>(one) {
-                let starts = (j["type"] == "system" && j["subtype"] == "init") || j["type"] == "thread.started" || j["method"] == "turn/started";
+                let starts = (j["type"] == "system" && j["subtype"] == "init") || j["type"] == "thread.started" || j["method"] == "turn/started" || j["event"] == "init";
                 if starts {
                     out.clear();
                 }

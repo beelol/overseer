@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "about": "The exact versions of the agent tools Overseer runs. On start the daemon installs Overseer's pinned pnpm, then each tool's npm platform package (checked against the registry's sha512 integrity) with that pnpm, from the lockfile in daemon/harness-pins/ (generated from these pins), into its own folder, and launches only that binary. The owner bumps these by hand; each version here is one Overseer has qualified (daemon/src/adapters.rs capabilities_for, daemon/src/adapters/native_requests.rs).",
+  "about": "The exact versions of the agent tools Overseer runs. On start the daemon installs Overseer's pinned pnpm, then each tool's npm platform package (checked against the registry's sha512 integrity) with that pnpm, from the lockfile in daemon/harness-pins/ (generated from these pins), into its own folder, and launches only that binary. The owner bumps these by hand; each version here is one Overseer has qualified (daemon/src/adapters.rs capabilities_for, daemon/src/adapters/native_requests.rs). Antigravity has no npm package: its pin is Google's own release archive (the manifest antigravity.google/cli/install.sh reads) and that archive's sha512; only its binary is taken out.",
   "tools": {
     "codex": {
       "name": "Codex",
@@ -70,6 +70,31 @@
           "binary": "bin/opencode",
           "os": "darwin",
           "cpu": "x64"
+        }
+      }
+    },
+    "antigravity": {
+      "name": "Antigravity",
+      "version": "1.5.21",
+      "reports": "1.5.21",
+      "platforms": {
+        "darwin-arm64": {
+          "package": "antigravity-cli",
+          "package_version": "1.5.21-6662629461196800",
+          "integrity": "sha512-V3dLTf5kUPC+YR8Qj7UyHYISkWMfzuk3L0Yw03NCakEIWyKIPEszVA8o6bZmtkpNwhtF9CBZIj7Dc+XtHvKI/g==",
+          "binary": "antigravity",
+          "os": "darwin",
+          "cpu": "arm64",
+          "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.21-6662629461196800/darwin-arm/cli_mac_arm64.tar.gz"
+        },
+        "darwin-x64": {
+          "package": "antigravity-cli",
+          "package_version": "1.5.21-6662629461196800",
+          "integrity": "sha512-ESeULDE2kNYVIvy38j0ztHY+BKbsC/rjp5ofsAvcUp8RuCIj90tO3FeocDgczClSWKDzUqCz0a22aFZEtD+ejg==",
+          "binary": "antigravity",
+          "os": "darwin",
+          "cpu": "x64",
+          "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.21-6662629461196800/darwin-x64/cli_mac_x64.tar.gz"
         }
       }
     }

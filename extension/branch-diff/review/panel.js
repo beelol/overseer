@@ -310,6 +310,8 @@ class ReviewManager {
           }
           // AC-99: the navigator's All files list (Follow's, AC-264) lists the worktree one folder at a time.
           if (message.type === 'listDir') { send({ type: 'dir', path: String(message.path || ''), ...await listDir(session.repo.rootUri, String(message.path || '')) }); return; }
+          // All files' filter: the host searches the whole worktree, not only the folders listed here.
+          if (message.type === 'findFiles') { await this.host.findFiles?.(session, String(message.query || ''), found => send({ type: 'filesFound', ...found })); return; }
           if (message.type === 'browse') { if (!session.browse(String(message.path || ''))) send({ type: 'notice', message: 'That file cannot be opened in the review.' }); return; }
           if (message.type === 'unbrowse') { session.unbrowse(String(message.path || '')); return; }
           if (message.type === 'followResume') { this.host.setFollow(session.overseer?.runId, 'following'); this.postOverseer(session); return; }

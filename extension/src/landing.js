@@ -10,7 +10,7 @@ const Text = require('../media/landing-text.js');
 const Plain = require('../media/plain-words.js');
 
 const ACTIVE = new Set(['queued', 'starting', 'running', 'waiting_for_user', 'waiting_for_connection', 'waiting_for_memory']);
-const HARNESS = { claude: 'Claude Code', codex: 'Codex', 'codex-app': 'Codex', opencode: 'OpenCode', 'opencode-serve': 'the local model', generic: 'the program' };
+const HARNESS = { claude: 'Claude Code', codex: 'Codex', 'codex-app': 'Codex', opencode: 'OpenCode', 'opencode-serve': 'the local model', antigravity: 'Antigravity', generic: 'the program' };
 
 class Landing {
   /** deps: { pickAgent(arg, opts), hasWorktree(run), notice(runId, text), log(text), onMerged(runId), dialog: MergeDialog } */

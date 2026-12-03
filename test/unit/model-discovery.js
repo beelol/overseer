@@ -33,7 +33,19 @@ const { ModelDiscovery, normalize, readCLI } = require('../../extension/src/mode
   const request=JSON.parse(fs.readFileSync(log,'utf8'));
   assert.equal(request.type,'control_request');assert.equal(request.request.subtype,'initialize');
   assert(!request.message && !request.prompt,'discovery sends no user prompt');
-  fs.writeFileSync(program,'#!/usr/bin/env node\nsetInterval(()=>{},1000);');
+  // `agy models`, as agy 1.5.21 printed it (recorded).
+  const agy=path.join(__dirname,'../../fixtures/transcripts/antigravity/models.stdout.txt');
+  fs.writeFileSync(program,'#!/bin/sh\n[ "$1" = models ] && cat "$FIXTURE_MODELS"\n');
+  // agy lists a model once per effort: one model with its efforts, and agy's own name for each.
+ const agyModels=async list=>{fs.writeFileSync(path.join(dir,'agy-models'),list);return normalize(await readCLI(program,'antigravity',{FIXTURE_MODELS:path.join(dir,'agy-models')},120000))};
+ const recorded=fs.readFileSync(agy,'utf8');
+ assert.deepEqual(await agyModels(recorded),[{id:'gemini-4-hydrogen-medium',label:'Gemini 4 Hydrogen',resolved:undefined,isDefault:false,efforts:['low','medium','high','xhigh'],
+  variants:{low:'gemini-4-hydrogen-low',medium:'gemini-4-hydrogen-medium',high:'gemini-4-hydrogen-high',xhigh:'gemini-4-hydrogen-xhigh'}}]);
+ // Without its medium one, or with a name of another shape, a model stays as agy lists it.
+ const noMedium=recorded.split('\n').filter(l=>!/medium/.test(l)).join('\n');
+ assert.deepEqual((await agyModels(noMedium+'\nmy-model\tMy Model (Fast)\n')).map(m=>[m.label,m.efforts]),
+  [['Gemini 4 Hydrogen (High)',undefined],['Gemini 4 Hydrogen (XHigh)',undefined],['Gemini 4 Hydrogen (Low)',undefined],['My Model (Fast)',undefined]]);
+ fs.writeFileSync(program,'#!/usr/bin/env node\nsetInterval(()=>{},1000);');
   await assert.rejects(readCLI(program,'claude',{},50),/timed out/);
  } finally {fs.rmSync(dir,{recursive:true,force:true})}
  const Module=require('module'),load=Module._load;

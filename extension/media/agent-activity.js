@@ -29,6 +29,7 @@
     if (typeof p.summary === 'string' && root && p.summary.includes(root)) payload.summary = compact(p.summary.split(root.replace(/\/$/, '') + '/').join(''));
     if (typeof input.content === 'string') payload.input.content_lines = input.content ? input.content.replace(/\n$/, '').split('\n').length : 0;
     if (p.paths) payload.paths = p.paths.slice(0, 32).map(compact);
+    if (typeof p.refused === 'string') payload.refused = compact(p.refused); // what a harness refused in the turn
     if (Array.isArray(p.refused)) payload.refused = p.refused.slice(0, 32).map(r => ({ path: compact(r && r.path), why: compact(r && r.why) }));
     for (const key of ['exit_code', 'elapsed_ms', 'copied']) if (Number.isFinite(p[key])) payload[key] = p[key];
     if (p.turn) payload.turn = { n: p.turn.n, prompt: compact(turnPrompt(p.turn.prompt)) };
@@ -75,7 +76,7 @@
       }
       if (event.kind === 'turn_done' && this.turns.has(run)) {
         const turn = this.recordedTurns.get(this.turns.get(run));
-        if (turn && event.seq > turn.through && event.ts >= turn.at) { turn.state = p.ok === false ? 'failed' : 'completed'; turn.through = event.seq; turn.detail = compact(p.summary) || turn.detail; }
+        if (turn && event.seq > turn.through && event.ts >= turn.at) { turn.state = p.ok === false ? 'failed' : 'completed'; turn.through = event.seq; turn.detail = compact(p.refused || p.summary) || turn.detail; }
         return;
       }
       // A worktree setup is one step: running, then completed or failed (its output as the result).
