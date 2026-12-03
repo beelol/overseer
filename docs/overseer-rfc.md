@@ -468,8 +468,8 @@ From the usability audit:
 - [ ] **AC-240 — You hear about it outside VS Code.**
   - When VS Code is not focused (or closed), an agent needing the owner, finishing or failing posts one Mac notification, grouped per agent and naming it and what it needs.
   - Clicking it opens that agent in VS Code (or the TUI when VS Code is closed). A setting chooses which kinds.
-  - The in-VS Code permission toast names the agent and shows even when the Overseer view is open on another agent. Retained permission/question notifications describe the request event truthfully even after it is answered elsewhere.
-  - **Verify:** with a dev daemon and an unfocused window, fixture permission, finish and failure each write one entry to the instance's `notifications.log` with the agent's title. A focused window writes none. Clicking the notification's open URL focuses that agent. In the packaged UI, answer a permission and complete the agent while its notification remains: the retained text describes the request without asserting that it is still waiting, and Show still navigates to that agent.
+  - Inside Overseer a permission or question shows no VSCodium pop-up: it waits as the agent's Notice card in its chat (and in Needs you), where it is answered.
+  - **Verify:** with a dev daemon and an unfocused window, fixture permission, finish and failure each write one entry to the instance's `notifications.log` with the agent's title. A focused window writes none. Clicking the notification's open URL focuses that agent. In the packaged UI, a permission raises no VSCodium pop-up or Notifications entry, waits in the agent's chat with Allow, and answering it there lets the agent finish.
 - [x] **AC-241 — A waiting agent can always be answered.**
   - While an agent waits on a permission or question, its chat, its grid tile and the TUI accept a reply.
   - Permissions offer Allow once, Allow for this session (the harness's rule), and Deny with a note. The note reaches the agent as the reason.
