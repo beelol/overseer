@@ -111,6 +111,30 @@
   ]
  },
  {
+  "id": "rust-structure",
+  "repo": "github.com/beelol/overseer-mod-rust-structure",
+  "ref": "v1.0.0",
+  "commit": "d19a03c71679bddd2532366ab3172ae236a7e99d",
+  "fingerprint": "5a7ee1842a1c5a98ba8bfd1b114fea57b0c9cde046dccb210d92e7664c5aa511",
+  "files": [
+   {
+    "bytes": 32,
+    "path": ".sources.lock",
+    "sha256": "eab519cbae270cf06cb5e5f55b13e899c9c472f974414efe51bbdf0c686d7b39"
+   },
+   {
+    "bytes": 321,
+    "path": "mod.toml",
+    "sha256": "2e410673d1a462634fa8204ec9039ec60cefc2529c20432509d58cdc31e8cc25"
+   },
+   {
+    "bytes": 5526,
+    "path": "rules.md",
+    "sha256": "beaeb6a131feb1c01ee0d96eeba595cc6b05e6b9b87c8b5e74c710555e6f256a"
+   }
+  ]
+ },
+ {
   "id": "trail-code",
   "repo": "github.com/beelol/overseer-mod-trail-code",
   "ref": "v2.0.3",
