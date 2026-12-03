@@ -1732,8 +1732,8 @@ fn ac46_accounts_by_provider_fixed_vs_desktop_linked_and_isolated_resign_in_and_
     let d = &lab.d;
     let list = d.call("account.list", json!({}));
     let providers: Vec<_> = list["providers"].as_array().unwrap().iter().map(|p| (p["id"].as_str().unwrap().to_string(), p["available"] == true)).collect();
-    assert_eq!(providers.iter().map(|p| p.0.as_str()).collect::<Vec<_>>(), ["openai", "anthropic", "local", "google", "devin"]);
-    assert!(!providers[4].1, "Devin has no account login");
+    assert_eq!(providers.iter().map(|p| p.0.as_str()).collect::<Vec<_>>(), ["openai", "anthropic", "local", "google", "antigravity", "devin"]);
+    assert!(!providers[5].1, "Devin has no account login");
     assert!(d.try_call("account.create", json!({"provider": "devin", "name": "x"})).is_err());
     let sys_codex = list["accounts"].as_array().unwrap().iter().find(|a| a["id"] == "system-codex").unwrap().clone();
     assert_eq!(sys_codex["kind"], "follows-app");

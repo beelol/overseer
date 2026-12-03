@@ -18,6 +18,10 @@
 //!   is reinstalled from the kept, verified tarball and the launch tried once more. A launch
 //!   waits for an install rather than failing. A failed install is tried again after fixed
 //!   delays (5 s, 30 s, 2 min); after the last one the owner gets one alert with a Retry.
+//! - **Vendor archives.** A tool its maker ships only as a release archive (Antigravity's `agy`:
+//!   no npm package) is pinned by its archive URL on the maker's own host and the archive's
+//!   sha512. The daemon downloads it, checks the digest, keeps it for repairs, and takes out only
+//!   the pinned binary. It never runs the maker's install script, which edits shell profiles.
 //! - **A changed pin** installs the new version the same way; launches switch once it verified;
 //!   the old version is removed once no run of that tool is active.
 
@@ -36,7 +40,7 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 pub const PINS_JSON: &str = include_str!("../harness-pins.json");
-pub const TOOLS: &[&str] = &["codex", "claude", "opencode"];
+pub const TOOLS: &[&str] = &["codex", "claude", "opencode", "antigravity"];
 /// The checked-in lockfiles, which must be what `lockfile` makes of each pin.
 pub const LOCKS: &[(&str, &str, &str)] = &[
     ("codex", "darwin-arm64", include_str!("../harness-pins/codex-darwin-arm64.pnpm-lock.yaml")),
@@ -61,6 +65,10 @@ pub struct Platform {
     pub cpu: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub node_engine: Option<String>,
+    /// A vendor archive (`.tar.gz`) on the maker's own HTTPS host, instead of an npm package:
+    /// `integrity` is its sha512 and `binary` the one member taken from it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
@@ -128,6 +136,14 @@ pub fn parse(text: &str) -> Result<Pins> {
             if p.node_engine.as_deref().is_some_and(|e| e.contains('\'') || e.contains('\n')) {
                 bail!("{id} {platform}: node_engine is not plain");
             }
+            if let Some(url) = &p.url {
+                if !url.starts_with("https://") || url.len() > 512 || !url.ends_with(".tar.gz") || url.chars().any(|c| c.is_whitespace() || c == '?' || c == '#') {
+                    bail!("{id} {platform}: url {url:?} is not a plain HTTPS .tar.gz URL");
+                }
+                if p.node_engine.is_some() {
+                    bail!("{id} {platform}: a vendor archive has no node_engine");
+                }
+            }
         }
     }
     Ok(pins)
@@ -186,6 +202,7 @@ pub fn tool_for(harness: &str) -> Option<&'static str> {
         "codex" | "codex-app" => Some("codex"),
         "claude" => Some("claude"),
         "opencode" | "opencode-serve" => Some("opencode"),
+        "antigravity" => Some("antigravity"),
         _ => None,
     }
 }
@@ -195,6 +212,7 @@ fn harnesses_of(tool: &str) -> &'static [&'static str] {
         "codex" => &["codex", "codex-app"],
         "claude" => &["claude"],
         "opencode" => &["opencode", "opencode-serve"],
+        "antigravity" => &["antigravity"],
         _ => &[],
     }
 }
@@ -266,7 +284,28 @@ fn version_dir(tool: &str, version: &str) -> PathBuf {
 }
 
 fn binary_in(dir: &Path, p: &Platform) -> PathBuf {
+    if p.url.is_some() {
+        return dir.join("package").join(&p.binary);
+    }
     dir.join("package/node_modules").join(&p.package).join(&p.binary)
+}
+
+/// What a receipt records of the pin's source: its lockfile for an npm package, its URL for a
+/// vendor archive (whose digest is `integrity`).
+fn source_digest(p: &Platform) -> String {
+    match &p.url {
+        Some(url) => format!("{:x}", Sha256::digest(url.as_bytes())),
+        None => format!("{:x}", Sha256::digest(lockfile(p).as_bytes())),
+    }
+}
+
+/// Whether `reported` (the first line of `--version`) names `version`. A vendor build may add its
+/// build number (`1.5.21-6662629461196800`).
+fn names_version(reported: &str, version: &str, vendor: bool) -> bool {
+    reported.split(|c: char| c.is_whitespace() || c == '(' || c == ')' || c == ',').any(|w| {
+        let w = w.trim_start_matches('v');
+        w == version || (vendor && w.strip_prefix(version).and_then(|rest| rest.strip_prefix('-')).is_some_and(|b| !b.is_empty() && b.chars().all(|c| c.is_ascii_digit())))
+    })
 }
 
 /// Why the installed binary in `dir` cannot be used, if it cannot: its receipt must match the pin,
@@ -286,7 +325,7 @@ fn check_install(dir: &Path, tool: &str, record: bool) -> std::result::Result<Pa
     let receipt_path = dir.join("receipt.json");
     let mut receipt: Receipt = std::fs::read(&receipt_path).ok().and_then(|b| serde_json::from_slice(&b).ok()).ok_or("not installed")?;
     if receipt.schema != 2 || receipt.tool != tool || receipt.version != t.version || receipt.integrity != p.integrity || receipt.binary != p.binary
-        || receipt.lock_sha256 != format!("{:x}", Sha256::digest(lockfile(p).as_bytes())) {
+        || receipt.lock_sha256 != source_digest(p) {
         return Err("installed for another pin".into());
     }
     let binary = binary_in(dir, p);
@@ -381,7 +420,7 @@ pub fn status(tool: &str) -> Value {
     json!({
         "tool": tool, "name": t.name, "version": t.version, "reports": t.reports, "state": state_word,
         "program": ready, "error": s.error, "attempts_failed": s.failures,
-        "source": {"package": p.package, "package_version": p.package_version, "integrity": p.integrity},
+        "source": {"package": p.package, "package_version": p.package_version, "integrity": p.integrity, "url": p.url},
     })
 }
 
@@ -430,6 +469,9 @@ pub fn install(tool: &str, force: bool) -> Result<PathBuf> {
             return Ok(ready);
         }
     }
+    if p.url.is_some() {
+        return install_archive(tool, t, p, &final_dir);
+    }
     let started = Instant::now();
     let lock = lockfile(p);
     let locked: Vec<Locked> = pbuild::read_lock(&lock, &Package { name: p.package.clone(), version: p.package_version.clone(), integrity: p.integrity.clone() })?;
@@ -476,7 +518,7 @@ pub fn install(tool: &str, force: bool) -> Result<PathBuf> {
             std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755))?;
         }
         let reported = reported_version(&binary)?;
-        if !reported.split(|c: char| c.is_whitespace() || c == '(' || c == ')').any(|w| w == t.version) {
+        if !names_version(&reported, &t.version, false) {
             bail!("the installed binary says {reported:?}, not version {}", t.version);
         }
         mark("check");
@@ -494,6 +536,100 @@ pub fn install(tool: &str, force: bool) -> Result<PathBuf> {
         }
         std::fs::rename(&stage, &final_dir)?;
         check_dir(&final_dir, tool).map_err(|e| anyhow!("the installed {} {} does not verify: {e}", t.name, t.version))
+    })();
+    let _ = std::fs::remove_dir_all(&stage);
+    result
+}
+
+/// The kept, verified archive of a vendor pin, for repairs without the network.
+fn kept_archive(p: &Platform) -> PathBuf {
+    root().join("downloads").join(format!("{}.tar.gz", blake3::hash(p.integrity.as_bytes()).to_hex()))
+}
+
+fn sha512_integrity(bytes: &[u8]) -> String {
+    use base64::Engine as _;
+    use sha2::Sha512;
+    format!("sha512-{}", base64::engine::general_purpose::STANDARD.encode(Sha512::digest(bytes)))
+}
+
+/// Takes the one member `name` out of a `.tar.gz` archive into `to`. Anything but a plain file
+/// by that exact name is refused.
+fn extract_member(archive: &[u8], name: &str, to: &Path) -> Result<()> {
+    let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(archive));
+    for entry in tar.entries()? {
+        let mut entry = entry?;
+        let path = entry.path()?.to_string_lossy().trim_start_matches("./").to_string();
+        if path != name {
+            continue;
+        }
+        if !entry.header().entry_type().is_file() {
+            bail!("{name} in the archive is not a plain file");
+        }
+        let mut out = std::fs::OpenOptions::new().write(true).create_new(true).open(to)?;
+        std::io::copy(&mut entry.by_ref().take(1 << 30), &mut out)?;
+        return Ok(());
+    }
+    bail!("the archive has no {name}")
+}
+
+/// Installs a vendor-archive pin: the archive from the maker's own URL (or the kept copy), checked
+/// against its sha512, then only the pinned binary, checked against its version.
+fn install_archive(tool: &str, t: &Tool, p: &Platform, final_dir: &Path) -> Result<PathBuf> {
+    let started = Instant::now();
+    let url = p.url.as_deref().unwrap_or_default();
+    let phases = std::cell::RefCell::new(BTreeMap::new());
+    let mut lap = Instant::now();
+    let mut mark = |name: &str| { phases.borrow_mut().insert(name.to_string(), lap.elapsed().as_millis() as u64); lap = Instant::now(); };
+    let kept = kept_archive(p);
+    let bytes = match std::fs::read(&kept) {
+        Ok(b) if sha512_integrity(&b) == p.integrity => b,
+        _ => {
+            may_download()?;
+            let b = crate::mods::sources::download(url)?;
+            if sha512_integrity(&b) != p.integrity {
+                bail!("{url} does not have the pinned sha512; refused");
+            }
+            paths::ensure_private_dir(&root().join("downloads"))?;
+            let part = kept.with_extension(format!("part-{}", uuid::Uuid::new_v4().simple()));
+            std::fs::write(&part, &b)?;
+            std::fs::rename(&part, &kept)?;
+            b
+        }
+    };
+    mark("download");
+    let dir = root().join(tool);
+    paths::ensure_private_dir(&dir)?;
+    let stage = dir.join(format!(".staging-{}", uuid::Uuid::new_v4().simple()));
+    paths::ensure_private_dir(&stage)?;
+    let result = (|| -> Result<PathBuf> {
+        let stage = std::fs::canonicalize(&stage)?;
+        let binary = binary_in(&stage, p);
+        paths::ensure_private_dir(binary.parent().ok_or_else(|| anyhow!("no folder for {}", p.binary))?)?;
+        extract_member(&bytes, &p.binary, &binary)?;
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755))?;
+        }
+        mark("unpack");
+        let reported = reported_version(&binary)?;
+        if !names_version(&reported, &t.version, true) {
+            bail!("the installed binary says {reported:?}, not version {}", t.version);
+        }
+        mark("check");
+        let receipt = Receipt {
+            schema: 2, tool: tool.into(), version: t.version.clone(), package: p.package.clone(), package_version: p.package_version.clone(),
+            integrity: p.integrity.clone(), lock_sha256: source_digest(p), binary: p.binary.clone(),
+            binary_sha256: sha256_file(&binary)?, identity: (0, 0, 0, 0), reported, pnpm: String::new(), advisories: json!({"vendor_archive": url}),
+            installed_ms: now(), duration_ms: started.elapsed().as_millis() as u64, phases_ms: phases.borrow().clone(),
+        };
+        std::fs::write(stage.join("receipt.json"), serde_json::to_vec_pretty(&receipt)?)?;
+        if final_dir.exists() {
+            let old = dir.join(format!(".replaced-{}", uuid::Uuid::new_v4().simple()));
+            std::fs::rename(final_dir, &old)?;
+            let _ = std::fs::remove_dir_all(&old);
+        }
+        std::fs::rename(&stage, final_dir)?;
+        check_dir(final_dir, tool).map_err(|e| anyhow!("the installed {} {} does not verify: {e}", t.name, t.version))
     })();
     let _ = std::fs::remove_dir_all(&stage);
     result
@@ -600,8 +736,9 @@ pub fn start(d: Arc<Daemon>) {
     let _ = std::thread::Builder::new().name("harness-pins".into()).spawn(move || {
         if !pending.is_empty() {
             emit(&d, json!({"starting": pending.iter().map(|(t, _)| t.clone()).collect::<Vec<_>>()}));
-            // Overseer's pnpm before any tool; a failure here is retried with the first tool.
-            if let Err(e) = crate::mods::pnpm::ensure() {
+            // Overseer's pnpm before any npm tool; a failure here is retried with the first tool.
+            let npm = pending.iter().any(|(t, _)| pin(t).is_ok_and(|(_, p)| p.url.is_none()));
+            if let Err(e) = if npm { crate::mods::pnpm::ensure().map(|_| ()) } else { Ok(()) } {
                 crate::log(&format!("harnesses: Overseer's pnpm was not installed yet: {e}"));
             }
         }
@@ -715,7 +852,8 @@ mod tests {
     #[test]
     fn the_checked_in_pins_parse_and_name_qualified_versions() {
         let pins = parse(PINS_JSON).unwrap();
-        assert_eq!(pins.tools.keys().collect::<Vec<_>>(), vec!["claude", "codex", "opencode"]);
+        assert_eq!(pins.tools.keys().collect::<Vec<_>>(), vec!["antigravity", "claude", "codex", "opencode"]);
+        assert_eq!(pins.tools["antigravity"].version, "1.5.21");
         assert_eq!(pins.tools["codex"].version, "0.165.0-alpha.1.2");
         assert_eq!(pins.tools["claude"].version, "2.1.311");
         assert_eq!(pins.tools["opencode"].version, "1.15.13");
@@ -732,12 +870,13 @@ mod tests {
     fn the_checked_in_lockfiles_are_the_pins_and_pass_the_mods_lock_check() {
         let pins = parse(PINS_JSON).unwrap();
         for (tool, platform, text) in LOCKS {
+            assert!(pins.tools[*tool].platforms[*platform].url.is_none(), "{tool} {platform} is an npm pin");
             let p = &pins.tools[*tool].platforms[*platform];
             assert_eq!(*text, lockfile(p), "daemon/harness-pins/{tool}-{platform}.pnpm-lock.yaml is not its pin's lockfile");
             let locked = pbuild::read_lock(text, &Package { name: p.package.clone(), version: p.package_version.clone(), integrity: p.integrity.clone() }).unwrap();
             assert_eq!(locked.len(), 1, "{tool} {platform} locks only its platform package");
         }
-        assert_eq!(LOCKS.len(), pins.tools.values().map(|t| t.platforms.len()).sum::<usize>(), "every pinned platform has a lockfile");
+        assert_eq!(LOCKS.len(), pins.tools.values().flat_map(|t| t.platforms.values()).filter(|p| p.url.is_none()).count(), "every npm pin has a lockfile");
     }
 
     #[test]
@@ -753,6 +892,41 @@ mod tests {
         assert!(refused(&|v| v["tools"]["codex"]["platforms"]["darwin-arm64"]["binary"] = json!("/usr/local/bin/codex")).contains("plain relative"));
         assert!(refused(&|v| v["tools"]["codex"]["version"] = json!("1.0; rm -rf")).contains("plain version"));
         assert!(refused(&|v| v["tools"]["codex"]["extra"] = json!(1)).contains("parse"));
+        assert!(refused(&|v| v["tools"]["antigravity"]["platforms"]["darwin-arm64"]["url"] = json!("http://example.invalid/a.tar.gz")).contains("HTTPS"));
+        assert!(refused(&|v| v["tools"]["antigravity"]["platforms"]["darwin-arm64"]["url"] = json!("https://example.invalid/a.sh")).contains("HTTPS"));
+    }
+
+    /// Antigravity ships only a release archive: its pin is Google's own URL and the archive's
+    /// sha512 (the manifest antigravity.google/cli/install.sh reads), and only `antigravity` is taken.
+    #[test]
+    fn a_vendor_archive_pin_takes_only_its_binary_after_its_digest_checks() {
+        let pins = parse(PINS_JSON).unwrap();
+        for p in pins.tools["antigravity"].platforms.values() {
+            assert!(p.url.as_deref().unwrap().starts_with("https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.21-"), "{p:?}");
+            assert_eq!(p.binary, "antigravity");
+        }
+        let mut gz = Vec::new();
+        {
+            let mut b = tar::Builder::new(flate2::write::GzEncoder::new(&mut gz, flate2::Compression::fast()));
+            for (name, body) in [("README", &b"no"[..]), ("antigravity", &b"#!/bin/sh\n"[..])] {
+                let mut h = tar::Header::new_gnu();
+                h.set_size(body.len() as u64);
+                h.set_mode(0o755);
+                h.set_cksum();
+                b.append_data(&mut h, name, body).unwrap();
+            }
+            b.into_inner().unwrap().finish().unwrap();
+        }
+        assert!(sha512_integrity(&gz).starts_with("sha512-"));
+        let dir = tempfile::tempdir().unwrap();
+        extract_member(&gz, "antigravity", &dir.path().join("agy")).unwrap();
+        assert_eq!(std::fs::read(dir.path().join("agy")).unwrap(), b"#!/bin/sh\n");
+        assert!(extract_member(&gz, "missing", &dir.path().join("x")).unwrap_err().to_string().contains("no missing"));
+        assert!(names_version("1.5.21-6662629461196800", "1.5.21", true));
+        assert!(names_version("agy version v1.5.21", "1.5.21", true));
+        assert!(!names_version("1.5.21-6662629461196800", "1.5.21", false));
+        assert!(!names_version("1.5.210", "1.5.21", true));
+        assert!(!names_version("1.5.21-beta", "1.5.21", true));
     }
 
     #[test]

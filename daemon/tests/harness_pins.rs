@@ -175,8 +175,11 @@ fn wait_tools(d: &Daemon, done: impl Fn(&BTreeMap<String, Value>) -> bool, secs:
         std::thread::sleep(Duration::from_millis(50));
     }
 }
+/// The three tools these tests pin. Their pins leave Antigravity out: it comes from an archive, which
+/// harness_pins' own unit tests cover.
 fn all_installed(t: &BTreeMap<String, Value>) -> bool {
-    t.values().all(|t| t["state"] == "installed")
+    assert_eq!(t["antigravity"]["state"], "unpinned");
+    ["claude", "codex", "opencode"].iter().all(|name| t[*name]["state"] == "installed")
 }
 
 fn binary(d: &Daemon, tool: &str, version: &str, rel: &str) -> PathBuf {

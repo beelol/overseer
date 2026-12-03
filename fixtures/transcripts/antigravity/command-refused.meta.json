@@ -1,0 +1,7 @@
+{
+ "exit": 0,
+ "agy_version": "1.5.21",
+ "model": "gemini-4-hydrogen-low",
+ "kept": "only the last line of stdout (the result) and stderr, as agy printed them",
+ "stderr": "jetski: no output produced — a tool required the \"command\" permission that headless mode cannot prompt for, so it was auto-denied. Add an allow-rule under permissions.allow in settings.json (e.g. command(<target>)). Alternatively, re-run with --dangerously-skip-permissions to auto-approve all tools.\n"
+}

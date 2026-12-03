@@ -94,6 +94,7 @@ fn harness_name(harness: &str) -> &'static str {
         "codex" | "codex-app" => "Codex",
         "opencode" | "opencode-serve" => "OpenCode",
         "gemini" => "Gemini",
+        "antigravity" => "Antigravity",
         _ => "The agent",
     }
 }

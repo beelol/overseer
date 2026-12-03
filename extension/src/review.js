@@ -8,9 +8,13 @@ const { ReviewManager } = require('../branch-diff/review/panel');
 const { diffLines, splitLines } = require('./line-diff');
 const { RunFeed, accountMenuFor } = require('./run-feed');
 const { accountLabel } = require('./views');
+const { fileIndex } = require('./file-index');
+const { narrow } = require('./shared/file-match');
 
 // Follow shows a file of up to this size in the review (larger ones say so); changes are marked up to 2 MB.
 const FOLLOW_MAX_BYTES = 5 * 1024 * 1024;
+// All files' filter lists at most this many files, the best first; it says how many more there are.
+const FILTER_FILES = 300;
 const MARK_MAX_CHARS = 2 * 1024 * 1024;
 // Follow keeps each edit on screen at least this long before it moves to the next one (agents edit fast, and Follow showed one edit, then the bottom of the file).
 const FOLLOW_DWELL_MS = 700;
@@ -111,6 +115,7 @@ class Review {
       // Follow off keeps the view where it is: a file picked then stays off too (AC-29).
       followPick: (runId, rel) => { this.followReset(runId); const off = this.followOffFor(runId); return this.showFollow(runId, { path: rel, source: 'user', paused: off, off }); },
       followAgain: runId => this.followAgain(runId),
+      findFiles: (session, query, answer) => this.findFiles(session, query, answer),
       followOff: runId => this.followOff(runId),
       idleWrites: runId => [...(this.idleWrites?.get(runId)?.keys() || [])],
       followPoll: runId => this.followPoll(runId),
@@ -810,6 +815,26 @@ class Review {
     if (resume && shown?.runId === runId && shown.paused) return this.followAgain(runId);
     if (shown?.runId === runId) return this.showFollow(runId, { ...shown, refresh: true });
     return this.followAgain(runId);
+  }
+
+  /**
+   * All files' filter: the files of the whole worktree that match, folders never opened included.
+   * `answer` gets what is known at once, then the files read since.
+   */
+  async findFiles(session, query, answer) {
+    const index = fileIndex();
+    const root = session.repo.rootUri.fsPath;
+    const workspace = this.model.workspace(session.overseer?.workspaceId);
+    const worktree = { path: workspace?.path || root, repo: workspace?.repo_root || root };
+
+    const reply = () => {
+      const { files, total } = index.search([worktree], query, { limit: FILTER_FILES, only: narrow });
+      const found = files.map(file => ({ path: file.path, ignored: file.ignored }));
+      answer({ query, files: found, total, folders: index.foldersToOpen(worktree, query), cut: index.cutShort(worktree, query) });
+    };
+    if (index.has(worktree)) { await index.openNamed(worktree, query); reply(); }
+    const readAgain = await index.refresh(worktree);
+    if (readAgain) { await index.openNamed(worktree, query); reply(); }
   }
 
   /** "Follow the agent": back to the file the agent is in (or, before it has been in one, its first change). */

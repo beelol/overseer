@@ -9,7 +9,7 @@ const root=process.env.OVERSEER_ROOT||path.resolve(__dirname,'../..');
   for(const file of ['tokens.css','base.css','dashboard.css','continuity.css'])await page.addStyleTag({content:fs.readFileSync(path.join(root,'extension/media',file),'utf8')});
   await require(path.join(root,'test/ui/composer-assets-browser'))(page,root);
   await page.addScriptTag({content:fs.readFileSync(path.join(root,'extension/media/ui.js'),'utf8')});
-  await page.evaluate(()=>{window.messages=[];window.OverseerPromptTools={create:()=>({refresh(){},take(){return{prompt:document.getElementById('task').value,options:{}}}})};});
+  await page.evaluate(()=>{window.messages=[];window.OverseerPromptTools={modelEntry: (catalog, id) => (catalog?.models || []).find(m => m.id === id), create:()=>({refresh(){},take(){return{prompt:document.getElementById('task').value,options:{}}}})};});
   for(const file of ['automatic-accounts.js','workspace-choice.js','continuity-text.js','continuity.js','composer.js'])await page.addScriptTag({content:fs.readFileSync(path.join(root,'extension/media',file),'utf8')});
   const wiring=fs.readFileSync(path.join(root,'extension/media/dashboard.js'),'utf8').split('\n').find(line=>line.includes('const composer = window.OverseerComposer.create('));assert(wiring,'actual dashboard composer wiring required');
   await page.evaluate(wiring=>{

@@ -28,7 +28,7 @@ const ACTIONS = {
   'workbench.trust.manage': { args: none },
   // Accounts, sign-in, phone pairing and Continuity settings change state.
   // New Task's "Add account…" names its provider (AC-309).
-  'overseer.addProfile': { args: a => a === undefined || (shape(a, { providerId: 'string' }) && ['openai', 'anthropic', 'local'].includes(a.providerId)), trusted: true },
+  'overseer.addProfile': { args: a => a === undefined || (shape(a, { providerId: 'string' }) && ['openai', 'anthropic', 'local', 'antigravity'].includes(a.providerId)), trusted: true },
   'overseer.phoneAccess': { args: none, trusted: true },
   'overseer.signIn': { trusted: true, args: a => isObject(a) && Object.keys(a).length === 1 && shape(a.profile, { id: 'string', name: 'string' }) && text(a.profile.id) },
   'overseer.continuity.act': { trusted: true, args: a => shape(a, { action: 'string', setting: 'string', on: 'boolean', tag: 'string', allowed: 'boolean' }) && text(a.action, 64) && /^[a-z_]+$/.test(a.action) },

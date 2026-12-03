@@ -268,7 +268,7 @@ mod tests {
         let channel: Vec<String> = super::super::channel::CHANNEL_TOOLS.iter().map(|s| s.to_string()).collect();
         let roles = [("overseer", names("overseer")), ("watcher", names("watcher")), ("channel", channel)];
         let server = Server { command: "/bin/overseerd".into(), args: vec!["mcp".into(), "--socket".into(), "/tmp/s".into()], env: BTreeMap::new() };
-        for harness in ["claude", "codex", "codex-app", "opencode", "opencode-serve", "gemini", "generic"] {
+        for harness in ["claude", "codex", "codex-app", "opencode", "opencode-serve", "gemini", "antigravity", "generic"] {
             for (role, tools) in &roles {
                 assert!(!tools.is_empty());
                 match offer(harness, &server, tools) {

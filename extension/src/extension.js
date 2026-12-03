@@ -17,6 +17,7 @@ const { holdFocus } = require('./focus-hold');
 const { AgentHead } = require('./agent-head');
 const { NewTaskPanel } = require('./new-task');
 const { PullRequests } = require('./pull-request');
+const AntigravitySignIn = require('./antigravity-sign-in');
 const { Landing } = require('./landing');
 const { MergeDialog } = require('./merge-dialog');
 const { PermissionToasts } = require('./permission-toasts');
@@ -600,14 +601,31 @@ async function activate(context) {
       return;
     }
     if (p.action === 'open_worktree' && p.path) {
-      // The agent's worktree, in place (no new window): its files to pick from, then the file opens.
-      const run = model.run(runId);
-      const files = await new Promise(resolve => execFile('git', ['ls-files', '-co', '--exclude-standard'], { cwd: p.path, maxBuffer: 16 * 1024 * 1024 }, (err, out) => resolve(err ? [] : out.split('\n').filter(Boolean).slice(0, 5000))));
-      const pick = await vscode.window.showQuickPick(files.map(f => ({ label: path.basename(f), description: path.dirname(f) === '.' ? '' : path.dirname(f), rel: f })), { title: `${run?.title || 'Agent'}: its worktree`, placeHolder: p.path, matchOnDescription: true });
-      if (pick && await standaloneSlots.show(path.join(p.path, pick.rel), { from: 'diffs' }).catch(() => false)) return;
-      if (pick) await vscode.window.showTextDocument(vscode.Uri.file(path.join(p.path, pick.rel)), { preview: false, viewColumn: vscode.ViewColumn.Beside });
+      // The agent's worktree, in place (no new window): Find File over it, opening in its Agent view.
+      await findFiles.findIn(runId);
     }
   }
+  /**
+   * Shows a file of an agent's worktree in that agent's Agent view, in Code unless `view` says Diffs.
+   * Find File opens every file through here.
+   */
+  async function openAgentFile({ runId, path: rel, view = 'follow' }) {
+    const panel = review.manager.panelFor(runId)?.panel;
+    const there = panel?.visible && head.modeFor(runId) === view;
+    if (!there) await selectRun(runId, { workView: view });
+
+    const shown = await standaloneSlots.show(rel, { runId, from: view });
+    if (!shown) throw new Error(`${rel} could not be shown: open its agent first.`);
+  }
+  /** The agent whose Code or Diffs the owner is in, if any. */
+  function codeInView() {
+    const [session] = [...review.manager.panels].find(([, panel]) => panel.active) || [];
+    const runId = session?.overseer?.runId;
+    const view = runId && head.modeFor(runId);
+    return ['follow', 'diffs'].includes(view) ? { runId, view } : undefined;
+  }
+  const findFiles = new (require('./find-files').FindFiles)({ model, viewed: () => arrangement.runId || selectedRun, inView: codeInView, open: file => guard(openAgentFile)(file) });
+
   // When a request starts a single agent, the view slides aside and shows it working (AC-226),
   // unless the owner turned "Show the agent I start" off.
   async function startedByRequest(event) {
@@ -887,7 +905,7 @@ async function activate(context) {
     // Harness
     const harnesses = await client.request('harness.list');
     // Harnesses by name (AC-245), never their ids.
-    const NAME = { claude: 'Claude Code', codex: 'Codex', 'codex-app': 'Codex', opencode: 'OpenCode', generic: 'Program' };
+    const NAME = { claude: 'Claude Code', codex: 'Codex', 'codex-app': 'Codex', opencode: 'OpenCode', antigravity: 'Antigravity', generic: 'Program' };
     const hPick = await vscode.window.showQuickPick(harnesses.map(h => ({ label: NAME[h.harness] || Plain.harness(h.harness), description: h.installed ? (h.version || 'installed') : 'not installed', detail: `Sub-agents: ${String(h.capabilities.children || 'unknown').replace(/_/g, ' ')}`, h })), { title: 'New agent: harness' });
     if (!hPick) return;
     const harness = hPick.h.harness;
@@ -973,14 +991,44 @@ async function activate(context) {
     const cmd = await client.request('profile.login_command', { id: profileId, device });
     // OpenCode runs local models only: it has no sign-in.
     if (cmd.sign_in === false) { vscode.window.showInformationMessage(cmd.why || 'This agent needs no sign-in.'); return; }
+    // Signed in already, a new sign-in would replace this account's.
+    if (profile?.harness === 'antigravity') {
+      const now = await client.request('profile.status', { id: profileId });
+      if (now.logged_in === true && !now.deferred) {
+        await refreshAccounts();
+        const choice = await vscode.window.showInformationMessage(`${cmd.profile.name} is already signed in.`, 'Switch Account');
+        if (choice !== 'Switch Account') return;
+      }
+      await signInAntigravity(cmd);
+      return;
+    }
     const terminal = vscode.window.createTerminal({ name: `Sign in: ${cmd.profile.name}`, shellPath: cmd.program, shellArgs: cmd.args, env: cmd.env });
     terminal.show();
     const done = vscode.window.onDidCloseTerminal(async t => {
       if (t !== terminal) return;
       done.dispose();
+      launcher.modelDiscovery.cache.delete(profileId); // the models are the signed-in account's
       await refreshAccounts();
     });
     context.subscriptions.push(done);
+  }
+
+  async function signInAntigravity(cmd) {
+    const name = cmd.profile.name;
+    const askCode = async ended => {
+      const gone = new vscode.CancellationTokenSource(); // agy stopped waiting: so does the box
+      ended.then(() => gone.cancel());
+      return vscode.window.showInputBox({ title: `Sign in ${name}`, prompt: 'Sign in on the Google page that opened, then paste the code it shows.',
+        placeHolder: 'Code from Google', password: true, ignoreFocusOut: true }, gone.token);
+    };
+
+    const outcome = await AntigravitySignIn.signIn(cmd, { askCode });
+    if (outcome === 'cancelled') return;
+
+    launcher.modelDiscovery.cache.delete(cmd.profile.id); // the models are the signed-in account's
+    await refreshAccounts();
+    if (outcome === 'signed-in') vscode.window.showInformationMessage(`Signed in to ${name}.`);
+    else vscode.window.showWarningMessage(`${name} was not signed in. Sign in again for a new code.`);
   }
 
   /**
@@ -1170,7 +1218,12 @@ async function activate(context) {
     await model.refresh();
     try { const list = await client.request('account.list'); model.accounts = list.accounts.map(a => ({ ...a, name: accountName(a) })); model.providers = list.providers; } catch (e) { say('account.list: ' + e.message); }
     await Promise.all(model.state.profiles.map(async p => {
-      try { model.profileStatus.set(p.id, await client.request('profile.status', { id: p.id })); } catch (e) { say(e.message); }
+      try {
+        const before = model.profileStatus.get(p.id), now = await client.request('profile.status', { id: p.id });
+        // Models read while the account was signed out (none) are read again once it is signed in.
+        if (now.logged_in === true && before && before.logged_in !== true) launcher.modelDiscovery.cache.delete(p.id);
+        model.profileStatus.set(p.id, now);
+      } catch (e) { say(e.message); }
       await accountUsage.refresh(p, { active: model.state.runs.some(r => r.profile_id === p.id && ACTIVE.has(r.status)) });
     }));
     accounts.refresh();
@@ -1583,6 +1636,9 @@ async function activate(context) {
       const pick = await chooseAgent('Switch to agent');
       if (pick) await selectRun(pick.run.id);
     })),
+    vscode.commands.registerCommand('overseer.findFile', guard(() => findFiles.find())),
+    vscode.commands.registerCommand('overseer.findFileEverywhere', guard(() => findFiles.findEverywhere())),
+    vscode.commands.registerCommand('overseer.findFile.chooseAgent', guard(() => findFiles.chooseForActive?.())),
     vscode.commands.registerCommand('overseer.chooseAgentToFollow', guard(async () => {
       const pick = await chooseAgent('Follow which agent?');
       if (pick) await followAgent(pick.run.id);

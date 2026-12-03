@@ -108,10 +108,15 @@ fn a_data_folder_written_by_3fa8912f0_opens_with_nothing_lost() {
     let home_path = home.path().to_path_buf();
     let mut d = daemon_on(home);
     let ids = &answers["ids"];
+    // This Mac's Antigravity sign-in is an account Overseer did not have then.
+    let mut groups = d.call("account_group.list", json!({}));
+    for group in groups["groups"].as_array_mut().unwrap() {
+        group["accounts"].as_array_mut().unwrap().retain(|a| a != "system-antigravity" && a["id"] != "system-antigravity");
+    }
     let reads = [
         ("settings", d.call("settings.get", json!({}))),
         ("audio", d.call("audio.get", json!({}))),
-        ("groups", d.call("account_group.list", json!({}))),
+        ("groups", groups),
         ("preferences", d.call("client.preferences.get", json!({}))),
         ("events_a", d.call("events.list", json!({"run_id": ids["a_run"], "limit": 5000}))),
         ("events_b", d.call("events.list", json!({"run_id": ids["b_run"], "limit": 5000}))),
