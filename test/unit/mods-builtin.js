@@ -124,9 +124,10 @@ console.log('PASS built-in cards say their files, folder, defaults and how off r
   await h.handle({ action: 'bind', revision: 3, fingerprint: fp('codex-settings'), scope: { kind: 'agent', run_id: 'r1' }, enabled: false });
   assert.equal(client.calls.find(c => c.method === 'mods.bind').params.binding.id, null, 'a narrower scope is a new binding');
   h.data = data();
+  const filesShown = [];
+  h.files = { show: async uri => filesShown.push(uri) };
   await h.handle({ action: 'openPath', path: '/home/fixture/.claude/CLAUDE.md' });
-  assert.equal(executed.at(-1)[0], 'vscode.open');
-  assert.equal(executed.at(-1)[1].fsPath, '/home/fixture/.claude/CLAUDE.md');
+  assert.equal(filesShown.at(-1).fsPath, '/home/fixture/.claude/CLAUDE.md', 'a listed file opens in the File window');
   await h.handle({ action: 'openPath', path: '/home/fixture/.claude/settings.json' });
   assert.match(shown.at(-1), /does not exist yet/);
   await assert.rejects(h.handle({ action: 'openPath', path: '/etc/passwd' }), /not one of the listed settings files/);

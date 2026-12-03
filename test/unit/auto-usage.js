@@ -55,10 +55,12 @@ const client = { request: async (method, params) => { requests.push([method, par
 
   const context = { subscriptions: [] };
   const usage = new AutoUsage(client, context);
+  usage.files = { show: async document => calls.push(['files', document]) };
   choice = menu[0];
   await usage.show();
   assert.deepEqual(requests.map(x => x[0]), ['auto.usage.work.list']);
   const opened = calls.find(x => x[0] === 'document')[1];
+  assert.ok(calls.some(x => x[0] === 'files'), 'the record opens in the File window');
   assert.equal(opened.scheme, 'overseer-auto-usage');
   assert.ok(calls.some(x => x[0] === 'provider' && x[1] === 'overseer-auto-usage'));
   assert.match(provider.provideTextDocumentContent(opened), /49 tokens \(42 input, 7 output\)/);
