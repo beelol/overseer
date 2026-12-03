@@ -31,7 +31,8 @@ for a in "$@"; do printf '%s\n' "$a" >> "{at}/args"; done
 command() {{ sed -n "$1" "$f/tool-write.jsonl" | sed -e 's#"write_file"#"run_command"#g' -e 's#"Path":"{{{{CWD}}}}"#"CommandLine":"git rev-parse HEAD"#' -e "s#\"step_index\":2#\"step_index\":$2#"; }}
 case "$*" in
   *"run two"*) command 1,5p 2; command 4,5p 3; cat "$f/command-refused.jsonl"; exit 0 ;;
-  *"run one"*) command 1,5p 2; cat "$f/command-refused.jsonl"; exit 0 ;;
+  *"run one"*) command 1,5p 2; sed -n 's/^ "stderr": "\(.*\)\\n"$/\1/p' "$f/command-refused.meta.json" >&2; sleep 1; cat "$f/command-refused.jsonl"; exit 0 ;;
+  *"say a warning"*) echo "warning: something else" >&2; cat "$f/reply.jsonl"; exit 0 ;;
 esac
 case "$*" in *--conversation*) cat "$f/resume.jsonl" ;; *) cat "$f/tool-write.jsonl" ;; esac
 "##, f = fixtures.display())).unwrap();
@@ -69,7 +70,7 @@ fn a_task_runs_in_accept_edits_shows_each_message_once_and_resumes_its_conversat
     assert_eq!(a.d.wait_done(&run, 30)["status"], "completed");
     assert_eq!(a.replies(&run), ["Created [hello.txt](file://{{CWD}}) containing `hi`."], "streamed, and repeated at the end: shown once");
     let args = std::fs::read_to_string(a.r.path().join("args")).unwrap();
-    assert!(args.contains("--mode\naccept-edits\n"), "Auto, the default, runs as Accept edits: {args}");
+    assert!(args.contains("--mode\naccept-edits\n--sandbox\n--settings\n"), "Auto, the default, runs its commands in agy's sandbox: {args}");
     assert!(!args.contains("--dangerously-skip-permissions"));
 
     a.d.call("run.follow_up", json!({"run_id": run, "prompt": "which word?"}));
@@ -89,23 +90,33 @@ fn a_refused_command_shows_as_refused_and_the_turn_says_so() {
         let created = a.d.call("task.create", json!({"repo": a.repo, "harness": "antigravity", "profile_id": "system-antigravity", "prompt": prompt, "title": prompt}));
         assert_eq!(created["launch_error"], Value::Null, "{created}");
         let run = run_id(&created);
-        a.d.wait_done(&run, 30);
-        a.d.events(&run)
+        let ended = a.d.wait_done(&run, 30);
+        (ended, a.d.events(&run))
     };
     let of = |events: &[Value], kind: &str| events.iter().filter(|e| e["kind"] == kind).map(|e| e["payload"].clone()).collect::<Vec<_>>();
 
-    let events = run("run one command");
+    let (ended, events) = run("run one command");
+    assert_eq!((ended["status"].as_str(), ended["exit_reason"].as_str()), (Some("failed"), Some("Antigravity refused a command")), "never a completed agent");
     let step = of(&events, "tool_result").pop().unwrap();
     assert_eq!((step["status"].as_str(), step["is_error"].as_bool()), (Some("declined"), Some(false)), "{step}");
     let tool = of(&events, "tool").pop().unwrap();
     assert_eq!((tool["name"].as_str(), tool["id"].clone()), (Some("run_command"), step["id"].clone()));
     assert!(tool["summary"].as_str().unwrap().ends_with("[declined]"), "{tool}");
-    assert_eq!(of(&events, "turn_done")[0]["refused"], "Antigravity refused a command");
+    let done = of(&events, "turn_done")[0].clone();
+    assert_eq!((done["ok"].as_bool(), done["refused"].as_str()), (Some(false), Some("Antigravity refused a command")));
+    let words: Vec<_> = of(&events, "output").into_iter().filter(|p| p["text"].as_str().unwrap().contains("--dangerously-skip-permissions")).collect();
+    assert_eq!(words.iter().map(|p| p["role"].as_str().unwrap()).collect::<Vec<_>>(), ["system"], "agy's own words stay in the log, never in the chat");
     let told = of(&events, "output").into_iter().find(|p| p["declined_request"].is_string()).expect("told as other refusals are");
     assert!(told["owner_facing"] == true && told["text"].as_str().unwrap().starts_with("Antigravity refused a command"), "{told}");
 
     // Two commands, one refusal: agy does not say which, so neither is marked; the turn says it.
-    let events = run("run two commands");
+    let (ended, events) = run("run two commands");
+    assert_eq!(ended["status"], "failed");
     assert!(of(&events, "tool_result").iter().all(|p| p["status"] != "declined"));
     assert_eq!(of(&events, "turn_done")[0]["refused"], "Antigravity refused a command");
+
+    // Any other words on stderr still show.
+    let (ended, events) = run("say a warning");
+    assert_eq!(ended["status"], "completed");
+    assert!(of(&events, "output").iter().any(|p| p["role"] == "stderr" && p["text"] == "warning: something else"));
 }

@@ -850,17 +850,18 @@
           // A turn the user stopped reads "Stopped"; a failed one shows its reason once.
           const stopped = !p.ok && this.stopping;
           // A harness that cannot ask refused something by itself: the turn says so, never just "Done".
-          const refused = p.ok && typeof p.refused === 'string' ? p.refused : '';
+          const refused = typeof p.refused === 'string' ? p.refused : '';
           const label = refused || (p.ok ? 'Done' : stopped ? 'Stopped' : 'Failed');
           const said = t => (window.OverseerPlain ? window.OverseerPlain.plain(t, 400) : t);
-          const reason = !p.ok && !stopped && !t.hadError && p.summary ? said(String(p.summary).split('\n')[0]).slice(0, 160) : '';
+          const reason = !refused && !p.ok && !stopped && !t.hadError && p.summary ? said(String(p.summary).split('\n')[0]).slice(0, 160) : '';
           t.done.replaceChildren(ui.icon(refused ? 'circle-slash' : p.ok ? 'check' : stopped ? 'circle-slash' : 'error', 'xs'), el('span', null, reason ? `${label}: ${reason}` : label));
           t.done.className = 'done ' + (refused ? 'refused' : p.ok ? 'ok' : stopped ? 'stopped' : 'fail');
           if (p.summary && !p.ok) t.done.title = said(p.summary);
           // A failed turn offers Retry: the same turn sent once more (never a second copy of the
           // message). Only the latest turn has it; a new turn or the retry itself takes it away.
           this.dropRetry();
-          if (!p.ok && !stopped && !(this.limitCard && !this.limitCard.closed)) {
+          // Not a refused one: sent again, it is refused again.
+          if (!refused && !p.ok && !stopped && !(this.limitCard && !this.limitCard.closed)) {
             const retry = el('button', 'link turn-retry', 'Retry'); retry.type = 'button'; retry.dataset.action = 'retry-turn';
             retry.title = 'Send this turn again'; retry.setAttribute('aria-label', 'Retry: send this turn again');
             retry.addEventListener('click', () => { retry.disabled = true; this.opts.post({ type: 'retryTurn' }); });

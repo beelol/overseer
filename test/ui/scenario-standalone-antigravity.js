@@ -114,12 +114,16 @@ for (const r of rows) console.log(JSON.stringify(r).split('{{CWD}}').join(file))
 
     // ---------- A command agy refuses by itself: the step and the turn say so.
     const no = s.ctl('task.create', { repo, harness: 'antigravity', profile_id: 'system-antigravity', model: 'gemini-4-hydrogen-low', prompt: 'Run git rev-parse HEAD and save it to head.txt.', title: 'Save the commit id' }).run.id;
-    await until(() => s.ctl('state').runs.find(r => r.id === no)?.status, v => v === 'completed', 20000, 300);
+    await until(() => s.ctl('state').runs.find(r => r.id === no)?.status, v => v === 'failed', 20000, 300);
     await s.selectAgent('Save the commit id', { settle: 500 });
     const chat = await cdp.webview(`document.body.dataset.runId === ${JSON.stringify(no)} && !!document.querySelector('#view-mode')`);
     await chat.eval(`document.querySelector('[data-view="chat"]')?.click()`);
     const refused = await chat.waitFor(`(() => { const end = [...document.querySelectorAll('.turn-foot .done')].map(e => e.textContent.trim()).filter(Boolean).pop(); return end ? { end, step: document.querySelector('.tool-result')?.textContent.trim() } : null; })()`, 15000).catch(() => null);
     check('a refused command reads refused, and the turn says Antigravity refused it', refused && refused.step === 'refused' && refused.end === 'Antigravity refused a command', refused);
+    const inChat = await chat.eval(`document.body.innerText`);
+    check("agy's own refusal text, with its bypass flag, is not in the chat", !/dangerously-skip-permissions|jetski/.test(inChat));
+    const marks = (await s.agentRows()).filter(r => r.label === 'Save the commit id').map(r => r.aria || '');
+    check('the agents list does not show it as completed', marks.length && marks.every(a => /failed/i.test(a) && !/completed/i.test(a)), marks);
     await s.screenshot('refused');
   } catch (e) { result.error = String(e && e.stack || e); s.note('ERROR', result.error); await s.screenshot('error').catch(() => {}); }
   finally {

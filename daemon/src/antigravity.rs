@@ -32,10 +32,17 @@ pub const MODES: &[&str] = &["auto", "acceptEdits", "plan"];
 /// that its model does not take.
 pub const EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
 
+/// Overseer's Auto runs shell commands inside agy's own terminal sandbox without asking, as Codex's
+/// Auto does in its workspace sandbox: agy's settings for that, for this process only (`--settings`
+/// is never saved). Without a sandbox on the Mac agy falls back to asking, which headless refuses.
+/// Accept edits does not get it: on every agent that mode asks before a command, and agy cannot ask.
+pub const AUTO_SETTINGS: &str = r#"{"enableTerminalSandbox":true,"toolPermission":"proceed-in-sandbox"}"#;
+
 fn agy_mode(mode: &str) -> Option<&'static str> {
     match mode {
         // agy's own Auto is not on every account: without it agy only warns on stderr and goes on in
-        // a mode that turns edits down (recorded: reply.meta.json). So Auto is Accept edits here.
+        // a mode that turns edits down (recorded: reply.meta.json). So Auto is Accept edits with its
+        // commands in agy's sandbox (`AUTO_SETTINGS`).
         "auto" | "acceptEdits" => Some("accept-edits"),
         "plan" => Some("plan"),
         _ => None,
@@ -48,7 +55,7 @@ pub fn forbidden_arg(arg: &str) -> bool {
     let name = arg.split('=').next().unwrap_or(arg);
     matches!(name,
         "-p" | "--print" | "--prompt" | "--output-format" | "--input-format"
-        | "-c" | "--continue" | "--conversation" | "--mode" | "--dangerously-skip-permissions")
+        | "-c" | "--continue" | "--conversation" | "--mode" | "--sandbox" | "--settings" | "--dangerously-skip-permissions")
 }
 
 /// The arguments for one turn. The prompt goes as `--prompt=<text>`, so text that starts with a
@@ -69,6 +76,9 @@ pub fn launch_args(prompt: &str, model: Option<&str>, effort: Option<&str>, mode
             bail!("antigravity does not take permission mode {m:?} (choose {})", MODES.join(", "));
         };
         args.extend(["--mode".into(), flag.into()]);
+        if m == "auto" {
+            args.extend(["--sandbox".into(), "--settings".into(), AUTO_SETTINGS.into()]);
+        }
     }
     if let Some(id) = resume.filter(|id| !id.is_empty()) {
         args.extend(["--conversation".into(), id.into()]);
@@ -276,7 +286,7 @@ pub fn capabilities() -> Value {
         "file_activity": "partial (tool steps)", "children": "partial (subagent_info conversation ids)",
         "usage": "supported (each model call's tokens)", "quota": "partial (AGY reports no typed limit kind; its error text is shown, not classified)",
         "model": "supported (--model, per turn; agy models lists them)", "effort": "supported (--effort, per turn)",
-        "permission_mode": "supported (acceptEdits and plan as --mode; Auto runs as acceptEdits, because agy's own Auto is not on every account; never --dangerously-skip-permissions)", "images": "unsupported",
+        "permission_mode": "supported (acceptEdits and plan as --mode; Auto is acceptEdits with commands in agy's sandbox, because agy's own Auto is not on every account; never --dangerously-skip-permissions)", "images": "unsupported",
         "account_login": "this computer's Antigravity sign-in only (AGY keeps it in the Keychain; Overseer never reads it)",
         "verification": "stream-json parsing from recordings of real agy 1.5.21 runs (fixtures/transcripts/antigravity)"
     })
@@ -295,6 +305,15 @@ mod tests {
     }
 
     #[test]
+    fn only_auto_runs_commands_in_agys_sandbox() {
+        let of = |mode| launch_args("hi", None, None, Some(mode), None).unwrap();
+        assert_eq!(of("auto")[3..], ["--mode", "accept-edits", "--sandbox", "--settings", AUTO_SETTINGS]);
+        assert_eq!(serde_json::from_str::<Value>(AUTO_SETTINGS).unwrap(), json!({"enableTerminalSandbox": true, "toolPermission": "proceed-in-sandbox"}));
+        assert_eq!(of("acceptEdits")[3..], ["--mode", "accept-edits"]);
+        assert_eq!(of("plan")[3..], ["--mode", "plan"]);
+    }
+
+    #[test]
     fn ask_first_and_unknown_efforts_are_refused_and_bypass_never_passes() {
         assert!(launch_args("hi", None, None, Some("manual"), None).is_err());
         assert!(launch_args("hi", None, None, Some("bypassPermissions"), None).is_err());
@@ -302,7 +321,7 @@ mod tests {
         for arg in ["--dangerously-skip-permissions", "--mode=auto", "-p", "--prompt=x", "--conversation", "-c", "--output-format=json"] {
             assert!(forbidden_arg(arg), "{arg}");
         }
-        assert!(!forbidden_arg("--sandbox") && !forbidden_arg("--add-dir"));
+        assert!(forbidden_arg("--sandbox=false") && forbidden_arg("--settings") && !forbidden_arg("--add-dir"));
     }
 
     fn recorded(text: &str) -> Vec<Norm> {

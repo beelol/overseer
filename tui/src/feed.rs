@@ -214,7 +214,7 @@ impl Feed {
                 if child.is_none() {
                     let ok = p["ok"].as_bool().unwrap_or(false);
                     // What a harness refused by itself in the turn: never just "done".
-                    let mut text = if let Some(refused) = p["refused"].as_str().filter(|_| ok) { refused.to_string() } else if ok { "done".to_string() } else { format!("failed{}", p["summary"].as_str().map(|s| format!(": {}", first_line(s))).unwrap_or_default()) };
+                    let mut text = if let Some(refused) = p["refused"].as_str() { refused.to_string() } else if ok { "done".to_string() } else { format!("failed{}", p["summary"].as_str().map(|s| format!(": {}", first_line(s))).unwrap_or_default()) };
                     if let Some(u) = self.usage.take() {
                         text.push_str(&format!(" · {u}"));
                     }
@@ -493,7 +493,7 @@ mod tests {
         assert_eq!(items[0].kind, Kind::User);
         assert_eq!(items[1].kind, Kind::Tool { name: "Read".into(), status: ToolStatus::Done });
         assert_eq!(items[2].text, "done · 18.4k in / 1.2k out / $0.04");
-        f.add(&ev(6, "turn_done", json!({"ok": true, "refused": "Antigravity refused a command"})), None);
+        f.add(&ev(6, "turn_done", json!({"ok": false, "refused": "Antigravity refused a command"})), None);
         assert_eq!(f.items().last().unwrap().text, "Antigravity refused a command");
     }
 

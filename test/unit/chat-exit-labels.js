@@ -39,7 +39,7 @@ try {
     conv.add({ seq: ++seq, run_id: 'r-1', kind: 'turn_done', ts: Date.now(), payload: done });
     const results = [...box.querySelectorAll('.tool-result')].map(r => ({ text: r.textContent.trim(), bad: r.classList.contains('bad'), exited: r.classList.contains('exited') }));
     const head = box.querySelector('.steps-head');
-    return { results, end: box.querySelector('.turn-foot .done')?.textContent, head: head ? head.textContent : '', failed: box.querySelector('.steps-failed')?.textContent, exited: box.querySelector('.steps-exited')?.textContent };
+    return { results, retry: !!box.querySelector('.turn-retry'), end: box.querySelector('.turn-foot .done')?.textContent, head: head ? head.textContent : '', failed: box.querySelector('.steps-failed')?.textContent, exited: box.querySelector('.steps-exited')?.textContent };
   };
 
   // Three commands that ran and answered non-zero, one that passed: no red, a neutral count.
@@ -68,9 +68,10 @@ try {
 
   // A harness that cannot ask refused a command by itself (Antigravity): the step and the turn say
   // so; an ordinary turn still says Done.
-  const alone = render([...codex('d4', 'git rev-parse HEAD', 'declined', null, false)], { ok: true, refused: 'Antigravity refused a command' });
+  const alone = render([...codex('d4', 'git rev-parse HEAD', 'declined', null, false)], { ok: false, refused: 'Antigravity refused a command', summary: 'Antigravity refused a command' });
   assert.deepEqual(alone.results.map(r => [r.text, r.bad]), [['refused', true]]);
   assert.equal(alone.end, 'Antigravity refused a command');
+  assert.equal(alone.retry, false, 'sent again, it would be refused again');
   assert.equal(ran.end, 'Done');
 
   // The muted colour comes from the design tokens, the red only on real failures.

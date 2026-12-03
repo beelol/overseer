@@ -1398,10 +1398,10 @@ function add(w: Work, ev: DaemonEvent): void {
       const ok = !!p['ok'];
       const stopped = !ok && w.c.stopping;
       // What a harness refused by itself in the turn: said instead of "Done".
-      const refused = ok && typeof p['refused'] === 'string' ? p['refused'] : '';
+      const refused = typeof p['refused'] === 'string' ? p['refused'] : '';
       const word = refused || (ok ? t.done : stopped ? t.stopped : t.failed);
       // The harness's words in plain words (AC-245).
-      const reason = !ok && !stopped && !turn.hadError && p['summary'] ? plain(String(p['summary']).split('\n')[0], 400).slice(0, 160) : '';
+      const reason = !refused && !ok && !stopped && !turn.hadError && p['summary'] ? plain(String(p['summary']).split('\n')[0], 400).slice(0, 160) : '';
       const change: Writable<Partial<FooterRow>> = { state: refused || stopped ? 'stopped' : ok ? 'ok' : 'fail', icon: refused || stopped ? 'circle-slash' : ok ? 'check' : 'error', text: reason ? `${word}: ${reason}` : word };
       if (p['summary'] && !ok) change.tooltip = plain(p['summary'], 400);
       w.c.stopping = false;

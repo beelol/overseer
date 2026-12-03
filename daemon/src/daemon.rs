@@ -4068,6 +4068,10 @@ impl Daemon {
                     ev("status", "harness", "exact", json!({"status": "running"}), None)?;
                 }
             }
+            // agy writes its refusal on stderr just before its typed result: its stderr waits for that
+            // result, which says whether it is a refusal's (`keep_stderr`).
+            Norm::Text { role, text } if role == "stderr" && run.harness == "antigravity" && state.turn_done.is_none() => state.held_stderr.push(text),
+            Norm::Text { role, text } if role == "stderr" && state.refused.is_some() => ev("output", "harness", "exact", json!({"role": "system", "text": text}), None)?,
             Norm::Text { role, text } => {
                 // The finished words replace what streamed in (Overseer's own run).
                 if role == "assistant" { state.partial.finished(&run.id); }
@@ -4383,6 +4387,15 @@ impl Daemon {
             // same turn; only one still unread when the turn ends brings another turn.
             Norm::MainContinues => state.unread_notices = 0,
             Norm::TurnDone { ok, summary } => {
+                // A turn with a refused step did not do what was asked: it ends as a failed one, saying
+                // what was refused. The refusal's own words (agy's advise its bypass flag) stay in the
+                // log, not the chat: the step and the turn's end already say it.
+                let ok = ok && state.refused.is_none();
+                let summary = state.refused.clone().or(summary);
+                let role = if state.refused.is_some() { "system" } else { "stderr" };
+                for text in std::mem::take(&mut state.held_stderr) {
+                    ev("output", "harness", "exact", json!({"role": role, "text": text}), None)?;
+                }
                 // Words that never became a finished message are dropped, never kept as one.
                 state.partial.cleared(&run.id);
                 let interrupted = store.run_process(&run.id)?.map(|(dir, _, _)| Path::new(&dir).join("interrupt.requested").exists()).unwrap_or(false);
@@ -4418,7 +4431,7 @@ impl Daemon {
                 store.finish_open_turns(&run.id, if ok { "completed" } else if interrupted { "interrupted" } else { "failed" }, now())?;
                 let mut done = json!({"ok": ok, "summary": summary});
                 // What the harness refused by itself: every surface says it instead of "Done".
-                if let Some(refused) = state.refused.take() { done["refused"] = json!(refused); }
+                if let Some(refused) = &state.refused { done["refused"] = json!(refused); }
                 ev("turn_done", "harness", "exact", done, None)?;
                 // The turn after a usage limit's decision: its outcome in the limit log.
                 crate::limit_capture::log_outcome(&run.id, ok, if ok { "completed" } else if interrupted { "interrupted" } else { "failed" });
@@ -4790,6 +4803,10 @@ impl Daemon {
         if !self.store.lock().unwrap().run(&run.id)?.is_some_and(|r| r.process_generation == run.process_generation) {
             return Ok(());
         }
+        // agy ended without a result: what it wrote on stderr is all it said.
+        for text in &state.held_stderr {
+            self.emit(Some(&run.task_id), Some(&run.id), "output", "harness", "exact", json!({"role": "stderr", "text": text}))?;
+        }
         let interrupted = dir.join("interrupt.requested").exists();
         let auto_budget = dir.join("auto-budget.requested").exists();
         let setup_passed = crate::setup_deadline::passed(dir);
@@ -4821,6 +4838,7 @@ impl Daemon {
             match (run.harness.as_str(), state.turn_done.or(durable_turn_done)) {
                 ("generic", _) => ("completed", "exit 0".to_string()),
                 (_, Some(true)) => ("completed", "turn completed; exit 0".to_string()),
+                (_, Some(false)) if state.refused.is_some() => ("failed", state.refused.clone().unwrap_or_default()),
                 (_, Some(false)) => ("failed", format!("turn reported failure{}", error_suffix(state))),
                 (_, None) => ("unknown", "process exited 0 without a turn-completion event".to_string()),
             }
@@ -5813,6 +5831,8 @@ struct TailState {
     last_step_text: String,
     /// What the harness refused by itself in this turn (`Norm::Refused`), in words for its end.
     refused: Option<String>,
+    /// What agy wrote on stderr before its result.
+    held_stderr: Vec<String>,
     /// User sends Claude Code still holds in its queue at its latest result (`queued_turn_count`).
     steer_queued: u64,
     /// Whether the run waits on something Overseer cannot see (AC-337).
@@ -5823,7 +5843,7 @@ struct TailState {
 
 impl Default for TailState {
     fn default() -> Self {
-        Self { session: None, turn_done: None, last_error: None, last_display_error: None, limit_resets_ms: None, since_prune: 0, store_polled: std::time::Instant::now(), store_row: 0, store_end: 0, store_prune: Default::default(), close_stdin: false, sends: Vec::new(), background: 0, expected_turns: 1, unread_notices: 0, between_turns: false, backgrounded: Default::default(), context_used: None, partial: Default::default(), step_text: String::new(), last_step_text: String::new(), refused: None, steer_queued: 0, stall: Default::default(), setup: Default::default() }
+        Self { session: None, turn_done: None, last_error: None, last_display_error: None, limit_resets_ms: None, since_prune: 0, store_polled: std::time::Instant::now(), store_row: 0, store_end: 0, store_prune: Default::default(), close_stdin: false, sends: Vec::new(), background: 0, expected_turns: 1, unread_notices: 0, between_turns: false, backgrounded: Default::default(), context_used: None, partial: Default::default(), step_text: String::new(), last_step_text: String::new(), refused: None, held_stderr: Vec::new(), steer_queued: 0, stall: Default::default(), setup: Default::default() }
     }
 }
 
