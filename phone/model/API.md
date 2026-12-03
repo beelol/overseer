@@ -59,9 +59,8 @@ again: `Task`, `Run`, `RunStatus`, `Turn`, `Workspace`, `Profile`, `Event`, `Sta
 | Export | Meaning |
 | --- | --- |
 | `type AgentFilter = 'all' \| 'active' \| 'needs'` | All, Active, Needs you. |
-| `type LogoKey = 'claudecode' \| 'codex' \| 'opencode' \| 'claude' \| 'openai' \| 'github'` | A logo of `extension/media/logos` by name. |
 | `interface AgentsOptions { now: number; filter?: AgentFilter; query?: string; matches?: Iterable<string>; showArchived?: boolean; collapsed?: ReadonlySet<string>; seen?: Readonly<Record<string, number>>; pinned?: ReadonlyArray<string>; error?: string }` | What the list depends on besides the state. `matches`: task ids the daemon's `search` returned for `query`. `seen`: when the owner last opened an agent, the phone's reviewed marks (AC-254): an agent at its end is "to review" until it is opened after it ended. |
-| `interface AgentRow { id: string; kind: 'section' \| 'needs' \| 'repo' \| 'agent' \| 'child' \| 'notice'; depth: number; label: string; description: string; tooltip: string; accessibilityLabel: string; logo: LogoKey \| null; icon: string \| null; status: string \| null; statusText: string \| null; badge: string \| null; badgeTone: 'blue' \| 'yellow' \| 'orange' \| 'green' \| 'red' \| 'purple' \| 'quiet' \| null; emphasized: boolean; toReview: boolean; runId: string \| null; taskId: string \| null; repo: string \| null; expandable: boolean; expanded: boolean; context: string; active: boolean; archived: boolean; pinned: boolean }` | One row. `id` and `context` are VS Code's tree item id and context value. `toReview`: an agent at its end not opened since (AC-254); its badge is ✦ when it is done, and its `statusText` says "to review". |
+| `interface AgentRow { id: string; kind: 'section' \| 'needs' \| 'repo' \| 'agent' \| 'child' \| 'notice'; depth: number; label: string; description: string; tooltip: string; accessibilityLabel: string; icon: string \| null; status: string \| null; statusText: string \| null; badge: string \| null; badgeTone: 'blue' \| 'yellow' \| 'orange' \| 'green' \| 'red' \| 'purple' \| 'quiet' \| null; emphasized: boolean; toReview: boolean; runId: string \| null; taskId: string \| null; repo: string \| null; expandable: boolean; expanded: boolean; context: string; active: boolean; archived: boolean; pinned: boolean }` | One row. `id` and `context` are VS Code's tree item id and context value. `toReview`: an agent at its end not opened since (AC-254); its badge is ✦ when it is done, and its `statusText` says "to review". |
 | `agentRows(state: PhoneState, options: AgentsOptions): ReadonlyArray<AgentRow>` | The rows, flat, with depth: Needs you, then agents by repository (a repository counts its agents to review and failed too, AC-256), children under their parents. |
 | `interface NeedsYou { run_id: string; rank: number; label: string; detail: string }` | One agent that needs the owner, and why. |
 | `needsYou(state: PhoneState, options: Pick<AgentsOptions, 'now' \| 'seen'>): ReadonlyArray<NeedsYou>` | The Needs you list (AC-246): the agents that wait for an answer, counted as `extension/media/rollup.js` counts them. |
@@ -74,8 +73,8 @@ again: `Task`, `Run`, `RunStatus`, `Turn`, `Workspace`, `Profile`, `Event`, `Sta
 | `goalWords(state: string): string` | The plain owner-facing label for a durable goal state. |
 | `searchLocally(state: PhoneState, query: string): ReadonlyArray<string>` | Task ids whose title, repository, harness, model, account or prompt holds `query`. |
 | `emptyText(state: PhoneState, options: AgentsOptions): string \| null` | What to say when the list has no rows; `null` when it has rows. |
-| `logoForHarness(harness: string): LogoKey \| null`, `logoForProvider(provider: string): LogoKey \| null` | The logo of a harness or provider. |
-| `interface RunHeader { runId: string; title: string; status: string; statusText: string; statusIcon: string; logo: LogoKey \| null; icon: string \| null; account: string; accountShort: string; accountTooltip: string; model: string \| null; mode: string \| null; branch: string \| null; branchIcon: string \| null; branchTooltip: string \| null; exitReason: string \| null; child: boolean; active: boolean; archived: boolean; canSend: boolean; canStop: boolean; placeholder: string }` | The head of a conversation: title, status and one quiet line (account, model, branch). |
+| `iconForHarness(harness: string): 'terminal' \| 'hubot'` | The icon of an agent by the tool it runs on. Tools show no company logo. |
+| `interface RunHeader { runId: string; title: string; status: string; statusText: string; statusIcon: string; icon: string \| null; account: string; accountShort: string; accountTooltip: string; model: string \| null; mode: string \| null; branch: string \| null; branchIcon: string \| null; branchTooltip: string \| null; exitReason: string \| null; child: boolean; active: boolean; archived: boolean; canSend: boolean; canStop: boolean; placeholder: string }` | The head of a conversation: title, status and one quiet line (account, model, branch). |
 | `runHeader(state: PhoneState, runId: string): RunHeader \| undefined` | The header of a run's conversation. |
 
 ## `conversation`: one agent's conversation
@@ -228,7 +227,7 @@ documented aliases. The phone keeps no model and no effort of its own.
   while the run's `attention` names its request; the working line shows only while the run goes.
 - **Feed every event to `append`.** It picks the agent's own and its native children's.
 - **Icons are names, not pictures.** `icon` is the name of the codicon VS Code shows (`check`,
-  `error`, `terminal`, `tools`); `logo` is the name of a file in `extension/media/logos`.
+  `error`, `terminal`, `tools`).
 - **Markdown is parsed when asked for.** `markdownOf(row, conversation)` parses once for each row;
   call it for the rows on screen.
 - **After a reconnect, load `state` again.** A few things change in the daemon without an event

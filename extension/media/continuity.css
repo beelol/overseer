@@ -28,7 +28,7 @@
    Settings live in the top layer so opening them never moves the composer. */
 .cont-notice { display: inline-flex; flex: none; align-items: center; margin: 0; }
 .cont-notice button.cont-head { display: inline-flex; align-items: center; gap: var(--ov-space-2); height: 32px; box-sizing: border-box; padding: 0 var(--ov-space-3); border: 1px solid var(--ov-border); border-radius: var(--ov-radius-pill); background: var(--ov-raised); color: var(--ov-text); font: inherit; font-size: var(--ov-font-sm); line-height: var(--ov-line-tight); cursor: pointer; }
-.cont-mark { flex: none; width: 14px; height: 14px; background: var(--ov-brand-gradient); mask: url(continuity-loops.svg) center / contain no-repeat; }
+.cont-mark { flex: none; width: 14px; height: 14px; background: var(--ov-brand-gradient); mask: url(continuity.svg) center / contain no-repeat; }
 .cont-title { white-space: nowrap; }
 .cont-notice .cont-head .cont-chevron { color: var(--ov-muted); transition: transform var(--ov-motion-slow) var(--ov-ease); }
 .cont-notice .cont-head[aria-expanded="true"] .cont-chevron { transform: rotate(180deg); }

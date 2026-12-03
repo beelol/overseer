@@ -140,7 +140,7 @@
       const acct = el(menu ? 'button' : 'span', 'meta-item meta-account'); acct.dataset.account = msg.profile || '';
       if (menu) { acct.type = 'button'; acct.id = this.elementId('meta-account'); acct.setAttribute('aria-haspopup', 'menu'); acct.setAttribute('aria-expanded', 'false'); acct.addEventListener('click', () => this.accountMenu(acct)); }
       const shownName = msg.profile || ui.HARNESS[run.harness] || run.harness;
-      acct.append(ui.harnessMark(run.harness, 13), el('span', 'ellipsis', menu && menu.group ? `${menu.group} · ${shownName}` : shownName));
+      acct.append(ui.harnessMark(run.harness), el('span', 'ellipsis', menu && menu.group ? `${menu.group} · ${shownName}` : shownName));
       acct.title = `${ui.HARNESS[run.harness] || run.harness}${run.harness_version ? ' ' + run.harness_version : ''}${msg.profile ? '\nAccount: ' + (menu && menu.group ? `${menu.group} · ` : '') + msg.profile : ''}${msg.profileTip ? ` (${msg.profileTip.replace(/^./, c => c.toLowerCase())})` : ''}${menu && menu.startedOn ? '\n' + menu.startedOn : ''}`;
       items.push(acct);
       if (run.model) { const m = el('span', 'meta-item', run.model); m.title = 'Model'; items.push(m); }
@@ -336,8 +336,8 @@
         }
         items.push({ id: 'merge', label: land.conflicts ? 'Finish merge…' : `Merge into ${land.target || 'main'}…`, icon: 'git-merge', disabled: !!blocked, why: blocked, run: () => this.post({ type: 'mergeBack' }) });
         if (land.conflicts) items.push({ id: 'cancel-merge-menu', label: 'Cancel merge', icon: 'discard', disabled: !!blocked, why: blocked, run: () => this.post({ type: 'cancelMerge' }) });
-        if (land.remote === null) items.push({ id: 'publish-menu', label: 'Publish to GitHub…', logo: window.OverseerLogos && window.OverseerLogos.logo('github', { size: 14 }), disabled: !!blocked, why: blocked, run: () => this.post({ type: 'publishToGitHub' }) });
-        else if (land.github && land.canMerge && land.files > 0) items.push({ id: 'pr', label: 'Open pull request…', logo: window.OverseerLogos && window.OverseerLogos.logo('github', { size: 14 }), disabled: !!blocked, why: blocked, run: () => this.post({ type: 'openPullRequest' }) });
+        if (land.remote === null) items.push({ id: 'publish-menu', label: 'Publish to GitHub…', logo: window.OverseerLogos && window.OverseerLogos.github(), disabled: !!blocked, why: blocked, run: () => this.post({ type: 'publishToGitHub' }) });
+        else if (land.github && land.canMerge && land.files > 0) items.push({ id: 'pr', label: 'Open pull request…', logo: window.OverseerLogos && window.OverseerLogos.github(), disabled: !!blocked, why: blocked, run: () => this.post({ type: 'openPullRequest' }) });
         items.push('sep');
       }
       items.push({ id: this.view === 'log' ? 'tab-conv' : 'tab-log', label: this.view === 'log' ? 'Show conversation' : 'Show event log', icon: this.view === 'log' ? 'comment-discussion' : 'list-flat', run: () => this.show(this.view === 'log' ? 'conv' : 'log') });

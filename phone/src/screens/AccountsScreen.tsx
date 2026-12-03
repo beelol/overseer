@@ -83,11 +83,10 @@ export function AccountsScreen({ pollMs = SIGN_IN_POLL_MS }: AccountsScreenProps
             grouped={!single}
             groupCheck={(group) => ({ checked: group.enabled, disabled: watch, label: group.name, onChange: (on) => void setGroup(group.id, on).catch(() => undefined) })}
             groupNote={(group) => (group.enabled ? undefined : ACCOUNTS.groupOff(group.name))}
-            renderAccount={(account, { group, logo, index }) => (
+            renderAccount={(account, { group, index }) => (
               <AccountRow
                 key={account.id}
                 account={account}
-                logo={logo}
                 status={status.get(account.id)}
                 usage={usage.get(account.id)}
                 checking={checking}

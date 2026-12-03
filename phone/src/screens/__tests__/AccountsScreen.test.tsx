@@ -575,12 +575,11 @@ describe('accounts: what the Mac answers, read', () => {
       byProvider([WORK, DESKTOP, CLAUDE], listed).map((g) => [
         g.id,
         g.name,
-        g.logo,
         g.accounts.map((a) => a.id),
       ]),
     ).toEqual([
-      ['anthropic', 'Claude', 'claude', ['p-claude']],
-      ['openai', 'ChatGPT', 'openai', ['p-work', 'p-desktop']],
+      ['anthropic', 'Claude', ['p-claude']],
+      ['openai', 'ChatGPT', ['p-work', 'p-desktop']],
     ]);
     // Before the Mac answered, and for a provider it does not list.
     expect(

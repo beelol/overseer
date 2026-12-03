@@ -26,8 +26,6 @@ export interface Account {
 export interface ProviderGroup {
   readonly id: string;
   readonly name: string;
-  /** The logo's name for `Logo`, or the provider's id when it has none. */
-  readonly logo: string;
   readonly accounts: readonly Account[];
 }
 
@@ -160,7 +158,6 @@ export function byProvider(
     id,
     name:
       PROVIDER_NAME[id] ?? listed?.providers.find((provider) => provider.id === id)?.label ?? id,
-    logo: agents.logoForProvider(id) ?? id,
     accounts: groups.get(id) ?? [],
   }));
 }
@@ -229,8 +226,7 @@ export function byGroup(
         return {
           id,
           name: PROVIDER_NAME[id] ?? listed?.providers.find((p) => p.id === id)?.label ?? id,
-          logo: agents.logoForProvider(id) ?? id,
-          accounts: (held?.accounts ?? []).filter((account) => home(account.id) === group.id),
+                accounts: (held?.accounts ?? []).filter((account) => home(account.id) === group.id),
         };
       })
       .filter((p) => style === 'full' || p.accounts.length > 0),

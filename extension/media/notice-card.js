@@ -41,7 +41,7 @@
     head.append(mark, el('strong', 'switch-title', 'Continuity'));
     const line = el('div', 'switch-line'); line.append(el('span', null, moved));
     const acct = el('span', 'switch-account');
-    if (to.harness || harness) acct.append(ui.harnessMark(to.harness || harness, 13));
+    if (to.harness || harness) acct.append(ui.harnessMark(to.harness || harness));
     acct.append(el('span', 'ellipsis', name(to) || 'another account'));
     line.append(acct);
     s.append(head, line);

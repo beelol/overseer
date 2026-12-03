@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { View } from 'react-native';
 
 import { Tap } from '@/motion';
-import { Icon, Logo, makeStyles, Section, Txt } from '@/ui';
+import { Icon, makeStyles, Section, Txt } from '@/ui';
 
 import type { Account, GroupSection } from './accounts';
 import { ACCOUNTS } from './words';
@@ -91,7 +91,7 @@ export interface AccountTreeProps {
   /** The words under a group: why its accounts can't be used. */
   readonly groupNote?: (group: GroupSection) => string | undefined;
   /** One account's row, drawn by the caller inside the tree's indent. */
-  readonly renderAccount: (account: Account, at: { readonly group: GroupSection; readonly logo: string; readonly index: number }) => ReactNode;
+  readonly renderAccount: (account: Account, at: { readonly group: GroupSection; readonly index: number }) => ReactNode;
 }
 
 /**
@@ -124,7 +124,7 @@ export function AccountTree({ testID, tree, grouped, groupCheck, groupNote, rend
                     accessible
                     accessibilityLabel={`${provider.name}, ${group.name}${provider.accounts.length ? '' : ', ' + ACCOUNTS.noAccounts}`}
                   >
-                    <Logo name={provider.logo} />
+                    <Icon name="account" size="lg" tone="muted" />
                     <Txt kind="strong" style={styles.providerName}>
                       {provider.name}
                     </Txt>
@@ -135,7 +135,7 @@ export function AccountTree({ testID, tree, grouped, groupCheck, groupNote, rend
                     )}
                   </View>
                   <View style={grouped ? styles.accounts : null}>
-                    {provider.accounts.map((account, index) => renderAccount(account, { group, logo: provider.logo, index }))}
+                    {provider.accounts.map((account, index) => renderAccount(account, { group, index }))}
                   </View>
                 </View>
               ))}

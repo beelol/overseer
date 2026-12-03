@@ -3,12 +3,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { isActive, store, type Run } from '@/model';
+import { agents, isActive, store, type Run } from '@/model';
 import { Arrive, Tap } from '@/motion';
 import { useCapabilities, type Support } from '@/platform';
 import { routes } from '@/routes';
 import { useSession, useSessionValue, type Session } from '@/session';
-import { IconButton, Logo, makeStyles, Txt } from '@/ui';
+import { Icon, IconButton, makeStyles, Txt } from '@/ui';
 
 import { aboutOverseer, actOf, CATEGORIES, overseerRunOf, SENTENCE, type NotificationAct, type NotificationKind } from './handle';
 
@@ -192,7 +192,7 @@ function Banners({ onAct }: { readonly onAct: (act: NotificationAct) => void }) 
             onAct({ do: 'open', runId: banner.run.id });
           }}
         >
-          <Logo name={banner.run.harness} />
+          <Icon name={agents.iconForHarness(banner.run.harness)} size="lg" tone="muted" />
           <View style={styles.texts}>
             <Txt kind="label" numberOfLines={1}>
               {banner.title}

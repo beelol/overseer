@@ -2,7 +2,7 @@ import { memo } from 'react';
 import { View } from 'react-native';
 
 import { Tap } from '@/motion';
-import { Button, Logo, makeStyles, Txt } from '@/ui';
+import { Button, Icon, makeStyles, Txt } from '@/ui';
 
 import {
   hasCode,
@@ -47,7 +47,6 @@ const BASIS = 4;
 
 export interface AccountRowProps {
   readonly account: Account;
-  readonly logo: string;
   readonly status: Status | undefined;
   readonly usage: Usage | undefined;
   /** True while the Mac can be asked for what is not known yet. */
@@ -100,7 +99,6 @@ function Window({
 /** One account: its name, signed in or not, its plan, and its usage with the time it resets. */
 export const AccountRow = memo(function AccountRow({
   account,
-  logo,
   status,
   usage,
   checking,
@@ -139,7 +137,7 @@ export const AccountRow = memo(function AccountRow({
           check={{ checked: !turnedOff, disabled: watch, label: account.name, onChange: onCheck }}
         />
       ) : null}
-      <Logo name={logo} />
+      <Icon name="account" size="lg" tone="muted" />
       <View style={styles.texts} accessible accessibilityLabel={said.join(', ')}>
         <Txt kind="strong">{account.name}</Txt>
         {/* Turned off, its checkbox says so; no words repeat it. */}

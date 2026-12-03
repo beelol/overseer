@@ -3,7 +3,7 @@ import { ScrollView, TextInput, useWindowDimensions, View } from 'react-native';
 
 import { Tap } from '@/motion';
 import { lineHeight, useTheme } from '@/theme';
-import { Button, Icon, Logo, makeStyles, MAX_TEXT_SCALE, Sheet, Txt, type IconName } from '@/ui';
+import { Button, Icon, makeStyles, MAX_TEXT_SCALE, Sheet, Txt, type IconName } from '@/ui';
 
 export interface Choice {
   /** The end of the row's test id: `<sheet>.<id>`. */
@@ -11,8 +11,6 @@ export interface Choice {
   readonly label: string;
   /** A quiet second line. */
   readonly detail?: string;
-  /** A provider's logo by the harness's name, where the choice is an agent. */
-  readonly logo?: string;
   readonly icon?: IconName;
   readonly selected: boolean;
   readonly onChoose: () => void;
@@ -78,7 +76,7 @@ export function Choices({ testID, open, onClose, title, empty, choices, other, c
             }}
             style={[styles.row, at > 0 ? styles.divided : null, choice.disabled ? styles.dimmed : null]}
           >
-            {choice.logo ? <Logo name={choice.logo} size="header" /> : choice.icon ? <Icon name={choice.icon} size="lg" tone="muted" /> : null}
+            {choice.icon ? <Icon name={choice.icon} size="lg" tone="muted" /> : null}
             <View style={styles.texts}>
               <Txt kind="body">{choice.label}</Txt>
               {choice.detail ? (

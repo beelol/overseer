@@ -57,7 +57,7 @@ grid.
    centered composer ("What should an agent do?") with repository, agent, model and workspace
    chips; problems appear inline with their fix; the full form stays one link away.
 10. **Accounts with long labels.** "OpenAI / ChatGP…", "Anthropic / Claud…", "Devin
-    unavailable:…". Now: provider logos (Simple Icons CC0, LobeHub MIT), short provider names, the
+    unavailable:…". Now: plain account icons, short provider names, the
     plan and usage in the description, details in the tooltip.
 11. **A follow-up textarea plus a separate button.** "Follow-up message to this run only" and
     "Send follow-up". Now: a composer pinned to the bottom with a send icon, attach, options, and

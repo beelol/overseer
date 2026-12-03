@@ -120,7 +120,6 @@
       ] };
   }
   const PROVIDER_SHORT = { openai: 'ChatGPT', anthropic: 'Claude', local: 'OpenCode', google: 'Gemini' };
-  const PROVIDER_LOGO = { openai: 'openai', anthropic: 'claude', local: 'opencode' };
   const PROVIDERS = [{ id: 'openai', label: 'OpenAI / ChatGPT', available: true }, { id: 'anthropic', label: 'Anthropic / Claude', available: true }, { id: 'local', label: 'OpenCode (local models)', available: true }];
   /**
    * The Accounts section's tree (AC-310) as plain rows, for the Accounts view and for every select
@@ -144,7 +143,7 @@
         const mine = accounts.filter(a => a.provider === pr.id && inGroup(a, g));
         if (style !== 'full' && !mine.length) return undefined;
         return { kind: 'provider', id: many ? `provider:${g.id}:${pr.id}` : 'provider:' + pr.id, provider: pr, group: g, label: PROVIDER_SHORT[pr.id] || pr.label,
-          logo: pr.available ? PROVIDER_LOGO[pr.id] : undefined, icon: pr.available ? (PROVIDER_LOGO[pr.id] ? undefined : 'account') : 'circle-slash',
+          icon: pr.available ? 'account' : 'circle-slash',
           description: pr.available ? (mine.length || !many ? '' : 'no accounts') : 'unavailable', expanded: mine.length > 0, children: mine.map(a => accountRow(a, g)) };
       }).filter(Boolean);
       if (adds && style !== 'full') rows.push({ kind: 'add-account', id: `account-add:${g.id}`, group: g, label: 'Add account', icon: 'person-add', children: [] });
@@ -164,7 +163,7 @@
   /**
    * The shared tree's rows as the one accounts tree draws them (media/account-tree.js), for a
    * select (the limit card, an agent's switcher): each group and account with its checkbox, its
-   * icon or provider logo, and only the words a checkbox can't say: "signed
+   * icon, and only the words a checkbox can't say: "signed
    * out", "not installed", "reached its usage limit", and "Work is off" on an account whose group
    * is off. `check` is 'switch' (a group's or account's own on/off) or 'allowed' (whether the task
    * may use it, with `allowed(row)` and `fixed(row)`); `pick(account)` says whether an account can
@@ -178,7 +177,7 @@
         const box = check === 'allowed' ? { checked: !!allowed(r), disabled: !g.enabled || !!(fixed && fixed(r)), label: `${g.name}: this agent may use it` } : { checked: !!g.enabled, label: `${g.name}: turn ${g.enabled ? 'off' : 'on'}` };
         return { id: r.id, kind: 'group', label: r.label, icon: 'folder-opened', dim: !g.enabled, check: box, children: kids, data: { group: g.id } };
       }
-      if (r.kind === 'provider') return { id: r.id, kind: 'provider', label: r.label, ...(r.logo ? { logo: r.provider.id } : { icon: r.icon }), description: r.description || '', children: kids };
+      if (r.kind === 'provider') return { id: r.id, kind: 'provider', label: r.label, icon: r.icon, description: r.description || '', children: kids };
       if (r.kind === 'account') {
         const a = r.account, p = pick ? pick(a, r) : {};
         const ownOff = a.enabled === false, groupOff = !r.group.enabled;
@@ -186,7 +185,7 @@
         const usable = !ownOff && !groupOff && !p.blocked;
         const box = check === 'allowed' ? { checked: !!allowed(r), disabled: groupOff || !!(fixed && fixed(r)), label: `${a.name}: this agent may use it` } : { checked: !ownOff, label: `${a.name}: turn ${ownOff ? 'on' : 'off'}` };
         // Its plan chip and gray email, as the Accounts side bar draws them.
-        return { id: r.id, kind: 'account', label: r.label, plan: a.account?.plan || '', email: a.account?.email || '', ...(usable ? { logo: a.provider } : { icon: 'circle-slash' }), dim: !usable || !!p.dim,
+        return { id: r.id, kind: 'account', label: r.label, plan: a.account?.plan || '', email: a.account?.email || '', icon: usable ? 'account' : 'circle-slash', dim: !usable || !!p.dim,
           description: words, title: [r.label + (a.tip ? ` (${a.tip.replace(/^./, c => c.toLowerCase())})` : ''), ownOff ? 'Turned off: it can\'t be used now' : groupOff ? `${r.group.name} is off: it can't be used now` : words].filter(Boolean).join(' — '),
           check: box, pickable: !!p.pickable, selected: !!p.selected, data: { account: a.id, harness: a.harness } };
       }
@@ -260,5 +259,5 @@
       fixed: r => r.kind === 'group' ? r.group.id === menu.startGroup : !!r.account.started });
     return { switchTo, mayUse, allowedGroups, narrowed, inSetIds: accounts.filter(inSet).map(a => a.id) };
   }
-  return { NOT_SIGNED_IN, tree, treeRows, switcherRows, accountDescription, limitChoices, noneFreeWords, PROVIDER_SHORT, PROVIDER_LOGO, newTasksQuestion, newTasksChoices, shown, prefixed, startedOn, useLabel, useMenuRows, moveConfirm, statusItem, statusLine, unusable, groupOf, taskLabel, nameProblem, notDeletable, nothingUsable };
+  return { NOT_SIGNED_IN, tree, treeRows, switcherRows, accountDescription, limitChoices, noneFreeWords, PROVIDER_SHORT, newTasksQuestion, newTasksChoices, shown, prefixed, startedOn, useLabel, useMenuRows, moveConfirm, statusItem, statusLine, unusable, groupOf, taskLabel, nameProblem, notDeletable, nothingUsable };
 });

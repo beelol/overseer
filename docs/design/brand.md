@@ -48,7 +48,7 @@ Made from the sources with `sips -z N N <source> --out <export>`; the macOS icon
 - Full colour wherever a surface allows colour; the single-colour glyph only where a surface tints one colour.
 - Keep the mark's shape and proportions: do not stretch it, redraw it or swap in another mark. On light grounds use the transparent mark as is.
 - Effects are welcome: motion, light and gradients moving through the mark, as on the phone's door (AC-136) and in Voice Mode (AC-177). An earlier version of this file forbade effects; that was not the owner's rule.
-- Provider logos (Claude, Codex, OpenCode and the rest in `extension/media/logos/`) are other companies' marks and stay as they are.
+- No other company's logo ships except GitHub's, on the buttons that work with GitHub (`extension/NOTICE.md`). Tools are named in plain text with a plain icon.
 - The old eye glyph is retired: no Overseer surface uses the eye any more. The codicon `eye` still means "watch" or "read only" where it is not Overseer's logo (following an agent's edits, tracking an agent in the grid, the read-only workspace).
 
 ## The mark in layers (`docs/design/brand/layers/`)

@@ -80,7 +80,6 @@ export interface SideBarRow {
   tooltip: string;
   accessibilityLabel: string;
   context: string;
-  logo: string | null;
   icon: string | null;
   badge: string | null;
   statusText: string | null;
@@ -123,13 +122,13 @@ export async function sideBar(state: State, options: SideBarOptions = {}): Promi
     for (const child of provider.getChildren(node)) {
       const item = child.item;
       const icon = item.iconPath;
-      const picture = icon instanceof ThemeIcon ? { logo: null, icon: icon.id, tone: tone(icon.color) } : icon ? { logo: path.basename((icon as { light: { path: string } }).light.path).replace(/-light\.svg$/, ''), icon: null, tone: null } : { logo: null, icon: null, tone: null };
+      const picture = icon instanceof ThemeIcon ? { icon: icon.id, tone: tone(icon.color) } : { icon: null, tone: null };
       const decoration = item.resourceUri ? provider.decorations.provideFileDecoration(item.resourceUri) : undefined;
       const tip = item.tooltip instanceof MarkdownString ? item.tooltip.value.replace(/\*\*/g, '').replace(/\n\n/g, '\n') : item.tooltip ?? '';
       rows.push({
         // '#leaf' only keeps VS Code's stored collapse state apart for a childless row; it is not a row identity.
         id: (item.id ?? '').replace(/#leaf$/, ''), depth, label: item.label, description: item.description ?? '', tooltip: tip, accessibilityLabel: item.accessibilityInformation?.label ?? item.label, context: item.contextValue ?? '',
-        logo: picture.logo, icon: picture.icon, badge: decoration?.badge ?? null, statusText: decoration?.tooltip ?? null, emphasized: !!decoration?.color, tone: decoration?.color ? tone(decoration.color) : picture.tone,
+        icon: picture.icon, badge: decoration?.badge ?? null, statusText: decoration?.tooltip ?? null, emphasized: !!decoration?.color, tone: decoration?.color ? tone(decoration.color) : picture.tone,
         expandable: item.collapsibleState !== 0, expanded: item.collapsibleState === 2,
       });
       if (item.collapsibleState === 2) walk(child, depth + 1);

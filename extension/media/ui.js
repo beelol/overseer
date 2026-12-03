@@ -48,9 +48,8 @@
     return s;
   };
 
-  /** Logo for a harness or provider, falling back to a codicon. */
-  ui.harnessMark = (harness, size = 14) => (window.OverseerLogos && window.OverseerLogos.logo(window.OverseerLogos.forHarness(harness), { size })) || ui.icon(harness === 'generic' ? 'terminal' : 'hubot', 'sm');
-  ui.providerMark = (provider, size = 14) => (window.OverseerLogos && window.OverseerLogos.logo(window.OverseerLogos.forProvider(provider), { size })) || ui.icon('account', 'sm');
+  /** The icon of an agent by the tool it runs on. Tools show no company logo (NOTICE.md): their names say which is which. */
+  ui.harnessMark = harness => ui.icon(harness === 'generic' ? 'terminal' : 'hubot', 'sm');
   /**
    * An account's plan and email after its label, the same wherever an account is listed: the plan as an outlined chip, one colour for every plan, then
    * the email in gray at the end, with no separator between them. `email` may say "Not signed in".

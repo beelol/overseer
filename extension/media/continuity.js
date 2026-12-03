@@ -281,10 +281,10 @@
     const choices = T.localChoices(c);
     items.push({ head: `Local models · ${choices.pick ? choices.pick.runtimeLabel : 'Ollama'}${choices.running ? '' : ' · not running'}` });
     if (!choices.running) { items.push({ label: choices.ollama, icon: 'circle-slash', disabled: true, why: choices.ollama }); return; }
-    items.push({ label: choices.pick ? `Best fit · ${choices.pick.label}` : 'Best fit', logo: ui.harnessMark('opencode', 14), hint: choices.pick ? `${choices.pick.runtimeLabel} · ${Math.round(choices.pick.context / 1024)}k` : 'none fits', checked: isLocal(form) && !form.model,
+    items.push({ label: choices.pick ? `Best fit · ${choices.pick.label}` : 'Best fit', logo: ui.harnessMark('opencode'), hint: choices.pick ? `${choices.pick.runtimeLabel} · ${Math.round(choices.pick.context / 1024)}k` : 'none fits', checked: isLocal(form) && !form.model,
       disabled: !choices.pick, why: choices.why_no_pick, title: choices.pick ? 'Overseer picks the best verified model that fits the memory free now' : choices.why_no_pick, id: 'local-best', run: () => { form.chosenHere = true; useLocal(form, ''); save(); } });
     for (const m of choices.models.filter(m => m.installed)) {
-      items.push({ label: m.tag, logo: ui.harnessMark('opencode', 14), hint: [m.badge.badge, m.badge.mark].filter(Boolean).join(' · '), checked: isLocal(form) && form.model === `ollama/${m.tag}`, disabled: !m.badge.usable, why: m.badge.detail, title: m.badge.detail,
+      items.push({ label: m.tag, logo: ui.harnessMark('opencode'), hint: [m.badge.badge, m.badge.mark].filter(Boolean).join(' · '), checked: isLocal(form) && form.model === `ollama/${m.tag}`, disabled: !m.badge.usable, why: m.badge.detail, title: m.badge.detail,
         id: 'local-' + m.tag.replace(/[^a-z0-9]+/gi, '-'), run: () => { form.chosenHere = true; useLocal(form, `ollama/${m.tag}`); save(); } });
     }
     const missing = choices.models.filter(m => !m.installed);
@@ -352,7 +352,7 @@
     const chosen = form.model ? choices.models.find(m => `ollama/${m.tag}` === form.model) : null;
     const tag = form.model ? form.model.replace(/^(ollama|mlx)\//, '') : choices.pick ? choices.pick.label : '';
     const label = form.model ? tag : tag ? `Best fit · ${tag}` : 'No model fits';
-    setChip(agentChip, ui.harnessMark('opencode', 14), label, `A local model through ${choices.pick ? choices.pick.runtimeLabel : 'Ollama'} and OpenCode.\nNo account, no network, no cost.`);
+    setChip(agentChip, ui.harnessMark('opencode'), label, `A local model through ${choices.pick ? choices.pick.runtimeLabel : 'Ollama'} and OpenCode.\nNo account, no network, no cost.`);
     setChip(modelChip, 'server', label, chosen ? chosen.badge.detail : choices.pick ? `${choices.pick.label} via ${choices.pick.runtimeLabel} at a ${Math.round(choices.pick.context / 1024)}k context: the best verified model that fits the memory free now` : choices.why_no_pick);
   }
 

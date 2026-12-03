@@ -17,9 +17,9 @@ body { font-family: var(--ov-font); font-size: var(--ov-font-md); line-height: v
 .overseer-mark.lg { width: 32px; height: 32px; }
 .overseer-mark.xl { width: 48px; height: 48px; }
 .logo { flex: none; display: block; }
-/* A company's mark keeps its own colours: the ones for dark grounds, or for light ones. */
-.logo path { fill: var(--logo-dark); fill-opacity: var(--logo-dark-opacity); }
-body.vscode-light .logo path, body.vscode-high-contrast-light .logo path { fill: var(--logo-light); fill-opacity: var(--logo-light-opacity); }
+/* GitHub's logo is white or black, never another colour. */
+.logo-github path { fill: #fff; }
+body.vscode-light .logo-github path, body.vscode-high-contrast-light .logo-github path { fill: #000; }
 
 /* Focus: one visible ring, inside the control so it never gets clipped. */
 :focus { outline: none; }

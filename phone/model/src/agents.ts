@@ -69,7 +69,7 @@ export function accountLabel(p: Profile | undefined): string {
   return p === undefined ? '' : p.account?.label || accountName(p);
 }
 
-/** Beside the provider's logo (a list row): the plan and the shortened email, "Max · sam…@work.example". */
+/** In a list row: the plan and the shortened email, "Max · sam…@work.example". */
 export function accountBrief(p: Profile | undefined): string {
   return p === undefined ? '' : [p.account?.plan, p.account?.email || accountName(p)].filter(Boolean).join(' · ');
 }
@@ -108,7 +108,6 @@ export function runMode(run: Run | undefined): { readonly mode: string; readonly
 }
 
 export type AgentFilter = 'all' | 'active' | 'needs';
-export type LogoKey = 'claudecode' | 'codex' | 'opencode' | 'claude' | 'openai' | 'github';
 export type BadgeTone = 'blue' | 'yellow' | 'orange' | 'green' | 'red' | 'purple' | 'quiet';
 
 export interface AgentsOptions {
@@ -142,8 +141,7 @@ export interface AgentRow {
   readonly description: string;
   readonly tooltip: string;
   readonly accessibilityLabel: string;
-  readonly logo: LogoKey | null;
-  /** A codicon's name, where there is no logo. */
+  /** A codicon's name. */
   readonly icon: string | null;
   readonly status: string | null;
   /** "working", "needs you", "done, to review", "failed, reviewed". */
@@ -175,12 +173,10 @@ export interface NeedsYou {
   readonly detail: string;
 }
 
-const HARNESS_LOGO: Readonly<Record<string, LogoKey>> = { claude: 'claudecode', codex: 'codex', 'codex-app': 'codex', opencode: 'opencode', 'opencode-serve': 'opencode' };
-const PROVIDER_LOGO: Readonly<Record<string, LogoKey>> = { anthropic: 'claude', openai: 'openai', local: 'opencode', github: 'github' };
 const BADGE_TONE: Readonly<Record<string, BadgeTone>> = { queued: 'yellow', starting: 'blue', running: 'blue', waiting_for_user: 'orange', completed: 'green', failed: 'red', interrupted: 'quiet', disconnected: 'red', unknown: 'purple' };
 
-export const logoForHarness = (harness: string): LogoKey | null => HARNESS_LOGO[harness] ?? null;
-export const logoForProvider = (provider: string): LogoKey | null => PROVIDER_LOGO[provider] ?? null;
+/** The icon of an agent by the tool it runs on. Tools show no company logo: their names say which is which. */
+export const iconForHarness = (harness: string): 'terminal' | 'hubot' => (harness === 'generic' ? 'terminal' : 'hubot');
 
 // The states of rollup.js at their end.
 const DONE = new Set(['completed', 'interrupted']);
@@ -303,9 +299,8 @@ function mark(run: Run, options: AgentsOptions): Pick<AgentRow, 'status' | 'stat
   return { status, statusText: `${words}${ended ? (fresh ? TEXT.agents.toReview : TEXT.agents.reviewed) : ''}`, badge, badgeTone: ended && FAILED.has(status) && !fresh ? 'quiet' : tone, emphasized: colored, toReview: fresh };
 }
 
-function picture(harness: string): Pick<AgentRow, 'logo' | 'icon'> {
-  const logo = logoForHarness(harness);
-  return { logo, icon: logo ? null : harness === 'generic' ? 'terminal' : 'hubot' };
+function picture(harness: string): Pick<AgentRow, 'icon'> {
+  return { icon: iconForHarness(harness) };
 }
 
 const NO_MARK = { status: null, statusText: null, badge: null, badgeTone: null, emphasized: false, toReview: false } as const;
@@ -335,7 +330,7 @@ function sameRow(a: AgentRow, b: AgentRow): boolean {
   return true;
 }
 
-const HEADING = { logo: null, runId: null, taskId: null, archived: false, pinned: false } as const;
+const HEADING = { runId: null, taskId: null, archived: false, pinned: false } as const;
 
 // Immutable store records let unchanged roots retain their rendered row even
 // when another agent receives an event. Weak keys keep discarded snapshots free.
@@ -362,7 +357,7 @@ function build(state: PhoneState, options: AgentsOptions, key: string): AgentRow
     if (open) {
       for (const n of needs) {
         if (n.run_id === 'overseer') {
-          out.push({ id: 'needs:overseer', kind: 'needs', depth: 1, label: 'Overseer', description: n.label, tooltip: n.detail, accessibilityLabel: `Overseer, ${n.label}: ${n.detail}`, logo: null, icon: 'comment-discussion', ...NO_MARK, badgeTone: 'orange', runId: 'overseer', taskId: null, repo: null, expandable: false, expanded: false, context: 'needs-overseer', active: false, archived: false, pinned: false });
+          out.push({ id: 'needs:overseer', kind: 'needs', depth: 1, label: 'Overseer', description: n.label, tooltip: n.detail, accessibilityLabel: `Overseer, ${n.label}: ${n.detail}`, icon: 'comment-discussion', ...NO_MARK, badgeTone: 'orange', runId: 'overseer', taskId: null, repo: null, expandable: false, expanded: false, context: 'needs-overseer', active: false, archived: false, pinned: false });
           continue;
         }
         const run = runOf(state, n.run_id);
@@ -451,7 +446,6 @@ export interface RunHeader {
   readonly statusText: string;
   /** 'dot' while it goes; else a codicon's name: check, error, shield, bell-dot, circle-slash. */
   readonly statusIcon: string;
-  readonly logo: LogoKey | null;
   readonly icon: string | null;
   /** The account it runs on (AC-235): provider and plan, the shortened email, whose login; the harness when it has none. */
   readonly account: string;

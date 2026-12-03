@@ -1,10 +1,10 @@
-// Packaged-UI scenario for AC-67 (one agents list: the native side bar), AC-68 (provider logos in
+// Packaged-UI scenario for AC-67 (one agents list: the native side bar), AC-68 (plain icons in
 // the side bar) and AC-70 (quiet row actions), fixture harnesses only. The Gate J audit fixture set
 // (a finished Claude run with changes, one waiting for permission, a nested one with a child and
 // grandchild, a long generic run, a failed one) in two repositories: the Agents view shows Needs
 // you first, then agents by repository with children nested and archived agents behind a filter;
 // the editor-area view has no agent rail; the Agents view's visible text stays within the Gate J
-// agents budget (238 characters). Rows carry provider logos (light, dark, high contrast) and status
+// agents budget (238 characters). Rows carry plain tool icons and status
 // badges; hover actions and the context menu work by mouse, menu and keyboard; the Overseer icon's
 // badge matches Needs you.
 // EXCLUSIVE: archives by keyboard (⌘⌫ on the focused Agents row) and opens row context menus, which need keyboard focus; it failed beside other scenarios in 3 of 4 parallel runs and passes alone.
@@ -49,10 +49,9 @@ const BUDGET = 238;
       if (!pane) return null;
       return [...pane.querySelectorAll('.monaco-list-row')].filter(r => r.offsetParent).map(r => {
         const icon = r.querySelector('.custom-view-tree-node-item-icon');
-        const bg = icon ? getComputedStyle(icon).backgroundImage : '';
         return { aria: r.getAttribute('aria-label'), level: Number(r.getAttribute('aria-level')), label: r.querySelector('.label-name')?.textContent.trim(), description: r.querySelector('.label-description')?.textContent.trim() || '',
           badge: (() => { for (const e of [r.querySelector('.monaco-icon-label'), r.querySelector('.label-name'), r.querySelector('.monaco-icon-label-container')]) { const c = e && getComputedStyle(e, '::after').content; if (c && c !== 'none' && c !== 'normal') return c.replace(/^"|"$/g, ''); } return ''; })(),
-          logo: (bg.match(/logos\\/([a-z-]+)\\.svg/) || [])[1] || '', codicon: (icon?.className.match(/codicon-([a-z-]+)/) || [])[1] || '', expanded: r.getAttribute('aria-expanded') };
+          codicon: (icon?.className.match(/codicon-([a-z-]+)/) || [])[1] || '', expanded: r.getAttribute('aria-expanded') };
       });
     })()`);
     // The list once it has drawn every agent the checks below read, with its badge (30 s; the
@@ -93,33 +92,28 @@ const BUDGET = 238;
     check(`the Agents view's visible text stays within the Gate J agents budget (${BUDGET} characters)`, text <= BUDGET, { chars: text });
 
     // Logos and badges.
-    check('rows carry provider logos (Claude Code) and codicons for programs; status shows as a row badge',
-      find('Refresh sessions once')?.logo.startsWith('claudecode') && find('child task')?.logo.startsWith('claudecode') && find('Watch the build')?.codicon === 'terminal',
+    check('rows carry plain icons for tools and programs; status shows as a row badge',
+      find('Refresh sessions once')?.codicon === 'hubot' && find('child task')?.codicon === 'hubot' && find('Watch the build')?.codicon === 'terminal',
       { showcase: find('Refresh sessions once'), watch: find('Watch the build') });
     const nextGroupIdx = rows.findIndex((r, index) => index > needsIdx && r.level === 1);
     const needsRows = rows.slice(needsIdx + 1, nextGroupIdx < 0 ? rows.length : nextGroupIdx).filter(r => r.level === 2);
-    check('Needs-you rows carry the provider mark too (Claude logo, program codicon) with the reason as text',
-      needsRows.length >= 1 && needsRows.find(r => r.label === 'Add a changelog entry')?.logo.startsWith('claudecode') && find('Migration dry-run')?.codicon === 'terminal' && needsRows.every(r => r.description),
-      needsRows.map(r => ({ label: r.label, logo: r.logo, codicon: r.codicon, description: r.description, badge: r.badge })));
+    check('Needs-you rows carry the same icons with the reason as text',
+      needsRows.length >= 1 && needsRows.find(r => r.label === 'Add a changelog entry')?.codicon === 'hubot' && find('Migration dry-run')?.codicon === 'terminal' && needsRows.every(r => r.description),
+      needsRows.map(r => ({ label: r.label, codicon: r.codicon, description: r.description, badge: r.badge })));
     const badgeOf = label => find(label)?.badge;
     check('status badges: ✦ done and not reviewed yet (AC-254), ! needs you, ✕ failed, ● working', badgeOf('Refresh sessions once') === '✦' && badgeOf('Add a changelog entry') === '!' && badgeOf('Migration dry-run') === '✕' && badgeOf('Watch the build') === '●',
       ['Refresh sessions once', 'Add a changelog entry', 'Migration dry-run', 'Watch the build'].map(l => [l, badgeOf(l)]));
     const vsix = cp.execFileSync('unzip', ['-l', latestVsix()], { encoding: 'utf8' });
-    const variants = ['claudecode', 'codex', 'opencode'].every(n => vsix.includes(`media/logos/${n}-light.svg`) && vsix.includes(`media/logos/${n}-dark.svg`)) && vsix.includes('NOTICE.md');
-    check('the VSIX ships light and dark variants of each logo and the notices', variants);
+    check('the VSIX ships the notices and no folder of company logos', vsix.includes('NOTICE.md') && !vsix.includes('media/logos/'));
     const theme = async name => { const cur = JSON.parse(fs.readFileSync(settingsFile, 'utf8')); cur['workbench.colorTheme'] = name; fs.writeFileSync(settingsFile, JSON.stringify(cur, null, 2)); };
-    // Each theme once the list has redrawn its logo for it (15 s; the check reports what was there).
-    const variant = t => /Light/.test(t) ? 'claudecode-light' : 'claudecode-dark';
     const shots = [];
     for (const t of ['Overseer Dark', 'Overseer Light', 'Default High Contrast']) {
-      await theme(t); rows = await until(agentRows, rs => !!rs && find('Refresh sessions once', rs)?.logo === variant(t), 15000, 200);
-      shots.push({ theme: t, logo: find('Refresh sessions once', rows)?.logo });
+      await theme(t); rows = await until(agentRows, rs => !!rs && find('Refresh sessions once', rs)?.codicon === 'hubot', 15000, 200);
+      shots.push({ theme: t, codicon: find('Refresh sessions once', rows)?.codicon });
       await s.screenshot('sidebar-' + t.toLowerCase().replace(/ /g, '-'));
     }
-    check('logos switch variant with the theme (light theme uses the light variant; dark and high contrast the dark one)',
-      shots[0].logo === 'claudecode-dark' && shots[1].logo === 'claudecode-light' && shots[2].logo === 'claudecode-dark', shots);
+    check('the plain icons stay in every theme', shots.every(shot => shot.codicon === 'hubot'), shots);
     await theme('Overseer Dark');
-    await until(agentRows, rs => !!rs && find('Refresh sessions once', rs)?.logo === 'claudecode-dark', 15000, 200);
 
     // The standalone app has no activity bar (STANDALONE-AC-03): its Needs-you count is the bell count in
     // the Overseer status bar item (read once both have drawn the same count, or after 15 s).
