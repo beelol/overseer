@@ -20,7 +20,8 @@ case "$1" in
   --version) echo 1.5.21; exit 0 ;;
   models) if [ -e "${signedOut}" ]; then cat "${recorded}/models-signed-out.stderr.txt" >&2; exit 1; fi; cat "${recorded}/models.stdout.txt"; exit 0 ;;
 esac
-cat "${recorded}/tool-write.jsonl"
+echo hi > hello.txt
+sed "s#{{CWD}}#$PWD/hello.txt#g" "${recorded}/tool-write.jsonl"
 `, { mode: 0o755 });
   /** A readable crop of one element of a webview, with a margin, once its opening animation ended. */
   const crop = async (frame, selector, label, pad = 12) => {
