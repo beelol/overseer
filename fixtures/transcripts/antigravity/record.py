@@ -13,7 +13,8 @@ UUIDs are replaced, and each conversation id becomes {{CONVERSATION}}. `models.s
 holds what `agy models` printed, which is not a turn; `models-signed-out.stderr.txt` is the same
 command's answer with an empty home folder. `command-refused` is not made here: it is the end of one
 turn Overseer ran, whose command agy refused. `sandbox-commit` is a whole turn Overseer ran in Auto:
-two commands in agy's sandbox, in a repository under the Mac's temporary folder."""
+two commands in agy's sandbox, in a repository under the Mac's temporary folder. `server-unavailable` is one in a worktree under
+`~/Library/Application Support`: its first command ran, then the model's server answered 503."""
 import json, os, re, signal, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -49,6 +50,10 @@ def scrub_lines(out, conversations):
             size = -(-len(clean) // len(deltas))
             for i, d in enumerate(deltas):
                 d['text_delta'] = clean[i * size:(i + 1) * size]
+    # The folder it ran in, whole: the pattern for paths stops at a space ("Application Support").
+    cwd = next((r['init']['cwd'] for r in rows if r.get('event') == 'init'), None)
+    if cwd:
+        rows = json.loads(json.dumps(rows, ensure_ascii=False).replace(json.dumps(cwd, ensure_ascii=False)[1:-1], '{{CWD}}'))
     return ''.join(scrub(json.dumps(r, separators=(',', ':'), ensure_ascii=False), conversations) + '\n' for r in rows)
 
 

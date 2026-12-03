@@ -419,6 +419,17 @@ mod tests {
         assert_eq!(out.last(), Some(&Norm::TurnDone { ok: true, summary: None }));
     }
 
+    /// The model's server had no capacity after the first command: agy's own error ends the turn, and
+    /// it is no refusal.
+    #[test]
+    fn a_recorded_server_error_ends_the_turn_as_agys_own_error() {
+        let out = recorded(include_str!("../../fixtures/transcripts/antigravity/server-unavailable.jsonl"));
+        assert!(out.iter().any(|n| matches!(n, Norm::ToolDetail { status: Some(s), .. } if s == "completed")));
+        assert!(out.iter().any(|n| matches!(n, Norm::Error { class, message, .. } if class == "other" && message.contains("code 503"))));
+        assert!(!out.iter().any(|n| matches!(n, Norm::Refused(_))));
+        assert!(matches!(out.last(), Some(Norm::TurnDone { ok: false, .. })));
+    }
+
     #[test]
     fn a_recorded_refusal_is_said_before_the_turn_ends() {
         let out = recorded(include_str!("../../fixtures/transcripts/antigravity/command-refused.jsonl"));
