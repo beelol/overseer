@@ -489,6 +489,7 @@ export interface AppliedMods {
   inheritance?: ModInheritance | null;
   result_measurement: ModResultMeasurement;
   user_settings_folder?: unknown | null;
+  text_over_limit?: unknown | null;
   support: unknown;
   notice: string;
 }

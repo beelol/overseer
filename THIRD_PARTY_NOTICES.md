@@ -5115,7 +5115,7 @@ Used by:
 - <a id="rust-litrs-1.0.0"></a>litrs 1.0.0
 - <a id="rust-miniz_oxide-0.9.1"></a>miniz_oxide 0.9.1
 - <a id="rust-num-conv-0.2.2"></a>num-conv 0.2.2
-- <a id="rust-pin-project-lite-0.2.17"></a>pin-project-lite 0.2.17
+- <a id="rust-pin-project-lite-0.2.19"></a>pin-project-lite 0.2.19
 - <a id="rust-prettyplease-0.2.37"></a>prettyplease 0.2.37
 - <a id="rust-proc-macro2-1.0.107"></a>proc-macro2 1.0.107
 - <a id="rust-quote-1.0.47"></a>quote 1.0.47

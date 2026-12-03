@@ -449,6 +449,7 @@
       "inheritance": "ModInheritance?",
       "result_measurement": "ModResultMeasurement",
       "user_settings_folder": "json?",
+      "text_over_limit": "json?",
       "support": "json",
       "notice": "string"
     },
