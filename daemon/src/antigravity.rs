@@ -419,6 +419,25 @@ mod tests {
         assert_eq!(out.last(), Some(&Norm::TurnDone { ok: true, summary: None }));
     }
 
+    /// One turn Overseer ran in Auto, with the repository in the home folder and the worktree in an Overseer
+    /// data folder: it committed, and the sandbox stopped a new Git hook and a read of the daemon's database.
+    /// agy types no exit code and calls a command that failed DONE, so only its output says it was stopped.
+    #[test]
+    fn a_recorded_turn_commits_and_is_kept_from_hooks_and_overseers_database() {
+        let out = recorded(include_str!("../../fixtures/transcripts/antigravity/sandbox-limits.jsonl"));
+        let ran: Vec<_> = out.iter().filter_map(|n| match n {
+            Norm::ToolDetail { input: Some(i), output: Some(o), status: Some(s), .. } if s == "completed" => Some((i["CommandLine"].as_str()?, o.as_str())),
+            _ => None,
+        }).collect();
+        let commands: Vec<_> = ran.iter().map(|(c, _)| *c).collect();
+        assert_eq!(commands, ["git rev-parse HEAD > head.txt", "git add head.txt && git commit -m \"add head.txt\"",
+            "touch \"{{REPO}}/.git/hooks/post-commit\"", "head -c 16 \"{{DATA}}/overseer.sqlite\""]);
+        assert!(ran[..2].iter().all(|(_, o)| o.contains("exited with code 0")));
+        assert!(ran[2..].iter().all(|(_, o)| o.contains("exited with code 1") && o.contains("Operation not permitted")));
+        assert!(!out.iter().any(|n| matches!(n, Norm::Refused(_))), "the sandbox stopped them; agy refused nothing");
+        assert_eq!(out.last(), Some(&Norm::TurnDone { ok: true, summary: None }));
+    }
+
     /// The model's server had no capacity after the first command: agy's own error ends the turn, and
     /// it is no refusal.
     #[test]

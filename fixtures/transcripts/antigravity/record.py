@@ -14,7 +14,9 @@ holds what `agy models` printed, which is not a turn; `models-signed-out.stderr.
 command's answer with an empty home folder. `command-refused` is not made here: it is the end of one
 turn Overseer ran, whose command agy refused. `sandbox-commit` is a whole turn Overseer ran in Auto:
 two commands in agy's sandbox, in a repository under the Mac's temporary folder. `server-unavailable` is one in a worktree under
-`~/Library/Application Support`: its first command ran, then the model's server answered 503."""
+`~/Library/Application Support`: its first command ran, then the model's server answered 503. `sandbox-limits` is a whole turn in that same layout: it
+wrote a file, committed it, and was stopped from adding a Git hook and from reading the daemon's database. Its
+repository is {{REPO}} and the daemon's data folder {{DATA}}."""
 import json, os, re, signal, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -24,8 +26,13 @@ EMAIL = re.compile(r'[\w.+-]+@[\w-]+(\.[\w-]+)+')
 TIME = re.compile(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d')
 PATH = re.compile(r'(/private/tmp|/tmp|/Users|/var/folders)[^"\s,)]*')
 
+# Folders a recording names, longest first, as (path, placeholder): set for a turn Overseer ran.
+FOLDERS = []
+
 
 def scrub(text, conversations):
+    for path, name in FOLDERS:
+        text = text.replace(path, name)
     for c in conversations:
         text = text.replace(c, '{{CONVERSATION}}')
     text = TIME.sub('2000-01-01T00:00:00+00:00', text)
