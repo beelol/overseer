@@ -5,7 +5,8 @@
 
 Each line of the fixture is one message, `{"dir": "out"|"in", "msg": …}`: what Overseer's side sent
 and what agy answered, in order. The recording's folder becomes {{CWD}}, the home folder
-/Users/example, every session id a synthetic one, and the command list keeps agy's own commands
+/Users/example, any other folder under /private/tmp /tmp/example, Overseer's own MCP server's program, socket and token
+placeholders, every session id a synthetic one, and the command list keeps agy's own commands
 only (the rest are the recording home's own skills). `session/list` is left out: it lists every
 conversation of that home."""
 import json, re, sys
@@ -13,6 +14,7 @@ import json, re, sys
 RAW, WORK, OUT = sys.argv[1], sys.argv[2], sys.argv[3]
 UUID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')
 HOME = re.compile(r'/Users/[^/"\s]+')
+TMP = re.compile(r'/private/tmp/[^"\s]*')
 EMAIL = re.compile(r'[\w.+-]+@[\w-]+(\.[\w-]+)+')
 OWN_COMMANDS = {'goal', 'compact', 'schedule', 'browser', 'plan', 'grill-me', 'learn'}
 ids = {}
@@ -26,6 +28,7 @@ def synthetic(match):
 
 def clean(text):
     text = text.replace(WORK, '{{CWD}}')
+    text = TMP.sub('/tmp/example', text)
     text = HOME.sub('/Users/example', text)
     text = EMAIL.sub('owner@example.invalid', text)
     return UUID.sub(synthetic, text)
@@ -69,7 +72,12 @@ for row in joined(raw):
     if msg.get('id') in listing and 'method' not in msg:
         continue
     for server in (msg.get('params') or {}).get('mcpServers') or []:
-        server['command'], server['args'] = '{{PYTHON}}', ['{{PROBE}}']
+        if server.get('name') == 'overseer':
+            # Overseer's own server: the daemon's program, socket and the run's token are the test's.
+            server['command'], server['args'] = '{{OVERSEERD}}', ['mcp', '--socket', '{{SOCKET}}']
+            server['env'] = [{'name': e['name'], 'value': '{{TOKEN}}'} for e in server.get('env') or []]
+        else:
+            server['command'], server['args'] = '{{PYTHON}}', ['{{PROBE}}']
     update = (msg.get('params') or {}).get('update') or {}
     if update.get('sessionUpdate') == 'available_commands_update':
         update['availableCommands'] = [c for c in update['availableCommands'] if c.get('name') in OWN_COMMANDS]
