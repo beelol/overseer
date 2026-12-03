@@ -237,7 +237,7 @@ fn t16_accounts_panel_and_sign_in_from_the_terminal() {
     assert!(!s.contains("default login"), "{s}");
     assert!(!s.contains("Your login"), "{s}");
     assert!(s.contains("ChatGPT Work") && s.contains("fixed") && s.contains("✗ not signed in"), "{s}");
-    assert!(s.contains("never API keys"), "{s}");
+    assert!(s.contains("S with a device code or API key"), "{s}");
     tui.snapshot("t16-accounts");
     let i = tui.app.accounts.iter().position(|a| a.id == work).unwrap();
     while tui.app.account_sel != i {

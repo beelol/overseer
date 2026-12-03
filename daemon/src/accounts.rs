@@ -1,7 +1,9 @@
 //! Simple account governance (AC-46, docs/rfcs/account-governance.md). Accounts are the
 //! existing profiles viewed by provider: a provider issues the login, an account is a named
 //! login with its own credential folder (fixed) or the desktop app's login (follows the app).
-//! Account login only: no API keys, and API-key logins show as not usable.
+//! Sign-in is the harness's own; Overseer never holds a key. A Claude account may use an API key,
+//! which Claude Code makes and keeps (`api_key_accounts`); the other harnesses' key logins show as
+//! not usable.
 
 use crate::adapters;
 use crate::daemon::{now, Daemon, ACTIVE};
@@ -37,7 +39,7 @@ pub fn providers() -> Value {
         {"id": "openai", "label": "OpenAI / ChatGPT", "harnesses": ["codex", "codex-app"], "available": installed("codex"),
          "sign_in": "ChatGPT sign-in in the browser, or a device code", "why": if installed("codex") { Value::Null } else { json!("Codex CLI is not installed") }},
         {"id": "anthropic", "label": "Anthropic / Claude", "harnesses": ["claude"], "available": installed("claude"),
-         "sign_in": "Claude account sign-in (claude auth login)", "why": if installed("claude") { Value::Null } else { json!("Claude Code is not installed") }},
+         "sign_in": "Claude account, or an API key from the Anthropic Console (claude auth login)", "why": if installed("claude") { Value::Null } else { json!("Claude Code is not installed") }},
         {"id": "local", "label": "OpenCode (local models)", "harnesses": ["opencode", "opencode-serve"], "available": installed("opencode"),
          "sign_in": "none: local providers and mocks", "why": if installed("opencode") { Value::Null } else { json!("OpenCode is not installed") }},
         {"id": "google", "label": "Google / Gemini", "harnesses": ["gemini"], "available": installed("gemini"),
@@ -68,8 +70,10 @@ pub fn short_email(email: &str) -> Option<String> {
     Some(format!("{kept}{}@{}", if cut { "…" } else { "" }, domain.to_ascii_lowercase()))
 }
 
-/// A plan as the owner reads it: "Max", "Team", "Pro Lite", never `pro_lite`.
+/// A plan as the owner reads it: "Max", "Team", "Pro Lite", never `pro_lite`; "API key" for an
+/// account that uses one.
 pub fn plan_words(plan: &str) -> Option<String> {
+    if plan == crate::api_key_accounts::PLAN { return Some(crate::api_key_accounts::SHOWN.to_string()); }
     let words: Vec<String> = plan.split(|c: char| c == '_' || c == '-' || c.is_whitespace()).filter(|w| !w.is_empty())
         .map(|w| { let mut c = w.chars(); c.next().map(|f| f.to_uppercase().collect::<String>() + &c.as_str().to_ascii_lowercase()).unwrap_or_default() })
         .collect();
@@ -100,6 +104,18 @@ pub fn claude_plan_display(path: &std::path::Path) -> Option<String> {
         .map(str::to_string)
 }
 
+/// What is kept as a signed-in Claude account's plan: that it uses an API key, else the plan as
+/// Claude Code names it in its own account record ("Ultra"), else the `subscriptionType` of its
+/// `claude auth status` ("max").
+pub fn claude_plan(env: &std::collections::BTreeMap<String, String>, auth_status: &Value) -> Option<String> {
+    if crate::api_key_accounts::is_key_method(auth_status["authMethod"].as_str()) {
+        return Some(crate::api_key_accounts::PLAN.to_string());
+    }
+
+    let named = claude_json_path(env).and_then(|path| claude_plan_display(&path));
+    named.or_else(|| crate::auto_collect::bounded_plan(auth_status.get("subscriptionType")))
+}
+
 /// The provider an account signs in to, as its own name: Claude, ChatGPT.
 pub fn provider_words(harness: &str) -> &'static str {
     match harness {
@@ -114,9 +130,11 @@ pub fn provider_words(harness: &str) -> &'static str {
 /// How every surface names the account an agent runs on (AC-235): the provider and its plan,
 /// the email with its local part shortened, and the account's own name. This computer's own
 /// sign-in is named by its email (or "Not signed in"), with "This computer's sign-in" as its
-/// `tip`. `short` leaves out the name when the email already says it.
+/// `tip`, which also says how an account with an API key is billed. `short` leaves out the name
+/// when the email already says it.
 pub fn shown(p: &Profile, email: Option<&str>, plan: Option<&str>) -> Value {
     let provider = provider_words(&p.harness);
+    let uses_key = p.harness == "claude" && plan == Some(crate::api_key_accounts::PLAN);
     let plan = plan.and_then(plan_words);
     let email = email.filter(|e| !e.is_empty());
     // Every account is named by its own label, this computer's sign-in too.
@@ -128,7 +146,9 @@ pub fn shown(p: &Profile, email: Option<&str>, plan: Option<&str>) -> Value {
     }
     let label = parts.join(" · ");
     let short = match email.map(str::to_string).unwrap_or_else(|| who.clone()) { tail if tail == head => head.clone(), tail => format!("{head} · {tail}") };
-    let tip = if p.is_system { json!(COMPUTER_SIGN_IN) } else { Value::Null };
+    let tips: Vec<&str> = [(p.is_system, COMPUTER_SIGN_IN), (uses_key, crate::api_key_accounts::BILLING)].into_iter()
+        .filter(|(applies, _)| *applies).map(|(_, words)| words).collect();
+    let tip = if tips.is_empty() { Value::Null } else { json!(tips.join(" · ")) };
     json!({"provider": provider, "plan": plan, "email": email, "default": p.is_system, "name": who, "label": label, "short": short, "tip": tip})
 }
 
@@ -202,7 +222,7 @@ impl Daemon {
 
     /// Adds an account into a group (AC-309): the one it was added from, else Personal.
     pub fn account_create_in(&self, provider: &str, name: &str, group_id: Option<&str>) -> Result<Value> {
-        let harness = harness_for(provider).ok_or_else(|| anyhow!("{provider} has no account login Overseer can use (no API keys)"))?;
+        let harness = harness_for(provider).ok_or_else(|| anyhow!("{provider} has no sign-in Overseer can use"))?;
         // A short label, its name everywhere (AC-309): no account is added without one.
         if name.trim().is_empty() || name.trim().chars().count() > 40 {
             bail!("an account needs a short label (1 to 40 characters)");
@@ -216,7 +236,7 @@ impl Daemon {
         Ok(json!({"account": profile, "provider": provider, "group_id": group.id, "group": group.name}))
     }
 
-    /// Removes a fixed account: its record and its own credential folder only.
+    /// Removes a fixed account: its record, its own credential folder and its API key only.
     pub fn account_remove(&self, id: &str) -> Result<Value> {
         let profile = self.profile(id)?;
         if profile.is_system {
@@ -233,6 +253,11 @@ impl Daemon {
         if !canon.starts_with(&root) || canon == root {
             bail!("refusing to remove a folder outside Overseer's profiles directory");
         }
+        // Claude Code keeps an account's API key in the Keychain, not in the folder: signing out
+        // removes it there.
+        let uses_key = crate::api_key_accounts::uses_key(&self.store.lock().unwrap().conn, id)?;
+        if uses_key { self.logout(id)?; }
+
         std::fs::remove_dir_all(&canon)?;
         {
             let store = self.store.lock().unwrap();

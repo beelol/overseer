@@ -1111,7 +1111,8 @@ fn help(f: &mut Frame, area: Rect) {
     }
 }
 
-/// Accounts panel: each account's provider, kind and sign-in status; `s` signs in.
+/// Accounts panel: each account's provider, kind and sign-in status; `s` signs in, `S` with ChatGPT's
+/// device code or a Claude API key.
 fn accounts(f: &mut Frame, app: &App, area: Rect) {
     let w = 96.min(area.width.saturating_sub(4));
     // Rows, plus a header and a gap per provider, plus borders and padding.
@@ -1170,7 +1171,7 @@ fn accounts(f: &mut Frame, app: &App, area: Rect) {
     }
     let block = Block::bordered().border_type(BorderType::Rounded).border_style(Style::new().fg(accent()))
         .title(Span::styled(" accounts ", Style::new().add_modifier(Modifier::BOLD)))
-        .title_bottom(Line::from(Span::styled(" account login only · never API keys · s signs in · o/g switch · esc closes ", Style::new().fg(MUTED))).right_aligned());
+        .title_bottom(Line::from(Span::styled(" s signs in · S with a device code or API key · o/g switch · esc closes ", Style::new().fg(MUTED))).right_aligned());
     f.render_widget(Clear, r);
     f.render_widget(Paragraph::new(lines).block(block), r);
 }
@@ -1392,7 +1393,8 @@ fn new_agent(f: &mut Frame, form: &NewAgentForm, state: &crate::model::State, ar
         let name = state.account_name(&a.0, &a.1);
         // This computer's sign-in is named by its email: it is said once.
         let email = state.profile(&a.0).and_then(|p| p.account.as_ref()).and_then(|x| x.email.clone()).filter(|e| *e != name).map(|e| format!(" · {e}")).unwrap_or_default();
-        format!("{name}{email}{}", match a.3 { Some(true) => "  ✓ signed in", Some(false) => "  ✗ not signed in", None => "" })
+        let key = state.profile(&a.0).and_then(|p| p.account.as_ref()).filter(|x| x.uses_api_key()).map(|_| " · API key").unwrap_or_default();
+        format!("{name}{email}{key}{}", match a.3 { Some(true) => "  ✓ signed in", Some(false) => "  ✗ not signed in", None => "" })
     }).collect();
     // T-32: effort and permission mode, only where the chosen harness takes them.
     let efforts: Vec<String> = std::iter::once("harness default".to_string()).chain(form.efforts().iter().map(|e| e.to_string())).collect();

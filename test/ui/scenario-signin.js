@@ -50,6 +50,7 @@ const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
     fs.writeFileSync(next, 'claudia:max');
     await cdp.command('Overseer: Sign In');
     await cdp.pick('', 'Claude work');
+    await cdp.pick('Sign in Claude work', 'Claude account');
     const signed = await refreshUntil('Claude work', /^Max · cla…@example\.invalid/);
     check('sign in through the UI', /^Max · cla…@example\.invalid/.test(signed || ''), signed);
     const profile = s.ctl('profile.list').find(p => p.name === 'Claude work');

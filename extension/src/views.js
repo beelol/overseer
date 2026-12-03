@@ -56,7 +56,8 @@ const NOT_SIGNED_IN = GroupWords.NOT_SIGNED_IN;
 const COMPUTER_SIGN_IN = "This computer's sign-in";
 const isSystem = a => !!a && (a.is_system || a.kind === 'follows-app' || / \(existing login\)$/.test(a.name || '') || /^system-/.test(a.id || ''));
 function accountName(a) { return a ? a.account?.name || a.name || '' : ''; }
-function accountTip(a) { return isSystem(a) ? COMPUTER_SIGN_IN : ''; }
+/** Its tooltip, as the daemon says it: this computer's sign-in, and how an API key is billed. */
+function accountTip(a) { return a?.account?.tip || (isSystem(a) ? COMPUTER_SIGN_IN : ''); }
 /**
  * The account an agent runs on, as every surface names it (AC-235): the daemon's label (provider
  * and plan, the email shortened, whose login it is), or its short form where room is tight.
@@ -1087,7 +1088,7 @@ class AccountsProvider {
         item.id = row.id;
         item.iconPath = new vscode.ThemeIcon(row.icon);
         item.description = row.description;
-        item.tooltip = pr.available ? `${pr.label}${groups.length > 1 ? ' in ' + g.name : ''}\nAccount login only; no API keys.` : Plain.plain(pr.why, 200);
+        item.tooltip = pr.available ? `${pr.label}${groups.length > 1 ? ' in ' + g.name : ''}` : Plain.plain(pr.why, 200);
         // The short tree adds accounts from its one "Add account" row; the full tree from each provider.
         item.contextValue = pr.available && pr.id !== 'local' && style === 'full' ? 'provider' : 'provider-unavailable';
         return { item, provider: pr, inGroup: g, rows: row.children };
@@ -1181,7 +1182,7 @@ class AccountsProvider {
       item.description = `${detail}${near ? ` · ${Math.round(near.used * 100)}% of ${near.label}` : ''}`;
       item.iconPath = st?.logged_in ? new vscode.ThemeIcon('account') : new vscode.ThemeIcon('circle-slash');
       item.accessibilityInformation = { label: `${a.name}, ${st?.logged_in ? 'signed in' : 'not signed in'}${detail && st?.logged_in ? ', ' + detail : ''}${a.kind === 'follows-app' ? `, ${COMPUTER_SIGN_IN.toLowerCase()}` : ''}` };
-      item.tooltip = new vscode.MarkdownString(`**${a.name}** — ${node.provider.label}${(p.account || a.account)?.email ? `\n\n${(p.account || a.account).label}` : ''}\n\n${a.kind === 'follows-app' ? `${COMPUTER_SIGN_IN}: it follows ${a.follows}. It changes when that app switches accounts; Overseer never signs it out.` : `Fixed account with its own credential folder: \`${p.home || ''}\`. The desktop app switching accounts does not change it.`}\n\nUsable by: ${(a.harnesses || []).map(h => HARNESS_NAME[h] || h).join(', ')}${a.last_used_ms ? `\n\nLast used ${new Date(a.last_used_ms).toLocaleString()}` : ''}\n\n${usage?.reported ? `Usage (${usage.source}): ${(usage.windows || []).map(w => `${w.label} ${Math.round(w.used * 100)}%${w.resets_at_ms ? `, resets ${new Date(w.resets_at_ms).toLocaleString()}` : ''}`).join('; ')}` : 'Usage: not reported by this harness yet'}`);
+      item.tooltip = new vscode.MarkdownString(`**${a.name}** — ${node.provider.label}${(p.account || a.account)?.email ? `\n\n${(p.account || a.account).label}` : ''}\n\n${a.kind === 'follows-app' ? `${COMPUTER_SIGN_IN}: it follows ${a.follows}. It changes when that app switches accounts; Overseer never signs it out.` : `Fixed account with its own credential folder: \`${p.home || ''}\`. The desktop app switching accounts does not change it.`}\n\n${GroupWords.usesApiKey(a) ? `API key: usage is billed per use by Anthropic. Overseer uses this account only when you pick it.\n\n` : ''}Usable by: ${(a.harnesses || []).map(h => HARNESS_NAME[h] || h).join(', ')}${a.last_used_ms ? `\n\nLast used ${new Date(a.last_used_ms).toLocaleString()}` : ''}\n\n${usage?.reported ? `Usage (${usage.source}): ${(usage.windows || []).map(w => `${w.label} ${Math.round(w.used * 100)}%${w.resets_at_ms ? `, resets ${new Date(w.resets_at_ms).toLocaleString()}` : ''}`).join('; ')}` : 'Usage: not reported by this harness yet'}`);
       // The sign-in state picks the menu: Sign In for a signed-out account, Sign Out only for a signed-in one.
       item.contextValue = `${a.kind === 'follows-app' ? 'profile-system' : 'profile-isolated'}-${st?.logged_in ? 'signedin' : 'signedout'}${onOff}`;
       // An account that is off, or whose group is off, can't be used (AC-313, AC-324): it says so,

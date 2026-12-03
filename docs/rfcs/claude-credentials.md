@@ -20,7 +20,8 @@ of agents that are running. That risk is why fixed Claude accounts (AC-53) are n
 
 Each Overseer Claude account owns its credentials the way a Codex account does: separate from
 the desktop login, removable without side effects, and never stored in Overseer's database,
-events or logs. Account login only: no API keys (the RFC's standing rule).
+events or logs. An account may use an API key, which Claude Code keeps the same way
+([AC-350](account-governance.md#api-keys-for-claude-accounts-ac-350)).
 
 ## Options
 

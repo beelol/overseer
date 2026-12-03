@@ -906,7 +906,7 @@ async function activate(context) {
       const compatible = (model.accounts || []).filter(a => (a.harnesses || []).includes(harness));
       const statuses = compatible.map(a => model.profileStatus.get(a.id));
       const pPick = await vscode.window.showQuickPick(compatible.map((a, i) => ({ label: a.name, description: `${statuses[i]?.logged_in ? 'signed in' : 'not signed in'}${a.account?.email ? ' · ' + a.account.short : statuses[i]?.identity?.plan ? ' · ' + statuses[i].identity.plan : ''} · ${a.kind === 'follows-app' ? 'follows the desktop app (can change)' : 'fixed account'}`, detail: statuses[i]?.detail, p: model.profile(a.id) || { id: a.id, name: a.name }, ok: statuses[i]?.logged_in })),
-        { title: `New agent: account for ${hPick.label} (only compatible accounts; account login only, no API keys)` });
+        { title: `New agent: account for ${hPick.label} (only compatible accounts)` });
       if (!pPick) return;
       if (!pPick.ok) {
         const choice = await vscode.window.showWarningMessage(`${pPick.p.name} is not signed in.`, 'Sign In', 'Launch anyway');
@@ -958,6 +958,12 @@ async function activate(context) {
     await selectRun(created.run.id, { follow: vscode.workspace.getConfiguration('overseer').get('followNewRuns', true), keepConversation: false, force: undefined });
   }
 
+  // Both are Claude Code's own sign-in, in its terminal: Overseer never sees a key.
+  const CLAUDE_SIGN_INS = [
+    { label: '$(globe) Claude account', detail: 'Pro, Max, Team or Enterprise: usage comes from the plan.', apiKey: false },
+    { label: '$(key) API key', detail: 'Sign in to the Anthropic Console. Claude Code makes an API key and keeps it in the Keychain. Usage is billed per use by Anthropic.', apiKey: true },
+  ];
+
   async function signIn(profileId) {
     requireTrust();
     const profile = model.profile(profileId);
@@ -970,7 +976,14 @@ async function activate(context) {
       if (!how) return;
       device = how.device;
     }
-    const cmd = await client.request('profile.login_command', { id: profileId, device });
+    let apiKey = false;
+    if (profile?.harness === 'claude' && !profile.is_system) {
+      const how = await vscode.window.showQuickPick(CLAUDE_SIGN_INS, { title: `Sign in ${profile.name}` });
+      if (!how) return;
+      apiKey = how.apiKey;
+    }
+
+    const cmd = await client.request('profile.login_command', { id: profileId, device, api_key: apiKey });
     // OpenCode runs local models only: it has no sign-in.
     if (cmd.sign_in === false) { vscode.window.showInformationMessage(cmd.why || 'This agent needs no sign-in.'); return; }
     const terminal = vscode.window.createTerminal({ name: `Sign in: ${cmd.profile.name}`, shellPath: cmd.program, shellArgs: cmd.args, env: cmd.env });
@@ -1338,7 +1351,7 @@ async function activate(context) {
       // New Task's "Add account…" names its agent's provider (AC-309).
       let provider = arg?.provider || (arg?.providerId && (model.providers || []).find(p => p.id === arg.providerId));
       if (!provider) {
-        const pick = await vscode.window.showQuickPick((model.providers || []).map(p => ({ label: p.label, description: p.available ? (p.harnesses || []).join(', ') : 'unavailable', detail: p.available ? `Sign-in: ${p.sign_in}` : p.why, p })), { title: 'Add account: provider (account login only; no API keys)' });
+        const pick = await vscode.window.showQuickPick((model.providers || []).map(p => ({ label: p.label, description: p.available ? (p.harnesses || []).join(', ') : 'unavailable', detail: p.available ? `Sign-in: ${p.sign_in}` : p.why, p })), { title: 'Add account: provider' });
         if (!pick) return;
         provider = pick.p;
       }

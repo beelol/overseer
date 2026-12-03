@@ -875,7 +875,7 @@ As built, in `extension/src/continuity.js` (the host), `extension/media/continui
 - Ollama is only ever addressed at `127.0.0.1:11434`; an Overseer-started server binds loopback.
 - Downloads: models from the Ollama registry (or the configured mirror) only; Ollama itself only
   with a verified Developer ID signature; nothing else is executed from a download.
-- The credential rules are unchanged: no API keys, no forwarded `*_API_KEY`, `ANTHROPIC_*`,
+- The credential rules are unchanged: Overseer holds no API keys, and there are no forwarded `*_API_KEY`, `ANTHROPIC_*`,
   `OPENAI_*` or token variables. Local runs need none. Handoffs never move credentials between
   accounts.
 - With a local model the repository never leaves the machine; the chat's Local mark makes that

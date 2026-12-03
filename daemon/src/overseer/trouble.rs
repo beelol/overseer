@@ -470,7 +470,7 @@ impl Daemon {
             let name = p.name.clone();
             json!({"id": p.id, "name": name, "account": p.account, "words": crate::account_groups::account_words(&p), "provider": provider, "harness": p.harness, "group_id": g.id,
                    "enabled": on, "installed": installed, "signed_in": signed_in, "current": current, "outside": !inside,
-                   "tip": if p.is_system { json!(crate::accounts::COMPUTER_SIGN_IN) } else { Value::Null },
+                   "tip": p.account.as_ref().map(|shown| shown["tip"].clone()),
                    "next": next.as_ref().and_then(|t| t.profile_id.as_deref()) == Some(p.id.as_str())})
         }).collect();
         let groups: Vec<Value> = all_groups.iter().map(|g| json!({"id": g.id, "name": g.name, "enabled": g.enabled, "allowed": set.contains(&g.id)})).collect();
@@ -483,7 +483,8 @@ impl Daemon {
         json!({"next": next, "groups": groups, "grouped": all_groups.len() > 1, "accounts": accounts, "why": why})
     }
 
-    /// Signed-in accounts other than the run's, on its harness first.
+    /// Signed-in accounts other than the run's, on its harness first. Never one with an API key: the
+    /// owner picks that from the limit card's list (AC-350).
     pub(crate) fn other_accounts(&self, run: &Run) -> Vec<(String, String, String)> {
         let family = crate::daemon::profile_harness(&run.harness).to_string();
         let mine = run.profile_id.clone().unwrap_or_else(|| format!("system-{family}"));
@@ -494,7 +495,7 @@ impl Daemon {
         profiles
             .into_iter()
             .filter(|p| crate::account_groups::usable_for_task(&self.store.lock().unwrap().conn, &run.task_id, &p.id))
-            .filter(|p| crate::adapters::resolve_program(&p.harness).is_some() && self.profile_status(&p.id).map(|s| s["logged_in"] == true).unwrap_or(false))
+            .filter(|p| crate::adapters::resolve_program(&p.harness).is_some() && self.signed_in_for_automatic_use(&p.id))
             .take(3)
             .map(|p| { let name = crate::account_groups::account_words(&p); (p.id, name, p.harness) })
             .collect()

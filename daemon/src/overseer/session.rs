@@ -1093,8 +1093,10 @@ impl Daemon {
                 if let Some(h) = a["harness"].as_str() {
                     let on: Vec<&str> = [a["model"].as_str(), a["effort"].as_str(), a["permission_mode"].as_str()].into_iter().flatten().filter(|s| !s.is_empty()).collect();
                     line.push_str(&format!(" on {}{}", crate::handoff::harness_name(h), on.iter().map(|s| format!(" · {s}")).collect::<String>()));
-                    if let Some(p) = a["profile_id"].as_str().and_then(|p| self.profile(p).ok()).filter(|p| !p.is_system) {
-                        line.push_str(&format!(", account {}", p.name));
+                    if let Some(p) = a["profile_id"].as_str().and_then(|p| self.profile(p).ok()) {
+                        let uses_key = crate::api_key_accounts::uses_key(&self.store.lock().unwrap().conn, &p.id).unwrap_or(false);
+                        if uses_key { line.push_str(&format!(", account {} (API key, billed per use)", p.name)); }
+                        else if !p.is_system { line.push_str(&format!(", account {}", p.name)); }
                     }
                 }
                 // Auto's pick says why on the card (AC-237); what was named or the default is plain
@@ -1928,7 +1930,11 @@ impl Daemon {
             let store = self.store.lock().unwrap();
             (store.profiles()?, store.auto_mode_enabled()?)
         };
-        let mut lines: Vec<String> = profiles.iter().filter(|p| ["claude", "codex", "opencode"].contains(&p.harness.as_str())).map(|p| format!("{} · {} · {} · {}", p.id, p.name, p.harness, if p.is_system { "default" } else { "other" })).collect();
+        let mut lines: Vec<String> = profiles.iter().filter(|p| ["claude", "codex", "opencode"].contains(&p.harness.as_str())).map(|p| {
+            let uses_key = p.account.as_ref().is_some_and(|shown| shown["plan"] == crate::api_key_accounts::SHOWN);
+            let billing = if uses_key { " · API key, billed per use: only when the owner asks for this account" } else { "" };
+            format!("{} · {} · {} · {}{billing}", p.id, p.name, p.harness, if p.is_system { "default" } else { "other" })
+        }).collect();
         let installed: Vec<&str> = ["claude", "codex", "opencode"].into_iter().filter(|h| crate::adapters::resolve_program(h).is_some()).collect();
         lines.push(format!("Auto routing is {}. Installed: {}.", if auto { "on: a start that names nothing follows its pick" } else { "off: a start that names nothing runs on Overseer's own harness and the default account" }, if installed.is_empty() { "none".to_string() } else { installed.join(", ") }));
         Ok(lines.join("\n"))
@@ -2880,6 +2886,11 @@ impl Daemon {
                         let name = self.profile(pid).map(|p| p.name).unwrap_or_else(|_| pid.to_string());
                         bail!("the account {name} is signed out");
                     }
+                    // Overseer may name any account in a proposal; one with an API key needs the
+                    // owner's own yes to it (AC-350).
+                    if !Self::by_owner(by) {
+                        crate::api_key_accounts::require_automatic(&self.store.lock().unwrap().conn, pid)?;
+                    }
                 }
                 // What Overseer knows goes with the request (AC-231).
                 let context = self.start_context(a["repo"].as_str().unwrap_or(""), a["prompt"].as_str().unwrap_or(""));
@@ -3313,6 +3324,7 @@ fn why_words(why: &str, group: &str) -> String {
         "group_off" => "is in a group that is off".to_string(),
         "continuity_off" => "is turned off for Continuity and Auto".to_string(),
         "not_allowed" => "is not allowed here".to_string(),
+        "api_key" => "uses an API key, so only you can choose it".to_string(),
         _ => "can't be used now".to_string(),
     }
 }

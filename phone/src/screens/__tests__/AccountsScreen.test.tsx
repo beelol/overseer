@@ -246,10 +246,17 @@ describe('accounts: what it shows', () => {
     expect(at('accounts.usage.p-work.0')).toHaveTextContent(/5 hours · 100% used · resets /);
   });
 
-  test('an account set up with an API key is signed out, and says why', async () => {
+  test('a Claude account with an API key is signed in and says so', async () => {
+    await open([{ ...WORK, account: { provider: 'Claude', plan: 'API key', email: null, default: false, name: WORK.name, label: `Claude API key · ${WORK.name}`, short: `Claude API key · ${WORK.name}` } }], (mac) => {
+      mac.status['p-work'] = { logged_in: true, method: 'api_key' };
+    });
+    expect(at('accounts.state.p-work')).toHaveTextContent('Signed in · API key');
+  });
+
+  test('a ChatGPT account set up with an API key is signed out, and says why', async () => {
     await open([WORK], (mac) => {
       mac.status['p-work'] = {
-        logged_in: true,
+        logged_in: false,
         method: 'api-key (not allowed by Overseer)',
         detail: 'This profile uses an API key.',
       };
@@ -625,8 +632,8 @@ describe('accounts: what the Mac answers, read', () => {
       plan: null,
       apiKey: false,
     });
-    expect(readStatus({ logged_in: true, method: 'API key' })).toMatchObject({
-      signedIn: false,
+    expect(readStatus({ logged_in: true, method: 'api_key' })).toMatchObject({
+      signedIn: true,
       apiKey: true,
     });
     expect(readStatus(null)).toEqual({

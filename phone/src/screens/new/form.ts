@@ -98,7 +98,9 @@ export function choose(form: Form, choices: Choices, state: PhoneState): Chosen 
   const repo = choices.repos.find((r) => r.root === form.repo) ?? choices.repos.find((r) => r.root === last?.repo) ?? choices.repos[0] ?? null;
   const harness = choices.harnesses.find((h) => h.harness === form.harness) ?? choices.harnesses.find((h) => h.harness === last?.harness) ?? choices.harnesses[0] ?? null;
   const accounts = harness ? accountsFor(harness.harness, choices.accounts) : [];
-  const account = accounts.find((a) => a.id === form.account) ?? (form.account ? undefined : accounts.find((a) => a.id === last?.account && a.signedIn !== false)) ?? accounts[0] ?? null;
+  // An account with an API key is billed per use: only the owner picks it.
+  const choosable = accounts.filter((a) => a.plan !== 'API key');
+  const account = accounts.find((a) => a.id === form.account) ?? (form.account ? undefined : choosable.find((a) => a.id === last?.account && a.signedIn !== false)) ?? choosable[0] ?? null;
   const options = harness?.options;
   return {
     repo,

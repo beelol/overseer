@@ -87,7 +87,7 @@ const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
     check('Add Account lists providers: OpenAI/ChatGPT, Anthropic/Claude, OpenCode (local), Devin (unavailable)', ['OpenAI / ChatGPT', 'Anthropic / Claude', 'OpenCode (local models)', 'Devin'].every(p => providerRows.some(r => r.includes(p))) && providerRows.some(r => /Devin.*unavailable/.test(r)), providerRows);
     await cdp.type('Devin'); await delay(300); await cdp.key('Enter'); await delay(800);
     const devin = await cdp.waitFor(`[...document.querySelectorAll('.notification-toast')].map(t => t.innerText).find(t => /Devin is not available/.test(t)) || null`, 10000).catch(() => null);
-    check('Devin cannot be added (no account login; no API keys)', !!devin, devin);
+    check('Devin cannot be added (no sign-in Overseer can use)', !!devin, devin);
 
     // OpenAI account through the UI, signed in with the device-code flow.
     fs.writeFileSync(next, 'work:team');
@@ -107,6 +107,7 @@ const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
     await cdp.pick('Add account: provider', 'Anthropic');
     await cdp.input('Label for the Anthropic', 'Claude fixed');
     await toastButton('/Created Claude fixed/', 'Sign In');
+    await cdp.pick('Sign in Claude fixed', 'Claude account');
     const claude1 = await waitAccount('Claude fixed', SIGNED_IN);
     check('Anthropic account added and signed in through its own flow', /^Max · cla…@example\.invalid/.test(claude1 || ''), claude1);
     const desk1 = await accountRow(DESK, 'ChatGPT');

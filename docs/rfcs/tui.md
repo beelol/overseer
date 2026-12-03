@@ -76,7 +76,7 @@ answer what they ask without leaving the keyboard. It must stay a view onto the 
 | E | Archive a finished agent (y/n): it leaves the list and the grid, here and in VS Code; in Archived, restore it (T-34) |
 | / | Search agents by title, repository, harness, model, account or prompt (Esc clears) |
 | O / Ctrl-O | Phone access on or off / Devices: pair a phone, revoke, scope (Devices moved from `D` to Ctrl-O when `D` became dashboard mode, T-40) |
-| A | Accounts: sign-in status; `s` signs in (the provider's own login, in this terminal), `S` device code for ChatGPT |
+| A | Accounts: sign-in status; `s` signs in (the provider's own login, in this terminal), `S` device code for ChatGPT, or an API key for Claude |
 | S | Audio Mode: on or off, track, system voice, a private Commander folder, preview (the daemon plays) |
 | ctrl+v / ctrl+t / ctrl+a / ctrl+x (in `o`) | Voice Mode (T-35): on or off, mute, talk to Overseer or an agent, cancel the open spoken request; ctrl+y / ctrl+n answer a read-back or a plan that waits for a yes (else a proposal). The voice line on top shows the state and the words as they are heard; spoken requests are cards like typed ones |
 | ? | Help |
@@ -172,8 +172,8 @@ evidence/tui (`docs/verification/evidence/tui/README.md`).
 - [x] **T-16 — Accounts and sign-in.** `A` lists accounts by provider with their kind (follows the
   desktop app, or fixed) and sign-in status (plan and fingerprint, never tokens); `s` signs the
   selected account in with its provider's own login, run in this terminal while the TUI is
-  suspended, then resumes and refreshes; `S` uses ChatGPT's device code. Only that account's
-  folder is touched; no API keys. **Verify:** the panel's statuses; the real binary in a
+  suspended, then resumes and refreshes; `S` uses ChatGPT's device code, or Claude Code's
+  sign-in to the Anthropic Console for an API key. Only that account's folder is touched. **Verify:** the panel's statuses; the real binary in a
   terminal signs a fixed account in (fixture account CLI) and comes back, the daemon reports
   it signed in, and the desktop login is unchanged.
 - [x] **T-17 — Tool details in zoom.** In zoom, `e` expands every tool call to show its input
