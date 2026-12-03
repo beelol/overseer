@@ -152,8 +152,8 @@
       }
       // The mods that reach this agent next turn, your own harness settings included; opens the Applied view.
       if (msg.mods?.label) {
-        const mods = el('button', 'meta-item meta-mods'); mods.type = 'button'; mods.id = this.elementId('meta-mods');
-        mods.append(ui.icon('extensions', 'xs'), el('span', 'ellipsis', msg.mods.label));
+        const mods = el('button', msg.mods.warning ? 'meta-item meta-mods warning' : 'meta-item meta-mods'); mods.type = 'button'; mods.id = this.elementId('meta-mods');
+        mods.append(ui.icon(msg.mods.warning ? 'warning' : 'extensions', 'xs'), el('span', 'ellipsis', msg.mods.label));
         mods.title = msg.mods.title || ''; mods.setAttribute('aria-label', `Mods: ${msg.mods.label}. Open the Applied view`);
         mods.addEventListener('click', () => this.post({ type: 'openAppliedMods' }));
         items.push(mods);

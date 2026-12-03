@@ -10,7 +10,11 @@ pub const FILE_LIMIT: usize = 128;
 // Binary budgets are separate from the unchanged 1-MiB text budget.
 pub const ARTIFACT_LIMIT: usize = 4 * 1024 * 1024;
 pub const ARTIFACT_BUNDLE_LIMIT: usize = ARTIFACT_LIMIT;
+/// All of a turn's Mods text together, for a harness that takes it ahead of each message.
 pub const DELIVERY_LIMIT: usize = 32 * 1024;
+/// The same, for a harness with its own instructions channel. One launch argument carries it on
+/// Claude Code, so it stays well under macOS's 1-MiB argument limit.
+pub const NATIVE_DELIVERY_LIMIT: usize = 128 * 1024;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]

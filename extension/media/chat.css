@@ -13,6 +13,7 @@
 .chat-meta .meta-item { display: inline-flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .chat-meta .meta-item .logo { color: var(--ov-icon); }
 .chat-meta .meta-mods { border: 0; background: none; color: inherit; font: inherit; padding: 0; cursor: pointer; }
+.chat-meta .meta-mods.warning { color: var(--ov-waiting); }
 .chat-meta .meta-mods:hover, .chat-meta .meta-mods:focus-visible { color: var(--ov-link); text-decoration: underline; }
 .chat-actions { flex: none; display: flex; align-items: center; gap: 2px; }
 .chat-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; scroll-behavior: auto; }
