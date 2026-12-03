@@ -88,95 +88,13 @@ test('with nothing given and nothing on screen it offers a choice of top-level a
   assert.deepStrictEqual(stop, { choose: [] });
 });
 
-// Exercise the registered extension event handler, not a second formatter. A VS Code
-// notification can remain in its history after another surface answers the request.
+// No VSCodium pop-up about an agent: a permission is its Notice card, and the daemon's Mac banner
+// when Overseer is not focused (AC-240).
 const fs = require('fs');
 const extensionSource = fs.readFileSync(path.resolve(__dirname, '../../extension/src/extension.js'), 'utf8');
-const handlerStart = extensionSource.indexOf('  const STREAM_ONLY = ');
-const handlerEnd = extensionSource.indexOf('  const requireTrust = ', handlerStart);
-assert.ok(handlerStart >= 0 && handlerEnd > handlerStart, 'actual extension event-handler bounds');
-const { PermissionToasts } = require(path.resolve(__dirname, '../../extension/src/permission-toasts.js'));
-function notifications({ shown = [], active = false, live = true } = {}) {
-  const notices = [], navigation = [], refreshes = [];
-  let handler, replayed;
-  const run = { id: 'child', parent_run_id: 'parent', status: 'waiting_for_user' };
-  const root = { id: 'parent', title: 'Named agent', status: 'waiting_for_user' };
-  const client = { live, on(kind, callback) { assert.ok(['event', 'replayed'].includes(kind), kind); if (kind === 'event') handler = callback; else replayed = callback; } };
-  const currentModel = { run: id => id === run.id ? run : undefined, rootRun: () => root, scheduleRefresh: () => refreshes.push(true), refresh: async () => {} };
-  const vscode = { window: { showWarningMessage(message, action) {
-    const notice = { message, action };
-    notices.push(notice);
-    return { then(callback) { notice.choose = callback; } };
-  } } };
-  new Function('client', 'model', 'accountsSoon', 'vscode', 'onScreen', 'agentTitle', 'center', 'selectRun', 'outputs', 'PermissionToasts', 'say',
-    extensionSource.slice(handlerStart, handlerEnd))(client, currentModel, () => {}, vscode, () => shown, r => r.title,
-    { active, open: () => navigation.push(['center']) }, id => navigation.push(['select', id]),
-    { show: (id, options) => navigation.push(['output', id, options]) }, PermissionToasts, () => {});
-  return { event: handler, replayed: async () => { client.live = true; replayed?.(); await new Promise(resolve => setImmediate(resolve)); }, notices, navigation, refreshes, run, root };
-}
-
-// B4: a restart replays past events; an answered permission among them is not news.
-test('after a restart only a replayed permission still waiting is toasted', async () => {
-  const n = notifications({ live: false });
-  n.event({ kind: 'permission', run_id: 'child', payload: { tool: 'Write', request_id: 'old' } });
-  n.event({ kind: 'permission_answered', run_id: 'child', payload: { request_id: 'old', allow: true } });
-  n.event({ kind: 'permission', run_id: 'child', payload: { tool: 'Bash', request_id: 'finished-unanswered' } });
-  n.run.attention = undefined;
-  assert.strictEqual(n.notices.length, 0, 'nothing is toasted during the replay');
-  await n.replayed();
-  assert.deepStrictEqual(n.notices.map(x => x.message), [], 'answered or no longer waiting: no toast after the restart');
-  const w = notifications({ live: false });
-  w.run.attention = { kind: 'permission', request_id: 'waits', tool: 'Edit' };
-  w.event({ kind: 'permission', run_id: 'child', payload: { tool: 'Edit', request_id: 'waits' } });
-  await w.replayed();
-  assert.deepStrictEqual(w.notices.map(x => x.message), ['“Named agent” requested permission to use Edit.'], 'a request still waiting is toasted once the replay ends');
-});
-
-test('permission and question notifications describe historical events after resolution', () => {
-  const n = notifications();
-  n.event({ kind: 'permission', run_id: 'child', payload: { tool: 'Write' } });
-  n.event({ kind: 'permission', run_id: 'child', payload: { kind: 'question' } });
-  n.run.status = n.root.status = 'completed';
-  n.event({ kind: 'permission_answered', run_id: 'child', payload: { allow: true } });
-  n.event({ kind: 'status', run_id: 'child', payload: { status: 'completed' } });
-  assert.deepStrictEqual(n.notices.map(x => x.message), [
-    '“Named agent” requested permission to use Write.', '“Named agent” asked a question.'
-  ]);
-  assert.ok(n.notices.every(x => x.action === 'Show'));
-  assert.strictEqual(n.refreshes.length, 4, 'resolution still refreshes current model state');
-});
-
-test('automatic permissions and an onscreen parent remain quiet; another agent does not suppress the toast', () => {
-  const n = notifications();
-  n.event({ kind: 'permission', run_id: 'child', payload: { auto_allowed: true, tool: 'Read' } });
-  assert.strictEqual(n.notices.length, 0);
-  const visible = notifications({ shown: ['parent'] });
-  visible.event({ kind: 'permission', run_id: 'child', payload: { tool: 'Write' } });
-  assert.strictEqual(visible.notices.length, 0);
-  const other = notifications({ shown: ['other'] });
-  other.event({ kind: 'permission', run_id: 'child', payload: { tool: 'Write' } });
-  assert.strictEqual(other.notices.length, 1);
-});
-
-test('Show keeps center parent navigation after completion; dismissing does nothing', () => {
-  const n = notifications({ active: true });
-  n.event({ kind: 'permission', run_id: 'child', payload: { tool: 'Write' } });
-  n.run.status = n.root.status = 'completed';
-  n.notices[0].choose(undefined);
-  assert.deepStrictEqual(n.navigation, []);
-  n.notices[0].choose('Show');
-  assert.deepStrictEqual(n.navigation, [['center'], ['select', 'parent']]);
-});
-
-test('Show outside center retains exact actor output navigation and unknown-agent fallback', () => {
-  const n = notifications();
-  n.event({ kind: 'permission', run_id: 'child', payload: { tool: 'Write' } });
-  n.notices[0].choose('Show');
-  assert.deepStrictEqual(n.navigation, [['output', 'child', { preserveFocus: false }]]);
-  n.event({ kind: 'permission', run_id: 'missing', payload: {} });
-  assert.strictEqual(n.notices[1].message, 'An agent requested permission to use a tool.');
-  n.notices[1].choose('Show');
-  assert.deepStrictEqual(n.navigation[1], ['output', 'missing', { preserveFocus: false }]);
+test('a permission shows no VSCodium pop-up', () => {
+  assert.ok(!/requested permission to use/.test(extensionSource), 'no permission pop-up text');
+  assert.ok(!fs.existsSync(path.resolve(__dirname, '../../extension/src/permission-toasts.js')), 'the pop-up class is gone');
 });
 
 Promise.all(pending).then(() => {

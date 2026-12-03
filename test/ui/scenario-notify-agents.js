@@ -3,7 +3,7 @@
 // window opens behind the owner's apps, so it is not focused: a fixture permission, finish and
 // failure each write one entry naming the agent, with that agent's click URL. Opening that URL in
 // VS Code (Open URL, the same handler a click reaches) opens that native Agent independently. Inside VS Code the
-// permission toast names the agent and shows even while the Overseer view is open on another agent.
+// permission shows no VSCodium pop-up: it waits in the agent's own chat.
 // That notification is kept: answered in the agent's chat and the agent finished, its text in
 // Notifications still describes the request (not a wait), and its Show brings that agent forward.
 const fs = require('fs');
@@ -114,41 +114,25 @@ const { Session, makeRepo, latestVsix, delay, until, repoRoot } = require('./har
     await delay(800); await s.screenshot('notification-opens-chat-first-overseer-light');
     await s.colorTheme(cdp, 'Overseer Dark', `document.querySelector('.monaco-workbench').classList.contains('vs-dark')`).catch(error => s.note('dark theme: ' + error.message));
 
-    // Inside VS Code: the permission toast names the agent, even with the view open on another agent.
+    // Inside Overseer: no VSCodium pop-up about an agent. The permission waits in the agent's own
+    // chat (its Notice card, with Allow), and answering it there lets the agent finish.
     await cdp.command('Notifications: Clear All Notifications'); await delay(300);
     fs.writeFileSync(modeFile, 'permission');
     const other = s.ctl('task.create', { repo, harness: 'claude', prompt: 'write perm.txt', title: 'Add the release notes' });
     await waitFor(other.run.id, /waiting_for_user/);
-    const toast = await cdp.waitFor(`[...document.querySelectorAll('.notification-toast, .notifications-toasts .monaco-list-row')].map(t => t.innerText).find(t => /release notes/.test(t)) || null`, 30000).catch(() => null);
-    await s.screenshot('toast-names-the-agent');
-    check('the in-VS Code permission toast names the agent and shows while the Overseer view is open on another agent',
-      /“Add the release notes” requested permission to use Write/.test(toast || '')&&!!actor&&await actorTab()&&await actor.eval(`document.body.dataset.runId===${JSON.stringify(broken.run.id)}`)&&await view.eval(`window.__overseer.mode()==='composer'&&document.querySelector('#task').value===${JSON.stringify(primaryDraft)}`), { toast, showing: actor&&await actor.eval('document.body.dataset.runId') });
-
-    // The kept notification: answer the permission in the app and let the agent finish while its
-    // notification stays in Notifications. The kept text still describes the request (it does not
-    // say the agent is waiting), and its Show still goes to that agent.
-    const rowText = `[...document.querySelectorAll('.notifications-center .monaco-list-row')].map(r => r.innerText).find(t => /release notes/.test(t)) || null`;
+    await delay(3000);
+    const popups = await cdp.evalWorkbench(`[...document.querySelectorAll('.notification-toast, .notifications-toasts .monaco-list-row, .notifications-center .monaco-list-row')].map(t => t.innerText).filter(t => /release notes|requested permission/.test(t))`);
+    await s.screenshot('no-popup-for-a-permission');
+    check('a permission shows no VSCodium pop-up or Notifications entry', Array.isArray(popups) && popups.length === 0, { popups });
     await s.selectAgent('Add the release notes', { runId: other.run.id });
     const asker = await s.agentView(other.run.id, { view: 'chat' });
-    await asker.waitFor(`!!document.querySelector('#perm [data-permission="allow"]')`, 15000);
+    const waiting = await asker.waitFor(`!!document.querySelector('#perm [data-permission="allow"]')`, 15000).then(() => true, () => false);
+    await s.screenshot('permission-in-the-agent-chat');
+    check('the permission waits in the agent\'s own chat with Allow', waiting);
     await asker.eval(`document.querySelector('#perm [data-permission="allow"]').click()`);
     const answered = await waitFor(other.run.id, /completed|failed|interrupted/);
     const answeredEvent = s.ctl('events.list', { run_id: other.run.id, limit: 5000 }).events.find(e => e.kind === 'permission_answered');
     check('answering the permission from the agent\'s chat lets it finish', answered === 'completed' && answeredEvent?.payload?.allow === true, { answered, answeredEvent: answeredEvent?.payload });
-    // Leave that agent: Show must navigate back to it from another agent.
-    await s.selectAgent('Broken build', { runId: broken.run.id });
-    await cdp.command('Notifications: Show Notifications');
-    const kept = await cdp.waitFor(rowText, 15000, 'kept notification in Notifications').catch(() => null);
-    await s.screenshot('kept-notification-after-answer');
-    check('after the permission is answered and the agent has finished, its kept notification still describes the request without saying it is waiting',
-      /“Add the release notes” requested permission to use Write\./.test(kept || '') && !/waiting|is asking|needs your/i.test(kept || ''), { kept, status: run(other.run.id)?.status });
-    const show = await cdp.evalWorkbench(`(() => { const r = [...document.querySelectorAll('.notifications-center .monaco-list-row')].find(r => /release notes/.test(r.innerText)); const b = r && [...r.querySelectorAll('.monaco-button')].find(b => b.textContent.trim() === 'Show'); if (!b) return null; const x = b.getBoundingClientRect(); return { x: x.left + x.width / 2, y: x.top + x.height / 2 }; })()`);
-    const before = (await s.hostProbe.tabs()).filter(t => t.active).map(t => t.label);
-    if (show) await cdp.click(show.x, show.y);
-    const shownTab = await until(async () => (await s.hostProbe.tabs()).some(t => t.active && t.label === 'Agent: Add the release notes'), Boolean, 30000, 200);
-    const shownView = await cdp.webview(`document.body.dataset.embedded!=='true'&&document.body.dataset.runId===${JSON.stringify(other.run.id)}&&document.body.dataset.rendererState==='ready'`, 15000).then(() => true, () => false);
-    await s.screenshot('show-opens-the-agent');
-    check('the kept notification\'s Show, clicked after the agent finished, brings that agent forward', !!show && !before.includes('Agent: Add the release notes') && shownTab && shownView, { show, before, shownTab, shownView, tabs: (await s.hostProbe.tabs()).filter(t => t.active).map(t => t.label) });
     for (const id of [asks.run.id]) s.ctl('run.interrupt', { run_id: id });
   } catch (error) {
     s.note('ERROR ' + (error.stack || error.message)); result.error = error.message;

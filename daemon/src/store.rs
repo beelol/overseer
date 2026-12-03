@@ -583,6 +583,9 @@ impl Store {
             CREATE TABLE IF NOT EXISTS overseer_messages(
               seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL, session_id TEXT NOT NULL, ts INTEGER NOT NULL,
               source TEXT NOT NULL, surface TEXT, text TEXT NOT NULL, card TEXT);
+            -- An owner's message the daemon wrapped in its own notes for Overseer (a spoken request's
+            -- candidates and how to answer): the owner's own words alone, by message (AC-231).
+            CREATE TABLE IF NOT EXISTS overseer_message_words(message_id TEXT PRIMARY KEY, owner_words TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS overseer_proposals(
               id TEXT PRIMARY KEY, session_id TEXT NOT NULL, message_id TEXT, ts INTEGER NOT NULL, actions TEXT NOT NULL,
               state TEXT NOT NULL, source TEXT, answered_by TEXT, answered_ms INTEGER, surface TEXT, result TEXT, settle_until INTEGER, cause TEXT);
