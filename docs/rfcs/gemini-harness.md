@@ -139,7 +139,7 @@ names as a ToS violation, and its API-key route is the same as (a)'s.
 
 ## Draft (b), for the owner to choose instead or as well: Antigravity `agy`
 
-**Superseded on 2026-12-01.** Google's terms now allow calling the unmodified `agy` from another
+**Superseded.** Google's [terms](https://antigravity.google/terms) now allow calling the unmodified `agy` from another
 harness ([antigravity-terms](../harnesses/antigravity-terms.md)), and Overseer has an `antigravity`
 harness. The table above and this draft record what Google's pages said before.
 

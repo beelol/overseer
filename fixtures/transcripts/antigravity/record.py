@@ -3,7 +3,7 @@
 
   python3 fixtures/transcripts/antigravity/record.py <agy> <scratch folder>
 
-The owner approves this run first: each case is one paid turn on the signed-in Google account,
+Run it only when you mean to: each case is one paid turn on the signed-in Google account,
 run once, never retried. It runs the official, unmodified agy CLI the way Overseer does (`-p`,
 stream-json), in a new empty folder under the scratch folder, never in a repository.
 
