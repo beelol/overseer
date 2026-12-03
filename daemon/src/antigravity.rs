@@ -168,6 +168,13 @@ pub fn parse(v: &Value) -> Vec<Norm> {
             if let Some(reply) = result["response"].as_str().filter(|r| !r.is_empty()) {
                 out.push(Norm::FinalText(reply.to_string()));
             }
+            // What headless agy refused because it cannot ask (recorded: command-refused.jsonl). The
+            // run still ends as a SUCCESS, and a refused step as DONE with no error of its own.
+            let denied: Vec<String> = result["denied_actions"].as_array().into_iter().flatten()
+                .filter_map(|a| a["action"].as_str().or(a["display_name"].as_str())).map(str::to_string).collect();
+            if !denied.is_empty() {
+                out.push(Norm::Refused(denied));
+            }
             let status = text(&result["status"]);
             match status.as_str() {
                 // A stopped turn is an ERROR whose typed reason says so (recorded: interrupt.jsonl).
@@ -243,6 +250,23 @@ pub fn sign_in(program: &Path, env: &BTreeMap<String, String>, timeout: Duration
     sign_in_of(code, &stdout, &stderr)
 }
 
+/// Whether a tool step is what a `denied_actions` entry names: agy calls its shell tool
+/// `run_command` and that permission `command`; the others carry the tool's own name.
+pub fn is_action(tool: &str, action: &str) -> bool {
+    tool == action || (action == "command" && tool == "run_command")
+}
+
+/// What agy refused in a turn, in a few words.
+pub fn refused_words(actions: &[String]) -> String {
+    let commands = actions.iter().filter(|a| *a == "command").count();
+    match (commands, actions.len() - commands) {
+        (1, 0) => "Antigravity refused a command".into(),
+        (n, 0) => format!("Antigravity refused {n} commands"),
+        (0, 1) => "Antigravity refused a step".into(),
+        (_, _) => format!("Antigravity refused {} steps", actions.len()),
+    }
+}
+
 pub fn capabilities() -> Value {
     json!({
         "transport": "agy -p --output-format stream-json (Antigravity's headless CLI; one process per turn)",
@@ -314,6 +338,20 @@ mod tests {
         let unknown = recorded(include_str!("../../fixtures/transcripts/antigravity/unknown-model.jsonl"));
         assert!(unknown.iter().any(|n| matches!(n, Norm::Error { class, message, .. } if class == "other" && message.contains("no-such-model"))));
         assert!(matches!(unknown.last(), Some(Norm::TurnDone { ok: false, .. })));
+    }
+
+    #[test]
+    fn a_recorded_refusal_is_said_before_the_turn_ends() {
+        let out = recorded(include_str!("../../fixtures/transcripts/antigravity/command-refused.jsonl"));
+        let at = out.iter().position(|n| *n == Norm::Refused(vec!["command".into()])).expect("the typed refusal");
+        assert!(matches!(out[at + 1], Norm::TurnDone { .. }));
+        assert!(is_action("run_command", "command") && is_action("write_file", "write_file") && !is_action("write_file", "command"));
+        assert_eq!(refused_words(&["command".into()]), "Antigravity refused a command");
+        assert_eq!(refused_words(&["command".into(), "command".into()]), "Antigravity refused 2 commands");
+        assert_eq!(refused_words(&["command".into(), "write_file".into()]), "Antigravity refused 2 steps");
+        for done in [include_str!("../../fixtures/transcripts/antigravity/reply.jsonl"), include_str!("../../fixtures/transcripts/antigravity/tool-write.jsonl")] {
+            assert!(!recorded(done).iter().any(|n| matches!(n, Norm::Refused(_))));
+        }
     }
 
     /// Both answers are agy 1.5.21's own, recorded: signed in, and with an empty home folder.

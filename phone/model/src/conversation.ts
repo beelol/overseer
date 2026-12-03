@@ -755,6 +755,8 @@ const failedOf = (t: ToolState): boolean => !!(t.isError || /failed|error|declin
 function resultOf(t: ToolState, d: ToolDescription, c: Conversation): ToolResult {
   const st = String(t.reported || t.status || '');
   const running = !st || /running|started|inProgress|in_progress/.test(st);
+  // A declined step never ran: the harness or the user refused it.
+  if (st === 'declined') return { state: 'failed', text: TEXT.conversation.refusedResult };
   if (failedOf(t)) {
     const exit = /exit (\d+)/.exec(t.summary || '');
     return { state: 'failed', text: exit && exit[1] !== '0' ? TEXT.conversation.exit(exit[1] as string) : TEXT.conversation.failedResult };
@@ -1395,10 +1397,12 @@ function add(w: Work, ev: DaemonEvent): void {
       // A turn the user stopped reads "Stopped"; a failed one shows its reason once.
       const ok = !!p['ok'];
       const stopped = !ok && w.c.stopping;
-      const word = ok ? t.done : stopped ? t.stopped : t.failed;
+      // What a harness refused by itself in the turn: said instead of "Done".
+      const refused = ok && typeof p['refused'] === 'string' ? p['refused'] : '';
+      const word = refused || (ok ? t.done : stopped ? t.stopped : t.failed);
       // The harness's words in plain words (AC-245).
       const reason = !ok && !stopped && !turn.hadError && p['summary'] ? plain(String(p['summary']).split('\n')[0], 400).slice(0, 160) : '';
-      const change: Writable<Partial<FooterRow>> = { state: ok ? 'ok' : stopped ? 'stopped' : 'fail', icon: ok ? 'check' : stopped ? 'circle-slash' : 'error', text: reason ? `${word}: ${reason}` : word };
+      const change: Writable<Partial<FooterRow>> = { state: refused || stopped ? 'stopped' : ok ? 'ok' : 'fail', icon: refused || stopped ? 'circle-slash' : ok ? 'check' : 'error', text: reason ? `${word}: ${reason}` : word };
       if (p['summary'] && !ok) change.tooltip = plain(p['summary'], 400);
       w.c.stopping = false;
       const end = eventTime(ev);

@@ -11,7 +11,8 @@ What it writes here, for each case: `<case>.jsonl`, with what agy printed on std
 and `<case>.meta.json`, with the exit code, agy's version and its stderr. Emails, paths and
 UUIDs are replaced, and each conversation id becomes {{CONVERSATION}}. `models.stdout.txt`
 holds what `agy models` printed, which is not a turn; `models-signed-out.stderr.txt` is the same
-command's answer with an empty home folder."""
+command's answer with an empty home folder. `command-refused` is not made here: it is the end of one
+turn Overseer ran, whose command agy refused."""
 import json, os, re, signal, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))

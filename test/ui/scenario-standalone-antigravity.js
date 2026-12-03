@@ -25,6 +25,15 @@ if (process.argv[2] === 'models') {
   if (fs.existsSync(${JSON.stringify(signedOut)})) { process.stderr.write(read('models-signed-out.stderr.txt')); process.exit(1); }
   process.stdout.write(read('models.stdout.txt')); process.exit(0);
 }
+// A refused command: the recorded write's lines up to its step, as agy's shell step, then the recorded
+// end of a turn whose command agy refused (that turn's own step lines were not kept).
+if (process.argv.some(a => a.includes('rev-parse'))) {
+  const step = read('tool-write.jsonl').trim().split('\\n').slice(0, 5).map(l => JSON.parse(l));
+  for (const { step_update: u } of step) if (u && u.tool_info) { u.tool_name = u.tool_info.name = 'run_command'; u.tool_info.parameters = { CommandLine: 'git rev-parse HEAD > head.txt' }; }
+  for (const r of step) console.log(JSON.stringify(r).split('{{CWD}}').join(process.cwd()));
+  process.stdout.write(read('command-refused.jsonl')); process.stderr.write(JSON.parse(read('command-refused.meta.json')).stderr);
+  process.exit(0);
+}
 const file = path.join(process.cwd(), 'hello.txt');
 fs.writeFileSync(file, 'hi\\n');
 const rows = read('tool-write.jsonl').trim().split('\\n').map(l => JSON.parse(l)), first = {};
@@ -102,6 +111,16 @@ for (const r of rows) console.log(JSON.stringify(r).split('{{CWD}}').join(file))
     const shown = await agent.waitFor(`(() => { const n = (document.body.innerText.match(/Created hello\\.txt/g) || []).length; return n ? { n, account: document.querySelector('#agent-account')?.textContent } : null; })()`, 15000).catch(() => null);
     check('the agent shows its reply once, on the Antigravity account', shown && shown.n === 1 && /Antigravity/.test(shown.account), shown);
     await s.screenshot('agent');
+
+    // ---------- A command agy refuses by itself: the step and the turn say so.
+    const no = s.ctl('task.create', { repo, harness: 'antigravity', profile_id: 'system-antigravity', model: 'gemini-4-hydrogen-low', prompt: 'Run git rev-parse HEAD and save it to head.txt.', title: 'Save the commit id' }).run.id;
+    await until(() => s.ctl('state').runs.find(r => r.id === no)?.status, v => v === 'completed', 20000, 300);
+    await s.selectAgent('Save the commit id', { settle: 500 });
+    const chat = await cdp.webview(`document.body.dataset.runId === ${JSON.stringify(no)} && !!document.querySelector('#view-mode')`);
+    await chat.eval(`document.querySelector('[data-view="chat"]')?.click()`);
+    const refused = await chat.waitFor(`(() => { const end = document.querySelector('.turn-foot .done')?.textContent; return end ? { end, step: document.querySelector('.tool-result')?.textContent.trim() } : null; })()`, 15000).catch(() => null);
+    check('a refused command reads refused, and the turn says Antigravity refused it', refused && refused.step === 'refused' && refused.end === 'Antigravity refused a command', refused);
+    await s.screenshot('refused');
   } catch (e) { result.error = String(e && e.stack || e); s.note('ERROR', result.error); await s.screenshot('error').catch(() => {}); }
   finally {
     s.writeLog(); s.writeScenarioResult(result);

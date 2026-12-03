@@ -18,15 +18,23 @@ fn antigravity() -> A {
     let r = tmp();
     let fixtures = repo_root().join("fixtures/transcripts/antigravity");
     let (agy, at) = (r.path().join("agy"), r.path().display().to_string());
-    std::fs::write(&agy, format!(r#"#!/bin/sh
+    std::fs::write(&agy, format!(r##"#!/bin/sh
 f="{f}"
 case "$1" in
   --version) echo 1.5.21; exit 0 ;;
   models) if [ -e "{at}/signed-out" ]; then cat "$f/models-signed-out.stderr.txt" >&2; exit 1; fi; cat "$f/models.stdout.txt"; exit 0 ;;
 esac
 for a in "$@"; do printf '%s\n' "$a" >> "{at}/args"; done
+# A refused command: the recorded write's lines up to its step, as the shell step agy names
+# run_command, then the recorded end of a turn whose command agy refused. (That turn's own step
+# lines were not kept.) "two" has a second command, with one refusal listed.
+command() {{ sed -n "$1" "$f/tool-write.jsonl" | sed -e 's#"write_file"#"run_command"#g' -e 's#"Path":"{{{{CWD}}}}"#"CommandLine":"git rev-parse HEAD"#' -e "s#\"step_index\":2#\"step_index\":$2#"; }}
+case "$*" in
+  *"run two"*) command 1,5p 2; command 4,5p 3; cat "$f/command-refused.jsonl"; exit 0 ;;
+  *"run one"*) command 1,5p 2; cat "$f/command-refused.jsonl"; exit 0 ;;
+esac
 case "$*" in *--conversation*) cat "$f/resume.jsonl" ;; *) cat "$f/tool-write.jsonl" ;; esac
-"#, f = fixtures.display())).unwrap();
+"##, f = fixtures.display())).unwrap();
     std::fs::set_permissions(&agy, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     let d = Daemon::start(&[("OVERSEER_ANTIGRAVITY_PATH", agy.to_str().unwrap())]);
     let repo = repo(&r.path().join("repo"));
@@ -72,4 +80,32 @@ fn a_task_runs_in_accept_edits_shows_each_message_once_and_resumes_its_conversat
     assert_eq!(a.replies(&run)[1], "ready");
     let args = std::fs::read_to_string(a.r.path().join("args")).unwrap();
     assert!(args.contains("--conversation\n{{CONVERSATION}}\n"), "{args}");
+}
+
+#[test]
+fn a_refused_command_shows_as_refused_and_the_turn_says_so() {
+    let a = antigravity();
+    let run = |prompt: &str| {
+        let created = a.d.call("task.create", json!({"repo": a.repo, "harness": "antigravity", "profile_id": "system-antigravity", "prompt": prompt, "title": prompt}));
+        assert_eq!(created["launch_error"], Value::Null, "{created}");
+        let run = run_id(&created);
+        a.d.wait_done(&run, 30);
+        a.d.events(&run)
+    };
+    let of = |events: &[Value], kind: &str| events.iter().filter(|e| e["kind"] == kind).map(|e| e["payload"].clone()).collect::<Vec<_>>();
+
+    let events = run("run one command");
+    let step = of(&events, "tool_result").pop().unwrap();
+    assert_eq!((step["status"].as_str(), step["is_error"].as_bool()), (Some("declined"), Some(false)), "{step}");
+    let tool = of(&events, "tool").pop().unwrap();
+    assert_eq!((tool["name"].as_str(), tool["id"].clone()), (Some("run_command"), step["id"].clone()));
+    assert!(tool["summary"].as_str().unwrap().ends_with("[declined]"), "{tool}");
+    assert_eq!(of(&events, "turn_done")[0]["refused"], "Antigravity refused a command");
+    let told = of(&events, "output").into_iter().find(|p| p["declined_request"].is_string()).expect("told as other refusals are");
+    assert!(told["owner_facing"] == true && told["text"].as_str().unwrap().starts_with("Antigravity refused a command"), "{told}");
+
+    // Two commands, one refusal: agy does not say which, so neither is marked; the turn says it.
+    let events = run("run two commands");
+    assert!(of(&events, "tool_result").iter().all(|p| p["status"] != "declined"));
+    assert_eq!(of(&events, "turn_done")[0]["refused"], "Antigravity refused a command");
 }

@@ -81,6 +81,9 @@ pub enum Norm {
     /// The turn's last message, which the harness repeats at its end: stored only when its
     /// streamed pieces were not.
     FinalText(String),
+    /// What a harness that cannot ask refused by itself in this turn, as its typed result lists it
+    /// (Antigravity's `denied_actions`): each action's name.
+    Refused(Vec<String>),
     /// A new text block of the main agent's reply begins: what was streaming before is done.
     TextBlockStart,
     /// Line was recognized structurally but carries no user-visible content.

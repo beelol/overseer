@@ -556,7 +556,9 @@
       const exited = !failed && code !== null && code !== 0;
       const running = !st || /running|started|inProgress|in_progress/.test(st);
       const r = card.statusEl; r.className = 'tool-result'; r.replaceChildren();
-      if (failed) { r.classList.add('bad'); r.append(ui.icon('error', 'xs'), el('span', null, 'failed')); }
+      // A declined step never ran: the harness or the user refused it.
+      if (failed && st === 'declined') { r.classList.add('bad'); r.append(ui.icon('circle-slash', 'xs'), el('span', null, 'refused')); }
+      else if (failed) { r.classList.add('bad'); r.append(ui.icon('error', 'xs'), el('span', null, 'failed')); }
       else if (exited) { r.classList.add('exited'); r.append(el('span', null, `exit ${code}`)); }
       else if (running && !this.finishedTurn(card)) { r.classList.add('run'); r.append(el('span', 'mini-dot')); }
       else if (card.desc && (card.desc.added || card.desc.removed)) { r.append(el('span', 'add', `+${card.desc.added || 0}`), el('span', 'del', `−${card.desc.removed || 0}`)); }
@@ -847,11 +849,13 @@
           const t = this.turn(); t.foot.hidden = false; t.ended = true;
           // A turn the user stopped reads "Stopped"; a failed one shows its reason once.
           const stopped = !p.ok && this.stopping;
-          const label = p.ok ? 'Done' : stopped ? 'Stopped' : 'Failed';
+          // A harness that cannot ask refused something by itself: the turn says so, never just "Done".
+          const refused = p.ok && typeof p.refused === 'string' ? p.refused : '';
+          const label = refused || (p.ok ? 'Done' : stopped ? 'Stopped' : 'Failed');
           const said = t => (window.OverseerPlain ? window.OverseerPlain.plain(t, 400) : t);
           const reason = !p.ok && !stopped && !t.hadError && p.summary ? said(String(p.summary).split('\n')[0]).slice(0, 160) : '';
-          t.done.replaceChildren(ui.icon(p.ok ? 'check' : stopped ? 'circle-slash' : 'error', 'xs'), el('span', null, reason ? `${label}: ${reason}` : label));
-          t.done.className = 'done ' + (p.ok ? 'ok' : stopped ? 'stopped' : 'fail');
+          t.done.replaceChildren(ui.icon(refused ? 'circle-slash' : p.ok ? 'check' : stopped ? 'circle-slash' : 'error', 'xs'), el('span', null, reason ? `${label}: ${reason}` : label));
+          t.done.className = 'done ' + (refused ? 'refused' : p.ok ? 'ok' : stopped ? 'stopped' : 'fail');
           if (p.summary && !p.ok) t.done.title = said(p.summary);
           // A failed turn offers Retry: the same turn sent once more (never a second copy of the
           // message). Only the latest turn has it; a new turn or the retry itself takes it away.

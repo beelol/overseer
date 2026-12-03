@@ -63,7 +63,7 @@
 .turn-foot { display: flex; align-items: center; gap: var(--ov-space-3); color: var(--ov-muted); font-size: var(--ov-font-sm); padding-top: 2px; }
 .turn-foot .done { display: inline-flex; align-items: center; gap: 4px; }
 .turn-foot .done.ok .codicon { color: var(--ov-done); }
-.turn-foot .done.fail { color: var(--ov-failed); }
+.turn-foot .done.fail, .turn-foot .done.refused { color: var(--ov-failed); }
 .turn-foot .done.stopped { color: var(--ov-muted); }
 .turn-foot .turn-retry { font-size: var(--ov-font-sm); }
 .turn-foot .dur:empty, .turn-foot .usage:empty { display: none; }

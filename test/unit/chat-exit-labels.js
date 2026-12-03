@@ -29,17 +29,17 @@ const dom = new JSDOM('<main id="host"></main>', { runScripts: 'outside-only' })
 try {
   const { window } = dom;
   for (const name of ['ui.js', 'logos.js', 'plain-words.js', 'markdown.js', 'account-groups-text.js', 'account-tree.js', 'notice-model.js', 'notice-card.js', 'conversation-text.js', 'continuity-text.js', 'continuity.js', 'conversation.js']) window.eval(media(name));
-  const render = events => {
+  const render = (events, done = { ok: true }) => {
     const box = window.document.createElement('main');
     const conv = new window.OverseerConversation(box, { post: () => {} });
     conv.setRun({ run: { id: 'r-1', status: 'completed', harness: 'codex', pending_requests: [] }, children: [] });
     let seq = 0;
     conv.add({ seq: ++seq, run_id: 'r-1', kind: 'turn_started', ts: Date.now(), payload: { turn: { n: 1, prompt: 'check' } } });
     for (const e of events) conv.add({ seq: ++seq, run_id: 'r-1', kind: e.kind, ts: Date.now(), payload: e.payload });
-    conv.add({ seq: ++seq, run_id: 'r-1', kind: 'turn_done', ts: Date.now(), payload: { ok: true } });
+    conv.add({ seq: ++seq, run_id: 'r-1', kind: 'turn_done', ts: Date.now(), payload: done });
     const results = [...box.querySelectorAll('.tool-result')].map(r => ({ text: r.textContent.trim(), bad: r.classList.contains('bad'), exited: r.classList.contains('exited') }));
     const head = box.querySelector('.steps-head');
-    return { results, head: head ? head.textContent : '', failed: box.querySelector('.steps-failed')?.textContent, exited: box.querySelector('.steps-exited')?.textContent };
+    return { results, end: box.querySelector('.turn-foot .done')?.textContent, head: head ? head.textContent : '', failed: box.querySelector('.steps-failed')?.textContent, exited: box.querySelector('.steps-exited')?.textContent };
   };
 
   // Three commands that ran and answered non-zero, one that passed: no red, a neutral count.
@@ -62,9 +62,16 @@ try {
     ...recorded.map(e => ({ kind: e.kind, payload: e.payload })),
     ...codex('d3', 'cargo test', 'failed', 101, false),
   ]);
-  assert.deepEqual(refused.results.map(r => [r.text, r.bad]), [['failed', true], ['failed', true], ['failed', true], ['exit 101', false]], JSON.stringify(refused.results));
+  assert.deepEqual(refused.results.map(r => [r.text, r.bad]), [['refused', true], ['failed', true], ['failed', true], ['exit 101', false]], JSON.stringify(refused.results));
   assert.equal(refused.failed, '3 failed');
   assert.equal(refused.exited, '1 exited non-zero');
+
+  // A harness that cannot ask refused a command by itself (Antigravity): the step and the turn say
+  // so; an ordinary turn still says Done.
+  const alone = render([...codex('d4', 'git rev-parse HEAD', 'declined', null, false)], { ok: true, refused: 'Antigravity refused a command' });
+  assert.deepEqual(alone.results.map(r => [r.text, r.bad]), [['refused', true]]);
+  assert.equal(alone.end, 'Antigravity refused a command');
+  assert.equal(ran.end, 'Done');
 
   // The muted colour comes from the design tokens, the red only on real failures.
   const css = media('chat.css');
