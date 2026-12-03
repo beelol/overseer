@@ -37,6 +37,7 @@ case "$1" in
   --version) echo 1.5.21; exit 0 ;;
 esac
 if [ -e "{at}/signed-out" ]; then export AGY_REPLAY_SIGNED_OUT=1; fi
+if [ -e "{at}/effort-change" ]; then export AGY_REPLAY_EFFORT_CHANGE="$(cat "{at}/effort-change")"; fi
 AGY_REPLAY_LOG="{at}/received" exec node "$f/antigravity-acp/replay.js" "$@"
 "##, f = fixtures.display())).unwrap();
     std::fs::set_permissions(&agy, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
@@ -454,3 +455,30 @@ fn a_message_during_a_turn_is_queued_and_the_capabilities_are_agys_own() {
     assert!(prompts[1].contains(MISSING), "the queued message is the next prompt: {prompts:?}");
     assert!(a.replies(&run).iter().any(|r| r == "checked."), "{:?}", a.replies(&run));
 }
+
+#[test]
+fn agys_own_thought_level_change_becomes_the_agents_effort() {
+    let a = antigravity();
+    let run = a.start(CREATE_B, "acceptEdits", json!({"effort": "low"}));
+    assert_eq!(a.d.wait_done(&run, 30)["status"], "completed");
+    let effort = |a: &A| a.d.call("state", json!({}))["runs"].as_array().unwrap().iter().find(|r| r["id"] == run).unwrap()["effort"].clone();
+    assert_eq!(effort(&a), "low");
+    // agy's answer to the bridge's own thought level is not a change.
+    assert!(a.kinds(&run, "overseer_action").is_empty(), "{:?}", a.kinds(&run, "overseer_action"));
+
+    // agy says its thought level is high now (its recorded update): the agent's effort is high,
+    // the change is in its record as agy's, and the next turn asks agy for high.
+    std::fs::write(a.r.path().join("effort-change"), "high").unwrap();
+    a.follow_up(&run, MISSING, 2);
+    a.d.wait_done(&run, 30);
+    assert_eq!(effort(&a), "high");
+    let changes = a.kinds(&run, "overseer_action");
+    assert_eq!(changes.len(), 1, "{changes:?}");
+    assert_eq!((changes[0]["effort"].as_str(), changes[0]["by"].as_str()), (Some("high"), Some("harness")));
+    std::fs::remove_file(a.r.path().join("effort-change")).unwrap();
+    a.follow_up(&run, MISSING, 3);
+    a.d.wait_done(&run, 30);
+    let levels: Vec<Value> = a.sent("session/set_config_option").into_iter().filter(|p| p["configId"] == "thought_level").map(|p| p["value"].clone()).collect();
+    assert_eq!(levels.last(), Some(&json!("high")), "{levels:?}");
+}
+

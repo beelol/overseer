@@ -4274,6 +4274,20 @@ impl Daemon {
             Norm::Commands(list) => {
                 ev("harness_commands", "harness", "exact", list, None)?;
             }
+            // The harness changed its own effort (AC-362): the agent's effort follows it, for this
+            // and its next turns, and the change is in its record as the harness's.
+            Norm::Effort(effort) => {
+                let launch: Value = store.conn.query_row("SELECT launch FROM runs WHERE id=?1", [&run.id], |r| r.get::<_, Option<String>>(0))?
+                    .and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
+                let mut launch = if launch.is_object() { launch } else { json!({"generic": {}}) };
+                let generic = if launch.get("generic").is_some() { &mut launch["generic"] } else { &mut launch };
+                if !generic["opts"].is_object() {
+                    generic["opts"] = json!({});
+                }
+                generic["opts"]["effort"] = json!(effort);
+                store.conn.execute("UPDATE runs SET launch=?2, effort=?3 WHERE id=?1", rusqlite::params![run.id, launch.to_string(), effort])?;
+                ev("overseer_action", "harness", "exact", json!({"action": "effort", "effort": effort, "by": "harness", "harness": run.harness}), None)?;
+            }
             // G3: how full the agent's context window is, from the harness's own numbers only.
             Norm::Context(c) => {
                 if c["compacted"] == true {
