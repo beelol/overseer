@@ -82,7 +82,7 @@ class ModsPanel {
     const uri = vscode.Uri.file(found.path);
     try { await vscode.workspace.fs.stat(uri); } catch { vscode.window.showInformationMessage(`${found.path} does not exist yet. The harness reads it once you create it.`); return; }
     if (found.folder) await vscode.commands.executeCommand('revealFileInOS', uri);
-    else await vscode.commands.executeCommand('vscode.open', uri, { preview: false });
+    else await this.files.show(uri);
   }
   async confirm(title, detail, label) { return await vscode.window.showWarningMessage(title, { modal: true, detail }, label) === label; }
   async handle(m = {}) {

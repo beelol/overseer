@@ -303,9 +303,16 @@ async function activate(context) {
   const overseerWindow = new OverseerWindow({ context, center, arrangement, log: say,
     handlers: { focusedAgent, selectNow: (id, opts) => selectRunNow(id, opts), select: (id, opts) => { selectedRun = id; return selectRun(id, opts); }, backToOverseer: () => backToOverseer() } });
   const standaloneWindows = new (require('./standalone-windows').StandaloneWindows)({ context, center, grid: agentGrid, review, model, arrangement, log: say, viewChanges: () => selectionOperation, chrome: standaloneChrome, outputs });
-  // No fixed slot of the standalone app ever holds a native editor: files open in the Agent view.
-  const standaloneSlots = new (require('./standalone-slots').StandaloneSlots)({ context, model, review, arrangement, log: say, selected: () => arrangement.runId || selectedRun });
+  // The File window: files opened beside and Overseer's own documents, in VSCodium's real editor.
+  const fileWindow = new (require('./file-window').FileWindow)({ context, windows: standaloneWindows, model, log: say });
+  standaloneWindows.files = fileWindow;
+  if (require('./test-hooks').testHook('OVERSEER_TEST_EDITOR_ROUTES') === '1') context.subscriptions.push(vscode.commands.registerCommand('overseer.test.openInSlot', (file, column) => fileWindow.testOpenInSlot(file, column)));
+  // No fixed slot of the standalone app ever holds a plain editor: a click shows a file in the
+  // Agent view, and anything else that lands in a slot moves to the File window or a window of its own.
+  const standaloneSlots = new (require('./standalone-slots').StandaloneSlots)({ context, model, review, arrangement, log: say, selected: () => arrangement.runId || selectedRun,
+    files: fileWindow, queue: step => standaloneWindows.enqueue(step, { propagate: true }), relayout: () => standaloneWindows.fixedLayout() });
   review.slots = standaloneSlots; head.slots = standaloneSlots;
+  review.files = fileWindow; head.files = fileWindow; autoUsage.files = fileWindow; mods.files = fileWindow;
   // Standalone: Mods and the other tool panels open in windows of their own, never a slot.
   if (standaloneWindows) { mods.windows = standaloneWindows; voicePack.windows = standaloneWindows; }
   // In the Overseer window Overseer's views take the whole editor area (the owner's layout is their folder window's).
@@ -597,7 +604,8 @@ async function activate(context) {
     if (p.action === 'show_work') { await showWork(runId); return; }
     if (p.action === 'open_file' && p.path) {
       if (await standaloneSlots.show(p.path, { from: 'diffs' }).catch(() => false)) return;
-      await vscode.window.showTextDocument(vscode.Uri.file(p.path), { preview: false, viewColumn: vscode.ViewColumn.Beside });
+      // A path outside every agent's worktree: the File window.
+      await fileWindow.show(p.path);
       return;
     }
     if (p.action === 'open_worktree' && p.path) {
@@ -617,6 +625,16 @@ async function activate(context) {
     const shown = await standaloneSlots.show(rel, { runId, from: view });
     if (!shown) throw new Error(`${rel} could not be shown: open its agent first.`);
   }
+  /** An agent's file, `{ runId, path }` (relative to its worktree), or an absolute `{ path }`. */
+  function besidePath({ runId, path: file }) {
+    if (!file) throw new Error('No file to open beside.');
+    if (require('path').isAbsolute(file)) return file;
+
+    const run = model.run(runId);
+    const root = run && model.workspace?.(run.workspace_id)?.path;
+    if (!root) throw new Error(`${file} could not be opened beside: its agent has no worktree.`);
+    return require('path').join(root, file);
+  }
   /** The agent whose Code or Diffs the owner is in, if any. */
   function codeInView() {
     const [session] = [...review.manager.panels].find(([, panel]) => panel.active) || [];
@@ -624,7 +642,8 @@ async function activate(context) {
     const view = runId && head.modeFor(runId);
     return ['follow', 'diffs'].includes(view) ? { runId, view } : undefined;
   }
-  const findFiles = new (require('./find-files').FindFiles)({ model, viewed: () => arrangement.runId || selectedRun, inView: codeInView, open: file => guard(openAgentFile)(file) });
+  const findFiles = new (require('./find-files').FindFiles)({ model, viewed: () => arrangement.runId || selectedRun, inView: codeInView, open: file => guard(openAgentFile)(file),
+    beside: file => vscode.commands.executeCommand('overseer.files.openBeside', file) });
 
   // When a request starts a single agent, the view slides aside and shows it working (AC-226),
   // unless the owner turned "Show the agent I start" off.
@@ -1445,7 +1464,7 @@ async function activate(context) {
       const doc = await vscode.workspace.openTextDocument({ language: 'markdown', content: '# Harness capabilities (reported by this Overseer build)\n\n' + list.map(h =>
         `## ${h.harness} ${h.version || ''}\n\nExecutable: \`${h.program || 'n/a'}\` (${h.installed ? 'installed' : 'not installed'})\n\n` + Object.entries(h.capabilities).map(([k, v]) => `- **${k}**: ${v}`).join('\n')).join('\n\n') +
         '\n\n## Not integrated\n\n- **Gemini CLI**: not installed on this machine; no adapter yet.\n- **Devin**: skipped — no account-login CLI path without API keys/personal access tokens was available.\n' });
-      await vscode.window.showTextDocument(doc, { preview: true });
+      await fileWindow.show(doc);
     })),
     vscode.commands.registerCommand('overseer.stopAll', guard(stopAll)),
     vscode.commands.registerCommand('overseer.audioMode', guard(async () => {
@@ -1638,6 +1657,13 @@ async function activate(context) {
       const pick = await chooseAgent('Switch to agent');
       if (pick) await selectRun(pick.run.id);
     })),
+    // The File window (⌘-click, ⌘Enter, Open beside), and ⌘N and ⌘O kept out of the main window's pieces.
+    vscode.commands.registerCommand('overseer.files.openBeside', guard(target => fileWindow.show(besidePath(target || {}), { line: target?.line }))),
+    vscode.commands.registerCommand('overseer.files.newUntitled', guard(() => fileWindow.newUntitled())),
+    vscode.commands.registerCommand('overseer.files.open', guard(async () => {
+      const picked = await vscode.window.showOpenDialog({ canSelectMany: true, openLabel: 'Open beside' });
+      for (const uri of picked || []) await fileWindow.show(uri);
+    })),
     vscode.commands.registerCommand('overseer.findFile', guard(() => findFiles.find())),
     vscode.commands.registerCommand('overseer.findFileEverywhere', guard(() => findFiles.findEverywhere())),
     vscode.commands.registerCommand('overseer.findFile.chooseAgent', guard(() => findFiles.chooseForActive?.())),
@@ -1667,7 +1693,7 @@ async function activate(context) {
     vscode.commands.registerCommand('overseer.showLog', guard(async () => {
       const file = require('./standalone-only').channelLogFile(context.logUri?.fsPath);
       if (!file) { vscode.window.showWarningMessage('Overseer has not written its log yet. Try again in a moment.'); return; }
-      await standaloneWindows.openDocumentWindow(vscode.Uri.file(file));
+      await fileWindow.show(vscode.Uri.file(file), { end: true });
     })),
     vscode.commands.registerCommand('overseer.restartDaemonConnection', guard(() => client.reconnect())),
     vscode.workspace.onDidGrantWorkspaceTrust(() => model.emitter.fire()),
@@ -1689,7 +1715,9 @@ async function activate(context) {
     const standaloneStartup = overseerWindow.startup().catch(error => say('overseer window: ' + (error.stack || error.message)));
     await client.start();
     await model.refresh();
-    await standaloneStartup; await standaloneWindows.enqueue(() => standaloneWindows.restore()); await standaloneSlots.clear('startup').catch(error => say('slots: ' + error.message));
+    await standaloneStartup; await standaloneWindows.enqueue(() => standaloneWindows.restore());
+    await fileWindow.adoptRestored(standaloneSlots.restoredGroups()).catch(error => say('file window: ' + error.message));
+    await standaloneSlots.clear('startup').catch(error => say('slots: ' + error.message));
     refreshAccounts().catch(() => {});
     announceBackgroundAgents().catch(error => say('background notice check: ' + error.message));
     // The first launch offers the Overseer layout, then (another time) the side bar.

@@ -6,8 +6,8 @@
 // 3. "While you were away" is one notice, updated in place, however often the owner comes back.
 // 4. Every way of opening a file lands in the Agent view, never in a fixed slot: Diffs' native
 //    diff button, Overseer's "open file" action and Manual edit.
-// 5. Reset Overseer Layout recovers from a stray editor in a fixed slot.
-// 6. Launch never brings back an extra window, and a stray editor left at quit is gone after launch.
+// 5. A stray editor never stays in a fixed slot: it moves to a window of its own, and Reset keeps the slots.
+// 6. Launch never brings back an extra window, and a stray editor left at quit is not in a slot after launch.
 const fs = require('fs'), path = require('path');
 const { Session, makeRepo, latestVsix, until, repoRoot } = require('./harness');
 const { nativeLists } = require('../standalone/startup-support');
@@ -105,6 +105,8 @@ const { nativeLists } = require('../standalone/startup-support');
     await s.selectRun(editor);
     const host = s.hostProbe;
     const stray = async () => (await host.tabs()).filter(t => !/overseer\./.test(t.viewType || '') && !/^overseer-inspection:/.test(t.uri || ''));
+    // A stray in the main window: its groups come first in the editor columns; the File window and windows of their own after.
+    const mainStray = async () => { const count = await cdp.evalWorkbench(`document.querySelectorAll('.part.editor .editor-group-container').length`); return (await stray()).filter(t => t.column <= count); };
     const diffs = await s.agentView(editor, { view: 'diffs' });
     await diffs.waitFor(`document.querySelectorAll('#diffs .diff-file').length >= 2`, 20000);
     await diffs.eval(`[...document.querySelectorAll('#diffs .diff-file')].find(r => r.querySelector('.file-path')?.textContent.trim() === 'new/fresh.txt').querySelector('.open-native').click()`);
@@ -126,15 +128,15 @@ const { nativeLists } = require('../standalone/startup-support');
     check('Manual edit opens in the Agent view with Back to Code', /^follow:/.test(viaManual || '') && (await stray()).length === 0, { viaManual, stray: await stray() });
     await follow.eval(`document.getElementById('file-back').click()`);
 
-    // ---------- 5. A stray editor in a fixed slot; Reset recovers.
+    // ---------- 5. A stray editor never stays in a fixed slot; Reset keeps the slots.
     const groupsBefore = await cdp.evalWorkbench(`document.querySelectorAll('.part.editor .editor-group-container').length`);
     await host.command('workbench.action.files.newUntitledFile');
-    const strayIn = await until(stray, t => t.length === 1, 10000, 150);
+    const strayOut = await until(async () => (await stray()).length === 1 && !(await mainStray()).length, Boolean, 10000, 150);
     await s.screenshot('stray-editor');
     await cdp.command('Overseer: Reset Overseer Layout');
-    const afterReset = await until(stray, t => t.length === 0, 15000, 200);
+    const afterReset = await until(mainStray, t => t.length === 0, 15000, 200);
     const groupsAfter = await until(() => cdp.evalWorkbench(`document.querySelectorAll('.part.editor .editor-group-container').length`), n => n === groupsBefore, 10000, 200);
-    check('Reset Overseer Layout closes a stray editor and gives the slots back to Overseer', strayIn?.length === 1 && afterReset?.length === 0 && groupsAfter === groupsBefore, { strayIn, afterReset, groupsBefore, groupsAfter });
+    check('a stray editor moves out of the fixed slots to a window of its own, and Reset gives the slots back to Overseer', !!strayOut && afterReset?.length === 0 && groupsAfter === groupsBefore, { strayOut, afterReset, groupsBefore, groupsAfter, all: await stray() });
     await s.screenshot('after-reset');
 
     // ---------- 6. Launch: no extra window; a stray editor left at quit is gone.
@@ -145,6 +147,7 @@ const { nativeLists } = require('../standalone/startup-support');
     await out.waitFor(`document.getElementById('ov-window')?.getAttribute('aria-label') === 'Send back'`, 10000);
     await out.eval(`document.getElementById('ov-window').click()`);
     const sentBack = await until(windowCount, n => n === 1, 20000, 150);
+    await host.closeEditors('^Untitled', true);
     await host.command('workbench.action.files.newUntitledFile');
     await until(stray, t => t.length === 1, 10000, 150);
     await s.quit(); s.launch(repo, env); cdp = await s.connect();
@@ -152,7 +155,7 @@ const { nativeLists } = require('../standalone/startup-support');
     await s.editorView(`document.body.dataset.gridOnly === ''`, 60000);
     await new Promise(r => setTimeout(r, 6000));
     const windows = await windowCount();
-    const strayAfterLaunch = await until(stray, t => t.length === 0, 15000, 200);
+    const strayAfterLaunch = await until(mainStray, t => t.length === 0, 15000, 200);
     check('a piece sent back before quitting does not come back as a window on launch', sentBack === 1 && windows === 1, { sentBack, windows });
     check('a stray editor left at quit is not in a fixed slot after launch', strayAfterLaunch?.length === 0, strayAfterLaunch);
     await s.screenshot('after-launch');

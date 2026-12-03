@@ -186,7 +186,8 @@ class StandaloneWindows {
   /** Whether this editor group is a tool window's own (never one of the main window's slots). */
   toolGroup(group) {
     for (const panel of (this.tools || new Map()).values()) { try { if (panel.viewColumn === group.viewColumn) return true; } catch {} }
-    return (!!this.settingsGroup && group === this.settingsGroup || !!this.documentGroup && group === this.documentGroup) && vscode.window.tabGroups.all.includes(group);
+    if (this.files?.holds(group)) return true;
+    return !!this.settingsGroup && group === this.settingsGroup && vscode.window.tabGroups.all.includes(group);
   }
   /** Code OSS's Settings, asked for by an Overseer control: in a window of its own, never a slot. */
   openSettingsWindow(query) {
@@ -209,33 +210,10 @@ class StandaloneWindows {
       await this.fixedLayout();
     }, { propagate: true });
   }
-  /**
-   * A file Overseer shows on its own (Show Daemon Log: the standalone app has no Output panel): in a
-   * window of its own, never a slot, scrolled to its end. Asked again, that window comes forward.
-   */
-  openDocumentWindow(uri) {
-    return this.enqueue(async () => {
-      const key = uri.toString(), holds = group => !!group && vscode.window.tabGroups.all.includes(group) && group.tabs.some(t => t.input?.uri?.toString() === key);
-      const toEnd = editor => { const end = editor.document.lineCount; editor.revealRange(new vscode.Range(end, 0, end, 0), vscode.TextEditorRevealType.Default); };
-      if (holds(this.documentGroup)) {
-        await this.focusGroup(this.documentGroup).catch(() => {});
-        toEnd(await vscode.window.showTextDocument(uri, { viewColumn: this.documentGroup.viewColumn, preview: false })); return;
-      }
-      const before = new Set(vscode.window.tabGroups.all);
-      toEnd(await vscode.window.showTextDocument(uri, { preview: false }));
-      await this.real('workbench.action.moveEditorToNewWindow');
-      let group;
-      for (let i = 0; i < 60 && !(group = vscode.window.tabGroups.all.find(g => !before.has(g) && holds(g))); i++) await new Promise(resolve => setTimeout(resolve, 50));
-      this.documentGroup = group;
-      this.documentTitle = require('path').basename(uri.fsPath);
-      await this.fixedLayout();
-    }, { propagate: true });
-  }
-  /** A window that is a tool's own (Settings and a shown document have no page identity, only a title). */
+  /** A window that is a tool's own (Settings and a plain window have no page identity, only a title). */
   toolTitle(title) {
     const t = String(title || '');
-    return (/Settings/.test(t) && !!this.settingsGroup && vscode.window.tabGroups.all.includes(this.settingsGroup)) ||
-      (!!this.documentTitle && t.includes(this.documentTitle) && !!this.documentGroup && vscode.window.tabGroups.all.includes(this.documentGroup));
+    return (/Settings/.test(t) && !!this.settingsGroup && vscode.window.tabGroups.all.includes(this.settingsGroup)) || !!this.files?.ownsTitle(t);
   }
   /** Tool windows open now, by name (tests and Where am I). */
   openTools() { return [...(this.tools || new Map()).keys()]; }

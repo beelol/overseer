@@ -374,7 +374,8 @@ function fileButton(relPath, entry, ranges) {
     button.append(counts, node('span', 'status status-' + entry.status, entry.status));
   }
   if (entry?.conflicted) button.classList.add('conflicted');
-  button.addEventListener('click', () => openPath(relPath));
+  // ⌘-click opens the file beside, in the File window; a plain click keeps it in this view.
+  button.addEventListener('click', event => (event.metaKey || event.ctrlKey ? openBeside(relPath) : openPath(relPath)));
   return button;
 }
 /**
@@ -613,7 +614,7 @@ filter.addEventListener('keydown', event => {
   if (by) { event.preventDefault(); moveCursor(by); return; }
   if (event.key === 'Enter') {
     const row = visibleFiles().find(button => button.id === 'tree-cursor');
-    if (row) { event.preventDefault(); openPath(row.dataset.path); }
+    if (row) { event.preventDefault(); (event.metaKey || event.ctrlKey ? openBeside : openPath)(row.dataset.path); }
     return;
   }
   if (event.key !== 'Escape' || !filter.value) return;
@@ -669,6 +670,7 @@ function makeRow(entry) {
   rejectFile.addEventListener('click', () => rejectWholeFile(row));
   title.addEventListener('click', event => {
     event.preventDefault();
+    if (event.metaKey || event.ctrlKey) { openBeside(row.entry.path); return; }
     if (!row.entry.pending && !snapshot.cached) vscode.postMessage({ type: 'openFile', id: row.entry.id, version: snapshot.version, seq: ++fileSeq });
   });
   toggle.addEventListener('click', () => { if (closedFiles.has(entry.id)) closedFiles.delete(entry.id); else closedFiles.add(entry.id); fold(row); persist(); });
@@ -1646,6 +1648,10 @@ function saveFile({ force = false } = {}) {
   vscode.postMessage({ type: 'fileSave', path: fileOpen.path, text: fileModel.getValue(), mtimeMs: fileOpen.mtimeMs, force: force || !!fileOpen.conflict });
 }
 function openSurfaceFile(relPath, from = view) { vscode.postMessage({ type: 'fileOpen', path: relPath, from, seq: ++fileSeq }); }
+/** The File window: VSCodium's own editor beside the main window, with the owner's extensions. */
+function openBeside(relPath, line) { if (relPath) vscode.postMessage({ type: 'openBeside', path: relPath, line }); }
+document.getElementById('file-beside')?.addEventListener('click', () => openBeside(fileOpen?.path, fileEditor?.getPosition()?.lineNumber));
+document.getElementById('follow-beside')?.addEventListener('click', () => openBeside(codePath()));
 document.getElementById('file-back').addEventListener('click', () => closeFile());
 document.getElementById('file-close').addEventListener('click', () => closeFile());
 document.getElementById('file-save').addEventListener('click', () => saveFile());

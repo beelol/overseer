@@ -74,12 +74,13 @@ function fileRow(file, { everywhere }) {
   const folder = path.posix.dirname(file.path);
   const agents = agentsWith(file);
   const choose = { iconPath: new vscode.ThemeIcon('list-selection'), tooltip: 'Choose which agent (⌘⏎)' };
+  const beside = { iconPath: new vscode.ThemeIcon('split-horizontal'), tooltip: 'Open beside, in the File window', beside: true };
 
   return {
     label: path.posix.basename(file.path), iconPath: new vscode.ThemeIcon('file'), alwaysShow: true,
     description: [folder === '.' ? '' : folder, file.ignored && 'ignored by Git'].filter(Boolean).join(' · '),
     detail: everywhere ? whose(agents) : undefined,
-    buttons: everywhere && agents.length > 1 ? [choose] : [],
+    buttons: everywhere && agents.length > 1 ? [beside, choose] : [beside],
     file, agents,
   };
 }
@@ -108,8 +109,9 @@ class FindFiles {
    * viewed() is the selected agent's run. inView() is { runId, view } when the owner is in an Agent
    * view's Code or Diffs, else undefined. open({ runId, path, view }) shows a file in its Agent view.
    */
-  constructor({ model, viewed, inView, open, index = fileIndex() }) {
-    Object.assign(this, { model, viewed, inView, open, index });
+  /** `open` shows a file in its agent's Agent view; `beside` in the File window. */
+  constructor({ model, viewed, inView, open, beside, index = fileIndex() }) {
+    Object.assign(this, { model, viewed, inView, open, beside, index });
   }
 
   /** ⌘T: the agent's own files in its Code or Diffs, every agent's anywhere else. */
@@ -153,7 +155,7 @@ class FindFiles {
     this.chooseForActive = () => chooseAgent(pick.activeItems[0]);
 
     pick.onDidChangeValue(typed);
-    pick.onDidTriggerItemButton(event => chooseAgent(event.item));
+    pick.onDidTriggerItemButton(event => (event.button.beside ? this.openBeside(pick, event.item) : chooseAgent(event.item)));
     pick.onDidAccept(() => this.accept(pick, view, typed));
     pick.onDidHide(() => this.closed(pick));
 
@@ -212,6 +214,12 @@ class FindFiles {
 
     pick.hide();
     this.open({ runId: row.agents[0].runId, path: row.file.path, view });
+  }
+
+  /** The row's Open beside button: the file of the agent it would open in, in the File window. */
+  openBeside(pick, row) {
+    pick.hide();
+    return this.beside?.({ runId: row.agents[0].runId, path: row.file.path });
   }
 
   /** ⌘⏎ or the row's button: which of the agents that have the file to open it in. */

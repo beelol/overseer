@@ -1,8 +1,9 @@
 // The standalone app's main window has fixed slots for its three pieces (the Agent view, the
-// Agent grid, Overseer chat) and no tabs to close anything with. An ordinary text editor or diff
-// that lands in one of those slots traps the owner. Every file the app opens goes into the
-// Agent's own Agent view instead; one that still arrives as a native editor is moved there, and
-// on startup, restore and Reset Overseer Layout no slot is left holding a stray editor.
+// Agent grid, Overseer chat) and no tabs to close anything with. A plain VSCodium editor that lands
+// in one of those slots traps the owner. A click on a file shows it in its agent's Agent view; the
+// guard here moves anything else that lands in a main-window group out at once: a file to the File
+// window (file-window.js), anything else (unsaved untitled text, a VSCodium page) to a plain window
+// of its own. It runs on every tab change, at startup and on Reset Overseer Layout.
 const vscode = require('vscode');
 const path = require('path');
 const { isOurs } = require('./layout');
@@ -18,18 +19,35 @@ function fileOf(tab) {
 const inside = (root, file) => { const rel = path.relative(root, file); return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel.split(path.sep).join('/') : undefined; };
 
 class StandaloneSlots {
-  constructor({ context, model, review, arrangement, log, selected }) {
-    Object.assign(this, { model, review, arrangement, log, selected });
+  /**
+   * `files` is the File window; `queue` runs a step after the window operation under way;
+   * `relayout` gives the slots back their widths.
+   */
+  constructor({ context, model, review, arrangement, log, selected, files, queue, relayout }) {
+    Object.assign(this, { model, review, arrangement, log, selected, files, queue, relayout });
     this.routing = false;
-    context.subscriptions.push(vscode.window.tabGroups.onDidChangeTabs(event => {
-      if (this.routing) return;
-      // Live, an Agent's file moves into its surface. Anything else opened on purpose (a setting, a
-      // mod's file) stays until the next startup or Reset, which clear every slot.
-      const opened = event.opened.filter(tab => !isPiece(tab) && this.inMain(tab) && fileOf(tab) && this.agentFor(fileOf(tab)));
-      if (opened.length) this.route(opened).catch(error => this.log(`slots: ${error.message}`));
-    }));
+    this.ready = false;
+    this.stuck = new WeakSet();
+    // Live, from the end of startup on: every tab change is checked, whatever opened the editor.
+    context.subscriptions.push(vscode.window.tabGroups.onDidChangeTabs(() => this.watch()));
   }
-  inMain(tab) { return (this.arrangement.mainGroups?.() || vscode.window.tabGroups.all).includes(tab.group); }
+  /** A tab changed: a stray in a main-window group is moved out, after the window operation under way. */
+  watch() {
+    if (!this.ready || this.routing || this.sweeping) return;
+    if (!this.movable().length) return;
+
+    this.sweeping = true;
+    this.queue(() => this.sweep())
+      .catch(error => this.log(`slots: ${error.message}`))
+      .finally(() => { this.sweeping = false; this.watch(); });
+  }
+  /** Inside the window queue: the strays go, then the slots get their widths back. */
+  async sweep() {
+    const moved = await this.route(this.movable());
+    if (moved) await this.relayout?.();
+  }
+  /** Strays not already found unable to move. */
+  movable() { return this.strays().filter(tab => !this.stuck.has(tab)); }
   /** The Agent whose worktree holds `file`: the selected Agent first. */
   agentFor(file) {
     const runs = (this.model.state?.runs || []).filter(r => !r.parent_run_id);
@@ -62,35 +80,20 @@ class StandaloneSlots {
     return this.review.manager.showSurfaceFile(id, target.rel, { line, from });
   }
   /**
-   * Whether a tab holds unsaved edits. An editor the workbench restored after a reload (hot exit)
-   * is not resolved yet, so its tab reads clean while its backup holds a draft (a review's unsaved
-   * Diffs edit): closing it then raised "Do you want to save the changes you made to a.txt?" over
-   * the window as the review resolved that document. Its document is resolved first (from its
-   * backup), so the answer is the real one.
+   * Strays that arrived in a main-window slot leave it: a file for the File window, anything else
+   * for a plain window of its own, unsaved text included. A tab that could not move stays.
    */
-  async unsaved(tab) {
-    if (tab.isDirty) return true;
-    const input = tab.input;
-    const uri = input instanceof vscode.TabInputTextDiff ? input.modified : input instanceof vscode.TabInputText ? input.uri : undefined;
-    if (!uri) return false;
-    const doc = await Promise.resolve(vscode.workspace.openTextDocument(uri)).catch(() => undefined);
-    return !!doc?.isDirty || tab.isDirty;
-  }
-  /** Native editors that arrived in a fixed slot: an Agent's file goes to its surface; the tab closes. */
   async route(tabs) {
     this.routing = true;
+    let moved = 0;
     try {
-      let shown = false;
       for (const tab of tabs) {
-        const file = fileOf(tab);
-        // Unsaved edits are never discarded here (nor asked about); Reset says so instead.
-        if (await this.unsaved(tab)) continue;
-        const target = file && this.agentFor(file);
-        await vscode.window.tabGroups.close(tab, true).then(undefined, () => {});
-        if (target && !shown) shown = await this.show(file).catch(() => false);
-        this.log(`slots: ${tab.label} ${target ? 'moved into the Agent view' : 'closed'} (it was in a fixed slot)`);
+        const out = await this.files.adopt(tab).catch(error => { this.log(`slots: ${tab.label}: ${error.message}`); return false; });
+        if (out) moved++; else this.stuck.add(tab);
+        this.log(`slots: ${tab.label} ${out ? 'moved out of the main window' : 'could not move'} (it was in a fixed slot)`);
       }
     } finally { this.routing = false; }
+    return moved;
   }
   /**
    * An unsaved file the Agent view's Diffs editor is editing. Its tab is the workbench's background
@@ -102,19 +105,31 @@ class StandaloneSlots {
     if (!(input instanceof vscode.TabInputText)) return false;
     return !!this.review?.manager?.editing?.documents?.has(input.uri.toString());
   }
+  /**
+   * After a relaunch: unknown groups after the last piece's, holding no piece. The main window's
+   * groups come first in the editor columns, so these are windows the workbench brought back (the
+   * File window, a window of its own), not slots.
+   */
+  restoredGroups() {
+    const groups = this.arrangement.mainGroups?.() || [];
+    const last = Math.max(0, ...groups.filter(group => group.tabs.some(isPiece)).map(group => group.viewColumn));
+    return groups.filter(group => group.viewColumn > last && group.tabs.length && !group.tabs.some(isPiece));
+  }
   /** Every main-window tab that is not a piece. */
   strays() { return (this.arrangement.mainGroups?.() || vscode.window.tabGroups.all).flatMap(group => group.tabs.filter(tab => !isPiece(tab) && !this.heldByDiffs(tab))); }
   /**
-   * Startup, restore and Reset Overseer Layout: no fixed slot keeps a stray editor. The active one,
-   * when it is an Agent's file, is shown in the surface. Returns the stray tabs left (unsaved ones).
+   * Startup, restore and Reset Overseer Layout: no fixed slot keeps a stray editor. Returns the
+   * stray tabs left (ones that could not move). From the first call on, every tab change is watched.
    */
   async clear(why) {
+    this.stuck = new WeakSet();
     const strays = this.strays();
-    if (!strays.length) return [];
-    const active = strays.find(tab => tab.isActive && tab.group.isActive) || strays.find(tab => tab.isActive) || strays[0];
-    await this.route([active, ...strays.filter(tab => tab !== active)]);
+    const moved = strays.length ? await this.route(strays) : 0;
+    if (moved) await this.queue(() => this.relayout?.()).catch(() => {});
+
     const left = this.strays();
-    this.log(`slots: ${why}: ${strays.length - left.length} stray editor(s) cleared${left.length ? `, ${left.length} with unsaved edits kept` : ''}`);
+    if (strays.length) this.log(`slots: ${why}: ${strays.length - left.length} stray editor(s) moved out${left.length ? `, ${left.length} could not move` : ''}`);
+    this.ready = true;
     return left;
   }
 }

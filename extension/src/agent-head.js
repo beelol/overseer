@@ -139,9 +139,7 @@ class AgentHead {
     // The standalone app: Manual edit is the Agent view's own editable file view, with Back to
     // Follow, never a native editor left in a fixed slot.
     if (this.slots && await this.slots.show(shown.path, { runId, line: line + 1, from: 'follow' }).catch(() => false)) { (this.slotEdits ||= new Set()).add(runId); this.updateContext(vscode.window.activeTextEditor); this.log(`head: ${runId} in Manual edit (${shown.path}:${line + 1}, Agent view)`); this.updateStatus(); return; }
-    const editor = await vscode.window.showTextDocument(vscode.Uri.file(path.join(this.root, shown.path)), {
-      viewColumn: found?.panel.viewColumn || vscode.ViewColumn.Active, preview: false, preserveFocus: false, selection: new vscode.Range(line, 0, line, 0) });
-    editor.revealRange(new vscode.Range(line, 0, line, 0), vscode.TextEditorRevealType.InCenterIfOutsideViewport);
+    await this.files.show(path.join(this.root, shown.path), { line: line + 1 });
     this.log(`head: ${runId} in Manual edit (${shown.path}:${line + 1})`);
     this.updateStatus();
   }

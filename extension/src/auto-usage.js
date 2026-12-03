@@ -71,7 +71,7 @@ class AutoUsage {
       if (this.reports.size >= 100) this.reports.delete(this.reports.keys().next().value);
       this.reports.set(uri.path, report(picked.record));
       const document = await vscode.workspace.openTextDocument(uri);
-      await vscode.window.showTextDocument(document, { preview: true });
+      await this.files.show(document);
     } else if (picked.action === 'export') await this.export();
     else if (picked.action === 'clear') await this.clear();
   }

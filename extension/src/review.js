@@ -86,6 +86,7 @@ class Review {
       helpers: holder => this.helpers(holder),
       statusLetter,
       openFileDiff: (entry, session) => this.openFileDiff(entry, session),
+      openBeside: (runId, rel, line) => vscode.commands.executeCommand('overseer.files.openBeside', { runId, path: rel, line }),
       pickComparison: runId => this.pickComparison(runId),
       // AC-263: Since task start, Latest run and Entire worktree, one click each in the review's header.
       chooseComparison: (runId, mode) => this.chooseComparison(runId, mode),
@@ -491,7 +492,7 @@ class Review {
     if (this.slots && session.overseer?.runId && await this.slots.show(entry.relPath, { runId: session.overseer.runId, from: 'diffs' }).catch(() => false)) return;
     const name = entry.relPath.split('/').pop();
     const empty = vscode.Uri.from({ scheme: 'overseer-git', path: '/' + name, query: JSON.stringify({ empty: true }) });
-    await vscode.commands.executeCommand('vscode.diff', entry.left || empty, entry.right || empty, `${name} (${session.overseer?.comparison?.label || 'review'})`);
+    await this.files.showDiff(entry.left || empty, entry.right || empty, `${name} (${session.overseer?.comparison?.label || 'review'})`);
   }
 
   provideGitContent(uri) {
