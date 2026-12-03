@@ -15,7 +15,8 @@ const write = (file, text, mode) => { fs.mkdirSync(path.dirname(file), { recursi
 write(path.join(app, 'package.json'), JSON.stringify({ name: 'VSCodium', main: './out/main.js', type: 'module' }));
 write(path.join(app, 'out/main.js'), '// upstream fixture\n');
 write(path.join(app, 'out/vs/code/electron-browser/workbench/workbench.html'), `<html><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data: blob:; script-src 'self'; style-src 'self' 'unsafe-inline'; require-trusted-types-for 'script';"/></head><body aria-label=""></body></html>`);
-write(path.join(app, 'product.json'), JSON.stringify({ commit: shell.base.codeOssCommit, applicationName: 'codium', dataFolderName: '.vscode-oss', urlProtocol: 'vscodium', darwinBundleIdentifier: 'com.vscodium', telemetryEndpoint: 'https://upstream.example.invalid' }));
+write(path.join(app, 'out/vs/workbench/workbench.desktop.main.js'), 'class P{enforcePartOptions(e){return this.enforcedPartOptions.push(e),0}}async function create(){h.updateOptions({compact:n}),i.add(this.editorPartsView.registerPart(h)),h.create(p);}\n');
+write(path.join(app, 'product.json'), JSON.stringify({ checksums: { 'vs/workbench/workbench.desktop.main.js': 'upstream' }, commit: shell.base.codeOssCommit, applicationName: 'codium', dataFolderName: '.vscode-oss', urlProtocol: 'vscodium', darwinBundleIdentifier: 'com.vscodium', telemetryEndpoint: 'https://upstream.example.invalid' }));
 write(path.join(app, 'LICENSE.txt'), 'upstream license\n');
 write(path.join(source, 'Contents/MacOS/VSCodium'), '#!/bin/sh\n', 0o755);
 write(path.join(source, 'Contents/Info.plist'), `<?xml version="1.0" encoding="UTF-8"?>
@@ -57,7 +58,7 @@ function inject(relative, text) {
     assert.deepStrictEqual(clean.payload.declaredAdditions, ['extension/bin/overseer-dev-instance', 'extension/standalone.json']);
     assert.ok(clean.downstream.added.some(a => a.path.endsWith('overseer-native/coordinator.mjs') && a.source === 'standalone/native/coordinator.mjs'));
     const changes = clean.upstreamTree.changes.map(c => `${c.change} ${c.path}`).sort();
-    assert.deepStrictEqual(changes, ['modified Contents/Info.plist', 'modified Contents/Resources/app/package.json', 'modified Contents/Resources/app/product.json',
+    assert.deepStrictEqual(changes, ['modified Contents/Info.plist', 'modified Contents/Resources/app/package.json', 'modified Contents/Resources/app/product.json', 'modified Contents/Resources/app/out/vs/workbench/workbench.desktop.main.js',
       'removed Contents/Resources/VSCodium.icns', 'renamed Contents/MacOS/VSCodium'].sort());
     assert.match(fs.readFileSync(path.join(top, 'report-clean/upstream-changes.diff'), 'utf8'), /-.*telemetryEndpoint/, 'the readable diff shows the removed telemetry endpoint');
 

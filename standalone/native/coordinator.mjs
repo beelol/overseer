@@ -29,6 +29,9 @@ delete process.env[early.FLAG];if(earlyActivationGate.eligible)process.env[early
 // extension host, handed off to the real home (first-surface.cjs). Absent support files skip it.
 let firstSurface;
 try { const load = createRequire(import.meta.url); firstSurface = { module: load('./first-surface.cjs'), tokens: load('./first-surface-tokens.cjs') }; } catch {}
+// Patchset file-window-tabs: only the window bound as the File window shows tabs (file-window-tabs.cjs).
+let fileTabs;
+try { fileTabs = createRequire(import.meta.url)('./file-window-tabs.cjs'); } catch {}
 app.on('browser-window-created',(_event,win)=>{earlyActivationGate.windowCreated(win.id);if(!earlyActivationGate.eligible)delete process.env[early.FLAG];
   if (firstSurface) try {
     let highContrast = false; try { highContrast = nativeTheme.shouldUseHighContrastColors === true; } catch {}
@@ -266,6 +269,7 @@ function bind(win, role, owner, title) {
   if (old && old !== win.id && windows().some(w => w.id === old)) throw new Error('That view already has a native window.');
   const first = old !== win.id;
   roles.set(win.id, role); owners.set(key, win.id);
+  try { fileTabs?.mark(win, role); } catch {}
   if (owner) win.overseerOwner = owner;
   win.overseerTitle = String(title || (role.startsWith('tool:') ? role.slice(5) : role === 'grid' ? 'Agent grid' : role === 'overseer' ? 'Overseer conversation' : role === 'agentview' ? 'Agent view' : role === 'agentchat' ? 'Agent chat' : 'Agent workspace')).slice(0, 300);
   win.setTitle(`Overseer — ${win.overseerTitle}`);
@@ -360,6 +364,8 @@ const ACCOUNTS_FILL_CSS = `
 .monaco-workbench .part.sidebar .monaco-pane-view .split-view-view:last-child:not(:first-child) > .pane { height: calc(100% + 35px) !important; }
 .monaco-workbench .part.sidebar .monaco-pane-view .split-view-view:last-child:not(:first-child) > .pane > .pane-body .tree-explorer-viewlet-tree-view > .message.hide { margin-top: -57px !important; }
 `;
+// Editor tab rows stay hidden in every window except the File window, whose document root the
+// file-window-tabs patchset marks with data-overseer-tabs.
 const CHROME_CSS = `
 .monaco-workbench .part.activitybar, .monaco-workbench .activitybar { display: none !important; }
 .monaco-workbench .part.titlebar .command-center, .monaco-workbench .part.titlebar .layout-controls-container { display: none !important; }
@@ -377,8 +383,8 @@ ${ACCOUNTS_FILL_CSS}.monaco-workbench .part.sidebar .monaco-pane-view .pane > .p
 .monaco-workbench .part.sidebar .monaco-pane-view .pane > .pane-header[aria-label^="Accounts"] { position: relative !important; left: 0 !important; width: 100% !important; box-sizing: border-box !important; padding: 0 11px !important; }
 .monaco-workbench .part.sidebar .monaco-pane-view .pane > .pane-header[aria-label^="Accounts"] > h3.title { display: block !important; }
 .monaco-workbench .part.sidebar .monaco-pane-view .pane > .pane-header[aria-label^="Accounts"] .actions { display: flex !important; }
-.monaco-workbench .part.editor .editor-group-container > .title,
-.monaco-workbench .part.editor .tabs-and-actions-container,
+:root:not([data-overseer-tabs]) .monaco-workbench .part.editor .editor-group-container > .title,
+:root:not([data-overseer-tabs]) .monaco-workbench .part.editor .tabs-and-actions-container,
 .monaco-workbench .part.editor .breadcrumbs-below-tabs,
 .monaco-workbench .part.editor .editor-group-watermark { display: none !important; }
 .monaco-workbench .part.editor .drop-overlay, .monaco-workbench .part.editor .editor-group-overlay-indicator { display: none !important; }

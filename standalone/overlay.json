@@ -1,9 +1,27 @@
 {
-  "maxPatchsets": 3,
-  "allowedPatchsets": ["first-paint-bootstrap", "native-window-coordinator", "overseer-first-surface"],
-  "upstreamSourcePatches": [],
+  "maxPatchsets": 4,
+  "allowedPatchsets": [
+    "first-paint-bootstrap",
+    "native-window-coordinator",
+    "overseer-first-surface",
+    "file-window-tabs"
+  ],
+  "upstreamSourcePatches": [
+    {
+      "patchset": "file-window-tabs",
+      "file": "out/vs/workbench/workbench.desktop.main.js",
+      "edit": "one anchored edit: an auxiliary editor window shows tabs while its document root carries data-overseer-tabs, which only the File window gets"
+    }
+  ],
   "nativeEntrypoint": "package.json",
   "nativeDirectory": "overseer-native/",
-  "forbiddenAreas": ["editor", "git", "terminal", "language", "debug", "extensionHost"],
-  "rule": "Stop on upstream entrypoint drift or a fourth/unrelated patch. No conflict auto-resolution."
+  "forbiddenAreas": [
+    "editor",
+    "git",
+    "terminal",
+    "language",
+    "debug",
+    "extensionHost"
+  ],
+  "rule": "Stop on upstream entrypoint drift or a fifth/unrelated patch. No conflict auto-resolution."
 }

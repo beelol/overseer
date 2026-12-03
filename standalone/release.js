@@ -2,12 +2,20 @@ const fs=require('fs'),path=require('path'),crypto=require('crypto'),cp=require(
 const updater=require('./update.cjs');
 const shell=require('./shell');
 const run=(command,args)=>cp.execFileSync(command,args,{stdio:'inherit'});
-// Exactly three named downstream patchsets (owner approved the third, overseer-first-surface).
-const PATCHSETS=new Set(['first-paint-bootstrap','native-window-coordinator','overseer-first-surface']);
+// Exactly four named downstream patchsets (owner approved the third, overseer-first-surface, and the
+// fourth, file-window-tabs, for tabs in the File window only).
+const PATCHSETS=new Set(['first-paint-bootstrap','native-window-coordinator','overseer-first-surface','file-window-tabs']);
+// The one upstream workbench file a patchset may edit, and only that patchset (file-window-tabs: one
+// anchored edit, see native/file-window-tabs.cjs). Every other workbench file stays refused.
+const WORKBENCH_EDITS={'file-window-tabs':['out/vs/workbench/workbench.desktop.main.js']};
 function enforcePatchBudget(report){
   const patches=report.downstreamPatchsets||[];
-  if(patches.length>PATCHSETS.size||new Set(patches.map(p=>p.name)).size!==patches.length||patches.some(p=>!PATCHSETS.has(p.name)))throw Error('The standalone three-patchset budget was exceeded. An owner architecture decision is required.');
-  for(const patch of patches)for(const file of patch.files||[])if(!(file==='package.json'||file.startsWith('overseer-native/')||/^extensions\/overseer-native-startup\/(package\.json|index\.cjs|LICENSE|icon\.png)$/.test(file)))throw Error(`Unreported workbench source change: ${file}`);
+  if(patches.length>PATCHSETS.size||new Set(patches.map(p=>p.name)).size!==patches.length||patches.some(p=>!PATCHSETS.has(p.name)))throw Error('The standalone four-patchset budget was exceeded. An owner architecture decision is required.');
+  for(const patch of patches)for(const file of patch.files||[]){
+    if(file==='package.json'||file.startsWith('overseer-native/')||/^extensions\/overseer-native-startup\/(package\.json|index\.cjs|LICENSE|icon\.png)$/.test(file))continue;
+    if((WORKBENCH_EDITS[patch.name]||[]).includes(file))continue;
+    throw Error(`Unreported workbench source change: ${file}`);
+  }
   return true;
 }
 function inventory(app){

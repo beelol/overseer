@@ -19,9 +19,14 @@ fs.mkdirSync(path.join(appResources, 'out')); fs.writeFileSync(path.join(appReso
 const workbenchHtml = path.join(appResources, 'out/vs/code/electron-browser/workbench/workbench.html');
 const workbenchPolicy = `<html><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data: blob:; script-src 'self'; style-src 'self' 'unsafe-inline'; require-trusted-types-for 'script';"/></head><body aria-label="">\n</body></html>`;
 fs.mkdirSync(path.dirname(workbenchHtml), { recursive: true }); fs.writeFileSync(workbenchHtml, workbenchPolicy);
+// The pinned workbench bundle's auxiliary editor window creation, as the file-window-tabs patchset edits it.
+const workbenchBundle = path.join(appResources, 'out/vs/workbench/workbench.desktop.main.js');
+const workbenchSource = 'class P{enforcePartOptions(e){return this.enforcedPartOptions.push(e),0}}async function create(){h.updateOptions({compact:n}),i.add(this.editorPartsView.registerPart(h)),h.create(p);}\n';
+fs.mkdirSync(path.dirname(workbenchBundle), { recursive: true }); fs.writeFileSync(workbenchBundle, workbenchSource);
 fs.writeFileSync(path.join(appResources, 'product.json'), JSON.stringify({ commit: shell.base.codeOssCommit, applicationName: 'codium', dataFolderName: '.vscode-oss', urlProtocol: 'vscodium', darwinBundleIdentifier: 'com.vscodium', enableTelemetry: true, telemetryEndpoint: 'https://telemetry.example.invalid', voiceWsUrl: 'wss://voice.example.invalid' }));
 const upstreamProductPath = path.join(appResources, 'product.json');
 const upstreamProduct = JSON.parse(fs.readFileSync(upstreamProductPath));
+upstreamProduct.checksums = { 'vs/workbench/workbench.desktop.main.js': 'upstream-checksum' };
 for (const key of ['checksumFailMoreInfoUrl', 'documentationUrl', 'introductoryVideosUrl', 'releaseNotesUrl',
   'requestFeatureUrl', 'tipsAndTricksUrl', 'twitterUrl', 'downloadUrl']) upstreamProduct[key] = 'https://upstream.example.invalid';
 upstreamProduct.keyboardShortcutsUrlMac = 'https://upstream.example.invalid/shortcuts';
@@ -131,7 +136,17 @@ try {
     expectedSha256: shell.sha256(conflictArchive), sign: false }), /upstream bootstrap changed/);
   assert.deepStrictEqual(fs.readdirSync(conflictRoot), [], 'drift refusal leaves no published app, profile or staging copy');
   // AC05: the first-surface patchset refuses a pinned workbench whose policy no longer allows it.
-  assert.deepStrictEqual(built.downstreamPatchsets.map(p => p.name), ['first-paint-bootstrap', 'native-window-coordinator', 'overseer-first-surface']);
+  assert.deepStrictEqual(built.downstreamPatchsets.map(p => p.name), ['first-paint-bootstrap', 'native-window-coordinator', 'overseer-first-surface', 'file-window-tabs']);
+  // AC05: file-window-tabs makes its one anchored workbench edit, updates VSCodium's checksum for it
+  // and reports it; a pin without exactly one anchor is refused.
+  const fileTabs = require('../../standalone/native/file-window-tabs.cjs');
+  const patchedBundle = fs.readFileSync(path.join(built.app, 'Contents/Resources/app', fileTabs.FILE), 'utf8');
+  assert.ok(patchedBundle.includes('h.create(p);((part,store,element)=>') && patchedBundle.includes('data-overseer-tabs') && patchedBundle.includes('})(h,i,p);'), 'the auxiliary editor window watches the File window attribute');
+  assert.strictEqual(JSON.parse(fs.readFileSync(path.join(built.app, 'Contents/Resources/app/product.json'))).checksums[fileTabs.CHECKSUM_KEY], fileTabs.checksum(patchedBundle), 'the edited file keeps a valid integrity checksum');
+  assert.ok(built.changedUpstreamFiles.includes('Contents/Resources/app/' + fileTabs.FILE), 'the edit is a reported upstream change');
+  assert.throws(() => fileTabs.patch('h.create(p);'), /0 auxiliary editor window anchors|editor part options/, 'a pin without the anchor is refused');
+  assert.throws(() => fileTabs.patch(workbenchSource + workbenchSource), /2 auxiliary editor window anchors/, 'a repeated anchor is refused');
+  assert.throws(() => fileTabs.patch(patchedBundle), /already carries/, 'the edit is never applied twice');
   for (const file of ['first-surface.cjs', 'first-surface-tokens.cjs', 'first-surface-mark.png']) assert.ok(fs.existsSync(path.join(built.app, 'Contents/Resources/app/overseer-native', file)), file);
   const policyArchive = path.join(top, 'upstream-policy-drift.zip');
   fs.writeFileSync(workbenchHtml, workbenchPolicy.replace(" 'unsafe-inline'", ''));

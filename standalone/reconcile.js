@@ -18,6 +18,7 @@ function upstreamReason(file,executable){
  if(new RegExp(`^Contents/Frameworks/${executable} Helper[^/]*\\.app/Contents/Info\\.plist$`).test(file))return'helper name and identifier follow the renamed executable';
  if(file===APP_ROOT+'product.json')return'product identity; telemetry, update, survey, Marketplace and AI endpoints removed';
  if(file===APP_ROOT+'package.json')return'native-window-coordinator entry point (patchset)';
+ if(file===APP_ROOT+'out/vs/workbench/workbench.desktop.main.js')return'file-window-tabs: one anchored edit so only the File window shows tabs (patchset)';
  if(file===APP_ROOT+'bin/codium')return'command-line launcher renamed and pointed at the renamed executable';
  if(file===`Contents/Resources/${executable}.icns`)return'upstream icon replaced by the canonical Overseer icon';
  return null;

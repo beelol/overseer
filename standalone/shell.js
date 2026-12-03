@@ -227,6 +227,14 @@ function build({ root: input, archive, vsix, expectedSha256, sign = true, connec
     // editor shortcut references and the pinned remote server download intact.
     for (const key of ['checksumFailMoreInfoUrl', 'introductoryVideosUrl', 'releaseNotesUrl',
       'tipsAndTricksUrl', 'twitterUrl', 'downloadUrl']) delete product[key];
+    // Patchset file-window-tabs: the one anchored workbench edit that lets only the File window show
+    // tabs (native/file-window-tabs.cjs). VSCodium checks its own files' integrity, so the edited
+    // file's checksum is updated with it; a pin without exactly one anchor is refused.
+    const fileTabs = require('./native/file-window-tabs.cjs');
+    const workbenchFile = path.join(app, 'Contents/Resources/app', fileTabs.FILE);
+    const workbench = fileTabs.patch(fs.readFileSync(workbenchFile, 'utf8'));
+    fs.writeFileSync(workbenchFile, workbench);
+    if (product.checksums?.[fileTabs.CHECKSUM_KEY]) product.checksums[fileTabs.CHECKSUM_KEY] = fileTabs.checksum(workbench);
     fs.writeFileSync(path.join(app, 'Contents/Resources/app/product.json'), JSON.stringify(product, null, 2) + '\n');
     const appInfo = path.join(app, 'Contents/Info.plist');
     // CFBundleName stays APP: Electron finds its helper apps ("<CFBundleName> Helper.app") by it.
@@ -342,12 +350,16 @@ function build({ root: input, archive, vsix, expectedSha256, sign = true, connec
     ].sort((a, b) => a.path < b.path ? -1 : 1);
     // Capture normalized content before code signing; signatures/notarization are the documented
     // excluded metadata. This list allows two clean input-identical builds to be compared exactly.
+    const downstreamPatchsets = [{name:'first-paint-bootstrap',files:['overseer-native/early-activation.cjs',...startupFiles]}, { name: 'native-window-coordinator', files: ['package.json', 'overseer-native/bootstrap.mjs', 'overseer-native/coordinator.mjs', 'overseer-native/geometry.cjs'] },
+      { name: 'overseer-first-surface', files: ['overseer-native/first-surface.cjs', 'overseer-native/first-surface-tokens.cjs', 'overseer-native/first-surface-mark.png'] },
+      { name: fileTabs.PATCHSET, files: ['overseer-native/file-window-tabs.cjs', fileTabs.FILE] }];
     const normalizedBundle = require('./release').inventory(app);
     const after = new Map(normalizedBundle.map(file => [file.path, file]));
     const changedUpstreamFiles = upstreamFiles.filter(file => JSON.stringify(file) !== JSON.stringify(after.get(file.path))).map(file => file.path);
     for (const file of changedUpstreamFiles) {
       // AC-327: the base app's sound files are removed (only the Overseer tones ship, in the daemon).
       if (!after.has(file) && AUDIO.test(file)) continue;
+      if (file === appFile(fileTabs.FILE) && downstreamPatchsets.some(patch => patch.name === fileTabs.PATCHSET && patch.files.includes(fileTabs.FILE))) continue;
       if (!/^Contents\/(?:Info\.plist$|MacOS\/|Frameworks\/VSCodium Helper|Resources\/(?:AppIcon|VSCodium)\.icns$|Resources\/app\/(?:package\.json$|product\.json$|bin\/codium$|extensions\/overseer\/))/.test(file)) throw new Error(`Unreported upstream source change: ${file}`);
     }
     sourcePolicy.assertUnchanged(repo,recipeSource);
@@ -365,12 +377,11 @@ function build({ root: input, archive, vsix, expectedSha256, sign = true, connec
       // Compatibility field: this is the recipe revision, not proof of the supplied VSIX source.
       overseerCommit, recipeCommit:recipeSource.head, sourceDirty:recipeSource.dirty, recipeInputSha256, recipeInputs:recipeSource.inputs,
       payloadProvenance:{status:'unqualified',vsixSha256:sha256(vsix),reason:'An explicit VSIX is an immutable input, not a full-source qualification. Consume the canonical shared release receipt before release.'},
-      overlays: ['product metadata and canonical brand', 'base sound files removed (AC-327)', 'built-in exact-input Overseer extension', 'isolated editor profile', 'native-window coordinator', 'Overseer first surface'],
+      overlays: ['product metadata and canonical brand', 'base sound files removed (AC-327)', 'built-in exact-input Overseer extension', 'isolated editor profile', 'native-window coordinator', 'Overseer first surface', 'File window tabs'],
       executableSha256: sha256(executable), bundledExtensions: inventory,
       nativeExchange:{runtime:'/usr/bin/osascript',runtimeSha256:sha256('/usr/bin/osascript'),recoveryModuleSha256:sha256(path.join(__dirname,'atomic-update.cjs'))},
       changedUpstreamFiles, downstreamFiles,
-      downstreamPatchsets: [{name:'first-paint-bootstrap',files:['overseer-native/early-activation.cjs',...startupFiles]}, { name: 'native-window-coordinator', files: ['package.json', 'overseer-native/bootstrap.mjs', 'overseer-native/coordinator.mjs', 'overseer-native/geometry.cjs'] },
-        { name: 'overseer-first-surface', files: ['overseer-native/first-surface.cjs', 'overseer-native/first-surface-tokens.cjs', 'overseer-native/first-surface-mark.png'] }] };
+      downstreamPatchsets };
     require('./release').enforcePatchBudget(manifest);
     fs.writeFileSync(path.join(root, 'normalized-bundle.json'), JSON.stringify({ source: provenance, signingMetadataExcluded: true, files: normalizedBundle }, null, 2) + '\n');
     sourcePolicy.assertUnchanged(repo,recipeSource);
