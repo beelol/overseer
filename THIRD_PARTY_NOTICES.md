@@ -5127,7 +5127,7 @@ Used by:
 - <a id="rust-serde-1.0.229"></a>serde 1.0.229
 - <a id="rust-serde_core-1.0.229"></a>serde_core 1.0.229
 - <a id="rust-serde_derive-1.0.229"></a>serde_derive 1.0.229
-- <a id="rust-serde_json-1.0.151"></a>serde_json 1.0.151
+- <a id="rust-serde_json-1.0.157"></a>serde_json 1.0.157
 - <a id="rust-shlex-1.3.0"></a>shlex 1.3.0
 - <a id="rust-shlex-2.0.1"></a>shlex 2.0.1
 - <a id="rust-snow-0.10.2"></a>snow 0.10.2
