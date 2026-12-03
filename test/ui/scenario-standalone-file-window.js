@@ -10,10 +10,27 @@
 //    underlined, a hover shows the type, and jump to definition stays in the File window.
 // 4. All along, a non-piece is never left in a main group, and the pieces keep their order and width.
 // 5. After a restart, no old Overseer chat look action is carried out again.
+// 6. Only the File window shows VSCodium's tab strip (patchset file-window-tabs), each tab named by
+//    its agent; its close button and a middle-click close a tab. The main window, an Agent chat
+//    pop-out and the plain windows the guard opens keep no tab row, and the pieces gain no empty strip.
 const fs = require('fs'), path = require('path');
 const { Session, latestVsix, until, git } = require('./harness');
 
 const MAX_OUT_MS = 300;
+// What a workbench document shows of VSCodium's tabs: its marker, the tabs and tab rows on screen, and
+// each editor group's strip (the group's height less its editor's: a tab row, shown or left empty).
+const TABS = `(() => {
+  const vis = e => !!e && e.getClientRects().length > 0 && e.getBoundingClientRect().height > 0 && e.getBoundingClientRect().width > 0;
+  const tabs = [...document.querySelectorAll('.part.editor .tab')].filter(vis);
+  const groups = [...document.querySelectorAll('.part.editor .editor-group-container')].filter(vis).map(g => {
+    const r = g.getBoundingClientRect(), c = g.querySelector(':scope > .editor-container')?.getBoundingClientRect();
+    return { x: Math.round(r.x), w: Math.round(r.width), h: Math.round(r.height), strip: c ? Math.round(r.height - c.height) : null };
+  }).sort((a, b) => a.x - b.x);
+  return { title: document.title, marked: document.documentElement.getAttribute('data-overseer-tabs'), editor: !!document.querySelector('.part.editor'),
+    labels: tabs.map(t => t.getAttribute('aria-label') || t.textContent.trim()), rows: [...document.querySelectorAll('.part.editor .tabs-and-actions-container, .part.editor .editor-group-container > .title')].filter(vis).length,
+    closeButtons: tabs.filter(t => vis(t.querySelector('.tab-actions .action-label'))).length, groups };
+})()`;
+const named = (labels, label) => labels.some(text => text === label || text.startsWith(label + ','));
 const TYPES = 'export interface User {\n  name: string;\n  age: number;\n}\n';
 const MAIN = "import { User } from './user';\n\nexport function label(user: User): number {\n  return user.name;\n}\n";
 
@@ -94,6 +111,8 @@ function repository(dir) {
 
     const layout = await (async () => { await s.selectRun(signIn); return until(pieces, shown => shown.order.length >= 2, 20000, 200); })();
     s.note('pieces at the start', layout);
+    const tabsAtStart = await cdp.evalWorkbench(TABS);
+    s.note('main window tab rows at the start', tabsAtStart);
     const route = async (name, expected, act, verify) => {
       const before = seen.size;
       let ok = false, detail;
@@ -266,6 +285,101 @@ function repository(dir) {
     await until(async () => (await where()).elsewhere.find(t => t.active && t.label === 'main.ts · Add order search'), Boolean, 10000, 200);
     await inFiles(page => page.screenshot(path.join(s.evidence, 'file-window-second-agent.png')));
     await s.screenshot('main-window-after-every-route');
+
+    // ---------- 6. Tabs in the File window only.
+    const sessions = new Map();
+    const evalIn = async (session, expression) => (await cdp.call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, session)).result?.value;
+    // Every other workbench window of the app: what it shows of tabs, by its own CDP session.
+    const auxPages = async () => {
+      const { targetInfos } = await cdp.call('Target.getTargets');
+      const out = [];
+      for (const t of targetInfos.filter(t => t.type === 'page' && t.targetId !== cdp.attachedWorkbenchTargetId && t.targetId !== cdp.workbenchTargetId && !/workbench\.html|^devtools|vscode-webview/.test(t.url))) {
+        if (!sessions.has(t.targetId)) {
+          const { sessionId } = await cdp.call('Target.attachToTarget', { targetId: t.targetId, flatten: true });
+          await cdp.call('Runtime.enable', {}, sessionId).catch(() => {});
+          sessions.set(t.targetId, sessionId);
+        }
+        const shown = await evalIn(sessions.get(t.targetId), TABS).catch(() => null);
+        if (shown?.editor) out.push({ targetId: t.targetId, session: sessions.get(t.targetId), ...shown });
+      }
+      return out;
+    };
+    const fileWindow = async () => (await auxPages()).find(page => page.marked === 'multiple');
+    const shotPage = async (session, name) => {
+      const { data } = await cdp.call('Page.captureScreenshot', { format: 'png' }, session);
+      const file = path.join(s.evidence, name + '.png'); fs.writeFileSync(file, Buffer.from(data, 'base64')); s.note('screenshot ' + file);
+      return file;
+    };
+    // A click by the pointer (a hidden window takes the pointer, not keys): over the point, then press and release.
+    const mouse = async (session, point, button) => {
+      await cdp.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: point.x, y: point.y, button: 'none' }, session);
+      for (const type of ['mousePressed', 'mouseReleased']) await cdp.call('Input.dispatchMouseEvent', { type, x: point.x, y: point.y, button, clickCount: 1 }, session);
+    };
+
+    const files = await until(fileWindow, page => !!page && page.labels.length >= 2, 15000, 200);
+    const marked = (await auxPages()).filter(page => page.marked);
+    check('the File window shows VSCodium\'s tab strip, each tab named by its agent', !!files && files.rows > 0 && named(files.labels, 'main.ts · Fix sign-in') && named(files.labels, 'main.ts · Add order search') && files.closeButtons > 0, files);
+    check('only the File window is marked to show tabs', marked.length === 1 && marked[0].targetId === files?.targetId, marked.map(page => [page.title, page.marked]));
+    const mainTabs = await cdp.evalWorkbench(TABS);
+    const sameGroups = mainTabs.groups.length === tabsAtStart.groups.length && mainTabs.groups.every((g, i) => Math.abs(g.w - tabsAtStart.groups[i].w) <= 2 && Math.abs(g.h - tabsAtStart.groups[i].h) <= 2 && g.strip === tabsAtStart.groups[i].strip);
+    check('the main window still shows no tabs or tab row', !mainTabs.marked && !mainTabs.labels.length && !mainTabs.rows, mainTabs);
+    check('the main window\'s pieces are unchanged, with no empty strip above or below them', sameGroups && mainTabs.groups.every(g => g.strip !== null && g.strip <= 1), { start: tabsAtStart.groups, now: mainTabs.groups });
+    const plain = (await auxPages()).filter(page => page.targetId !== files?.targetId && /^Untitled-/.test(page.title));
+    check('a plain window the guard opened (untitled text) shows no tabs or tab row', plain.length > 0 && plain.every(page => !page.marked && !page.labels.length && !page.rows), plain.map(({ session, ...page }) => page));
+
+    // An Agent chat pop-out: its own window, with no tab row; then it goes back.
+    const before = new Set((await auxPages()).map(page => page.targetId));
+    const chatTab = await s.agentView(signIn, { view: 'chat' });
+    await chatTab.waitFor(`(() => { const b = document.getElementById('agent-chat-window'); return !!b && !b.hidden && !!b.getClientRects().length; })()`, 20000);
+    await chatTab.eval(`document.getElementById('agent-chat-window').click()`);
+    const popped = await until(async () => (await auxPages()).find(page => !before.has(page.targetId)), Boolean, 30000, 200);
+    if (popped) await shotPage(popped.session, 'agent-chat-pop-out-no-tabs');
+    check('an Agent chat pop-out shows no tabs or tab row', !!popped && !popped.marked && !popped.labels.length && !popped.rows, popped && { ...popped, session: undefined });
+    const chatOut = await cdp.webview(`document.body.dataset.agentChatWindow === '1' && document.body.dataset.runId === ${JSON.stringify(signIn)}`, 20000).catch(() => null);
+    await chatOut?.eval(`document.getElementById('ov-window').click()`);
+    const chatBack = await until(async () => !(await auxPages()).some(page => page.targetId === popped?.targetId), Boolean, 20000, 200);
+    check('the Agent chat goes back to its Agent view', !!chatBack);
+    await s.agentView(signIn, { view: 'follow' });
+
+    // Closing tabs in the File window: its close button, then a middle-click, as stock.
+    const keep = ['main.ts · Fix sign-in', 'main.ts · Add order search', 'user.ts · Fix sign-in'];
+    const closings = [];
+    for (let round = 0; round < 12; round++) {
+      const page = await fileWindow();
+      const target = page && await evalIn(page.session, `(() => {
+        const keep = ${JSON.stringify(keep)};
+        const tab = [...document.querySelectorAll('.part.editor .tab')].find(t => { const r = t.getBoundingClientRect(), label = t.getAttribute('aria-label') || ''; return r.width > 0 && r.left >= 0 && r.right <= innerWidth && !keep.some(k => label === k || label.startsWith(k + ',')); });
+        if (!tab) return null;
+        const at = e => { const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; };
+        return { label: tab.getAttribute('aria-label'), tab: at(tab), close: tab.querySelector('.tab-actions .action-label') ? at(tab.querySelector('.tab-actions .action-label')) : null };
+      })()`);
+      if (!target) break;
+      const how = closings.length || !target.close ? 'middle-click' : 'close button';
+      if (how === 'close button') await mouse(page.session, target.close, 'left');
+      else await mouse(page.session, target.tab, 'middle');
+      const label = target.label.split(',')[0];
+      const gone = await until(async () => !(await fileWindow())?.labels.some(text => text.split(',')[0] === label), Boolean, 5000, 100);
+      closings.push({ how, label, gone });
+      if (!gone) break;
+    }
+    const left = await fileWindow();
+    check('the close button on a File window tab closes that file', closings.some(c => c.how === 'close button' && c.gone), closings);
+    check('a middle-click on a File window tab closes that file', closings.some(c => c.how === 'middle-click' && c.gone), closings);
+    check('the File window keeps its other tabs, and nothing it closed lands in a slot', !!left && keep.every(k => named(left.labels, k)) && !(await strayInMain()).length, { left: left?.labels, closings });
+
+    // Pictures: the File window with its three tabs and the main window, in Overseer Dark and Overseer Light.
+    const pictures = [];
+    for (const [theme, cls] of [['Overseer Dark', 'vs-dark'], ['Overseer Light', 'vs']]) {
+      await s.colorTheme(cdp, theme, `document.querySelector('.monaco-workbench')?.classList.contains(${JSON.stringify(cls)})`);
+      const name = theme.toLowerCase().replace(/\s+/g, '-');
+      const page = await until(fileWindow, p => !!p && p.labels.length === keep.length, 10000, 200);
+      await evalIn(page.session, `new Promise(resolve => { const go = () => document.querySelector('.monaco-workbench')?.classList.contains(${JSON.stringify(cls)}) ? setTimeout(resolve, 400) : setTimeout(go, 100); go(); })`);
+      pictures.push(await shotPage(page.session, `file-window-tabs-${name}`));
+      await new Promise(resolve => setTimeout(resolve, 400));
+      pictures.push(await s.screenshot(`main-window-no-tabs-${name}`));
+    }
+    await s.colorTheme(cdp, 'Overseer Dark', `document.querySelector('.monaco-workbench')?.classList.contains('vs-dark')`);
+    result.pictures = pictures;
 
     // ---------- 4. Never a non-piece in a main group for long.
     const flashes = strayTimes();
