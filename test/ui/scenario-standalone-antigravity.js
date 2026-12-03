@@ -1,8 +1,8 @@
 // Antigravity in the standalone app: this Mac's account shows as signed in or not as `agy models` says,
 // the agent menu offers it with its own models, and Add account signs in a second one through Google's
-// page and its code, with no terminal. An account Google refuses is said plainly. `agy` is a script that
-// prints what agy 1.5.21 printed, recorded in fixtures/transcripts/antigravity; no Google account is
-// used and no page is opened. Hidden fixture windows only.
+// page and its code, with no terminal. Agents on it, replayed from recorded `agy acp` sessions, show
+// their replies, an Ask-first request, the plan, a picture sent with the prompt and a subagent as other
+// agents do. No Google account is used and no page is opened. Hidden fixture windows only.
 const fs = require('fs'), path = require('path');
 const { Session, makeRepo, latestVsix, delay, until, repoRoot } = require('./harness');
 (async () => {
@@ -19,15 +19,16 @@ const { Session, makeRepo, latestVsix, delay, until, repoRoot } = require('./har
   // What opens a page in the person's browser here only writes down the page.
   const browser = path.join(s.root, 'browser'), opened = path.join(s.root, 'opened');
   fs.writeFileSync(browser, `#!/bin/sh\nprintf '%s\\n' "$@" >> "${opened}"\n`, { mode: 0o755 });
-  // The recorded path stands for the file it writes here. A streamed reply can hold it in pieces, so
-  // each step's pieces are joined, filled in and sent as one.
+  // `agy acp --login` asks for Google's code; `agy acp` plays back recorded ACP sessions
+  // (fixtures/transcripts/antigravity-acp/replay.js); `agy models` prints what agy printed.
+  const replay = path.join(repoRoot, 'fixtures/transcripts/antigravity-acp/replay.js');
   fs.writeFileSync(agy, `#!/usr/bin/env node
 const fs = require('fs'), path = require('path'), at = ${JSON.stringify(recorded)};
 const read = f => fs.readFileSync(path.join(at, f), 'utf8');
 if (process.argv[2] === '--version') { console.log('1.5.21'); process.exit(0); }
 // An added account has a home folder of its own, and signs in with the code "good-code".
 const added = /[/]profiles[/]/.test(process.env.HOME), own = path.join(process.env.HOME, 'signed-in');
-if (process.argv[2] === 'acp') {
+if (process.argv[2] === 'acp' && process.argv.includes('--login')) {
   console.log('Open this link in a browser to log in with Google:\\n\\n  ${LINK}\\n\\nThen paste the authorization code, or the full URL of the page you land on, and press Enter:\\n');
   process.stdin.once('data', d => { const ok = String(d).trim() === 'good-code'; if (ok) fs.writeFileSync(own, ''); process.exit(ok ? 0 : 1); });
   return;
@@ -36,29 +37,7 @@ if (process.argv[2] === 'models') {
   if (added ? !fs.existsSync(own) : fs.existsSync(${JSON.stringify(signedOut)})) { process.stderr.write(read('models-signed-out.stderr.txt')); process.exit(1); }
   process.stdout.write(read('models.stdout.txt')); process.exit(0);
 }
-// A refused command: the recorded write's lines up to its step, as agy's shell step, then the recorded
-// end of a turn whose command agy refused (that turn's own step lines were not kept).
-if (process.argv.some(a => a.includes('rev-parse'))) {
-  const step = read('tool-write.jsonl').trim().split('\\n').slice(0, 5).map(l => JSON.parse(l));
-  for (const { step_update: u } of step) if (u && u.tool_info) { u.tool_name = u.tool_info.name = 'run_command'; u.tool_info.parameters = { CommandLine: 'git rev-parse HEAD > head.txt' }; }
-  for (const r of step) console.log(JSON.stringify(r).split('{{CWD}}').join(process.cwd()));
-  process.stdout.write(read('command-refused.jsonl')); process.stderr.write(JSON.parse(read('command-refused.meta.json')).stderr);
-  process.exit(0);
-}
-// An account Google does not let use Antigravity, as recorded.
-if (added) {
-  process.stderr.write(JSON.parse(read('account-refused.meta.json')).stderr); process.stdout.write(read('account-refused.jsonl')); process.exitCode = 1;
-  return;
-}
-// Two commands in agy's sandbox, as recorded.
-if (process.argv.some(a => a.includes('commit it'))) { process.stdout.write(read('sandbox-commit.jsonl')); process.exit(0); }
-const file = path.join(process.cwd(), 'hello.txt');
-fs.writeFileSync(file, 'hi\\n');
-const rows = read('tool-write.jsonl').trim().split('\\n').map(l => JSON.parse(l)), first = {};
-for (const { step_update: u } of rows) if (u && u.text_delta) {
-  if (first[u.step_index]) { first[u.step_index].text_delta += u.text_delta; u.text_delta = ''; } else first[u.step_index] = u;
-}
-for (const r of rows) console.log(JSON.stringify(r).split('{{CWD}}').join(file));
+require(${JSON.stringify(replay)});
 `, { mode: 0o755 });
   /** A readable crop of one element of a webview, with a margin, once its opening animation ended. */
   const crop = async (frame, selector, label, pad = 12) => {
@@ -149,58 +128,68 @@ for (const r of rows) console.log(JSON.stringify(r).split('{{CWD}}').join(file))
     check('the effort menu offers the four efforts, on medium', JSON.stringify(offered) === JSON.stringify(['low', 'medium *', 'high', 'xhigh']), offered);
     await crop(dash, '.menu', 'effort-menu');
     await dash.eval(`${levels}.find(b => b.querySelector('.menu-label').textContent === 'low').click()`);
-    await dash.eval(`(() => { const task = ${composer}.querySelector('#task'); task.value = 'Say hello.'; task.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await dash.eval(`(() => { const task = ${composer}.querySelector('#task'); task.value = 'Create b.txt containing the single letter b. Nothing else.'; task.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     await delay(300);
     await s.screenshot('effort-chosen');
     await dash.eval(`${composer}.querySelector('#start').click()`);
     const started = await until(() => s.ctl('state').runs.find(r => r.harness === 'antigravity'), r => r?.status === 'completed', 20000, 300).catch(() => null);
     check('the agent starts on the low effort, by the name agy lists', started?.model === 'gemini-4-hydrogen-low', started && started.model);
 
-    // ---------- An agent on it runs (recorded output) and shows its reply once.
-    const run = s.ctl('task.create', { repo, harness: 'antigravity', profile_id: 'system-antigravity', model: 'gemini-4-hydrogen-low', prompt: 'Create hello.txt containing hi.', title: 'Create hello.txt' }).run.id;
-    await until(() => s.ctl('state').runs.find(r => r.id === run)?.status, v => v === 'completed', 20000, 300);
-    await s.selectAgent('Create hello.txt', { settle: 500 });
-    const agent = await cdp.webview(`document.body.dataset.runId === ${JSON.stringify(run)} && !!document.querySelector('#view-mode')`);
-    await agent.eval(`document.querySelector('[data-view="chat"]')?.click()`);
-    const shown = await agent.waitFor(`(() => { const n = (document.body.innerText.match(/Created hello\\.txt/g) || []).length; return n ? { n, account: document.querySelector('#agent-account')?.textContent } : null; })()`, 15000).catch(() => null);
+    // ---------- Recorded agy sessions, replayed: each shows as Claude Code's and Codex's agents do.
+    const open = async (run, title) => {
+      await s.selectAgent(title, { settle: 500 });
+      const view = await cdp.webview(`document.body.dataset.runId === ${JSON.stringify(run)} && !!document.querySelector('#view-mode')`);
+      await view.eval(`document.querySelector('[data-view="chat"]')?.click()`);
+      return view;
+    };
+    const start = (prompt, title, extra) => s.ctl('task.create', { repo, harness: 'antigravity', profile_id: 'system-antigravity', prompt, title, ...extra }).run.id;
+    const settled = (run, statuses) => until(() => s.ctl('state').runs.find(r => r.id === run)?.status, v => statuses.includes(v), 20000, 300);
+
+    // Accept edits: the reply once, on the Antigravity account.
+    const made = start('Create b.txt containing the single letter b. Nothing else.', 'Create b.txt', { permission_mode: 'acceptEdits' });
+    await settled(made, ['completed']);
+    const agent = await open(made, 'Create b.txt');
+    const shown = await agent.waitFor(`(() => { const n = (document.body.innerText.match(/containing b|containing \`b\`/g) || []).length; return n ? { n, account: document.querySelector('#agent-account')?.textContent } : null; })()`, 15000).catch(() => null);
     check('the agent shows its reply once, on the Antigravity account', shown && shown.n === 1 && /Antigravity/.test(shown.account), shown);
     await s.screenshot('agent');
 
-    // ---------- A command agy refuses by itself: the step and the turn say so.
-    const no = s.ctl('task.create', { repo, harness: 'antigravity', profile_id: 'system-antigravity', model: 'gemini-4-hydrogen-low', prompt: 'Run git rev-parse HEAD and save it to head.txt.', title: 'Save the commit id' }).run.id;
-    await until(() => s.ctl('state').runs.find(r => r.id === no)?.status, v => v === 'failed', 20000, 300);
-    await s.selectAgent('Save the commit id', { settle: 500 });
-    const chat = await cdp.webview(`document.body.dataset.runId === ${JSON.stringify(no)} && !!document.querySelector('#view-mode')`);
-    await chat.eval(`document.querySelector('[data-view="chat"]')?.click()`);
-    const refused = await chat.waitFor(`(() => { const end = [...document.querySelectorAll('.turn-foot .done')].map(e => e.textContent.trim()).filter(Boolean).pop(); return end ? { end, step: document.querySelector('.tool-result')?.textContent.trim() } : null; })()`, 15000).catch(() => null);
-    check('a refused command reads refused, and the turn says Antigravity refused it', refused && refused.step === 'refused' && refused.end === 'Antigravity refused a command', refused);
-    const inChat = await chat.eval(`document.body.innerText`);
-    check("agy's own refusal text, with its bypass flag, is not in the chat", !/dangerously-skip-permissions|jetski/.test(inChat));
-    const marks = (await s.agentRows()).filter(r => r.label === 'Save the commit id').map(r => r.aria || '');
-    check('the agents list does not show it as completed', marks.length && marks.every(a => /failed/i.test(a) && !/completed/i.test(a)), marks);
-    await s.screenshot('refused');
+    // Ask first: agy asks before its edit; the owner sees the file and the change, and allows it.
+    const asked = start("Append a line 'two' to a.txt using your file editing tool. Nothing else.", 'Append to a.txt', { permission_mode: 'manual' });
+    await settled(asked, ['waiting_for_user']);
+    const ask = await open(asked, 'Append to a.txt');
+    const card = await ask.waitFor(`(() => { const t = document.body.innerText; return /a\\.txt/.test(t) && /Allow/.test(t) ? t : null; })()`, 15000).catch(() => null);
+    check('an Ask-first edit waits for the owner, naming the file', !!card, card && card.slice(0, 600));
+    await s.screenshot('ask-first');
+    const req = s.ctl('state').runs.find(r => r.id === asked).attention;
+    s.ctl('run.permission', { run_id: asked, request_id: req.request_id, allow: true, always: false });
+    await settled(asked, ['completed']);
+    const edited = await ask.waitFor(`/Edited/.test(document.body.innerText) && /Appended/.test(document.body.innerText) && document.body.innerText`, 15000).catch(() => null);
+    check('after Allow the edit and the reply show', !!edited, edited && edited.slice(0, 600));
+    await s.screenshot('ask-first-allowed');
 
-    // ---------- An account Google does not let use Antigravity: said plainly, with no page to verify it.
-    const not = s.ctl('task.create', { repo, harness: 'antigravity', profile_id: second, prompt: 'Say hello.', title: 'Refused account' }).run.id;
-    await until(() => s.ctl('state').runs.find(r => r.id === not)?.status, v => v === 'failed', 20000, 300);
-    await s.selectAgent('Refused account', { settle: 500 });
-    const turned = await cdp.webview(`document.body.dataset.runId === ${JSON.stringify(not)} && !!document.querySelector('#view-mode')`);
-    await turned.eval(`document.querySelector('[data-view="chat"]')?.click()`);
-    const words = await turned.waitFor(`/does not let this account use Antigravity/.test(document.body.innerText) && document.body.innerText`, 15000).catch(() => turned.eval(`document.body.innerText`));
-    check('a refused account is said plainly, with no link or word about verifying it', /Google does not let this account use Antigravity\. Choose another account\./.test(words) && !/verify|\{\{LINK|eligib|exit code/i.test(words), words.slice(0, 1500));
-    await s.screenshot('refused-account');
+    // A picture with the prompt, agy's plan as a plan step, and a command the owner denies.
+    // The picture of the recorded session: a small blue square.
+    const png = fs.readFileSync(path.join(repoRoot, 'fixtures/transcripts/antigravity-acp/session.jsonl'), 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l))
+      .find(r => r.msg.method === 'session/prompt').msg.params.prompt.find(b => b.type === 'image').data;
+    const steps = start("Do these in order, briefly. 1) Write a three-step plan with your planning or task-list tool. 2) Say in one sentence what the attached image shows. 3) Read README.md. 4) Search this folder for the word hello. 5) Read missing.txt (it does not exist). 6) Append a line 'two' to a.txt. 7) Run the shell command: ls. Then stop.", 'Plan and steps', { permission_mode: 'manual', images: [{ mime: 'image/png', data: png }] });
+    await settled(steps, ['waiting_for_user']);
+    const stepReq = s.ctl('state').runs.find(r => r.id === steps).attention;
+    s.ctl('run.permission', { run_id: steps, request_id: stepReq.request_id, allow: false, always: false });
+    await settled(steps, ['completed', 'failed']);
+    const plan = await open(steps, 'Plan and steps');
+    await plan.eval(`document.querySelectorAll('.steps-fold').forEach(d => d.open = true)`);
+    const planned = await plan.waitFor(`(() => { const t = document.body.innerText; return /Updated the plan/.test(t) && /Read/.test(t) ? t : null; })()`, 15000).catch(() => null);
+    check('the plan shows as Updated the plan, with the read step', !!planned, planned && planned.slice(0, 800));
+    await s.screenshot('plan-and-steps');
 
-    // ---------- Auto: commands that ran in agy's sandbox.
-    const yes = s.ctl('task.create', { repo, harness: 'antigravity', profile_id: 'system-antigravity', model: 'gemini-4-hydrogen-low', permission_mode: 'auto', prompt: 'Write the commit id to head.txt and commit it.', title: 'Commit the id' }).run.id;
-    await until(() => s.ctl('state').runs.find(r => r.id === yes)?.status, v => v === 'completed', 20000, 300);
-    await s.selectAgent('Commit the id', { settle: 500 });
-    const ran = await cdp.webview(`document.body.dataset.runId === ${JSON.stringify(yes)} && !!document.querySelector('#view-mode')`);
-    await ran.eval(`document.querySelector('[data-view="chat"]')?.click()`);
-    const end = await ran.waitFor(`[...document.querySelectorAll('.turn-foot .done')].map(e => e.textContent.trim()).filter(Boolean).pop() || null`, 15000).catch(() => null);
-    check('commands that ran in the sandbox end as Done', end === 'Done', end);
-    await ran.eval(`document.querySelector('.steps-fold') && (document.querySelector('.steps-fold').open = true)`);
-    await delay(300);
-    await s.screenshot('sandbox');
+    // A subagent agy starts shows as delegated.
+    const sub = start("Start a subagent that reads README.md. Wait for its result, then tell me README's first line.", 'Subagent', { permission_mode: 'auto' });
+    await settled(sub, ['completed']);
+    const delegated = await open(sub, 'Subagent');
+    await delegated.eval(`document.querySelectorAll('.steps-fold').forEach(d => d.open = true)`);
+    const told = await delegated.waitFor(`/Delegated/.test(document.body.innerText) && document.body.innerText`, 15000).catch(() => null);
+    check('the subagent step reads Delegated, with its role', !!told && /README Reader/.test(told), told && told.slice(0, 600));
+    await s.screenshot('subagent');
   } catch (e) { result.error = String(e && e.stack || e); s.note('ERROR', result.error); await s.screenshot('error').catch(() => {}); }
   finally {
     s.writeLog(); s.writeScenarioResult(result);

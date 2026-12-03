@@ -103,6 +103,16 @@
       // Plan mode: the plan itself shows on its card, to approve; the row names it by its title.
       case 'ExitPlanMode': return { icon: 'checklist', verb: 'Proposed a plan', pending: 'Approve the plan', target: ui.firstLine(String(i.plan || '').replace(/^#+\s*/, ''), 80), full: i.plan };
       case 'Agent': case 'Task': case 'task': return { icon: 'hubot', verb: 'Delegated', target: i.description || ui.firstLine(i.prompt, 80), full: i.prompt };
+      // Antigravity's own tools, by their typed input (agy acp 1.5.21: fixtures/transcripts/antigravity-acp).
+      case 'read_file': return { icon: 'file', verb: 'Read', target: ui.basename(i.Path), full: i.Path };
+      case 'write_file':
+        // A plan agy writes for the owner to review (plan mode) is the plan, as Claude Code's is.
+        if (i.ArtifactMetadata && i.ArtifactMetadata.UserFacing) return { icon: 'checklist', verb: 'Proposed a plan', target: ui.firstLine(String(i.Content || '').replace(/^#+\s*/, ''), 80), full: i.Content };
+        return { icon: 'new-file', verb: 'Created', pending: 'Create', target: ui.basename(i.Path), full: i.Path, added: lines(i.Content) };
+      case 'edit_file': return { icon: 'edit', verb: 'Edited', pending: 'Edit', target: ui.basename(i.Path), full: i.Path, added: lines(i.Replacement), removed: lines(i.Target) };
+      case 'run_command': return { icon: 'terminal', verb: 'Ran', pending: 'Run', target: ui.firstLine(i.CommandLine, 80), full: i.toolSummary ? `${i.toolSummary}\n${i.CommandLine}` : i.CommandLine, code: true };
+      case 'invoke_subagent': return { icon: 'hubot', verb: 'Delegated', target: i.Role || ui.firstLine(i.Prompt, 80), full: i.Prompt };
+      case 'update_steps': return { icon: 'checklist', verb: 'Updated the plan', target: Array.isArray(i.steps) ? `${i.steps.length} items` : '' };
       default:
         if (/^collab:spawn_agent|^spawn_agent/.test(n)) return { icon: 'hubot', verb: 'Delegated', target: ui.firstLine(summary, 80), full: summary };
         if (/^collab:/.test(n)) return { icon: 'watch', verb: n.replace('collab:', '').replace(/_/g, ' ').replace(/^\w/, c => c.toUpperCase()), target: '' };
