@@ -192,7 +192,7 @@ const G = 2 ** 30;
     const note = await dash.waitFor(`(() => { const n = document.querySelector('.view-composer .composer-note'); return n && /Offline/.test(n.textContent) ? { text: n.textContent, fix: n.querySelector('.fix')?.textContent, disabled: document.getElementById('start').disabled } : null; })()`, 10000);
     check('offline: the status bar says Offline with the reason', off && /Connection: Offline/.test(off.aria) && /Offline/.test(off.text), off);
     check('offline: the side bar says so under Agents', /^Overseer is offline: no network \(system\)\./.test(side || ''), side);
-    check('offline: the composer says so and blocks an online agent with the reason and a one-click move to a local model', /Overseer is offline/.test(banner || '') && note && /Offline: no network \(system\)\. Codex cannot be reached\./.test(note.text) && note.fix === 'Use a local model (qwen3-coder:30b)' && note.disabled, { banner, note });
+    check('offline: the composer says so and blocks an online agent with the reason and a one-click move to a local model', /^\s*Offline mode\s*$/.test(banner || '') && note && /Offline: no network \(system\)\. Codex cannot be reached\./.test(note.text) && note.fix === 'Use a local model (qwen3-coder:30b)' && note.disabled, { banner, note });
     check('no view says online while offline', ![off.text, off.aria.replace('Connection: Offline', ''), side, banner, note.text].some(t => /\bonline\b/i.test(t || '')), { texts: [off.text, side, banner, note.text] });
     await s.screenshot('offline-composer-dark');
     { const at = await s.webviewPoint(dash, '.view-composer .composer-note .fix'); await cdp.click(at.x, at.y); } 

@@ -368,7 +368,13 @@
     const active = ((c && c.downloads && c.downloads.downloads) || []).map(T.download).filter(x => x.active);
     bannerEl.hidden = !show && !active.length;
     bannerEl.replaceChildren();
-    if (show) { const line = el('span'); line.append(ui.icon('cloud', 'sm'), el('span', null, `${conn.sentence} ${T.policy(c)}`)); line.title = conn.lines.join('\n'); bannerEl.append(line); }
+    if (show) {
+      // Offline is two words here; the status bar's tooltip has the reason and what agents do.
+      const offline = conn.state === 'offline', line = el('span');
+      line.append(ui.icon('cloud', 'sm'), el('span', null, offline ? 'Offline mode' : `${conn.sentence} ${T.policy(c)}`));
+      if (!offline) line.title = conn.lines.join('\n');
+      bannerEl.append(line);
+    }
     for (const [i, d] of active.entries()) {
       const raw = c.downloads.downloads.filter(x => T.download(x).active)[i];
       const line = el('span', 'cont-download'); line.dataset.continuity = 'download:' + raw.tag;
