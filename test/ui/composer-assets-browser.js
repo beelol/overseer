@@ -9,6 +9,6 @@ module.exports=async(page,root)=>{
  const icons=fs.readFileSync(path.join(media,'vendor/codicons/codicon.css'),'utf8');
  assert(icons.includes('./codicon.ttf?'),'expected pinned codicon font reference');
  await page.addStyleTag({content:icons.replace(/url\("\.\/codicon\.ttf\?[^"\n]+"\)/,`url("${data('vendor/codicons/codicon.ttf','font/ttf')}")`)});
- await page.addStyleTag({content:`.cont-mark{mask-image:url("${data('continuity-loops.svg','image/svg+xml')}")}.auto-routing-mark{mask-image:url("${data('auto-routing.svg','image/svg+xml')}")}`});
+ await page.addStyleTag({content:`.cont-mark{mask-image:url("${data('continuity.svg','image/svg+xml')}")}.auto-routing-mark{mask-image:url("${data('auto-routing.svg','image/svg+xml')}")}`});
  assert.equal(await page.evaluate(async()=>{await document.fonts.load('16px codicon');return document.fonts.check('16px codicon')}),true,'shipped icon font is loaded');
 };

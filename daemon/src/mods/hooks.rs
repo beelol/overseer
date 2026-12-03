@@ -167,6 +167,8 @@ pub fn blocked_arg(arg: &str, next: Option<&str>) -> Option<String> {
     let bypass = [
         "--dangerously-skip-permissions", "--allow-dangerously-skip-permissions",
         "--dangerously-bypass-approvals-and-sandbox", "--yolo", "--full-auto",
+        // OpenCode 1.19 `run --auto`: approves every permission not explicitly denied.
+        "--auto",
     ];
     if bypass.contains(&flag) || lower.contains("dangerously") || lower.contains("bypasspermissions")
         || lower.contains("danger-full-access")
@@ -1199,7 +1201,7 @@ mod tests {
     use super::*;
     #[test]
     fn the_blocklist_refuses_approval_bypass_credentials_and_runtime_redirects() {
-        for arg in ["--dangerously-skip-permissions", "--permission-mode", "--yolo", "--dangerously-bypass-approvals-and-sandbox", "--sandbox=danger-full-access", "--api-key=x"] {
+        for arg in ["--dangerously-skip-permissions", "--permission-mode", "--yolo", "--auto", "--dangerously-bypass-approvals-and-sandbox", "--sandbox=danger-full-access", "--api-key=x"] {
             assert!(blocked_arg(arg, None).is_some(), "{arg}");
         }
         assert!(blocked_arg("-c", Some("approval_policy=never")).is_some());

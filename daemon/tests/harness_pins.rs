@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 const CODEX: &str = "0.165.0-alpha.1.2";
 const CLAUDE: &str = "2.1.311";
-const OPENCODE: &str = "1.15.13";
+const OPENCODE: &str = "1.19.6";
 const PNPM_URL: &str = "https://github.com/pnpm/pnpm/releases/download/v12.24.0/pnpm-darwin-arm64.tar.gz";
 const ADVISORIES: &str = "https://registry.npmjs.org/-/npm/v1/security/advisories/bulk";
 

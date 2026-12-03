@@ -81,7 +81,10 @@ echo done`) });
     await primary.eval(`const p = document.getElementById('task'); p.value = 'Keep independent restore draft'; p.dispatchEvent(new Event('input', { bubbles: true }));`);
     await s.selectAgent('R1 long review', { settle: 2500, runId:t1.run.id });
     let review1 = await reviewFrame(t1.run.id);
-    check('managed R1 opens its bound Audit beside the independent primary', await review1.eval(`document.body.dataset.view === 'audit'`) && await primary.eval(`window.__overseer.mode() === 'composer'`));
+    // Selecting a managed agent opens its Agent view on Chat,
+    // whatever overseer.agent.openIn says; the independent primary keeps its composer.
+    const opened = { view: await review1.eval(`document.body.dataset.view`), primary: await primary.eval(`window.__overseer.mode()`) };
+    check('managed R1 opens its Agent view on Chat beside the independent primary', opened.view === 'chat' && opened.primary === 'composer', opened);
     await tab(review1, 'diffs');
     for (let attempt = 0; attempt < 3; attempt++) {
       const base = await s.webviewPoint(review1, '#base');

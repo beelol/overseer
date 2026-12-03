@@ -653,9 +653,12 @@ fn repeated_progress_dedupes_before_reaching_director() {
 fn stop_is_not_starved_by_two_thousand_duplicate_progress_replays() {
     use std::io::{BufRead, BufReader, Write};
     use std::os::unix::net::UnixStream;
-    use std::sync::mpsc;
-    use std::time::{Duration, Instant};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::{mpsc, Arc};
+    use std::time::Duration;
 
+    // Duplicate replays keep arriving until Stop has answered, so Stop answering at all, with the
+    // flood still going, proves it was not starved by it (no stopwatch; a busy Mac only slows both).
     let d = Daemon::start(&[]);
     let (run, attempt, token) = planned(&d);
     let report = json!({"run_id":run,"job_id":"routes","attempt_id":attempt,
@@ -664,25 +667,33 @@ fn stop_is_not_starved_by_two_thousand_duplicate_progress_replays() {
     assert_eq!(d.call("swarm.report", report.clone())["duplicate"], false);
     let socket = d.socket();
     let (started_tx, started_rx) = mpsc::channel();
-    let flood = std::thread::spawn(move || {
-        for index in 0..2000 {
-            let mut conn = UnixStream::connect(&socket).unwrap();
-            conn.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-            writeln!(conn, "{}", json!({"id":index,"method":"swarm.report","params":report})).unwrap();
-            let mut line = String::new();
-            BufReader::new(conn).read_line(&mut line).unwrap();
-            let reply: serde_json::Value = serde_json::from_str(&line).unwrap();
-            assert_eq!(reply["result"]["duplicate"], true, "{reply}");
-            if index == 20 { started_tx.send(()).unwrap(); }
-            std::thread::sleep(Duration::from_millis(1));
-        }
-    });
-    started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-    let begin = Instant::now();
-    let stopped = d.call("swarm.stop", json!({"run_id":run,"generation":1,"revision":1}));
-    assert!(begin.elapsed() < Duration::from_secs(2), "Stop was starved by duplicate traffic");
-    assert_eq!(stopped["status"], "stopping");
+    let (stopped, replays) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicUsize::new(0)));
+    let flood = {
+        let (stopped, replays) = (stopped.clone(), replays.clone());
+        std::thread::spawn(move || {
+            for index in 0..200_000 {
+                let mut conn = UnixStream::connect(&socket).unwrap();
+                conn.set_read_timeout(Some(gate::HANG_GUARD)).unwrap();
+                writeln!(conn, "{}", json!({"id":index,"method":"swarm.report","params":report})).unwrap();
+                let mut line = String::new();
+                BufReader::new(conn).read_line(&mut line).unwrap();
+                let reply: serde_json::Value = serde_json::from_str(&line).unwrap();
+                assert_eq!(reply["result"]["duplicate"], true, "{reply}");
+                replays.fetch_add(1, Ordering::SeqCst);
+                if index == 20 { started_tx.send(()).unwrap(); }
+                if index >= 2000 && stopped.load(Ordering::SeqCst) { return; }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        })
+    };
+    started_rx.recv_timeout(gate::HANG_GUARD).unwrap();
+    let answer = d.try_call("swarm.stop", json!({"run_id":run,"generation":1,"revision":1}))
+        .unwrap_or_else(|e| panic!("Stop was starved by duplicate traffic: {e}"));
+    assert!(!flood.is_finished(), "Stop answered while the duplicate replays were still arriving");
+    stopped.store(true, Ordering::SeqCst);
+    assert_eq!(answer["status"], "stopping");
     flood.join().unwrap();
+    assert!(replays.load(Ordering::SeqCst) > 2000, "at least two thousand duplicate replays");
     let inbox = d.call("swarm.messages", json!({"run_id":run,"recipient":"director"}));
     assert_eq!(inbox["messages"].as_array().unwrap().len(), 1, "{inbox}");
     assert_eq!(inbox["messages"][0]["message_id"], "replayed-progress");

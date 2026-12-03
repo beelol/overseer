@@ -43,6 +43,7 @@ const Rollup = require('../media/rollup.js');
 const Plain = require('../media/plain-words.js');
 const WorkspaceChoice = require('../media/workspace-choice.js');
 const { AgentCopies } = require('./agent-copy');
+const { CapabilitiesPage } = require('./capabilities-page');
 const { openHarnessSession } = require('./harness-sessions');
 
 let client;
@@ -306,6 +307,7 @@ async function activate(context) {
   // The File window: files opened beside and Overseer's own documents, in VSCodium's real editor.
   const fileWindow = new (require('./file-window').FileWindow)({ context, windows: standaloneWindows, model, log: say });
   standaloneWindows.files = fileWindow;
+  const capabilitiesPage = new CapabilitiesPage(context, page => fileWindow.show(page));
   if (require('./test-hooks').testHook('OVERSEER_TEST_EDITOR_ROUTES') === '1') context.subscriptions.push(vscode.commands.registerCommand('overseer.test.openInSlot', (file, column) => fileWindow.testOpenInSlot(file, column)));
   // No fixed slot of the standalone app ever holds a plain editor: a click shows a file in the
   // Agent view, and anything else that lands in a slot moves to the File window or a window of its own.
@@ -1459,13 +1461,7 @@ async function activate(context) {
       if (e.affectsConfiguration('overseer.chat.harness') || e.affectsConfiguration('overseer.chat.account') || e.affectsConfiguration('overseer.chat.model')) center.scheduleOverseerRouteChange();
     }),
     vscode.commands.registerCommand('overseer.autoUsage', guard(() => autoUsage.show())),
-    vscode.commands.registerCommand('overseer.showCapabilities', guard(async () => {
-      const list = await client.request('harness.list');
-      const doc = await vscode.workspace.openTextDocument({ language: 'markdown', content: '# Harness capabilities (reported by this Overseer build)\n\n' + list.map(h =>
-        `## ${h.harness} ${h.version || ''}\n\nExecutable: \`${h.program || 'n/a'}\` (${h.installed ? 'installed' : 'not installed'})\n\n` + Object.entries(h.capabilities).map(([k, v]) => `- **${k}**: ${v}`).join('\n')).join('\n\n') +
-        '\n\n## Not integrated\n\n- **Gemini CLI**: not installed on this machine; no adapter yet.\n- **Devin**: skipped — no account-login CLI path without API keys/personal access tokens was available.\n' });
-      await fileWindow.show(doc);
-    })),
+    vscode.commands.registerCommand('overseer.showCapabilities', guard(async () => capabilitiesPage.show(await client.request('harness.list')))),
     vscode.commands.registerCommand('overseer.stopAll', guard(stopAll)),
     vscode.commands.registerCommand('overseer.audioMode', guard(async () => {
       // Audio Mode is one switch. Its voice is the one Voice pack choice (AC-327): the Overseer pack,
