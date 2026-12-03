@@ -59,7 +59,9 @@ function readCLI(program, harness, extraEnv = {}, timeout = 10000, opts = {}) {
     });
     child.on('close',code=>{
       if(done) return;
-      if(harness==='opencode' && code===0) finish(null,text.split(/\r?\n/).filter(valid).map(model=>({model})));
+      // `agy models`: one model a line, its id, a tab and its name.
+      if(harness==='antigravity' && code===0) finish(null,text.split(/\r?\n/).map(l=>l.split('\t')).filter(([id,name])=>valid(id)&&name).map(([model,name])=>({model,displayName:name.trim()})));
+      else if(harness==='opencode' && code===0) finish(null,text.split(/\r?\n/).filter(valid).map(model=>({model})));
       else finish(Error('Model catalog unavailable'));
     });
     if(harness==='claude') child.stdin.write(JSON.stringify({type:'control_request',request_id:'overseer-models',request:{subtype:'initialize'}})+'\n');
@@ -82,7 +84,7 @@ class ModelDiscovery {
       const result=await this.client.request('auto.models.refresh',{profile_id:account.id,timeout_ms:4000});
       return normalize(result.catalog?.models);
     }
-    const harness=account.harnesses?.includes('claude') ? 'claude' : account.harnesses?.includes('opencode') ? 'opencode' : undefined;
+    const harness=account.harnesses?.includes('claude') ? 'claude' : account.harnesses?.includes('opencode') ? 'opencode' : account.harnesses?.includes('antigravity') ? 'antigravity' : undefined;
     if(!harness) throw Error('Model discovery unavailable');
     // This existing RPC only supplies executable/profile paths. Its login argv is never executed.
     const launch=await this.client.request('profile.login_command',{id:account.id});

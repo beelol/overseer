@@ -1861,7 +1861,7 @@ fn dispatch_inner(d: &Arc<Daemon>, method: &str, p: &Value) -> Result<Value> {
         "voice.read_back" => crate::voice::request::read_back(d, p)?,
         "voice.answer" => crate::voice::request::answer(d, p)?,
         "harness.list" => {
-            let list: Vec<Value> = ["codex-app", "claude", "opencode", "opencode-serve", "gemini", "generic"]
+            let list: Vec<Value> = ["codex-app", "claude", "opencode", "opencode-serve", "gemini", "antigravity", "generic"]
                 .iter()
                 .map(|h| {
                     let program = crate::adapters::resolve_program(h);

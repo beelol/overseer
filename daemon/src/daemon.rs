@@ -671,7 +671,7 @@ impl Daemon {
     fn ensure_system_profiles(&self) -> Result<()> {
         let store = self.store.lock().unwrap();
         let existing = store.profiles()?;
-        for harness in ["codex", "claude", "opencode"] {
+        for harness in ["codex", "claude", "opencode", "antigravity"] {
             // Every account has a label on disk: this computer's sign-in starts
             // as its provider's name and becomes its account's email once it is read. One saved
             // before labels existed simply gets that label written.
@@ -841,9 +841,16 @@ impl Daemon {
             "claude" => vec!["auth", "login"],
             // Gemini CLI signs in from its own first screen; the owner picks the method there.
             "gemini" => vec![],
+            // "Log in with Google interactively, then exit": agy's own sign-in without its chat.
+            "antigravity" => vec!["acp", "--login"],
             _ => bail!("no login flow"),
         };
-        Ok(json!({"program": program, "args": args, "env": Self::profile_env(&profile), "profile": profile}))
+        let mut env = Self::profile_env(&profile);
+        // The pinned agy never updates itself, at sign-in either (harness_pins).
+        if profile.harness == "antigravity" {
+            env.insert("AGY_CLI_DISABLE_AUTO_UPDATE".into(), "true".into());
+        }
+        Ok(json!({"program": program, "args": args, "env": env, "profile": profile}))
     }
 
     pub fn logout(&self, id: &str) -> Result<Value> {
@@ -1041,6 +1048,33 @@ impl Daemon {
                 }
                 self.record_account(id, seen["email"].as_str(), None)?;
             }
+            "antigravity" => {
+                // `agy models` lists the account's models when signed in and refuses when not
+                // (antigravity::sign_in); it makes no turn. AGY does not say who is signed in, and
+                // its sign-in is in the Keychain, which Overseer never reads. An answer that is
+                // neither (offline) keeps the last one, so a lost connection is never a sign-out.
+                let key = format!("antigravity.signed_in.{id}");
+                let mut full = adapters::base_env(&program.display().to_string());
+                full.extend(env.clone());
+                let seen = match crate::antigravity::sign_in(&program, &full, std::time::Duration::from_secs(10)) {
+                    crate::antigravity::SignIn::In => Some(true),
+                    crate::antigravity::SignIn::Out => Some(false),
+                    crate::antigravity::SignIn::Unknown => None,
+                };
+                if let Some(signed_in) = seen {
+                    crate::continuity::meta_set(self, &key, if signed_in { "1" } else { "0" })?;
+                }
+                let logged_in = seen.or_else(|| crate::continuity::meta_get(self, &key).map(|v| v == "1"));
+                result["logged_in"] = json!(logged_in);
+                result["method"] = json!("antigravity-sign-in");
+                if seen.is_none() { result["deferred"] = json!(true); }
+                result["detail"] = json!(match (seen, logged_in) {
+                    (Some(true), _) => "Signed in with Antigravity's own sign-in on this computer.",
+                    (Some(false), _) => "Not signed in. Sign in from Add account.",
+                    (None, Some(_)) => "Antigravity did not answer just now; this is its last answer.",
+                    (None, None) => "Antigravity has not said yet whether it is signed in.",
+                });
+            }
             "opencode" => {
                 let mut full_env = adapters::base_env(&program.display().to_string());
                 full_env.extend(env.clone());
@@ -1145,7 +1179,7 @@ impl Daemon {
         let asked_harness = p["harness"].as_str().unwrap_or("codex");
         let exec_alias = asked_harness == "codex";
         let harness = if exec_alias { "codex-app" } else { asked_harness };
-        if !["codex-app", "claude", "opencode", "opencode-serve", "gemini", "generic"].contains(&harness) {
+        if !["codex-app", "claude", "opencode", "opencode-serve", "gemini", "antigravity", "generic"].contains(&harness) {
             bail!("unknown harness {harness}");
         }
         // Gemini has no desktop login Overseer follows: a Gemini task names one of its own accounts.
@@ -1159,7 +1193,7 @@ impl Daemon {
         let ordinary_task = swarm_identity.is_none() && p["role"].is_null()
             && p.get("mod_experiment").is_none_or(Value::is_null) && p["approval_policy"].is_null()
             && p["sandbox"].is_null() && p["audit_read_only"] != true
-            && matches!(harness, "claude" | "codex" | "codex-app" | "opencode" | "opencode-serve" | "gemini");
+            && matches!(harness, "claude" | "codex" | "codex-app" | "opencode" | "opencode-serve" | "gemini" | "antigravity");
         let named_mode = p["permission_mode"].as_str().filter(|m| !m.is_empty());
         // A name that is no mode (bypassPermissions among them) is kept as given, so the launch
         // refuses it with the harness's own list; it never becomes Auto.
@@ -1168,11 +1202,11 @@ impl Daemon {
             Some(m) => crate::overseer::modes::overseer_mode(harness, Some(m)),
             None => crate::overseer::modes::task_default(&self.store.lock().unwrap().conn),
         });
-        // The mode kept with the task: the one named, as this harness takes it. A Gemini task keeps
-        // the default it started in too: its bridge's own default is Ask first, so its later turns
+        // The mode kept with the task: the one named, as this harness takes it. A Gemini or Antigravity
+        // task keeps the default it started in too: their own default is Ask first, so its later turns
         // and a move off it carry the mode it really ran in, never a looser one.
         let kept_mode: Option<String> = if ordinary_task && !known { named_mode.map(str::to_string) } else {
-            task_mode.filter(|_| (named_mode.is_some() || harness == crate::gemini_bridge::HARNESS) && !matches!(harness, "codex-app" | "opencode"))
+            task_mode.filter(|_| (named_mode.is_some() || matches!(harness, crate::gemini_bridge::HARNESS | "antigravity")) && !matches!(harness, "codex-app" | "opencode"))
                 .map(|m| crate::overseer::modes::harness_mode(harness, m)) };
         let effort = match p.get("effort") {
             None | Some(Value::Null) => None,
@@ -4625,6 +4659,25 @@ impl Daemon {
                 }
             }
             Norm::TextDelta(text) => state.partial.delta(store, &run.id, &text),
+            Norm::StepText { text, done } => {
+                state.partial.delta(store, &run.id, &text);
+                state.step_text.push_str(&text);
+                if done {
+                    let text = std::mem::take(&mut state.step_text);
+                    if !text.trim().is_empty() {
+                        state.partial.finished(&run.id);
+                        ev("output", "harness", "exact", json!({"role": "assistant", "text": adapters::truncate(&text, 16384)}), None)?;
+                        state.last_step_text = text;
+                    }
+                }
+            }
+            Norm::FinalText(text) => {
+                state.step_text.clear();
+                if std::mem::take(&mut state.last_step_text).trim() != text.trim() && !text.trim().is_empty() {
+                    state.partial.finished(&run.id);
+                    ev("output", "harness", "exact", json!({"role": "assistant", "text": adapters::truncate(&text, 16384)}), None)?;
+                }
+            }
             Norm::TextBlockStart => state.partial.block_start(),
             Norm::Ignored => {}
             Norm::Unparsed(text) => ev("raw_unparsed", "harness", "unknown", json!({"text": text, "parser_version": adapters::PARSER_VERSION}), None)?,
@@ -5720,6 +5773,10 @@ struct TailState {
     context_used: Option<(Option<String>, u64)>,
     /// Overseer's reply as it is written (its own run only).
     partial: crate::overseer::streaming::PartialReply,
+    /// The message being streamed by a harness that never repeats it whole (`Norm::StepText`), and
+    /// the last one stored.
+    step_text: String,
+    last_step_text: String,
     /// User sends Claude Code still holds in its queue at its latest result (`queued_turn_count`).
     steer_queued: u64,
     /// Whether the run waits on something Overseer cannot see (AC-337).
@@ -5730,7 +5787,7 @@ struct TailState {
 
 impl Default for TailState {
     fn default() -> Self {
-        Self { session: None, turn_done: None, last_error: None, last_display_error: None, limit_resets_ms: None, since_prune: 0, store_polled: std::time::Instant::now(), store_row: 0, store_end: 0, store_prune: Default::default(), close_stdin: false, sends: Vec::new(), background: 0, expected_turns: 1, unread_notices: 0, between_turns: false, backgrounded: Default::default(), context_used: None, partial: Default::default(), steer_queued: 0, stall: Default::default(), setup: Default::default() }
+        Self { session: None, turn_done: None, last_error: None, last_display_error: None, limit_resets_ms: None, since_prune: 0, store_polled: std::time::Instant::now(), store_row: 0, store_end: 0, store_prune: Default::default(), close_stdin: false, sends: Vec::new(), background: 0, expected_turns: 1, unread_notices: 0, between_turns: false, backgrounded: Default::default(), context_used: None, partial: Default::default(), step_text: String::new(), last_step_text: String::new(), steer_queued: 0, stall: Default::default(), setup: Default::default() }
     }
 }
 

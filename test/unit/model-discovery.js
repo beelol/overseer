@@ -33,6 +33,11 @@ const { ModelDiscovery, normalize, readCLI } = require('../../extension/src/mode
   const request=JSON.parse(fs.readFileSync(log,'utf8'));
   assert.equal(request.type,'control_request');assert.equal(request.request.subtype,'initialize');
   assert(!request.message && !request.prompt,'discovery sends no user prompt');
+  // `agy models`, as agy 1.5.21 printed it (recorded).
+  const agy=path.join(__dirname,'../../fixtures/transcripts/antigravity/models.stdout.txt');
+  fs.writeFileSync(program,'#!/bin/sh\n[ "$1" = models ] && cat "$FIXTURE_MODELS"\n');
+  assert.deepEqual(normalize(await readCLI(program,'antigravity',{FIXTURE_MODELS:agy},120000)).map(m=>[m.id,m.label]),
+   [['gemini-4-hydrogen-high','Gemini 4 Hydrogen (High)'],['gemini-4-hydrogen-xhigh','Gemini 4 Hydrogen (XHigh)'],['gemini-4-hydrogen-medium','Gemini 4 Hydrogen (Medium)'],['gemini-4-hydrogen-low','Gemini 4 Hydrogen (Low)']]);
   fs.writeFileSync(program,'#!/usr/bin/env node\nsetInterval(()=>{},1000);');
   await assert.rejects(readCLI(program,'claude',{},50),/timed out/);
  } finally {fs.rmSync(dir,{recursive:true,force:true})}

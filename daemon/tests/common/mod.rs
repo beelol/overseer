@@ -65,6 +65,11 @@ impl Daemon {
                 env.push((key.to_string(), "/nonexistent/harness-disabled-in-tests".to_string()));
             }
         }
+        // Antigravity is never pinned, so a pinned-tool test points it nowhere too: the Mac's own
+        // agy (~/.local/bin) is a real, paid harness.
+        if !env.iter().any(|(k, _)| k == "OVERSEER_ANTIGRAVITY_PATH") {
+            env.push(("OVERSEER_ANTIGRAVITY_PATH".to_string(), "/nonexistent/harness-disabled-in-tests".to_string()));
+        }
         let enable_auto = !env.iter().any(|(key, value)|
             key == "OVERSEER_TEST_AUTO_DISABLED" && value == "1");
         if !env.iter().any(|(k, _)| k == "OVERSEER_SWARM_FIXTURE_API") {

@@ -13,6 +13,9 @@
     codex: { model: true, efforts: [],
       modes: [['workspace-write', 'Can edit', 'edit'], ['read-only', 'Read only', 'eye']] },
     opencode: { model: false, efforts: [], modes: [] },
+    // Each of its models is listed once per effort ("Gemini 4 Hydrogen (Low)"), so no second effort menu.
+    antigravity: { model: true, efforts: [],
+      modes: [['acceptEdits', 'Accept edits', 'edit'], ['plan', 'Plan only', 'checklist'], ['auto', 'Auto', 'rocket']] },
   };
   // An agent's own permission mode, from its chat: set at once on
   // the running agent and every later turn, not only on the next message.

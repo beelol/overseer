@@ -606,7 +606,7 @@
       card.classList.add('auto-decision');
       const details = [];
       if (route) {
-        const harness = { 'codex-app': 'Codex', claude: 'Claude Code', opencode: 'OpenCode' }[route.harness] || route.harness;
+        const harness = { 'codex-app': 'Codex', claude: 'Claude Code', opencode: 'OpenCode', antigravity: 'Antigravity' }[route.harness] || route.harness;
         details.push(`${harness || 'Agent'}${route.provider ? ` · ${route.provider}` : ''}`);
         const quota = { observed_non_exhausted: 'reported available', not_applicable: 'not applicable for this local route', exhausted: 'exhausted', unknown: 'unknown' }[route.quota] || 'unknown';
         details.push(`Allowance: ${quota}`);

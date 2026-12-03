@@ -181,7 +181,7 @@ class Model {
   }
 }
 
-const HARNESS_NAME = { claude: 'Claude Code', codex: 'Codex', 'codex-app': 'Codex', opencode: 'OpenCode', 'opencode-serve': 'Local model', generic: 'Program' };
+const HARNESS_NAME = { claude: 'Claude Code', codex: 'Codex', 'codex-app': 'Codex', opencode: 'OpenCode', 'opencode-serve': 'Local model', antigravity: 'Antigravity', generic: 'Program' };
 /** A state word the daemon may add later, never as snake_case (AC-245). */
 const plainStatus = s => String(s || '').replace(/_/g, ' ');
 const LOGO_FOR_HARNESS = { claude: 'claudecode', codex: 'codex', 'codex-app': 'codex', opencode: 'opencode', 'opencode-serve': 'opencode' };
@@ -958,7 +958,7 @@ class AgentsProvider {
     if (!node.task || !this.continuity) return [];
     return this.earlierAgents(node.run).map(({ run, reason }) => {
       const why = { offline: 'the connection was lost', back_online: 'Overseer switched it back to a cloud account', user: 'moved by you' }[reason] || String(reason).replace(/^provider_unreachable:(.*)$/, (m, p) => `${{ openai: 'OpenAI', anthropic: 'Claude' }[p] || p} could not be reached`);
-      const name = { claude: 'Claude Code', codex: 'Codex', 'codex-app': 'Codex', opencode: 'OpenCode', 'opencode-serve': 'Local model' }[run.harness] || run.harness;
+      const name = { claude: 'Claude Code', codex: 'Codex', 'codex-app': 'Codex', opencode: 'OpenCode', 'opencode-serve': 'Local model', antigravity: 'Antigravity' }[run.harness] || run.harness;
       const item = new vscode.TreeItem(`Earlier: ${name}`);
       item.id = 'earlier:' + run.id;
       item.iconPath = this.logo(run.harness === 'opencode-serve' ? 'opencode' : run.harness);
@@ -1046,7 +1046,7 @@ class AccountsProvider {
    * it did before groups, with Add group at the end (hide the group word).
    */
   getChildren(node) {
-    const accounts = this.model.accounts || this.model.state.profiles.map(p => ({ id: p.id, name: p.name, provider: { codex: 'openai', claude: 'anthropic', opencode: 'local' }[p.harness], kind: p.is_system ? 'follows-app' : 'fixed', harnesses: [p.harness] }));
+    const accounts = this.model.accounts || this.model.state.profiles.map(p => ({ id: p.id, name: p.name, provider: { codex: 'openai', claude: 'anthropic', opencode: 'local', antigravity: 'antigravity' }[p.harness], kind: p.is_system ? 'follows-app' : 'fixed', harnesses: [p.harness] }));
     const providers = this.model.providers || [{ id: 'openai', label: 'OpenAI / ChatGPT', available: true }, { id: 'anthropic', label: 'Anthropic / Claude', available: true }, { id: 'local', label: 'OpenCode (local models)', available: true }];
     const style = this.treeStyle();
     const groups = this.groups();

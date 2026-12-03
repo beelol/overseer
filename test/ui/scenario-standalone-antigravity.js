@@ -1,0 +1,99 @@
+// Antigravity in the standalone app: its one account shows as signed in or not as `agy models` says,
+// the agent menu offers that account and its own models, and adding an account already signed in says
+// so instead of opening a sign-in. `agy` is a script that prints what agy 1.5.21 printed, recorded in
+// fixtures/transcripts/antigravity; no Google account is used. Pictures of the Accounts list signed
+// out and in, the agent menu, the composer and the finished agent. Hidden fixture windows only.
+const fs = require('fs'), path = require('path');
+const { Session, makeRepo, latestVsix, delay, until, repoRoot } = require('./harness');
+(async () => {
+  const s = new Session('standalone-antigravity'), result = { checks: [] };
+  if (!process.env.OVERSEER_STANDALONE_TEST_BUILD) {
+    result.skipped = 'standalone app only'; s.note('SKIP standalone app only');
+    s.writeLog(); fs.writeFileSync(path.join(s.evidence, 'result.json'), JSON.stringify(result, null, 2));
+    console.log('SCENARIO PASSED (skipped outside the standalone app)', s.root); process.exit(0);
+  }
+  const check = (name, ok, detail) => { result.checks.push({ name, ok: !!ok, detail }); s.note(`${ok ? 'PASS' : 'FAIL'} ${name}`, detail); };
+  const recorded = path.join(repoRoot, 'fixtures/transcripts/antigravity'), agy = path.join(s.root, 'agy'), signedOut = path.join(s.root, 'signed-out');
+  fs.writeFileSync(signedOut, '');
+  fs.writeFileSync(agy, `#!/bin/sh
+case "$1" in
+  --version) echo 1.5.21; exit 0 ;;
+  models) if [ -e "${signedOut}" ]; then cat "${recorded}/models-signed-out.stderr.txt" >&2; exit 1; fi; cat "${recorded}/models.stdout.txt"; exit 0 ;;
+esac
+cat "${recorded}/tool-write.jsonl"
+`, { mode: 0o755 });
+  /** A readable crop of one element of a webview, with a margin, once its opening animation ended. */
+  const crop = async (frame, selector, label, pad = 12) => {
+    await frame.waitFor(`(() => { const e = document.querySelector(${JSON.stringify(selector)}); return !!e && !e.getAnimations({ subtree: true }).some(a => a.playState === 'running') && getComputedStyle(e).opacity === '1'; })()`, 5000).catch(() => {});
+    await delay(300);
+    const r = await frame.eval(`(() => { const e = document.querySelector(${JSON.stringify(selector)}); if (!e) return null; const b = e.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height, iw: innerWidth, ih: innerHeight }; })()`);
+    if (!r) { s.note('no element to crop: ' + selector); return null; }
+    const frames = await s.cdp.evalWorkbench(`[...document.querySelectorAll('iframe.webview')].map(f => { const r = f.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height, src: f.src }; }).filter(r => r.w > 0 && r.h > 0)`);
+    const origin = frame.context.origin || '';
+    const f = frames.find(x => origin && x.src.startsWith(origin)) || frames.find(x => Math.abs(x.w - r.iw) < 3 && Math.abs(x.h - r.ih) < 3) || frames[0];
+    return s.screenshot(label, { x: Math.max(0, f.x + r.x - pad), y: Math.max(0, f.y + r.y - pad), width: r.w + 2 * pad, height: r.h + 2 * pad });
+  };
+  try {
+    const repo = makeRepo(path.join(s.root, 'shop'), { dirty: false });
+    s.settings({ 'workbench.colorTheme': 'Overseer Dark', 'overseer.home.sendTo': 'agent', 'overseer.followNewRuns': false });
+    s.install(latestVsix());
+    s.launch(repo, { OVERSEER_ANTIGRAVITY_PATH: agy, OVERSEER_CODEX_PATH: '/nonexistent/codex', OVERSEER_CLAUDE_PATH: '/nonexistent/claude', OVERSEER_OPENCODE_PATH: '/nonexistent/opencode', OVERSEER_UI_REQUIRE_HIDDEN: '1' });
+    const cdp = await s.connect();
+    await s.waitOnline();
+
+    // ---------- The Accounts list: signed out, then signed in.
+    const av = await s.accountsView(20000);
+    const row = () => av.eval(`[...document.querySelectorAll('#accounts .atree-row[data-row^="profile:"]')].map(r => r.textContent).find(t => /Antigravity/.test(t)) || ''`);
+    const out = await until(row, t => /Not signed in/.test(t), 20000, 300).catch(row);
+    check('the account says it is not signed in', /Not signed in/.test(out), out);
+    await crop(av, '#accounts', 'accounts-signed-out');
+    fs.rmSync(signedOut);
+    await cdp.command('Overseer: Refresh Account Status');
+    const signedIn = await until(row, t => t && !/Not signed in/.test(t), 20000, 300).catch(row);
+    check('the account is signed in once agy lists its models', signedIn && !/Not signed in/.test(signedIn), signedIn);
+    await crop(av, '#accounts', 'accounts-signed-in');
+
+    // ---------- The agent menu: the account and its models can be chosen.
+    await cdp.command('Overseer: New Agent');
+    const dash = await s.editorView(`document.body.dataset.mode === 'composer' && !!document.querySelector('.view-composer:not([hidden]) #task')`);
+    const menu = async () => {
+      await dash.eval(`window.OverseerUI?.closeMenu?.(); document.querySelector('.view-composer:not([hidden]) #target').click()`);
+      await dash.waitFor(`!!document.querySelector('.menu-agent')`, 5000);
+      await dash.eval(`(() => { const g = [...document.querySelectorAll('.menu-agent .menu-group-toggle')].find(b => /Antigravity/.test(b.textContent)); if (g && g.getAttribute('aria-expanded') !== 'true') g.click(); })()`);
+      return dash.eval(`[...(document.querySelector('.menu-agent .menu-group[aria-label="Antigravity"]')?.querySelectorAll('.menu-item') || [])].map(b => ({ text: b.textContent, off: b.disabled }))`);
+    };
+    const items = await until(menu, list => list.some(i => /Gemini 4 Hydrogen \(Low\)/.test(i.text)), 20000, 700).catch(menu);
+    check('the agent menu offers the account and its four models', items.some(i => /^Antigravity/.test(i.text) && !i.off) && items.filter(i => /Gemini 4 Hydrogen/.test(i.text) && !i.off).length === 4, items);
+    check('the agent menu offers Add account', items.some(i => /Add account/.test(i.text)), items);
+    await crop(dash, '.menu-agent', 'agent-menu');
+    await dash.eval(`[...document.querySelectorAll('.menu-agent .menu-item')].find(b => /Gemini 4 Hydrogen \\(Low\\)/.test(b.textContent)).click()`);
+    await delay(400);
+    const chosen = await dash.eval(`document.querySelector('.view-composer:not([hidden])').textContent`);
+    check('the composer is on Antigravity and no longer asks to sign in', /Antigravity/.test(chosen) && !/not signed in/i.test(chosen), chosen.slice(0, 400));
+
+    // ---------- Add account, already signed in: it says so; no terminal opens.
+    await menu();
+    await dash.eval(`document.getElementById('composer-add-account-antigravity').click()`);
+    const said = await cdp.waitFor(`(() => { const t = [...document.querySelectorAll('.notification-list-item')].map(e => e.textContent).find(t => /already signed in on this computer/.test(t)); return t || null; })()`, 10000).catch(() => null);
+    check('adding the account again says it is signed in and offers Switch Account', /Switch Account/.test(said || ''), said);
+    check('no sign-in terminal opened', await cdp.evalWorkbench(`![...document.querySelectorAll('.terminal-tabs-entry, .terminal-wrapper')].length`));
+    await s.screenshot('already-signed-in');
+    await cdp.command('Notifications: Clear All Notifications').catch(() => {});
+
+    // ---------- An agent on it runs (recorded output) and shows its reply once.
+    const run = s.ctl('task.create', { repo, harness: 'antigravity', profile_id: 'system-antigravity', model: 'gemini-4-hydrogen-low', prompt: 'Create hello.txt containing hi.', title: 'Create hello.txt' }).run.id;
+    await until(() => s.ctl('state').runs.find(r => r.id === run)?.status, v => v === 'completed', 20000, 300);
+    await s.selectAgent('Create hello.txt', { settle: 500 });
+    const agent = await cdp.webview(`document.body.dataset.runId === ${JSON.stringify(run)} && !!document.querySelector('#view-mode')`);
+    await agent.eval(`document.querySelector('[data-view="chat"]')?.click()`);
+    const shown = await agent.waitFor(`(() => { const n = (document.body.innerText.match(/Created hello\\.txt/g) || []).length; return n ? { n, account: document.querySelector('#agent-account')?.textContent } : null; })()`, 15000).catch(() => null);
+    check('the agent shows its reply once, on the Antigravity account', shown && shown.n === 1 && /Antigravity/.test(shown.account), shown);
+    await s.screenshot('agent');
+  } catch (e) { result.error = String(e && e.stack || e); s.note('ERROR', result.error); await s.screenshot('error').catch(() => {}); }
+  finally {
+    s.writeLog(); s.writeScenarioResult(result);
+    await s.quit().catch(() => {}); s.stopDaemon();
+    const failed = result.error || result.checks.some(c => !c.ok);
+    console.log(failed ? 'SCENARIO FAILED' : 'SCENARIO PASSED', s.root); process.exit(failed ? 1 : 0);
+  }
+})();

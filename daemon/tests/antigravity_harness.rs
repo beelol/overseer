@@ -1,0 +1,75 @@
+//! The `antigravity` harness (docs/harnesses/antigravity-terms.md) against the real daemon. `agy`
+//! here is a script that prints what agy 1.5.21 printed, recorded in
+//! fixtures/transcripts/antigravity; no Google account is used and no paid turn is made.
+
+mod common;
+
+use common::*;
+use serde_json::{json, Value};
+use std::path::PathBuf;
+
+struct A {
+    d: Daemon,
+    r: tempfile::TempDir,
+    repo: PathBuf,
+}
+
+fn antigravity() -> A {
+    let r = tmp();
+    let fixtures = repo_root().join("fixtures/transcripts/antigravity");
+    let (agy, at) = (r.path().join("agy"), r.path().display().to_string());
+    std::fs::write(&agy, format!(r#"#!/bin/sh
+f="{f}"
+case "$1" in
+  --version) echo 1.5.21; exit 0 ;;
+  models) if [ -e "{at}/signed-out" ]; then cat "$f/models-signed-out.stderr.txt" >&2; exit 1; fi; cat "$f/models.stdout.txt"; exit 0 ;;
+esac
+for a in "$@"; do printf '%s\n' "$a" >> "{at}/args"; done
+case "$*" in *--conversation*) cat "$f/resume.jsonl" ;; *) cat "$f/tool-write.jsonl" ;; esac
+"#, f = fixtures.display())).unwrap();
+    std::fs::set_permissions(&agy, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let d = Daemon::start(&[("OVERSEER_ANTIGRAVITY_PATH", agy.to_str().unwrap())]);
+    let repo = repo(&r.path().join("repo"));
+    A { d, r, repo }
+}
+
+impl A {
+    fn replies(&self, run: &str) -> Vec<String> {
+        self.d.events(run).iter().filter(|e| e["kind"] == "output" && e["payload"]["role"] == "assistant")
+            .map(|e| e["payload"]["text"].as_str().unwrap().trim().to_string()).collect()
+    }
+}
+
+#[test]
+fn the_account_shows_agys_own_sign_in() {
+    let a = antigravity();
+    let status = || a.d.call("profile.status", json!({"id": "system-antigravity"}));
+    assert_eq!(status()["logged_in"], true);
+    std::fs::write(a.r.path().join("signed-out"), "").unwrap();
+    assert_eq!(status()["logged_in"], false);
+    let login = a.d.call("profile.login_command", json!({"id": "system-antigravity"}));
+    assert_eq!(login["args"], json!(["acp", "--login"]));
+}
+
+#[test]
+fn a_task_runs_in_accept_edits_shows_each_message_once_and_resumes_its_conversation() {
+    let a = antigravity();
+    let created = a.d.call("task.create", json!({"repo": a.repo, "harness": "antigravity", "profile_id": "system-antigravity",
+        "prompt": "make hello.txt", "title": "hello", "model": "gemini-4-hydrogen-low"}));
+    assert_eq!(created["launch_error"], Value::Null, "{created}");
+    let run = run_id(&created);
+    assert_eq!(a.d.wait_done(&run, 30)["status"], "completed");
+    assert_eq!(a.replies(&run), ["Created [hello.txt](file://{{CWD}}) containing `hi`."], "streamed, and repeated at the end: shown once");
+    let args = std::fs::read_to_string(a.r.path().join("args")).unwrap();
+    assert!(args.contains("--mode\naccept-edits\n"), "Auto, the default, runs as Accept edits: {args}");
+    assert!(!args.contains("--dangerously-skip-permissions"));
+
+    a.d.call("run.follow_up", json!({"run_id": run, "prompt": "which word?"}));
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while a.replies(&run).len() < 2 && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert_eq!(a.replies(&run)[1], "ready");
+    let args = std::fs::read_to_string(a.r.path().join("args")).unwrap();
+    assert!(args.contains("--conversation\n{{CONVERSATION}}\n"), "{args}");
+}

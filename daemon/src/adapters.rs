@@ -75,6 +75,12 @@ pub enum Norm {
     /// `stream_event` text deltas, with `--include-partial-messages`). Never stored: the
     /// finished words arrive as `Text`, which replaces it.
     TextDelta(String),
+    /// A piece of a message from a harness that streams each message and never repeats it whole
+    /// (Antigravity): gathered by the run's tail and stored when `done`.
+    StepText { text: String, done: bool },
+    /// The turn's last message, which the harness repeats at its end: stored only when its
+    /// streamed pieces were not.
+    FinalText(String),
     /// A new text block of the main agent's reply begins: what was streaming before is done.
     TextBlockStart,
     /// Line was recognized structurally but carries no user-visible content.
@@ -235,6 +241,7 @@ pub fn base_env(program: &str) -> BTreeMap<String, String> {
     if Path::new(program).starts_with(crate::harness_pins::root()) {
         env.insert("DISABLE_AUTOUPDATER".into(), "1".into());
         env.insert("OPENCODE_DISABLE_AUTOUPDATE".into(), "1".into());
+        env.insert("AGY_CLI_DISABLE_AUTO_UPDATE".into(), "true".into());
     }
     env.insert("TERM".into(), "dumb".into());
     env.insert("NO_COLOR".into(), "1".into());
@@ -278,7 +285,7 @@ fn which(name: &str) -> Option<PathBuf> {
 }
 
 /// Resolve the harness executable. An explicit `OVERSEER_<TOOL>_PATH` wins (tests and dev
-/// daemons); otherwise Codex, Claude Code and OpenCode run only their pinned version from
+/// daemons); otherwise Codex, Claude Code, OpenCode and Antigravity run only their pinned version from
 /// Overseer's own folder (`harness_pins`), never the Mac's PATH or another app's bundle. A pinned
 /// tool that is not installed yet is "not installed" while the daemon installs it.
 pub fn resolve_program(harness: &str) -> Option<PathBuf> {
@@ -398,6 +405,7 @@ pub fn capabilities_for(harness: &str, version: Option<&str>) -> Value {
             "account_login": "Gemini Code Assist (Sign in with Google) or Vertex AI, via gemini in the profile's own GEMINI_CLI_HOME",
             "verification": "protocol tests with a synthetic ACP agent (fixtures/gemini-acp); no live Gemini account verified"
         }),
+        "antigravity" => crate::antigravity::capabilities(),
         _ => json!({
             "transport": "generic process (stdin/stdout)", "launch": "supported", "output": "supported (raw lines)",
             "follow_up": "supported (writes a line to stdin)", "interrupt": "supported (SIGINT)", "resume": "unsupported",
@@ -739,6 +747,19 @@ pub fn launch(harness: &str, req: &LaunchReq) -> Result<Launch> {
             let (_, args, start) = crate::gemini_bridge::launch_parts(&program, req.prompt, model, req.permission_mode, req.resume_session)?;
             (args, Some(start), false)
         }
+        "antigravity" => {
+            if req.resume_at.is_some() || req.fork_session {
+                bail!("antigravity cannot continue a conversation from an earlier message or as a copy");
+            }
+            if !req.images.is_empty() {
+                bail!("antigravity does not take image attachments in Overseer");
+            }
+            if let Some(a) = req.extra_args.iter().find(|a| crate::antigravity::forbidden_arg(a)) {
+                bail!("the Antigravity argument {a} is not allowed: Overseer sets the prompt, conversation and mode itself, and never bypass");
+            }
+            let args = crate::antigravity::launch_args(req.prompt, model, effort, req.permission_mode, req.resume_session)?;
+            (args, None, true)
+        }
         "generic" => {
             let args = req.args_override.map(|a| a.to_vec()).unwrap_or_default();
             let stdin = if req.prompt.is_empty() { None } else { Some(format!("{}\n", req.prompt)) };
@@ -822,6 +843,7 @@ pub fn check_turn_options(harness: &str, effort: Option<&str>, mode: Option<&str
         "claude" => (CLAUDE_EFFORTS, &["acceptEdits", "plan", "auto", "manual"], true),
         "opencode-serve" => (&[], crate::opencode_bridge::MODES, false),
         "gemini" => (&[], crate::gemini_bridge::MODES, false),
+        "antigravity" => (crate::antigravity::EFFORTS, crate::antigravity::MODES, false),
         _ => (&[], &[], false),
     };
     if let Some(e) = effort {
@@ -1165,6 +1187,7 @@ pub fn parse(harness: &str, stream: &str, line: &str) -> Vec<Norm> {
         "opencode" => parse_opencode(&v),
         "opencode-serve" => crate::opencode_bridge::parse(&v),
         "gemini" => crate::gemini_bridge::parse(&v),
+        "antigravity" => crate::antigravity::parse(&v),
         _ => vec![Norm::Unparsed(truncate(line, 8192))],
     }
 }

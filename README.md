@@ -1,6 +1,6 @@
 # Overseer
 
-Overseer is a Mac app for running and overseeing coding agents (Claude Code, Codex and OpenCode) on
+Overseer is a Mac app for running and overseeing coding agents (Claude Code, Codex, OpenCode and Antigravity) on
 your own accounts. A background program, the daemon `overseerd`, runs each agent in its own Git
 worktree, so agents keep working when the app is closed. The Mac app, a terminal app
 (`overseer-tui`) and a phone app (Overseer Remote) all show and control the same agents. The Mac
@@ -13,7 +13,7 @@ Contents: [Quick start](#quick-start) · [Daily use](#daily-use) · [Development
 
 You need macOS on Apple silicon, Rust with `cargo`, Node 24, Git, the Xcode command-line tools
 (for the bundled notifier app) and [just](https://github.com/casey/just) (for `just dev`). Install
-and sign in to the agent programs you want to use (Claude Code, Codex, OpenCode). Download the
+and sign in to the agent programs you want to use (Claude Code, Codex, OpenCode, Antigravity). Download the
 VSCodium archive named in [`standalone/base.json`](standalone/base.json) once; the build checks its
 SHA-256.
 
@@ -562,7 +562,7 @@ design and acceptance criteria are in the [main RFC](docs/overseer-rfc.md).
 ## Project documents
 
 - [Main RFC](docs/overseer-rfc.md): the product and every acceptance criterion with its Verify clause.
-- [Agent program compatibility](docs/compatibility.md): what each of Claude Code, Codex and OpenCode supports.
+- [Agent program compatibility](docs/compatibility.md): what each of Claude Code, Codex, OpenCode and Antigravity supports.
 - The app: [Agent view and grid](docs/rfcs/agent-surfaces.md), [window layout](docs/rfcs/workspace-layout.md), [orchestrator UI](docs/rfcs/orchestrator-ui.md), the [VSCodium-based app](docs/rfcs/standalone-vscodium.md) and [leaving Electron](docs/rfcs/leaving-electron.md) (design).
 - Overseer itself: [Overseer, the orchestrating agent](docs/rfcs/orchestrator.md), [Auto](docs/rfcs/auto-mode.md) and [Swarm](docs/rfcs/swarm-mode.md).
 - Accounts: [account governance](docs/rfcs/account-governance.md), [account groups](docs/rfcs/account-groups.md) and [Claude credentials](docs/rfcs/claude-credentials.md).

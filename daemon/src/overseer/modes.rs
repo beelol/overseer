@@ -74,6 +74,9 @@ pub fn honours(harness: &str, mode: &str) -> bool {
         "codex" => matches!(mode, "auto" | "plan"),
         // OpenCode's command line takes no permission mode and does not ask: Auto only.
         "opencode" => mode == "auto",
+        // Headless Antigravity cannot ask. Its own Auto is not on every account, so Auto runs as
+        // Accept edits, as it does on Gemini.
+        "antigravity" => matches!(mode, "auto" | "acceptEdits" | "plan"),
         _ => false,
     }
 }

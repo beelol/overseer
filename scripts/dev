@@ -336,6 +336,9 @@ function daemonEnv(i, meta) {
     // The pinned agent tools (daemon/harness-pins.json) come from the standard Overseer's verified
     // install, read only: a dev daemon never downloads them again nor runs the Mac's own copies.
     env.OVERSEER_HARNESS_FROM_STANDARD = '1';
+    // Unless asked for (OVERSEER_HARNESS_DOWNLOADS=1 on `up`): a pin the standard Overseer does not
+    // have yet is then downloaded into the instance's own folder.
+    if (process.env.OVERSEER_HARNESS_DOWNLOADS === '1') env.OVERSEER_HARNESS_DOWNLOADS = '1';
     if (!dirs.CLAUDE_CONFIG_DIR) env.OVERSEER_CLAUDE_PATH = NO_LOGIN;
     if (!dirs.CODEX_HOME) env.OVERSEER_CODEX_PATH = NO_LOGIN;
     // OpenCode keeps its config, data and auth under one folder of the instance's vault (its
@@ -349,6 +352,7 @@ function daemonEnv(i, meta) {
       OVERSEER_CLAUDE_PATH: path.join(i.bin, 'claude-fixture.js'),
       OVERSEER_CODEX_PATH: '/nonexistent/dev-instance-without-owner-logins',
       OVERSEER_OPENCODE_PATH: '/nonexistent/dev-instance-without-owner-logins',
+      OVERSEER_ANTIGRAVITY_PATH: '/nonexistent/dev-instance-without-owner-logins',
       OVERSEER_SYSTEM_HOME: i.system,
       OVERSEER_OLLAMA_URL: 'http://127.0.0.1:9',
       OVERSEER_CONTINUITY_PROBES: 'off',

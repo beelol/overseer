@@ -1,0 +1,6 @@
+{
+ "exit": 1,
+ "agy_version": "1.5.21",
+ "model": "gemini-4-hydrogen-low",
+ "stderr": "warning: --mode auto is not available for this account; continuing in the default mode.\nerror: interrupted\n"
+}

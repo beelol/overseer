@@ -16,6 +16,7 @@ pub fn provider_of(harness: &str) -> &'static str {
         "claude" => "anthropic",
         "opencode" | "opencode-serve" => "local",
         "gemini" => "google",
+        "antigravity" => "antigravity",
         _ => "none",
     }
 }
@@ -26,6 +27,7 @@ fn harness_for(provider: &str) -> Option<&'static str> {
         "anthropic" => Some("claude"),
         "local" => Some("opencode"),
         "google" => Some("gemini"),
+        "antigravity" => Some("antigravity"),
         _ => None,
     }
 }
@@ -43,6 +45,9 @@ pub fn providers() -> Value {
         {"id": "google", "label": "Google / Gemini", "harnesses": ["gemini"], "available": installed("gemini"),
          "sign_in": "Gemini CLI's own sign-in in this account's folder: Sign in with Google (Gemini Code Assist Standard or Enterprise) or Vertex AI. A personal Google AI Pro or Ultra plan cannot be used: Google serves it only in its own Antigravity apps.",
          "why": if installed("gemini") { Value::Null } else { json!("Gemini CLI is not installed (npm install -g @google/gemini-cli)") }},
+        {"id": "antigravity", "label": "Google / Antigravity", "harnesses": ["antigravity"], "available": installed("antigravity"), "computer_only": true,
+         "sign_in": "Antigravity's own sign-in on this computer: Add account opens agy's sign-in, where you choose Sign in with Google. Google AI Pro and Ultra plans work here. AGY keeps one sign-in in the Keychain, so Overseer uses this computer's sign-in and adds no other Antigravity account.",
+         "why": if installed("antigravity") { Value::Null } else { json!("Overseer has no Antigravity CLI for this Mac") }},
         {"id": "devin", "label": "Devin", "harnesses": [], "available": false, "why": "Devin has no account-login CLI yet (only API keys, which Overseer does not use)"},
     ])
 }
@@ -107,6 +112,7 @@ pub fn provider_words(harness: &str) -> &'static str {
         "codex" | "codex-app" => "ChatGPT",
         "opencode" | "opencode-serve" => "OpenCode",
         "gemini" => "Gemini",
+        "antigravity" => "Antigravity",
         _ => "Account",
     }
 }
@@ -134,7 +140,7 @@ pub fn shown(p: &Profile, email: Option<&str>, plan: Option<&str>) -> Value {
 
 fn follows(p: &Profile) -> Option<&'static str> {
     if !p.is_system { return None; }
-    Some(match p.harness.as_str() { "codex" => "the ChatGPT / Codex app login (~/.codex)", "claude" => "the Claude app login (~/.claude)", _ => "OpenCode's own configuration" })
+    Some(match p.harness.as_str() { "codex" => "the ChatGPT / Codex app login (~/.codex)", "claude" => "the Claude app login (~/.claude)", "antigravity" => "Antigravity's own sign-in (the agy CLI, kept in the Keychain)", _ => "OpenCode's own configuration" })
 }
 
 /// How a Gemini account is signed in, read from its own `GEMINI_CLI_HOME` (`dir`) without

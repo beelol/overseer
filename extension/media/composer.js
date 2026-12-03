@@ -557,7 +557,7 @@
       // Accounts view's words ("not installed"), never "offline".
       const missing = hx => hx.installed || pinnedTool(hx) ? null : { disabled: true, hint: 'not installed', why: pinWhy(hx) };
       // Each harness's group in this menu. A harness with none here (Gemini, set aside by the owner) is left out, as the Accounts view leaves it out, never filed under Codex.
-      const GROUPS = { codex: 'Codex', 'codex-app': 'Codex', claude: 'Claude Code', opencode: 'OpenCode', 'opencode-serve': 'OpenCode', generic: 'Program' };
+      const GROUPS = { codex: 'Codex', 'codex-app': 'Codex', claude: 'Claude Code', opencode: 'OpenCode', 'opencode-serve': 'OpenCode', antigravity: 'Antigravity', generic: 'Program' };
       for (const hx of data.harnesses) {
         if (hx.harness === 'generic' || !GROUPS[hx.harness] || (hx.harness === 'codex-app' && !data.showAppServer)) continue;
         items.push({ head: `${ui.HARNESS[hx.harness] || hx.harness}${hx.installed || pinnedTool(hx) ? '' : ' · not installed'}` });
@@ -568,8 +568,9 @@
           ...(a.unusable ? { disabled: true, hint: a.unusable, why: a.unusable } : {}) });
         // Every agent's accounts end with "Add account…": its provider, then a label and a group,
         // Personal first (AC-309).
+        // Antigravity's adds sign in this computer's one account (AGY keeps it in the Keychain).
         if (hx.harness !== 'codex-app') items.push({ id: `composer-add-account-${hx.harness}`, label: 'Add account…', icon: 'person-add',
-          run: () => post({ type: 'command', command: 'overseer.addProfile', args: { providerId: ({ claude: 'anthropic', codex: 'openai', opencode: 'local' })[hx.harness] } }), ...missing(hx) });
+          run: () => post({ type: 'command', command: 'overseer.addProfile', args: { providerId: ({ claude: 'anthropic', codex: 'openai', opencode: 'local', antigravity: 'antigravity' })[hx.harness] } }), ...missing(hx) });
       }
       if (window.OverseerContinuity) window.OverseerContinuity.agentMenu(items, { data, form, save });
       const groups = new Map(); let group, hx;
@@ -613,7 +614,7 @@
       }
       const grouped = [{ label: 'Overseer', logo: ui.mark('sm'), checked: toOverseer(), hint: 'Starts, steers and answers', run: () => setTarget('overseer', { remember: true }) },
         ...[...groups].map(([label, children]) => {
-          const harnessId = label === 'Claude Code' ? 'claude' : label === 'OpenCode' ? 'opencode' : label === 'Program' ? 'generic' : 'codex';
+          const harnessId = label === 'Claude Code' ? 'claude' : label === 'OpenCode' ? 'opencode' : label === 'Antigravity' ? 'antigravity' : label === 'Program' ? 'generic' : 'codex';
           // The pinned version each agent runs (harness-pins.json), or how its install stands.
           const runs = label === 'Automatic selection' || label === 'Program' ? '' : pinWords(data.harnesses.find(h => h.harness === harnessId));
           return { label, logo: label === 'Automatic selection' ? ui.icon('sparkle', 'sm') : ui.harnessMark(harnessId, 14), ...(runs ? { hint: runs } : {}), children };

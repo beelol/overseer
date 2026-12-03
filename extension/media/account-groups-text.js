@@ -119,7 +119,7 @@
         { value: 'start_group', label: 'No', hint: 'A task uses only the group it starts in.' },
       ] };
   }
-  const PROVIDER_SHORT = { openai: 'ChatGPT', anthropic: 'Claude', local: 'OpenCode', google: 'Gemini' };
+  const PROVIDER_SHORT = { openai: 'ChatGPT', anthropic: 'Claude', local: 'OpenCode', google: 'Gemini', antigravity: 'Antigravity' };
   const PROVIDER_LOGO = { openai: 'openai', anthropic: 'claude', local: 'opencode' };
   const PROVIDERS = [{ id: 'openai', label: 'OpenAI / ChatGPT', available: true }, { id: 'anthropic', label: 'Anthropic / Claude', available: true }, { id: 'local', label: 'OpenCode (local models)', available: true }];
   /**
