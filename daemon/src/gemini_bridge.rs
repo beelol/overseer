@@ -196,6 +196,17 @@ pub fn agy_wanted_mode(mode: &str) -> Result<&'static str> {
 
 /// The mode an Antigravity session runs in, from the modes agy lists for it: Auto only when agy
 /// offers it, else Accept edits, which is stricter, with what the owner is told.
+/// Overseer's mode for one of agy's own mode ids; None for any other.
+pub fn overseer_mode_of_agy(id: &str) -> Option<&'static str> {
+    match id {
+        "default" => Some("manual"),
+        "accept-edits" => Some("acceptEdits"),
+        "plan" => Some("plan"),
+        "auto" => Some("auto"),
+        _ => None,
+    }
+}
+
 pub fn agy_session_mode(mode: &str, offered: &[String]) -> Result<(&'static str, Option<&'static str>)> {
     let wanted = agy_wanted_mode(mode)?;
     if offered.iter().any(|m| m == wanted) {
@@ -300,6 +311,7 @@ pub fn parse(v: &Value) -> Vec<Norm> {
             vec![Norm::Permission { request_id: text(&v["id"]), tool, input, always }]
         }
         "context" => vec![Norm::Context(json!({"used": v["used"], "window": v["window"]}))],
+        "mode" => vec![Norm::Mode(text(&v["mode"]))],
         "effort" => vec![Norm::Effort(text(&v["effort"]))],
         "commands" => vec![Norm::Commands(json!({"harness": v["harness"], "slash_commands": v["names"]}))],
         "usage" => vec![Norm::Usage(json!({"tokens": v["tokens"], "model": v["model"], "models": v["models"]}))],
@@ -357,7 +369,9 @@ pub struct Turn {
     pub model: Option<String>,
     /// Updates are dropped while `session/load` replays the conversation.
     pub replaying: bool,
-    /// agy's thought level for this turn: the session's, the one the bridge set, or agy's own change since.
+    /// The agy mode this turn runs in (the one the bridge set, or agy's own change since).
+    pub mode: Option<String>,
+    /// agy's thought level for this turn: the one the bridge set (else agy's first update), or agy's own change since.
     pub effort: Option<String>,
 }
 
@@ -438,10 +452,16 @@ impl Turn {
                 let id = text(&u["currentModeId"]);
                 if id == "yolo" {
                     // Never reached through Overseer; said plainly if Gemini reports it anyway.
-                    vec![json!({"b": "note", "text": format!("{} reports YOLO mode, which Overseer never sets; the bridge stops this turn.", self.flavor.name())})]
-                } else {
-                    Vec::new()
+                    return vec![json!({"b": "note", "text": format!("{} reports YOLO mode, which Overseer never sets; the bridge stops this turn.", self.flavor.name())})];
                 }
+                // agy changed its own mode (not the answer to the bridge's set_mode): the agent's
+                // mode follows it. Only agy's four typed mode ids are known.
+                if self.flavor != Flavor::Antigravity || self.mode.as_deref() == Some(id.as_str()) {
+                    return Vec::new();
+                }
+                let Some(mode) = overseer_mode_of_agy(&id) else { return Vec::new() };
+                self.mode = Some(id);
+                vec![json!({"b": "mode", "mode": mode})]
             }
             // Thoughts, plans, the commands list and the user's own words are not output.
             _ => Vec::new(),
@@ -1097,6 +1117,7 @@ fn run_agy_turn(b: &mut Bridge, start: &Value, mode: &str, session: Option<&str>
             return Ok(());
         }
     };
+    b.turn.mode = Some(agy_mode.to_string());
     if settle(b, "session/set_mode", json!({"sessionId": session_id, "modeId": agy_mode}), &format!("Antigravity did not take the {agy_mode} mode"))?.is_none() {
         return Ok(());
     }
@@ -1105,8 +1126,9 @@ fn run_agy_turn(b: &mut Bridge, start: &Value, mode: &str, session: Option<&str>
     }
 
     // The model and the effort (agy's thought level), each only as this session offers it.
+    // agy's first thought-level update is the turn's level when Overseer sets none: its session
+    // answer is not (a recorded `session/resume` answered high while agy's update said low).
     let offered = catalog_line(&opened);
-    b.turn.effort = offered["effort"].as_str().map(str::to_string);
     if let Some(model) = start["model"].as_str().filter(|m| !m.is_empty()) {
         let request = match agy_model_request(&session_id, model, &offered, &opened) {
             Ok(request) => request,
@@ -1285,11 +1307,24 @@ mod tests {
     }
 
     #[test]
+    fn agys_own_mode_change_is_a_mode_line_and_its_answer_to_set_mode_is_not() {
+        let mut t = agy_turn();
+        t.mode = Some("accept-edits".into());
+        let update = |id: &str| json!({"sessionUpdate": "current_mode_update", "currentModeId": id});
+        assert!(t.update(&update("accept-edits")).is_empty(), "the answer to the bridge's own set_mode");
+        assert_eq!(t.update(&update("default")), vec![json!({"b": "mode", "mode": "manual"})]);
+        assert!(t.update(&update("default")).is_empty(), "said once");
+        assert_eq!(t.update(&update("plan")), vec![json!({"b": "mode", "mode": "plan"})]);
+        assert!(t.update(&update("something-new")).is_empty(), "only agy's typed mode ids");
+        assert!(matches!(parse(&json!({"b": "mode", "mode": "plan"})).as_slice(), [Norm::Mode(m)] if m == "plan"));
+    }
+
+    #[test]
     fn agys_own_thought_level_change_is_an_effort_line_and_its_answer_is_not() {
         let mut t = agy_turn();
         let update = |level: &str| json!({"sessionUpdate": "config_option_update", "configOptions": [
             {"id": "model", "currentValue": "gemini-4-hydrogen"}, {"id": "thought_level", "currentValue": level}]});
-        assert!(t.update(&update("low")).is_empty(), "the session's own level is not a change");
+        assert!(t.update(&update("low")).is_empty(), "agy's first update is the turn's level when Overseer set none");
         assert!(t.update(&update("low")).is_empty(), "the answer to the bridge's own set_config_option");
         assert_eq!(t.update(&update("high")), vec![json!({"b": "effort", "effort": "high"})]);
         assert!(t.update(&update("high")).is_empty(), "said once");

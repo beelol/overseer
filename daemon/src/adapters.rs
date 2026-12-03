@@ -62,6 +62,8 @@ pub enum Norm {
     /// The commands a harness says this session offers (G3): Claude Code's `system/init`
     /// `slash_commands`, `skills` and `terminal_slash_commands`. Names only, bounded.
     Commands(Value),
+    /// The harness changed the agent's permission mode itself (Overseer's mode name).
+    Mode(String),
     /// The harness changed the agent's effort itself (its own effort value).
     Effort(String),
     /// The id of a message in the main conversation, as the harness keeps it (Claude Code's
@@ -1417,7 +1419,7 @@ pub fn scope_codex_app_child(thread: &str, norms: Vec<Norm>) -> Vec<Norm> {
             Norm::TurnDone { ok, .. } => Norm::Child { native_id: thread.into(), parent_native: None, title: None, status: Some(if ok { "completed" } else { "failed" }.into()), text: None, only_if_known: true, evidence: evidence.clone() },
             Norm::Child { native_id, parent_native: None, title, status, text, only_if_known, evidence } => Norm::Child { native_id, parent_native: Some(thread.into()), title, status, text, only_if_known, evidence },
             // A sub-agent's context (its window, its compaction) is not the agent's own.
-            Norm::TurnId(_) | Norm::Entry(_) | Norm::Running | Norm::Session(_) | Norm::Usage(_) | Norm::Quota(_) | Norm::Context(_) | Norm::ToolDetail { .. } | Norm::CommandResult { .. } | Norm::BackgroundLaunched(_) | Norm::BackgroundNotified(_) | Norm::MainContinues | Norm::Effort(_) => Norm::Ignored,
+            Norm::TurnId(_) | Norm::Entry(_) | Norm::Running | Norm::Session(_) | Norm::Usage(_) | Norm::Quota(_) | Norm::Context(_) | Norm::ToolDetail { .. } | Norm::CommandResult { .. } | Norm::BackgroundLaunched(_) | Norm::BackgroundNotified(_) | Norm::MainContinues | Norm::Mode(_) | Norm::Effort(_) => Norm::Ignored,
             other => other,
         })
         .collect()
