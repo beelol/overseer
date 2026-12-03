@@ -1,8 +1,8 @@
 //! The `antigravity` harness (docs/overseer-rfc.md, AC-352 to AC-375) against the real daemon and
 //! the real bridge (`overseerd antigravity-bridge`). `agy acp` here is
 //! fixtures/transcripts/antigravity-acp/replay.js, which answers with what agy 1.5.21 answered in
-//! recorded sessions; no Google account is used and no paid turn is made. `agy models`, which
-//! Overseer asks for the sign-in, prints what agy printed (fixtures/transcripts/antigravity).
+//! recorded sessions; no Google account is used and no paid turn is made. The account check's
+//! no-turn session is answered from the same recordings.
 
 mod common;
 
@@ -35,11 +35,10 @@ fn antigravity() -> A {
 f="{f}"
 case "$1" in
   --version) echo 1.5.21; exit 0 ;;
-  models) if [ "$HOME" != "{home}" ] && [ ! -e "$HOME/signed-in" ]; then cat "$f/antigravity/models-signed-out.stderr.txt" >&2; exit 1; fi
-    if [ -e "{at}/signed-out" ]; then cat "$f/antigravity/models-signed-out.stderr.txt" >&2; exit 1; fi; cat "$f/antigravity/models.stdout.txt"; exit 0 ;;
 esac
+if [ -e "{at}/signed-out" ]; then export AGY_REPLAY_SIGNED_OUT=1; fi
 AGY_REPLAY_LOG="{at}/received" exec node "$f/antigravity-acp/replay.js" "$@"
-"##, f = fixtures.display(), home = std::env::var("HOME").unwrap())).unwrap();
+"##, f = fixtures.display())).unwrap();
     std::fs::set_permissions(&agy, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     let d = Daemon::start(&[("OVERSEER_ANTIGRAVITY_PATH", agy.to_str().unwrap())]);
     let repo = repo(&r.path().join("repo"));
@@ -98,6 +97,16 @@ fn the_account_shows_agys_own_sign_in() {
     let a = antigravity();
     let status = || a.d.call("profile.status", json!({"id": "system-antigravity"}));
     assert_eq!(status()["logged_in"], true);
+
+    // The same no-turn session gives agy's models, thought levels and plan (AC-361, AC-362, AC-365).
+    let catalog = a.d.call("antigravity.catalog", json!({"profile_id": "system-antigravity"}))["catalog"].clone();
+    assert_eq!(catalog["models"], json!([{"id": "gemini-4-hydrogen", "name": "Gemini 4 Hydrogen"}]), "{catalog}");
+    let efforts: Vec<&str> = catalog["efforts"].as_array().unwrap().iter().map(|e| e["id"].as_str().unwrap()).collect();
+    assert_eq!(efforts, ["low", "medium", "high", "xhigh"]);
+    assert_eq!(catalog["tier"], "Antigravity Starter Quota");
+    let opened: Vec<Value> = a.received().into_iter().filter(|m| m["method"] == "session/new" || m["method"] == "session/prompt").collect();
+    assert!(opened.iter().all(|m| m["method"] == "session/new"), "no turn: {opened:?}");
+
     std::fs::write(a.r.path().join("signed-out"), "").unwrap();
     assert_eq!(status()["logged_in"], false);
     let login = a.d.call("profile.login_command", json!({"id": "system-antigravity"}));
@@ -230,6 +239,8 @@ fn a_signed_out_account_says_so_with_overseers_own_steps() {
     let a = antigravity();
     let add = a.d.call("account.create", json!({"provider": "antigravity", "name": "Out"}));
     let id = add["account"]["id"].as_str().unwrap().to_string();
+    // No other account may take the turn, so the run ends asking for a sign-in.
+    a.d.call("account.set_enabled", json!({"id": "system-antigravity", "enabled": false}));
     let folder = PathBuf::from(a.d.call("profile.login_command", json!({"id": id}))["env"]["HOME"].as_str().unwrap());
     std::fs::write(folder.join("signed-out"), "").unwrap();
     let created = a.d.call("task.create", json!({"repo": a.repo, "harness": "antigravity", "profile_id": id, "prompt": "hi", "title": "t"}));
@@ -256,4 +267,190 @@ fn bypass_and_protocol_arguments_never_reach_agy() {
         assert!(refused, "{arg}");
     }
     assert!(a.received().is_empty(), "agy never started");
+}
+
+/// AC-368: the owner turns an Antigravity agent's account off, and its next message goes to the
+/// other Antigravity account. A conversation belongs to the account that made it, so that account
+/// starts its own session with Overseer's briefing, and the chat shows the switch. Retry then sends
+/// that account's failed turn once more, on the same session.
+#[test]
+fn a_move_to_another_account_starts_there_with_the_briefing_and_retry_resends_the_turn() {
+    let a = antigravity();
+    let work = a.d.call("account.create", json!({"provider": "antigravity", "name": "Work"}))["account"]["id"].as_str().unwrap().to_string();
+    let home = a.d.call("profile.login_command", json!({"id": work}))["env"]["HOME"].as_str().unwrap().to_string();
+    let run = a.start(CREATE_B, "acceptEdits", json!({}));
+    assert_eq!(a.d.wait_done(&run, 30)["status"], "completed");
+
+    a.d.call("account.set_enabled", json!({"id": "system-antigravity", "enabled": false}));
+    a.d.call("run.follow_up", json!({"run_id": run, "prompt": MISSING}));
+    let task = a.d.run(&run)["task_id"].clone();
+    let until = Instant::now() + Duration::from_secs(30);
+    let next = loop {
+        let runs: Vec<Value> = a.d.runs().into_iter().filter(|r| r["task_id"] == task).collect();
+        if let Some(r) = runs.iter().find(|r| r["profile_id"] == work.as_str()) {
+            break r["id"].as_str().unwrap().to_string();
+        }
+        assert!(Instant::now() < until, "the task did not move: {runs:?}");
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let switch = a.d.events(&next).into_iter().chain(a.d.events(&run)).find(|e| e["kind"] == "account_switch").expect("the chat shows the switch");
+    assert_eq!(switch["payload"]["to"]["profile_id"], work.as_str(), "{switch}");
+
+    // The new account's agy starts a session of its own, with the briefing and the new message.
+    let ended = a.d.wait_done(&next, 30);
+    let processes: Vec<Value> = a.received().into_iter().filter(|m| m.get("home").is_some()).collect();
+    assert_eq!(processes.last().unwrap()["home"].as_str(), Some(home.as_str()), "{processes:?}");
+    let prompts = a.sent("session/prompt");
+    let briefing = prompts.last().unwrap()["prompt"][0]["text"].as_str().unwrap().to_string();
+    assert!(briefing.contains(&format!("Task: {CREATE_B}")) && briefing.contains("Created [b.txt]"), "the briefing carries the conversation so far: {briefing}");
+    assert!(a.sent("session/resume").is_empty(), "the old account's session is not resumed on the new one");
+
+    // The recordings hold no answer to that briefing, so its turn failed; Retry sends it once more,
+    // on the session the new account started.
+    assert_eq!(ended["status"], "failed", "{ended}");
+    a.d.call("run.retry_turn", json!({"run_id": next}));
+    a.d.wait_done(&next, 30);
+    assert_eq!(a.kinds(&next, "turn_retry").len(), 1);
+    let again = a.sent("session/prompt");
+    let texts: Vec<&str> = again[prompts.len()..].iter().map(|p| p["prompt"][0]["text"].as_str().unwrap()).collect();
+    assert_eq!(texts.iter().filter(|t| **t == briefing).count(), 1, "the same turn, once more: {texts:?}");
+    assert_eq!(a.sent("session/resume").last().unwrap()["sessionId"], a.d.run(&next)["native_id"], "on the same session");
+}
+
+/// agy's typed sign-out (-32000) in the middle of a task: with Continuity on, Overseer sends the
+/// turn to the other signed-in Antigravity account, with the switch card, as it does for Claude Code
+/// and Codex.
+#[test]
+fn a_typed_sign_out_moves_the_turn_to_the_other_signed_in_account() {
+    let a = antigravity();
+    a.d.call("settings.set", json!({"values": {"enabled": true}}));
+    let work = a.d.call("account.create", json!({"provider": "antigravity", "name": "Work"}))["account"]["id"].as_str().unwrap().to_string();
+    let home = PathBuf::from(a.d.call("profile.login_command", json!({"id": work}))["env"]["HOME"].as_str().unwrap());
+    let created = a.d.call("task.create", json!({"repo": a.repo, "harness": "antigravity", "profile_id": work, "prompt": CREATE_B, "title": "t", "permission_mode": "acceptEdits"}));
+    let run = run_id(&created);
+    assert_eq!(a.d.wait_done(&run, 30)["status"], "completed");
+
+    std::fs::write(home.join("signed-out"), "").unwrap();
+    a.d.call("run.follow_up", json!({"run_id": run, "prompt": MISSING}));
+    let task = a.d.run(&run)["task_id"].clone();
+    let until = Instant::now() + Duration::from_secs(30);
+    let switch = loop {
+        let runs: Vec<String> = a.d.runs().into_iter().filter(|r| r["task_id"] == task).map(|r| r["id"].as_str().unwrap().to_string()).collect();
+        if let Some(e) = runs.iter().flat_map(|r| a.d.events(r)).find(|e| e["kind"] == "account_switch") {
+            break e;
+        }
+        assert!(Instant::now() < until, "no move: {:?}", a.d.events(&run).iter().map(|e| e["kind"].clone()).collect::<Vec<_>>());
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    assert_eq!((&switch["payload"]["reason"], &switch["payload"]["to"]["profile_id"]), (&json!("signed_out"), &json!("system-antigravity")), "{switch}");
+}
+
+/// An agent's channel back to Overseer reaches agy as Overseer's own MCP server on each session,
+/// with the run's token in the server's environment only; another server's tool still asks (AC-372).
+#[test]
+fn an_agents_channel_reaches_agy_as_overseers_own_mcp_server() {
+    let a = antigravity();
+    let run = a.start(ASK_EDIT, "manual", json!({}));
+    let ask = a.asked(&run);
+    a.answer(&run, &ask, true);
+    assert_eq!(a.d.wait_done(&run, 30)["status"], "completed");
+    assert_eq!(a.sent("session/new")[0]["mcpServers"], json!([]), "no channel, no server");
+
+    a.d.call("agent.channel", json!({"run_id": run, "briefing": false, "channel": true}));
+    a.follow_up(&run, MISSING, 2);
+    assert_eq!(a.replies(&run).last().map(String::as_str), Some("checked."), "{:?}", a.replies(&run));
+    let resumed = a.sent("session/resume");
+    let servers = resumed[0]["mcpServers"].as_array().expect("servers");
+    assert_eq!(servers.len(), 1, "{servers:?}");
+    let overseer = &servers[0];
+    assert_eq!(overseer["name"], "overseer");
+    assert!(overseer["command"].as_str().unwrap().ends_with("overseerd"), "{overseer}");
+    assert_eq!(overseer["args"][0], "mcp");
+    assert_eq!(overseer["env"][0]["name"], "OVERSEER_MCP_TOKEN");
+    assert!(!overseer["env"][0]["value"].as_str().unwrap().is_empty());
+
+    // The token is in the server's entry only: neither it nor the channel file's name is in agy's
+    // own environment.
+    let envs: Vec<Value> = a.received().into_iter().filter_map(|m| m.get("overseer_env").cloned()).collect();
+    assert!(envs.len() >= 2 && envs.iter().all(|e| !e.to_string().contains("OVERSEER_MCP_TOKEN") && !e.to_string().contains("OVERSEER_ACP_MCP")), "{envs:?}");
+    let file = a.d.home.path().join("runs").join(&run).join("overseer-acp-mcp.json");
+    let mode = std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&file).unwrap().permissions());
+    assert_eq!(mode & 0o777, 0o600);
+}
+
+
+/// The rows the Audit tab builds from a run's events (extension/media/agent-activity.js, the same
+/// Timeline the agent page uses), as `[{kind, title, detail, state}]`.
+fn audit_rows(a: &A, run: &str) -> Vec<Value> {
+    let script = repo_root().join("extension/media/agent-activity.js");
+    let mut child = std::process::Command::new("node")
+        .args(["-e", &format!(r#"const {{ Timeline }} = require({:?}); let s = ''; process.stdin.on('data', d => s += d).on('end', () => {{
+            const t = new Timeline(); for (const e of JSON.parse(s)) t.add(e, 'antigravity');
+            console.log(JSON.stringify(t.rows().map(r => ({{ kind: r.kind || '', title: r.title, detail: r.detail, state: r.state }})))); }});"#, script.display())])
+        .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().unwrap();
+    use std::io::Write;
+    child.stdin.take().unwrap().write_all(serde_json::to_string(&a.d.events(run)).unwrap().as_bytes()).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+/// A recorded Antigravity session in the Audit tab: each prompt, tool step and its result, the
+/// permission request and the owner's answer, a failed step and a typed error (AC-373).
+#[test]
+fn an_antigravity_agents_audit_tab_has_each_prompt_step_permission_answer_and_error() {
+    let a = antigravity();
+    let run = a.start(ASK_EDIT, "manual", json!({}));
+    let ask = a.asked(&run);
+    a.answer(&run, &ask, true);
+    assert_eq!(a.d.wait_done(&run, 30)["status"], "completed");
+    a.follow_up(&run, MISSING, 2);
+    a.d.wait_done(&run, 30);
+    let rows = audit_rows(&a, &run);
+    let has = |f: &dyn Fn(&Value) -> bool, what: &str| assert!(rows.iter().any(|r| f(r)), "{what}: {rows:#?}");
+    has(&|r| r["kind"] == "turn" && r["detail"] == ASK_EDIT, "the first prompt");
+    has(&|r| r["kind"] == "turn" && r["detail"] == MISSING, "the follow-up prompt");
+    has(&|r| r["title"] == "permission", "the permission request");
+    has(&|r| r["title"] == "permission answered", "the owner's answer");
+    has(&|r| r["title"] == "edit_file" && r["state"] == "completed" && r["detail"].as_str().unwrap_or("").contains("/a.txt"), "the edit step");
+    has(&|r| r["title"] == "Changed" && r["detail"] == "a.txt", "the edited file");
+    has(&|r| r["title"] == "read_file" && r["state"] == "failed" && r["detail"].as_str().unwrap_or("").contains("missing.txt"), "the failed step");
+
+    // agy's typed refusal (-32000, signed out) is an error row in plain words.
+    std::fs::write(a.r.path().join("signed-out"), "").unwrap();
+    a.d.call("account.set_enabled", json!({"id": "system-antigravity", "enabled": true}));
+    let out = a.start("hi", "manual", json!({}));
+    assert_eq!(a.d.wait_done(&out, 30)["status"], "failed");
+    let rows = audit_rows(&a, &out);
+    assert!(rows.iter().any(|r| r["title"] == "error" && r["state"] == "failed" && r["detail"].as_str().unwrap_or("").contains("needs a sign-in")), "{rows:#?}");
+}
+
+/// What agy cannot do is said, not faked (AC-374): a message typed while a turn runs is queued,
+/// never steered, and sent as the next prompt; the run's capability list is what the account's
+/// agy said over its protocol.
+#[test]
+fn a_message_during_a_turn_is_queued_and_the_capabilities_are_agys_own() {
+    let a = antigravity();
+    assert_eq!(a.d.call("profile.status", json!({"id": "system-antigravity"}))["logged_in"], true);
+    let run = a.start(SLEEP, "manual", json!({}));
+    let caps = a.d.run(&run)["capabilities"].clone();
+    assert_eq!(caps["resume"], "supported (session/resume)", "{caps}");
+    assert_eq!(caps["images"], "supported (ACP image blocks)");
+    assert!(caps["fork"].as_str().unwrap().starts_with("not offered by agy") && caps["rewind"].as_str().unwrap().starts_with("not offered by agy"), "{caps}");
+    assert!(caps["steer"].as_str().unwrap().contains("queued for after the turn"), "{caps}");
+
+    let ask = a.asked(&run);
+    a.d.call("run.steer", json!({"run_id": run, "text": MISSING}));
+    assert!(!a.kinds(&run, "queued").is_empty(), "shown queued");
+    assert!(a.kinds(&run, "steered").is_empty(), "never steered");
+    assert_eq!(a.sent("session/prompt").len(), 1, "nothing reaches agy mid-turn");
+    a.answer(&run, &ask, false);
+    let until = Instant::now() + Duration::from_secs(30);
+    while !a.replies(&run).iter().any(|r| r == "checked.") && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let prompts: Vec<String> = a.sent("session/prompt").iter().map(|p| p["prompt"][0]["text"].as_str().unwrap_or("").to_string()).collect();
+    assert_eq!(prompts.len(), 2, "{prompts:?}");
+    assert!(prompts[1].contains(MISSING), "the queued message is the next prompt: {prompts:?}");
+    assert!(a.replies(&run).iter().any(|r| r == "checked."), "{:?}", a.replies(&run));
 }

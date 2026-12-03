@@ -839,10 +839,16 @@ pub fn check_turn_options(harness: &str, effort: Option<&str>, mode: Option<&str
         "claude" => (CLAUDE_EFFORTS, &["acceptEdits", "plan", "auto", "manual"], true),
         "opencode-serve" => (&[], crate::opencode_bridge::MODES, false),
         "gemini" => (&[], crate::gemini_bridge::MODES, false),
-        "antigravity" => (crate::antigravity::EFFORTS, crate::antigravity::MODES, true),
+        "antigravity" => (&[], crate::antigravity::MODES, true),
         _ => (&[], &[], false),
     };
-    if let Some(e) = effort {
+    // Antigravity's efforts are the thought levels agy offers the session, checked by the bridge
+    // against that offer (gemini_bridge::agy_offers); here only their shape.
+    if harness == "antigravity" {
+        if let Some(e) = effort.filter(|e| e.is_empty() || e.len() > 16 || !e.bytes().all(|b| b.is_ascii_lowercase())) {
+            bail!("antigravity does not take reasoning effort {e:?}");
+        }
+    } else if let Some(e) = effort {
         if !efforts.contains(&e) {
             bail!("{harness} does not take reasoning effort {e:?}{}", if efforts.is_empty() { String::new() } else { format!(" (choose {})", efforts.join(", ")) });
         }

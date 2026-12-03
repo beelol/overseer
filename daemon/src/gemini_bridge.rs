@@ -54,6 +54,41 @@ impl Flavor {
 pub const MODES: &[&str] = &["plan", "manual", "acceptEdits", "auto"];
 pub const DEFAULT_MODE: &str = "manual";
 
+/// The bridge's environment variable naming an agent's channel file (`channel_launch_args`):
+/// `{"mcpServers": [the ACP entry of Overseer's server], "allowed": [agy's names of its tools]}`.
+/// Read by the bridge only, and removed from agy's environment.
+pub const ACP_MCP_ENV: &str = "OVERSEER_ACP_MCP";
+
+/// An agent's channel to Overseer on Antigravity: the ACP servers each session gets and the
+/// tools allowed without asking. None (no servers, nothing allowed) without a channel file.
+#[derive(Default)]
+pub struct AcpChannel {
+    pub servers: Vec<Value>,
+    pub allowed: Vec<String>,
+}
+
+impl AcpChannel {
+    pub fn read(path: Option<&std::ffi::OsStr>) -> Result<AcpChannel> {
+        let Some(path) = path else { return Ok(AcpChannel::default()) };
+        let body: Value = serde_json::from_slice(&std::fs::read(path).with_context(|| format!("could not read Overseer's channel file {}", Path::new(path).display()))?)?;
+        Ok(AcpChannel {
+            servers: body["mcpServers"].as_array().cloned().unwrap_or_default(),
+            allowed: body["allowed"].as_array().into_iter().flatten().filter_map(|t| t.as_str().map(str::to_string)).collect(),
+        })
+    }
+
+    /// The option that allows a permission request for one of the channel's own tools, by agy's
+    /// typed tool name; any other request goes to the owner.
+    pub fn allows(&self, params: &Value) -> Option<String> {
+        let name = params["toolCall"]["name"].as_str()?;
+        if !self.allowed.iter().any(|t| t == name) {
+            return None;
+        }
+        let options = params["options"].as_array()?;
+        chosen_option(options, "once")
+    }
+}
+
 /// Gemini CLI's approval mode for an Overseer mode (Gemini's `ApprovalMode` ids, as ACP's
 /// `session/set_mode` takes them). Gemini has no classifier-based Auto, so Auto runs as Accept
 /// edits, which is stricter, and says so. Nothing maps to `yolo`.
@@ -576,6 +611,7 @@ struct Bridge {
     waiting: BTreeMap<String, (Value, Vec<Value>)>,
     session: String,
     aborted: bool,
+    channel: AcpChannel,
 }
 
 impl Bridge {
@@ -637,6 +673,10 @@ impl Bridge {
                 }
                 if self.aborted {
                     self.agent.reply(id, json!({"outcome": {"outcome": "cancelled"}}))?;
+                    return Ok(());
+                }
+                if let Some(option) = self.channel.allows(&v["params"]) {
+                    self.agent.reply(id, json!({"outcome": {"outcome": "selected", "optionId": option}}))?;
                     return Ok(());
                 }
                 self.waiting.insert(key.clone(), (id.clone(), options));
@@ -750,7 +790,9 @@ fn bridge(args: &[String], flavor: Flavor) -> Result<()> {
     follow_stdin(tx.clone(), first_tx);
     let start = first_rx.recv_timeout(Duration::from_secs(30)).map_err(|_| anyhow!("no start request arrived on standard input"))?;
     let prompt = text(&start["prompt"]);
-    if prompt.is_empty() {
+    // `{"op":"start","catalog":true}` asks agy what the account offers, with no turn (run_agy_catalog).
+    let catalog = flavor == Flavor::Antigravity && start["catalog"] == true;
+    if prompt.is_empty() && !catalog {
         bail!("the start request needs a prompt");
     }
     let mode = start["mode"].as_str().unwrap_or(DEFAULT_MODE).to_string();
@@ -758,6 +800,11 @@ fn bridge(args: &[String], flavor: Flavor) -> Result<()> {
     let cwd = std::env::current_dir()?;
 
     let mut cmd = Command::new(program);
+    let channel = match flavor {
+        Flavor::Antigravity => AcpChannel::read(std::env::var_os(ACP_MCP_ENV).as_deref())?,
+        Flavor::Gemini => AcpChannel::default(),
+    };
+    cmd.env_remove(ACP_MCP_ENV);
     // agy takes its mode, model and effort over the protocol, per session; Gemini on its argv.
     let approval = match flavor {
         Flavor::Gemini => {
@@ -810,10 +857,11 @@ fn bridge(args: &[String], flavor: Flavor) -> Result<()> {
     }
     drop(tx);
     let turn = Turn { flavor, cwd: cwd.display().to_string(), model: model.clone(), ..Default::default() };
-    let mut b = Bridge { agent: Agent { child, stdin, next: 0 }, rx, turn, waiting: BTreeMap::new(), session: String::new(), aborted: false };
+    let mut b = Bridge { agent: Agent { child, stdin, next: 0 }, rx, turn, waiting: BTreeMap::new(), session: String::new(), aborted: false, channel };
     let session = start["session"].as_str().filter(|s| !s.is_empty());
     let outcome = match flavor {
         Flavor::Gemini => run_turn(&mut b, &prompt, &mode, approval, session, &cwd),
+        Flavor::Antigravity if catalog => run_agy_catalog(&mut b, &cwd),
         Flavor::Antigravity => run_agy_turn(&mut b, &start, &mode, session, &cwd),
     };
     b.agent.stop();
@@ -931,17 +979,77 @@ fn settle(b: &mut Bridge, method: &str, params: Value, what: &str) -> Result<Opt
     }
 }
 
-/// One Antigravity turn over `agy acp`: a new session, or the same one resumed (agy replays
-/// nothing on `session/resume`); then the mode, model and effort agy offers for it; then the prompt.
-fn run_agy_turn(b: &mut Bridge, start: &Value, mode: &str, session: Option<&str>, cwd: &Path) -> Result<()> {
+/// `initialize`, as Overseer's client: no file system or terminal offered to agy.
+fn agy_initialize(b: &mut Bridge) -> Result<Option<Value>> {
     let init = json!({"protocolVersion": 1,
         "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false},
         "clientInfo": {"name": "overseer", "title": "Overseer", "version": env!("CARGO_PKG_VERSION")}});
-    let Some(info) = settle(b, "initialize", init, "Antigravity did not start its protocol")? else { return Ok(()) };
+    settle(b, "initialize", init, "Antigravity did not start its protocol")
+}
+
+/// What an Antigravity account offers, with no turn: a new session's models, thought levels and
+/// plan, as a `catalog` line, or agy's typed error (a sign-in when it is -32000). The session is
+/// closed again where agy offers that.
+fn run_agy_catalog(b: &mut Bridge, cwd: &Path) -> Result<()> {
+    let Some(info) = agy_initialize(b)? else { return Ok(()) };
+    let params = json!({"cwd": cwd.display().to_string(), "mcpServers": []});
+    let Some(opened) = settle(b, "session/new", params, "Antigravity could not start a conversation")? else { return Ok(()) };
+    // With what agy's protocol said it can do (`initialize`'s typed `agentCapabilities`).
+    let mut line = catalog_line(&opened);
+    line["agent"] = info["agentCapabilities"].clone();
+    say(&line);
+    let id = text(&opened["sessionId"]);
+    if info["agentCapabilities"]["sessionCapabilities"]["close"].is_object() && !id.is_empty() {
+        let req = b.agent.request("session/close", json!({"sessionId": id}))?;
+        let _ = b.wait_for(req, Some(Duration::from_secs(10)));
+    }
+    Ok(())
+}
+
+/// A session's typed offer as a `catalog` line: the `model` and `thought_level` options (each value
+/// with agy's name, and the current one) and the account's plan (`_meta.antigravity.tier.name`).
+pub fn catalog_line(opened: &Value) -> Value {
+    let option = |id: &str| opened["configOptions"].as_array().into_iter().flatten().find(|o| o["id"] == id).cloned().unwrap_or(Value::Null);
+    let values = |o: &Value| -> Vec<Value> {
+        o["options"].as_array().into_iter().flatten().filter_map(|v| Some(json!({"id": v["value"].as_str()?, "name": v["name"]}))).collect()
+    };
+    let (model, effort) = (option("model"), option("thought_level"));
+    json!({"b": "catalog", "models": values(&model), "model": model["currentValue"], "efforts": values(&effort), "effort": effort["currentValue"],
+           "tier": opened["_meta"]["antigravity"]["tier"]["name"]})
+}
+
+/// Whether `value` is one of the offered `list` (`[{id, name}]`), else what agy offers instead.
+fn agy_offers(list: &Value, value: &str, what: &str) -> Result<()> {
+    let ids: Vec<&str> = list.as_array().into_iter().flatten().filter_map(|v| v["id"].as_str()).collect();
+    if ids.contains(&value) {
+        return Ok(());
+    }
+    bail!("Antigravity does not offer the {what} {value} for this account (it offers {})", if ids.is_empty() { "none".to_string() } else { ids.join(", ") })
+}
+
+/// How to choose `model`: agy's `model` option when it is one of its values, else `session/set_model`
+/// when it is one of the session's `availableModels`; anything else is refused before the turn.
+fn agy_model_request(session: &str, model: &str, offered: &Value, opened: &Value) -> Result<(&'static str, Value)> {
+    let option = agy_offers(&offered["models"], model, "model");
+    if option.is_ok() {
+        return Ok(("session/set_config_option", json!({"sessionId": session, "configId": "model", "value": model})));
+    }
+    let available = opened["models"]["availableModels"].as_array().into_iter().flatten().any(|m| m["modelId"] == model);
+    if available {
+        return Ok(("session/set_model", json!({"sessionId": session, "modelId": model})));
+    }
+    option.map(|()| ("", Value::Null))
+}
+
+/// One Antigravity turn over `agy acp`: a new session, or the same one resumed (agy replays
+/// nothing on `session/resume`); then the mode, model and effort agy offers for it; then the prompt.
+fn run_agy_turn(b: &mut Bridge, start: &Value, mode: &str, session: Option<&str>, cwd: &Path) -> Result<()> {
+    let Some(info) = agy_initialize(b)? else { return Ok(()) };
     say(&json!({"b": "ready", "version": info["agentInfo"]["version"], "protocol": info["protocolVersion"], "mode": mode, "model": b.turn.model}));
 
     let cwd = cwd.display().to_string();
-    let params = json!({"sessionId": session, "cwd": cwd, "mcpServers": []});
+    let servers = b.channel.servers.clone();
+    let params = json!({"sessionId": session, "cwd": cwd, "mcpServers": servers});
     let opened = match session {
         Some(id) => {
             let method = if info["agentCapabilities"]["sessionCapabilities"]["resume"].is_object() { "session/resume" } else { "session/load" };
@@ -950,7 +1058,7 @@ fn run_agy_turn(b: &mut Bridge, start: &Value, mode: &str, session: Option<&str>
             b.turn.replaying = false;
             opened.map(|r| (id.to_string(), r))
         }
-        None => settle(b, "session/new", json!({"cwd": cwd, "mcpServers": []}), "Antigravity could not start a conversation")?
+        None => settle(b, "session/new", json!({"cwd": cwd, "mcpServers": servers}), "Antigravity could not start a conversation")?
             .map(|r| (text(&r["sessionId"]), r)),
     };
     let Some((session_id, opened)) = opened else { return Ok(()) };
@@ -976,13 +1084,25 @@ fn run_agy_turn(b: &mut Bridge, start: &Value, mode: &str, session: Option<&str>
         say(&json!({"b": "note", "text": note}));
     }
 
-    // The model (one of the session's models) and the effort (agy's thought level), as agy offers them.
+    // The model and the effort (agy's thought level), each only as this session offers it.
+    let offered = catalog_line(&opened);
     if let Some(model) = start["model"].as_str().filter(|m| !m.is_empty()) {
-        if settle(b, "session/set_model", json!({"sessionId": session_id, "modelId": model}), &format!("Antigravity did not take the model {model}"))?.is_none() {
+        let request = match agy_model_request(&session_id, model, &offered, &opened) {
+            Ok(request) => request,
+            Err(e) => {
+                b.failed(0, &e.to_string());
+                return Ok(());
+            }
+        };
+        if settle(b, request.0, request.1, &format!("Antigravity did not take the model {model}"))?.is_none() {
             return Ok(());
         }
     }
     if let Some(effort) = start["effort"].as_str().filter(|e| !e.is_empty()) {
+        if let Err(e) = agy_offers(&offered["efforts"], effort, "effort") {
+            b.failed(0, &e.to_string());
+            return Ok(());
+        }
         let params = json!({"sessionId": session_id, "configId": "thought_level", "value": effort});
         if settle(b, "session/set_config_option", params, &format!("Antigravity did not take the effort {effort}"))?.is_none() {
             return Ok(());
@@ -1211,6 +1331,24 @@ mod tests {
     }
 
     #[test]
+    fn antigravity_models_and_efforts_are_only_what_the_session_offers() {
+        let text = std::fs::read_to_string(format!("{}/../fixtures/transcripts/antigravity-acp/session.jsonl", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let opened = text.lines().map(|l| serde_json::from_str::<Value>(l).unwrap())
+            .find(|r| r["dir"] == "in" && r["msg"]["result"]["configOptions"].is_array()).unwrap()["msg"]["result"].clone();
+        let offered = catalog_line(&opened);
+        assert_eq!((offered["model"].as_str(), offered["effort"].as_str(), offered["tier"].as_str()), (Some("gemini-4-hydrogen"), Some("high"), Some("Antigravity Starter Quota")));
+        assert_eq!(offered["efforts"][3], json!({"id": "xhigh", "name": "Extra"}));
+        // agy's model option, else one of the session's models; nothing else reaches agy.
+        let (method, params) = agy_model_request("s", "gemini-4-hydrogen", &offered, &opened).unwrap();
+        assert_eq!((method, &params["configId"], &params["value"]), ("session/set_config_option", &json!("model"), &json!("gemini-4-hydrogen")));
+        assert_eq!(agy_model_request("s", "gemini-4-hydrogen-low", &offered, &opened).unwrap().0, "session/set_model");
+        let refused = agy_model_request("s", "gemini-3-pro", &offered, &opened).unwrap_err().to_string();
+        assert_eq!(refused, "Antigravity does not offer the model gemini-3-pro for this account (it offers gemini-4-hydrogen)");
+        assert!(agy_offers(&offered["efforts"], "low", "effort").is_ok());
+        assert!(agy_offers(&offered["efforts"], "ultra", "effort").unwrap_err().to_string().ends_with("(it offers low, medium, high, xhigh)"));
+    }
+
+    #[test]
     fn a_recorded_antigravity_prompt_result_gives_its_tokens_and_stop() {
         let text = std::fs::read_to_string(format!("{}/../fixtures/transcripts/antigravity-acp/session.jsonl", env!("CARGO_MANIFEST_DIR"))).unwrap();
         let results: Vec<Value> = text.lines().map(|l| serde_json::from_str::<Value>(l).unwrap()).filter(|r| r["msg"]["result"]["stopReason"].is_string()).map(|r| r["msg"]["result"].clone()).collect();
@@ -1220,5 +1358,25 @@ mod tests {
         assert!(stops.contains(&"cancelled"));
         assert_eq!(done_line_for(Flavor::Antigravity, "cancelled")["summary"], "interrupted");
         assert_eq!(done_line_for(Flavor::Antigravity, "max_tokens")["summary"], "Antigravity stopped: the context window is full");
+        assert_eq!(done_line_for(Flavor::Antigravity, "max_turn_requests")["summary"], "Antigravity stopped: too many steps in one turn, or a loop");
+        assert_eq!(done_line_for(Flavor::Antigravity, "refusal")["summary"], "Antigravity refused to continue");
+        assert_eq!(done_line_for(Flavor::Antigravity, "end_turn"), json!({"b": "turn_done", "ok": true}), "a normal end is quiet");
+        assert!(stops.contains(&"end_turn"));
     }
+
+    /// The bridge allows a recorded permission request without asking only for a tool of the
+    /// agent's channel, by agy's typed tool name; any other server's tool goes to the owner.
+    #[test]
+    fn only_the_channels_own_tools_are_allowed_without_asking() {
+        let rows = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/transcripts/antigravity-acp/session-2.jsonl")).unwrap();
+        let asked: Value = rows.lines().map(|l| serde_json::from_str::<Value>(l).unwrap())
+            .find(|r| r["msg"]["method"] == "session/request_permission" && r["msg"]["params"]["toolCall"]["name"] == "mcp_probe_ping")
+            .unwrap()["msg"]["params"].clone();
+        let channel = |allowed: &[&str]| AcpChannel { servers: Vec::new(), allowed: allowed.iter().map(|t| t.to_string()).collect() };
+        assert_eq!(channel(&["mcp_probe_ping"]).allows(&asked).as_deref(), Some("allow"), "agy's own option id for Allow");
+        assert_eq!(channel(&[&crate::overseer::tool_offer::agy_tool_name("report")]).allows(&asked), None);
+        assert_eq!(AcpChannel::default().allows(&asked), None);
+        assert_eq!(crate::overseer::tool_offer::agy_tool_name("report"), "mcp_overseer_report");
+    }
+
 }

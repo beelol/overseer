@@ -25,9 +25,6 @@ pub const PROGRAM: &str = "agy";
 /// allow (`session/request_permission`), so every mode is offered; bypass never is.
 pub const MODES: &[&str] = &["manual", "acceptEdits", "auto", "plan"];
 
-/// agy 1.5.21's thought levels (`thought_level`, as `session/new` lists them for its model).
-pub const EFFORTS: &[&str] = &["low", "medium", "high", "xhigh"];
-
 
 /// An added account's home folder, where agy finds that account's sign-in and keeps its conversations.
 /// Only agy itself gets it as `HOME`: the commands an agent runs get the real one back (`shell`).
@@ -143,7 +140,7 @@ pub fn account_refused(text: &str) -> bool {
     text.trim_start().trim_start_matches("error: ").starts_with(NOT_ELIGIBLE)
 }
 
-/// Whether an Antigravity account is signed in, as `agy models` answers. It makes no turn.
+/// Whether an Antigravity account is signed in, as agy says over its protocol. It makes no turn.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum SignIn {
     In,
@@ -152,48 +149,55 @@ pub enum SignIn {
     Unknown,
 }
 
-/// What agy 1.5.21 (the pinned version) says on stderr, with exit code 1, when it is signed out.
-/// AGY has no sign-in status command and no typed error, so this exact sentence is the only sign
-/// of it; a pin bump checks it again (fixtures/transcripts/antigravity/models-signed-out.stderr.txt).
-const SIGNED_OUT: &str = "Error: Please sign in to view available models.";
-
-pub fn sign_in_of(code: Option<i32>, stdout: &str, stderr: &str) -> SignIn {
-    let lists_models = stdout.lines().any(|l| l.split_once('\t').is_some_and(|(id, name)| !id.trim().is_empty() && !name.trim().is_empty()));
-    match code {
-        Some(0) if lists_models => SignIn::In,
-        Some(c) if c != 0 && stderr.lines().any(|l| l.trim().starts_with(SIGNED_OUT)) => SignIn::Out,
-        _ => SignIn::Unknown,
-    }
+/// What an account offers, as agy answered a new session with no turn (gemini_bridge::run_agy_catalog).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Probe {
+    pub sign_in: SignIn,
+    /// The bridge's `catalog` line: agy's models, thought levels and plan for this account.
+    pub catalog: Option<Value>,
 }
 
-/// Asks the installed agy, bounded by `timeout`.
-pub fn sign_in(program: &Path, env: &BTreeMap<String, String>, timeout: Duration) -> SignIn {
-    let child = Command::new(program).arg("models").current_dir(crate::adapters::neutral_dir()).env_clear().envs(env)
-        .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
-    let Ok(mut child) = child else { return SignIn::Unknown };
+/// The bridge's lines for a catalog request: signed in with agy's catalog, signed out on agy's typed
+/// sign-in error (-32000, the bridge's `signin` line), and unknown for anything else.
+pub fn probe_of(lines: &str) -> Probe {
+    let lines: Vec<Value> = lines.lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
+    if let Some(catalog) = lines.iter().find(|l| l["b"] == "catalog") {
+        return Probe { sign_in: SignIn::In, catalog: Some(catalog.clone()) };
+    }
+    let sign_in = if lines.iter().any(|l| l["b"] == "signin") { SignIn::Out } else { SignIn::Unknown };
+    Probe { sign_in, catalog: None }
+}
+
+/// Asks the installed agy through `bridge` (`overseerd`), bounded by `timeout`.
+pub fn probe(bridge: &Path, program: &Path, env: &BTreeMap<String, String>, timeout: Duration) -> Probe {
+    let unknown = Probe { sign_in: SignIn::Unknown, catalog: None };
+    let child = Command::new(bridge).arg("antigravity-bridge").arg(program).arg("--").current_dir(crate::adapters::neutral_dir())
+        .env_clear().envs(env).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn();
+    let Ok(mut child) = child else { return unknown };
+    // The input stays open until the bridge has ended: a closed input would stop it early.
+    let mut input = child.stdin.take();
+    if let Some(i) = input.as_mut() {
+        let _ = std::io::Write::write_all(i, b"{\"op\":\"start\",\"catalog\":true}\n");
+    }
     let deadline = Instant::now() + timeout;
-    // The answer is a few lines, well within a pipe's buffer, so it is read once agy has ended.
-    let code = loop {
+    loop {
         match child.try_wait() {
-            Ok(Some(status)) => break status.code(),
+            Ok(Some(_)) => break,
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return SignIn::Unknown;
+                return unknown;
             }
         }
-    };
-    let read = |pipe: Option<&mut dyn Read>| {
-        let mut text = String::new();
-        if let Some(p) = pipe {
-            let _ = p.take(64 * 1024).read_to_string(&mut text);
-        }
-        text
-    };
-    let stdout = read(child.stdout.as_mut().map(|p| p as &mut dyn Read));
-    let stderr = read(child.stderr.as_mut().map(|p| p as &mut dyn Read));
-    sign_in_of(code, &stdout, &stderr)
+    }
+    drop(input);
+    // The answer is a few lines, well within a pipe's buffer, so it is read once the bridge has ended.
+    let mut text = String::new();
+    if let Some(out) = child.stdout.as_mut() {
+        let _ = out.take(256 * 1024).read_to_string(&mut text);
+    }
+    probe_of(&text)
 }
 
 pub fn capabilities() -> Value {
@@ -204,13 +208,38 @@ pub fn capabilities() -> Value {
         "approvals": "supported (session/request_permission answered Allow or Deny in Overseer)",
         "file_activity": "supported (edit tool calls with their paths and diffs)", "children": "partial (invoke_subagent tool calls; agy does not send a child's own output)",
         "usage": "supported (each prompt's typed usage; context from usage_update)", "quota": "not reported (agy 1.5.21 types no usage limit or reset)",
-        "model": "supported (session/set_model, per turn)", "effort": "supported (thought_level, per turn)",
+        "model": "supported (agy's model option, per turn)", "effort": "supported (agy's thought levels, per turn)",
         "permission_mode": "supported (default, accept-edits, auto when agy offers it, plan; never --dangerously-skip-permissions)", "images": "supported (ACP image blocks)",
         "account_login": "supported (agy acp --login; this Mac's own sign-in, and added accounts each in a home folder and keychain of their own; Overseer never reads them)",
         "verification": "protocol replays of recorded agy 1.5.21 ACP sessions (fixtures/transcripts/antigravity-acp)"
     })
 }
 
+/// A run's capability list on an account: `base` (`adapters::capabilities`), with what that account's agy said
+/// over its protocol in the no-turn check (`catalog["agent"]`, `initialize`'s `agentCapabilities`):
+/// how a conversation continues, pictures, and that agy has no fork, no rewind and no input
+/// mid-turn. Without a check yet, each of those says it has not been read.
+pub fn session_capabilities(mut c: Value, catalog: Option<&Value>) -> Value {
+    let agent = catalog.map(|c| &c["agent"]).filter(|a| a.is_object());
+    let Some(agent) = agent else {
+        for key in ["resume", "images", "fork", "rewind"] {
+            c[key] = json!("not read yet (Overseer reads it from the account's agy when it checks the account)");
+        }
+        return c;
+    };
+    let session = &agent["sessionCapabilities"];
+    c["resume"] = json!(if session["resume"].is_object() { "supported (session/resume)" }
+        else if session["load"].is_object() || agent["loadSession"] == true { "supported (session/load)" }
+        else { "not offered by agy (no session/resume or session/load)" });
+    c["follow_up"] = json!(if session["resume"].is_object() { "supported (session/resume of the same conversation)" }
+        else if session["load"].is_object() || agent["loadSession"] == true { "supported (session/load of the same conversation)" }
+        else { "a new conversation each turn (agy offers no session/resume or session/load)" });
+    c["images"] = json!(if agent["promptCapabilities"]["image"] == true { "supported (ACP image blocks)" } else { "not offered by agy (promptCapabilities.image is off)" });
+    let words = |what: &str| format!("not offered by agy (its sessionCapabilities have no {what}); Overseer's own {what} gives a new Antigravity session the conversation so far");
+    c["fork"] = json!(if session["fork"].is_object() { "offered by agy, not used by Overseer yet".to_string() } else { words("fork") });
+    c["rewind"] = json!(words("rewind"));
+    c
+}
 
 #[cfg(test)]
 mod tests {
@@ -250,26 +279,33 @@ mod tests {
     }
 
     #[test]
-    fn signed_in_and_out_are_what_agy_models_answers_and_nothing_else_is_a_sign_out() {
-        let models = include_str!("../../fixtures/transcripts/antigravity/models.stdout.txt");
-        let out = include_str!("../../fixtures/transcripts/antigravity/models-signed-out.stderr.txt");
-        assert_eq!(sign_in_of(Some(0), models, "Fetching available models...\n"), SignIn::In);
-        assert_eq!(sign_in_of(Some(1), "", out), SignIn::Out);
-        assert_eq!(sign_in_of(Some(1), "", "Fetching available models...\n"), SignIn::Unknown);
-        assert_eq!(sign_in_of(Some(0), "", ""), SignIn::Unknown);
-        assert_eq!(sign_in_of(None, models, ""), SignIn::Unknown);
+    fn signed_in_and_out_are_what_agy_says_over_its_protocol_and_nothing_else_is_a_sign_out() {
+        // What agy answered a new session (recorded), as the bridge says it.
+        let recording = include_str!("../../fixtures/transcripts/antigravity-acp/session.jsonl");
+        let opened = recording.lines().map(|l| serde_json::from_str::<Value>(l).unwrap())
+            .find(|r| r["dir"] == "in" && r["msg"]["result"]["configOptions"].is_array()).unwrap()["msg"]["result"].clone();
+        let catalog = crate::gemini_bridge::catalog_line(&opened);
+        let seen = probe_of(&format!("{}\n{catalog}\n", json!({"b": "ready"})));
+        assert_eq!(seen.sign_in, SignIn::In);
+        assert_eq!(seen.catalog.unwrap()["tier"], "Antigravity Starter Quota");
+        let out = r#"{"b":"signin","text":"…","message":"Antigravity needs a sign-in: Authentication required"}"#;
+        assert_eq!(probe_of(out).sign_in, SignIn::Out);
+        let other = r#"{"b":"error","class":"other","message":"Antigravity did not answer in time"}"#;
+        assert_eq!(probe_of(other), Probe { sign_in: SignIn::Unknown, catalog: None });
+        assert_eq!(probe_of("").sign_in, SignIn::Unknown);
     }
 
     #[test]
-    fn a_program_that_hangs_or_is_missing_leaves_the_sign_in_unknown() {
+    fn a_bridge_that_hangs_or_is_missing_leaves_the_sign_in_unknown() {
         let env = BTreeMap::from([("PATH".to_string(), "/usr/bin:/bin".to_string())]);
-        assert_eq!(sign_in(Path::new("/nonexistent/agy"), &env, Duration::from_secs(1)), SignIn::Unknown);
+        let agy = Path::new("/nonexistent/agy");
+        assert_eq!(probe(Path::new("/nonexistent/overseerd"), agy, &env, Duration::from_secs(1)).sign_in, SignIn::Unknown);
         let dir = tempfile::tempdir().unwrap();
-        let program = dir.path().join("agy");
-        std::fs::write(&program, "#!/bin/sh\nexec sleep 30\n").unwrap();
-        std::fs::set_permissions(&program, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let bridge = dir.path().join("overseerd");
+        std::fs::write(&bridge, "#!/bin/sh\nexec sleep 30\n").unwrap();
+        std::fs::set_permissions(&bridge, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         let started = Instant::now();
-        assert_eq!(sign_in(&program, &env, Duration::from_millis(200)), SignIn::Unknown);
+        assert_eq!(probe(&bridge, agy, &env, Duration::from_millis(200)).sign_in, SignIn::Unknown);
         assert!(started.elapsed() < Duration::from_secs(20));
     }
 
@@ -301,4 +337,28 @@ mod tests {
         }
         assert!(!forbidden_arg("--add-dir"));
     }
+
+    /// The capability list reads agy's typed `agentCapabilities` from the recorded `initialize`:
+    /// resume and pictures as agy said, no fork or rewind of its own, and messages mid-turn queued (AC-374).
+    #[test]
+    fn the_capability_list_reads_what_agys_session_said() {
+        let rows = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/transcripts/antigravity-acp/session.jsonl")).unwrap();
+        let agent = rows.lines().map(|l| serde_json::from_str::<Value>(l).unwrap())
+            .find(|r| r["msg"]["result"]["agentCapabilities"].is_object()).unwrap()["msg"]["result"]["agentCapabilities"].clone();
+        let c = session_capabilities(crate::adapters::capabilities("antigravity"), Some(&json!({"agent": agent})));
+        assert_eq!(c["resume"], "supported (session/resume)");
+        assert_eq!(c["images"], "supported (ACP image blocks)");
+        assert!(c["fork"].as_str().unwrap().starts_with("not offered by agy"), "{c}");
+        assert!(c["rewind"].as_str().unwrap().starts_with("not offered by agy"), "{c}");
+
+        // Another answer gives another list: no resume but load, no pictures.
+        let c = session_capabilities(crate::adapters::capabilities("antigravity"), Some(&json!({"agent": {"loadSession": true, "promptCapabilities": {"image": false}, "sessionCapabilities": {}}})));
+        assert_eq!(c["resume"], "supported (session/load)");
+        assert!(c["images"].as_str().unwrap().starts_with("not offered"));
+        assert!(session_capabilities(crate::adapters::capabilities("antigravity"), None)["resume"].as_str().unwrap().starts_with("not read yet"));
+
+        // A message typed mid-turn waits for the turn's end.
+        assert!(crate::adapters::capabilities("antigravity")["steer"].as_str().unwrap().contains("queued for after the turn"));
+    }
+
 }

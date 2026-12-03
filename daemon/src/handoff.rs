@@ -191,10 +191,11 @@ pub fn next_account_target(d: &Daemon, run: &Run) -> Option<Target> {
 
 /// Whether a task whose account was signed out moves by itself: its harness reports the sign-out in
 /// typed fields (Codex's app server, `codexErrorInfo`; Claude Code, its `error` / `api_error_status`,
-/// `adapters::claude_error_class`), Continuity is on, and another signed-in account the task may
-/// use is there (`next_account_target`). Otherwise the run ends with "Agent needs you to sign in".
+/// `adapters::claude_error_class`; Antigravity, its JSON-RPC error -32000, `gemini_bridge::agy_error_class`),
+/// Continuity is on, and another signed-in account the task may use is there (`next_account_target`).
+/// Otherwise the run ends with "Agent needs you to sign in".
 fn signed_out_moves(d: &Daemon, run: &Run) -> bool {
-    matches!(run.harness.as_str(), "codex-app" | "claude") && continuity_would_move(d, run)
+    matches!(run.harness.as_str(), "codex-app" | "claude" | "antigravity") && continuity_would_move(d, run)
 }
 
 /// The account Overseer sends a task's next turn to when its account reached its usage limit, with
@@ -266,7 +267,9 @@ pub fn park(
             "the system reported critical memory pressure; the local model was unloaded"
                 .to_string(),
         )
-    } else if !KNOWN_PROVIDERS.contains(&provider) {
+    } else if !KNOWN_PROVIDERS.contains(&provider) && !(class == "auth" && signed_out_moves(d, run)) {
+        // Continuity's failover covers the providers it watches; a typed sign-out moves to another
+        // account of the same agent whatever its provider (`signed_out_moves`), with no network check.
         return Ok(false);
     } else if stalled {
         // The marker carries the reason the turn was interrupted (offline silence, or reconnecting in vain).
