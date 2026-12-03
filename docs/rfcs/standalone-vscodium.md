@@ -26,7 +26,7 @@ Both clients use the same product code, protocol, daemon and account/run store. 
 
 ### STANDALONE-AC-05 — Upstream maintenance
 
-Keep the three named patchsets bounded (`first-paint-bootstrap`, `native-window-coordinator` and `overseer-first-surface`; the owner approved the third so Overseer's first surface can paint before the extension host); upstream/API drift prevents promotion with a useful diff. **Verify:** locally build current and next accepted pins; reject deliberate patch conflict and out-of-budget change before packaging; qualify successful startup. No GitHub Actions required.
+Keep the four named patchsets bounded (`first-paint-bootstrap`, `native-window-coordinator`, `overseer-first-surface` and `file-window-tabs`; the owner approved the third so Overseer's first surface can paint before the extension host, and the fourth so only the File window shows tabs, its one workbench edit allowed for that patchset alone); upstream/API drift prevents promotion with a useful diff. **Verify:** locally build current and next accepted pins; reject deliberate patch conflict and out-of-budget change before packaging; qualify successful startup. No GitHub Actions required.
 
 ### STANDALONE-AC-06 — Extension compatibility
 
