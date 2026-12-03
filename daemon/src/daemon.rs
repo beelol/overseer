@@ -3506,7 +3506,7 @@ impl Daemon {
             let children = self.store.lock().unwrap().children(run_id)?;
             for child in children.into_iter().filter(|child| child.relation_source.as_deref() == Some("managed-delegation") && ACTIVE.contains(&child.status.as_str())) {
                 if let Err(error) = self.interrupt_with_origin(&child.id, None, by_owner) {
-                    child_interrupt_errors.push(json!({"run_id":child.id,"error":error.to_string()}));
+                    child_interrupt_errors.push(json!({"run_id":child.id,"error":crate::server::shown_error(&error)}));
                 }
             }
         }
@@ -3699,7 +3699,7 @@ impl Daemon {
                 }
                 Ok(None) => {}
                 Err(e) => {
-                    let _ = daemon.emit(None, Some(&run_id), "daemon_error", "daemon", "exact", json!({"message": e.to_string()}));
+                    let _ = daemon.emit(None, Some(&run_id), "daemon_error", "daemon", "exact", json!({"message": crate::server::shown_error(&e)}));
                 }
             }
         });

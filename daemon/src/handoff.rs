@@ -907,7 +907,7 @@ fn auto_recovery_target(d: &Arc<Daemon>, run: &Run, wait: &Wait) -> Result<Optio
             Ok(target) => (Some(target), Some(json!({"selected":true}))),
             Err(error) => (
                 None,
-                Some(json!({"selected":false,"reason":error.to_string()})),
+                Some(json!({"selected":false,"reason":crate::server::shown_error(&error)})),
             ),
         }
     } else if route["harness"] == "opencode" {
@@ -915,7 +915,7 @@ fn auto_recovery_target(d: &Arc<Daemon>, run: &Run, wait: &Wait) -> Result<Optio
             Ok(target) => (Some(target), None),
             Err(error) => (
                 None,
-                Some(json!({"selected":false,"reason":error.to_string()})),
+                Some(json!({"selected":false,"reason":crate::server::shown_error(&error)})),
             ),
         }
     } else {
