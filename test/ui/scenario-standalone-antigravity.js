@@ -165,6 +165,10 @@ require(${JSON.stringify(replay)});
     await settled(asked, ['completed']);
     const edited = await ask.waitFor(`/Edited/.test(document.body.innerText) && /Appended/.test(document.body.innerText) && document.body.innerText`, 15000).catch(() => null);
     check('after Allow the edit and the reply show', !!edited, edited && edited.slice(0, 600));
+    // The header follows the run: done, with the edited file counted (the replayed agy makes its edit).
+    const head = `({ status: document.querySelector('#status')?.dataset.text, total: document.querySelector('#total')?.textContent })`;
+    const header = await ask.waitFor(`(() => { const h = ${head}; return h.status === 'completed' && /^1 file/.test(h.total || '') ? h : null; })()`, 15000).catch(() => ask.eval(head));
+    check('after Allow the header shows the agent done, with 1 file', header && header.status === 'completed' && /^1 file/.test(header.total || ''), header);
     await s.screenshot('ask-first-allowed');
 
     // A picture with the prompt, agy's plan as a plan step, and a command the owner denies.
