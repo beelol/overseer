@@ -157,8 +157,8 @@ require(${JSON.stringify(replay)});
     const asked = start("Append a line 'two' to a.txt using your file editing tool. Nothing else.", 'Append to a.txt', { permission_mode: 'manual' });
     await settled(asked, ['waiting_for_user']);
     const ask = await open(asked, 'Append to a.txt');
-    const card = await ask.waitFor(`(() => { const t = document.body.innerText; return /a\\.txt/.test(t) && /Allow/.test(t) ? t : null; })()`, 15000).catch(() => null);
-    check('an Ask-first edit waits for the owner, naming the file', !!card, card && card.slice(0, 600));
+    const card = await ask.waitFor(`(() => { const t = document.body.innerText; return /Allow Edit a\\.txt\\?/.test(t) ? t : null; })()`, 15000).catch(() => null);
+    check('an Ask-first edit waits for the owner, naming the file by agy\'s own tool', !!card && !/call_\d/.test(card), card && card.slice(0, 600));
     await s.screenshot('ask-first');
     const req = s.ctl('state').runs.find(r => r.id === asked).attention;
     s.ctl('run.permission', { run_id: asked, request_id: req.request_id, allow: true, always: false });
@@ -178,8 +178,8 @@ require(${JSON.stringify(replay)});
     await settled(steps, ['completed', 'failed']);
     const plan = await open(steps, 'Plan and steps');
     await plan.eval(`document.querySelectorAll('.steps-fold').forEach(d => d.open = true)`);
-    const planned = await plan.waitFor(`(() => { const t = document.body.innerText; return /Updated the plan/.test(t) && /Read/.test(t) ? t : null; })()`, 15000).catch(() => null);
-    check('the plan shows as Updated the plan, with the read step', !!planned, planned && planned.slice(0, 800));
+    const planned = await plan.waitFor(`(() => { const t = document.body.innerText; return /Updated the plan/.test(t) && /Read/.test(t) && /Denied · Run grep/.test(t) ? t : null; })()`, 15000).catch(() => null);
+    check('the plan shows as Updated the plan, with the read step and the denied command', !!planned && !/call_\d/.test(planned), planned && planned.slice(0, 800));
     await s.screenshot('plan-and-steps');
 
     // A subagent agy starts shows as delegated.

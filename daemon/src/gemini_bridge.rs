@@ -250,12 +250,19 @@ pub fn parse(v: &Value) -> Vec<Norm> {
         }
         "permission" => {
             let always = v["always"].as_str().map(|label| json!({"label": label}));
-            vec![Norm::Permission {
-                request_id: text(&v["id"]),
-                tool: permission_title(&text(&v["kind"]), &text(&v["title"])),
-                input: json!({"title": v["title"], "kind": v["kind"], "detail": v["detail"], "path": v["path"], "diff": v["diff"], "call": v["call"]}),
-                always,
-            }]
+            let (tool, input) = match (v["name"].as_str().filter(|n| !n.is_empty()), v["raw"].as_object()) {
+                // Antigravity: agy's own tool name and typed input, with the path and diff it asked about.
+                (Some(name), Some(raw)) => {
+                    let mut input = Value::Object(raw.clone());
+                    for key in ["path", "diff", "call"] {
+                        input[key] = v[key].clone();
+                    }
+                    (name.to_string(), input)
+                }
+                _ => (permission_title(&text(&v["kind"]), &text(&v["title"])),
+                      json!({"title": v["title"], "kind": v["kind"], "detail": v["detail"], "path": v["path"], "diff": v["diff"], "call": v["call"]})),
+            };
+            vec![Norm::Permission { request_id: text(&v["id"]), tool, input, always }]
         }
         "context" => vec![Norm::Context(json!({"used": v["used"], "window": v["window"]}))],
         "commands" => vec![Norm::Commands(json!({"harness": v["harness"], "slash_commands": v["names"]}))],
@@ -429,6 +436,18 @@ pub fn permission_request(id: &str, params: &Value) -> Value {
     };
     json!({"b": "permission", "id": id, "title": call["title"], "kind": call["kind"], "detail": clip(&content_text(&call["content"]), 4000),
            "path": path, "diff": diff, "call": call["toolCallId"], "always": always})
+}
+
+/// A permission request as a `permission` line for `flavor`. agy names the tool it asks about
+/// (`name`) and sends its typed input (`rawInput`), as in its tool calls, so the request is shown by
+/// them, as the step itself is.
+pub fn permission_request_for(flavor: Flavor, id: &str, params: &Value) -> Value {
+    let mut line = permission_request(id, params);
+    if flavor == Flavor::Antigravity {
+        line["name"] = params["toolCall"]["name"].clone();
+        line["raw"] = params["toolCall"]["rawInput"].clone();
+    }
+    line
 }
 
 /// The option the owner's answer picks among the offered ones: allow once, allow for this
@@ -621,7 +640,7 @@ impl Bridge {
                     return Ok(());
                 }
                 self.waiting.insert(key.clone(), (id.clone(), options));
-                say(&permission_request(&key, &v["params"]));
+                say(&permission_request_for(self.turn.flavor, &key, &v["params"]));
             }
             (_, Some(id)) => {
                 // File system, terminal or anything newer: not offered, so refused at once and said.
@@ -1171,6 +1190,24 @@ mod tests {
         assert!(lines.iter().any(|l| l["b"] == "context" && l["window"] == 1048576));
         assert!(lines.iter().any(|l| l["b"] == "delta" && l["text"] == "checked."));
         assert!(!lines.iter().any(|l| l.to_string().contains("thought")), "thinking is not output, as for Claude Code");
+    }
+
+    #[test]
+    fn a_recorded_antigravity_permission_request_names_agys_own_tool_and_input() {
+        let read = |f: &str| std::fs::read_to_string(format!("{}/../fixtures/transcripts/antigravity-acp/{f}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let text = read("session.jsonl") + &read("session-2.jsonl");
+        let asked: Vec<Value> = text.lines().map(|l| serde_json::from_str::<Value>(l).unwrap())
+            .filter(|r| r["msg"]["method"] == "session/request_permission").map(|r| r["msg"]["params"].clone()).collect();
+        let edit = asked.iter().find(|p| p["toolCall"]["name"] == "edit_file").unwrap();
+        let Norm::Permission { tool, input, .. } = &parse(&permission_request_for(Flavor::Antigravity, "1", edit))[0] else { panic!() };
+        assert_eq!(tool, "edit_file");
+        assert_eq!((input["Path"].as_str(), input["path"].as_str()), (Some("{{CWD}}/a.txt"), Some("{{CWD}}/a.txt")));
+        assert_eq!(input["diff"], "-one\n+one\n+two\n");
+        let command = asked.iter().find(|p| p["toolCall"]["name"] == "run_command").unwrap();
+        let Norm::Permission { tool, input, .. } = &parse(&permission_request_for(Flavor::Antigravity, "2", command))[0] else { panic!() };
+        assert_eq!((tool.as_str(), input["CommandLine"].as_str()), ("run_command", command["toolCall"]["rawInput"]["CommandLine"].as_str()));
+        let Norm::Permission { tool, .. } = &parse(&permission_request_for(Flavor::Gemini, "3", edit))[0] else { panic!() };
+        assert_eq!(tool, "edit", "Gemini's requests keep their ACP kind and title");
     }
 
     #[test]

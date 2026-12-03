@@ -111,7 +111,8 @@ fn ask_first_waits_for_the_owner_before_an_edit_and_a_follow_up_resumes_the_conv
 
     // agy asks before its edit, with the file and the change.
     let ask = a.asked(&run);
-    assert_eq!((ask["kind"].as_str(), ask["tool"].as_str()), (Some("permission"), Some("edit")), "{ask}");
+    assert_eq!((ask["kind"].as_str(), ask["tool"].as_str()), (Some("permission"), Some("edit_file")), "{ask}");
+    assert!(ask["input"]["Path"].as_str().unwrap().ends_with("/a.txt"), "agy's own input: {ask}");
     assert!(ask["input"]["path"].as_str().unwrap().ends_with("/a.txt"), "{ask}");
     assert_eq!(ask["input"]["diff"], "-one\n+one\n+two\n");
     a.answer(&run, &ask, true);
@@ -156,7 +157,7 @@ fn a_picture_goes_with_the_prompt_and_a_denied_command_ends_the_turn_as_agy_did(
     let png = base64::engine::general_purpose::STANDARD.encode(b"\x89PNG\r\n\x1a\nfixture");
     let run = a.start(STEPS, "manual", json!({"images": [{"mime": "image/png", "data": png}], "effort": "low"}));
     let ask = a.asked(&run);
-    assert_eq!(ask["tool"], "command: grep -rn \"hello\" .", "{ask}");
+    assert_eq!((ask["tool"].as_str(), ask["input"]["CommandLine"].as_str()), (Some("run_command"), Some("grep -rn \"hello\" .")), "{ask}");
     a.answer(&run, &ask, false);
     a.d.wait_done(&run, 30);
 
@@ -188,7 +189,8 @@ fn accept_edits_runs_without_asking_for_edits_and_stop_cancels_the_turn() {
     // A command asks first; Stop cancels the turn.
     let run = a.start(SLEEP, "manual", json!({}));
     let ask = a.asked(&run);
-    assert!(ask["tool"].as_str().unwrap().starts_with("command: sleep 20"), "{ask}");
+    assert_eq!(ask["tool"], "run_command", "{ask}");
+    assert!(ask["input"]["CommandLine"].as_str().unwrap().starts_with("sleep 20"), "{ask}");
     a.d.call("run.interrupt", json!({"run_id": run}));
     let ended = a.d.wait_done(&run, 30);
     assert_ne!(ended["status"], "completed", "{ended}");
