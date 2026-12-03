@@ -8,6 +8,7 @@
 import './browser.css';
 import { StatisticsWorker } from './statistics-client';
 import { EditingClient, replaceText } from './editing-client';
+import { matching, treeOf, step } from './file-filter';
 import { hunkKey, changeLines, acceptedBaseline, keysFromRanges, baselineFromRanges, leftInFile, leftText } from './hide-accepted';
 // A harness by name in tooltips (AC-245), never its lowercase id.
 const HARNESS_NAME = { claude: 'Claude Code', codex: 'Codex', 'codex-app': 'Codex', opencode: 'OpenCode', 'opencode-serve': 'Local model', generic: 'Program' };
@@ -143,6 +144,12 @@ let followPath = '', followSource = 'agent', followInferred = false, followSeq =
 const openDirs = new Set(saved.openDirs || []);
 const dirCache = new Map(); // folder path -> { loading } | { entries } | { error }
 let pendingBrowse;
+// The filter over the file list. `found` is the host's newest answer for All files, `beforeFilter` is
+// where the unfiltered list was, `cursor` is the row the arrow keys are on.
+let found, askedFor, waitingNote, beforeFilter, cursor;
+// The shown file's row is to be scrolled to once its folder has been listed.
+let revealShown = false;
+const closedFound = new Set();
 const listTitle = document.getElementById('list-title');
 const editing = new EditingClient({ vscode, saved, repository: identity.repository, snapshot: () => snapshot, settings: () => settings, notice: stickyMessage, changed: row => { if (!rows.has(row.entry.id)) release(row); else { if (row.largeWhileEditing && !row.editor?.getModifiedEditor().hasTextFocus()) { row.largeWhileEditing = false; row.renderedRevision = undefined; } ensure(row); updateViewport(); } } });
 filter.value = saved.filter || '';
@@ -332,9 +339,22 @@ function countsText(id) {
   const data = id && rows.get(id)?.element.dataset;
   return data && data.additions !== undefined ? [data.additions, data.deletions] : undefined;
 }
-function fileButton(relPath, entry) {
+/** The file Code shows: one opened over it, else the one Follow is on. */
+function codePath() { return fileOpen?.from === 'follow' ? fileOpen.path : followPath; }
+/** A row's name with its matched letters marked. */
+function markedName(className, name, ranges = []) {
+  const label = node('span', className);
+  let at = 0;
+  for (const [start, end] of ranges) {
+    label.append(name.slice(at, start), node('span', 'match', name.slice(start, end)));
+    at = end;
+  }
+  label.append(name.slice(at));
+  return label;
+}
+function fileButton(relPath, entry, ranges) {
   const changed = !!entry && !entry.browsed;
-  const shown = view === 'follow' ? relPath === followPath : !!entry && entry.id === selected;
+  const shown = view === 'follow' ? relPath === codePath() : !!entry && entry.id === selected;
   const button = node('button', 'file' + (shown ? ' active' : '') + (changed ? ' changed' : ''));
   if (entry) button.dataset.id = entry.id;
   button.dataset.path = relPath;
@@ -345,7 +365,7 @@ function fileButton(relPath, entry) {
   if (idle) { button.classList.add('idle-write'); button.title += ' (changed while the agent was idle, not followed)'; }
   // Codicon per file, plus markers: conflicted (warning) and unsaved (filled dot).
   const icon = node('span', 'codicon codicon-' + (entry?.conflicted ? 'warning' : 'file')); icon.setAttribute('aria-hidden', 'true');
-  button.append(icon, node('span', 'file-name', relPath.split('/').pop()));
+  button.append(icon, markedName('file-name', relPath.split('/').pop(), ranges));
   if (entry?.unsaved) { const m = node('span', 'marker codicon codicon-circle-filled'); m.title = 'Unsaved edits'; m.setAttribute('aria-hidden', 'true'); button.append(m); }
   if (idle) { const m = node('span', 'marker idle-marker codicon codicon-person'); m.title = 'Changed while the agent was idle: not its edit, so Follow did not go there'; m.setAttribute('aria-hidden', 'true'); button.append(m); }
   if (changed) {
@@ -361,6 +381,7 @@ function fileButton(relPath, entry) {
  * Changed (Diffs only): a file jumps to its diff. All files is Follow's list (AC-264): every file of the worktree, each shown in the review's middle, in place of the agent's.
  */
 function openPath(relPath) {
+  if (beforeFilter) beforeFilter.picked = relPath;
   // With a file open from Diffs, another file in the list replaces it there.
   if (fileOpen) { openSurfaceFile(relPath, fileOpen.from); return; }
   if (view === 'follow') { markFollowed(relPath); vscode.postMessage({ type: 'showFile', path: relPath }); return; }
@@ -398,16 +419,26 @@ function renderTree() {
   listTitle.title = only ? 'The files the agent changed; each jumps to its diff.' : 'Every file in the agent\'s worktree; each shows here, in place of the agent\'s file.';
   document.body.dataset.nav = only ? 'changes' : 'all';
   const fragment = document.createDocumentFragment();
-  if (only) populateChanges(fragment); else populateAll('', fragment);
+  if (only && filtering()) populateFilteredChanges(fragment);
+  else if (only) populateChanges(fragment);
+  else if (filtering()) populateFilteredAll(fragment);
+  else populateAll('', fragment);
   const navigator = document.getElementById('navigator');
   const scrollTop = navigator.scrollTop;
   tree.replaceChildren(fragment); navigator.scrollTop = scrollTop;
+  markCursor(); scrollToShown();
+}
+function shownRow() { return tree.querySelector('.file.active'); }
+function scrollToShown() {
+  const row = revealShown && shownRow();
+  if (!row) return;
+  revealShown = false;
+  row.scrollIntoView({ block: 'nearest' });
 }
 function populateChanges(fragment) {
   const root = { dirs: new Map(), files: [] };
-  const query = filter.value.toLocaleLowerCase();
   for (const entry of changedEntries()) {
-    if (!entry.path.toLocaleLowerCase().includes(query) || fileDone(entry)) continue;
+    if (fileDone(entry)) continue;
     const parts = entry.path.split('/'); parts.pop(); let dir = root;
     for (const part of parts) { if (!dir.dirs.has(part)) dir.dirs.set(part, { dirs: new Map(), files: [] }); dir = dir.dirs.get(part); }
     dir.files.push(entry);
@@ -415,7 +446,7 @@ function populateChanges(fragment) {
   const populate = (dir, parent, prefix) => {
     for (const [name, child] of dir.dirs) {
       const key = prefix + name + '/';
-      const group = node('details', 'folder'); group.open = !closedFolders.has(key) || !!query;
+      const group = node('details', 'folder'); group.open = !closedFolders.has(key);
       const summary = node('summary', '', name); summary.title = key; group.append(summary);
       const children = node('div', 'folder-children'); children.setAttribute('role', 'group'); group.append(children);
       group.addEventListener('toggle', () => { if (group.open) closedFolders.delete(key); else closedFolders.add(key); persist(); });
@@ -431,15 +462,13 @@ function populateAll(dirPath, parent) {
   const listing = listDir(dirPath);
   if (listing.loading) { parent.append(node('div', 'tree-note', 'Loading…')); return; }
   if (listing.error) { parent.append(node('div', 'tree-note', listing.error)); return; }
-  const byPath = new Map((snapshot?.entries || []).map(e => [e.path, e]));
+  const byPath = entriesByPath();
   const changedDirs = new Set();
   for (const e of changedEntries()) { const parts = e.path.split('/'); for (let i = 1; i < parts.length; i++) changedDirs.add(parts.slice(0, i).join('/')); }
-  const query = filter.value.toLocaleLowerCase();
   const limit = listing.limit || 500;
   let shown = 0;
   for (const item of listing.entries) {
     const rel = dirPath ? dirPath + '/' + item.name : item.name;
-    if (query && !item.dir && !item.name.toLocaleLowerCase().includes(query)) continue;
     if (shown++ >= limit) {
       const more = node('button', 'tree-more', `Show more (${listing.entries.length - limit} left)`);
       more.addEventListener('click', () => { listing.limit = limit + 500; renderTree(); });
@@ -460,7 +489,137 @@ function populateAll(dirPath, parent) {
   }
   if (!listing.entries.length && !dirPath) parent.append(node('div', 'tree-note', 'The worktree is empty.'));
 }
-filter.addEventListener('input', () => { renderTree(); persist(); });
+// ---- The filter: files by name or part of their path, in the folders that hold them and no others.
+// Changed is filtered here; All files is searched by the host, which knows folders never opened here.
+function filtering() { return !!filter.value.trim(); }
+function entriesByPath() { return new Map((snapshot?.entries || []).map(entry => [entry.path, entry])); }
+function filteredChanges() { return matching(changedEntries().filter(entry => !fileDone(entry)), filter.value); }
+function populateFilteredChanges(fragment) {
+  const entries = filteredChanges();
+  const paths = entries.map(entry => entry.path);
+
+  appendFound(fragment, treeOf(paths, filter.value));
+  if (!entries.length) fragment.append(node('div', 'tree-note', `No changed file matches “${filter.value.trim()}”.`));
+}
+function populateFilteredAll(fragment) {
+  askHost();
+  if (!found) { fragment.append(node('div', 'tree-note', 'Searching…')); return; }
+
+  const paths = found.files.map(file => file.path);
+  const ignored = found.files.filter(file => file.ignored).map(file => file.path);
+
+  appendFound(fragment, treeOf(paths, found.query), new Set(ignored));
+  if (!found.files.length) fragment.append(node('div', 'tree-note', `No file matches “${found.query.trim()}”.`));
+  appendFoundNotes(fragment);
+}
+function appendFound(parent, folder, ignored = new Set(), entries = entriesByPath()) {
+  for (const child of folder.folders) {
+    const group = node('details', 'folder'); group.open = !closedFound.has(child.path);
+    const summary = node('summary', ''); summary.title = child.path + '/';
+    summary.append(markedName('folder-name', child.name, child.ranges));
+    const children = node('div', 'folder-children'); children.setAttribute('role', 'group');
+    group.addEventListener('toggle', () => { if (group.open) closedFound.delete(child.path); else closedFound.add(child.path); });
+    appendFound(children, child, ignored, entries);
+    group.append(summary, children); parent.append(group);
+  }
+  for (const file of folder.files) {
+    const button = fileButton(file.path, entries.get(file.path), file.ranges);
+    if (ignored.has(file.path)) { button.classList.add('ignored'); button.title += ' (ignored by Git)'; }
+    parent.append(button);
+  }
+}
+/** What the list leaves out: files past its limit, and large ignored folders to look inside. */
+function appendFoundNotes(fragment) {
+  if (found.total > found.files.length) fragment.append(node('div', 'tree-note', `The best ${found.files.length} of ${found.total.toLocaleString()} files. Type more to narrow it down.`));
+  if (found.cut) fragment.append(node('div', 'tree-note', 'This folder has more files than were read. Type more of the path.'));
+
+  for (const name of found.folders.slice(0, 3)) {
+    const look = node('button', 'tree-more', `Look inside ${name}/`);
+    look.title = `${name}/ is a large folder Git ignores`;
+    look.addEventListener('click', () => { setFilter(name + '/'); filter.focus(); });
+    fragment.append(look);
+  }
+}
+/** Asks for the typed text once. The rows on screen stay until the answer, unless it takes a while. */
+function askHost({ again = false } = {}) {
+  if (askedFor === filter.value && !again) return;
+  if (askedFor !== filter.value) {
+    clearTimeout(waitingNote);
+    waitingNote = setTimeout(() => { found = undefined; renderTree(); }, 400);
+  }
+  askedFor = filter.value;
+  vscode.postMessage({ type: 'findFiles', query: filter.value });
+}
+function receiveFound(value) {
+  if (value.query !== filter.value || !filtering()) return;
+  clearTimeout(waitingNote);
+  const { type, ...answer } = value;
+  if (JSON.stringify(answer) === JSON.stringify(found)) return;
+
+  if (found?.query !== answer.query) { closedFound.clear(); cursor = undefined; }
+  found = answer;
+  cursor ||= answer.files[0]?.path;
+  if (!changesOnly()) renderTree();
+}
+function setFilter(text) { filter.value = text; filterChanged(); }
+function filterChanged() {
+  if (!filtering()) leaveFilter();
+  else {
+    beforeFilter ||= { scrollTop: document.getElementById('navigator').scrollTop };
+    if (changesOnly()) filterChanges(); else askHost();
+  }
+  persist();
+}
+function filterChanges() {
+  closedFound.clear();
+  cursor = filteredChanges()[0]?.path;
+  renderTree();
+}
+/** The unfiltered list as it was. A file picked from the filter also has its folders open. */
+function leaveFilter() {
+  const before = beforeFilter;
+  clearTimeout(waitingNote);
+  found = askedFor = beforeFilter = cursor = undefined;
+  if (before?.picked && view === 'follow') openFoldersOf(before.picked);
+
+  renderTree();
+  if (before) document.getElementById('navigator').scrollTop = before.scrollTop;
+  revealShown = !!before?.picked;
+  scrollToShown();
+}
+/** The rows the arrow keys go through: every file on screen, not those in closed folders. */
+function visibleFiles() { return [...tree.querySelectorAll('.file')].filter(button => button.offsetParent); }
+function markCursor(reveal = false) {
+  let row;
+  for (const button of tree.querySelectorAll('.file')) {
+    const on = document.activeElement === filter && button.dataset.path === cursor;
+    button.classList.toggle('cursor', on);
+    if (on) { button.id = 'tree-cursor'; row = button; } else button.removeAttribute('id');
+  }
+  if (row) filter.setAttribute('aria-activedescendant', 'tree-cursor'); else filter.removeAttribute('aria-activedescendant');
+  if (reveal) row?.scrollIntoView({ block: 'nearest' });
+}
+function moveCursor(by) {
+  const paths = visibleFiles().map(button => button.dataset.path);
+  cursor = step(paths, cursor || shownRow()?.dataset.path, by);
+  markCursor(true);
+}
+filter.addEventListener('input', filterChanged);
+filter.addEventListener('focus', () => markCursor());
+filter.addEventListener('blur', () => markCursor());
+filter.addEventListener('keydown', event => {
+  if (event.isComposing) return;
+  const by = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+  if (by) { event.preventDefault(); moveCursor(by); return; }
+  if (event.key === 'Enter') {
+    const row = visibleFiles().find(button => button.id === 'tree-cursor');
+    if (row) { event.preventDefault(); openPath(row.dataset.path); }
+    return;
+  }
+  if (event.key !== 'Escape' || !filter.value) return;
+  event.preventDefault(); event.stopPropagation();
+  setFilter('');
+});
 for (const type of ['wheel', 'pointermove', 'pointerdown', 'keydown']) document.getElementById('navigator').addEventListener(type, () => { navigatorTouched = Date.now(); }, { passive: true });
 function fold(row) {
   const closed = closedFiles.has(row.entry.id);
@@ -1446,6 +1605,7 @@ function closeFile({ force = false } = {}) {
   fileOpen = undefined; fileCloseArmed = false; document.body.dataset.fileOpen = ''; document.body.dataset.filePath = '';
   vscode.postMessage({ type: 'fileClosed' });
   fileModel?.dispose(); fileModel = undefined; fileEditor?.setModel(null);
+  markShown();
   if (view === 'diffs') requestAnimationFrame(() => { for (const row of rows.values()) resize(row); updateViewport(); });
   else followEditor?.layout();
 }
@@ -1462,6 +1622,8 @@ async function showSurfaceFile(value) {
   const problem = document.getElementById('file-problem');
   problem.textContent = value.problem || ''; problem.hidden = !value.problem; fileEditorHost.hidden = !!value.problem;
   fileState(value.problem ? '' : fileOpen.editable ? '' : 'Read only');
+  revealShown = from === 'follow';
+  markShown();
   if (value.problem || typeof value.text !== 'string') { renderFileSave(); return; }
   await loadMonaco();
   if (stopped || fileOpen?.path !== value.path) return;
@@ -1489,19 +1651,30 @@ document.getElementById('file-close').addEventListener('click', () => closeFile(
 document.getElementById('file-save').addEventListener('click', () => saveFile());
 document.addEventListener('keydown', event => { if (event.key === 'Escape' && fileOpen && !fileEditor?.hasTextFocus()) closeFile(); });
 renderViewSwitch();
-/** Marks the file Follow shows in the list, opening the folders above it (All files lists one folder at a time). */
+/** Marks the file Code shows in the list, opening the folders above it (All files lists one folder at a time). */
 function markFollowed(relPath) {
   followPath = relPath || '';
+  markShown();
+}
+function markShown() {
   if (view !== 'follow') return;
-  const parts = followPath.split('/'); parts.pop();
-  let opened = false;
-  for (let i = 1; i <= parts.length; i++) { const dir = parts.slice(0, i).join('/'); if (!openDirs.has(dir)) { openDirs.add(dir); opened = true; } }
-  if (opened) { renderTree(); persist(); }
+  // The filter keeps the unfiltered list's folders as they were.
+  if (!filtering() && openFoldersOf(codePath())) { renderTree(); persist(); }
   for (const button of tree.querySelectorAll('.file')) {
-    const on = button.dataset.path === followPath;
+    const on = button.dataset.path === codePath();
     button.classList.toggle('active', on); button.setAttribute('aria-selected', String(on));
     if (on && !navigatorBusy()) button.scrollIntoView({ block: 'nearest' });
   }
+  scrollToShown();
+}
+/** Opens the folders above a file. True when one was closed. */
+function openFoldersOf(relPath) {
+  const parts = relPath.split('/'); parts.pop();
+  const folders = parts.map((_, i) => parts.slice(0, i + 1).join('/'));
+  const closed = folders.filter(folder => !openDirs.has(folder));
+
+  for (const folder of closed) openDirs.add(folder);
+  return closed.length > 0;
 }
 function showFollowProblem(text) {
   followProblem.textContent = text; followProblem.hidden = !text;
@@ -1715,9 +1888,11 @@ window.addEventListener('message', event => {
   }
   else if (value.type === 'settings') { updateSettings(value.settings); updateViewport(); }
   else if (value.type === 'dir') receiveDirectory(value);
+  else if (value.type === 'filesFound') receiveFound(value);
   else if (value.type === 'refreshDirectories' && view === 'follow') {
     // A user-created file can change the directory without changing the agent's comparison.
     for (const [dirPath, listing] of dirCache) requestDirectory(dirPath, listing);
+    if (filtering()) askHost({ again: true });
   }
   else if (value.type === 'hunkReviewed') {
     if (value.reviewed) reviewedHunks.add(value.key); else reviewedHunks.delete(value.key);

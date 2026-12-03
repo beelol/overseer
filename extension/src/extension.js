@@ -600,14 +600,31 @@ async function activate(context) {
       return;
     }
     if (p.action === 'open_worktree' && p.path) {
-      // The agent's worktree, in place (no new window): its files to pick from, then the file opens.
-      const run = model.run(runId);
-      const files = await new Promise(resolve => execFile('git', ['ls-files', '-co', '--exclude-standard'], { cwd: p.path, maxBuffer: 16 * 1024 * 1024 }, (err, out) => resolve(err ? [] : out.split('\n').filter(Boolean).slice(0, 5000))));
-      const pick = await vscode.window.showQuickPick(files.map(f => ({ label: path.basename(f), description: path.dirname(f) === '.' ? '' : path.dirname(f), rel: f })), { title: `${run?.title || 'Agent'}: its worktree`, placeHolder: p.path, matchOnDescription: true });
-      if (pick && await standaloneSlots.show(path.join(p.path, pick.rel), { from: 'diffs' }).catch(() => false)) return;
-      if (pick) await vscode.window.showTextDocument(vscode.Uri.file(path.join(p.path, pick.rel)), { preview: false, viewColumn: vscode.ViewColumn.Beside });
+      // The agent's worktree, in place (no new window): Find File over it, opening in its Agent view.
+      await findFiles.findIn(runId);
     }
   }
+  /**
+   * Shows a file of an agent's worktree in that agent's Agent view, in Code unless `view` says Diffs.
+   * Find File opens every file through here.
+   */
+  async function openAgentFile({ runId, path: rel, view = 'follow' }) {
+    const panel = review.manager.panelFor(runId)?.panel;
+    const there = panel?.visible && head.modeFor(runId) === view;
+    if (!there) await selectRun(runId, { workView: view });
+
+    const shown = await standaloneSlots.show(rel, { runId, from: view });
+    if (!shown) throw new Error(`${rel} could not be shown: open its agent first.`);
+  }
+  /** The agent whose Code or Diffs the owner is in, if any. */
+  function codeInView() {
+    const [session] = [...review.manager.panels].find(([, panel]) => panel.active) || [];
+    const runId = session?.overseer?.runId;
+    const view = runId && head.modeFor(runId);
+    return ['follow', 'diffs'].includes(view) ? { runId, view } : undefined;
+  }
+  const findFiles = new (require('./find-files').FindFiles)({ model, viewed: () => arrangement.runId || selectedRun, inView: codeInView, open: file => guard(openAgentFile)(file) });
+
   // When a request starts a single agent, the view slides aside and shows it working (AC-226),
   // unless the owner turned "Show the agent I start" off.
   async function startedByRequest(event) {
@@ -1583,6 +1600,9 @@ async function activate(context) {
       const pick = await chooseAgent('Switch to agent');
       if (pick) await selectRun(pick.run.id);
     })),
+    vscode.commands.registerCommand('overseer.findFile', guard(() => findFiles.find())),
+    vscode.commands.registerCommand('overseer.findFileEverywhere', guard(() => findFiles.findEverywhere())),
+    vscode.commands.registerCommand('overseer.findFile.chooseAgent', guard(() => findFiles.chooseForActive?.())),
     vscode.commands.registerCommand('overseer.chooseAgentToFollow', guard(async () => {
       const pick = await chooseAgent('Follow which agent?');
       if (pick) await followAgent(pick.run.id);
