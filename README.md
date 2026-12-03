@@ -77,6 +77,8 @@ grid in the middle, and Overseer chat on the right.
   **Phone Access → Pair a Phone**, scan the code in Overseer Remote and approve the phone on the Mac.
   A paired phone reconnects on its own; a **Watch only** phone can read but not change anything. The
   Mac must be awake. The phone app's source is in [`phone/`](phone).
+- **Find File** (⌘T) opens a file by its name or part of its path. In an agent's Code or Diffs it
+  searches that agent's worktree; anywhere else it searches every agent's.
 - **Jump To** (⌥⌘M, or Jump To in the app menu) lists each Overseer window (the agents list,
   Overseer chat, the Agent view, the agent's chat and the grid) and brings the one you pick forward.
 - **Finishing an agent's work.** **Merge Back…** commits the worktree, shows exactly what will land

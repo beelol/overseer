@@ -44,6 +44,8 @@ class StandaloneChrome {
     for (const id of VIEWS) this.take(id, sidebar);
     for (const id of PANELS) this.take(id, () => undefined);
     for (const id of LAYOUT) this.take(id, () => undefined);
+    // ⌘T is Find File. Code OSS's own search for symbols would open what it finds in a plain editor.
+    this.take('workbench.action.showAllSymbols', () => vscode.commands.executeCommand('overseer.findFile'));
     // ⌘W closes an ordinary editor (an Agent's file), never one of the three pieces or its slot.
     this.take('workbench.action.closeActiveEditor', () => {
       const tab = vscode.window.tabGroups.activeTabGroup?.activeTab;
