@@ -650,11 +650,13 @@ async function activate(context) {
       if (model.run(p.successor) && selectedRun === p.predecessor) await selectRun(p.successor, { reveal: false, focusHead: false });
     })().catch(e => say('one thread: ' + e.message));
   });
+  // Look actions act only on events newer than the app's start, never on the replayed log.
+  const lookActions = new (require('./look-actions').LookActions)();
+  client.on('replayed', replayed => lookActions.started(replayed?.cursor));
   client.on('event', event => {
     if (event?.kind !== 'overseer_action') return;
-    const action = event.payload?.action;
-    if (['focus', 'open_review', 'open_file', 'open_worktree', 'show_work'].includes(action)) lookAction(event).catch(e => say('overseer look: ' + e.message));
-    if (action === 'start') startedByRequest(event).catch(e => say('overseer start: ' + e.message));
+    if (lookActions.wanted(event)) lookAction(event).catch(e => say('overseer look: ' + e.message));
+    if (event.payload?.action === 'start') startedByRequest(event).catch(e => say('overseer start: ' + e.message));
   });
   // A repository added to Overseer's projects, by any caller (repo_added) or by Overseer chat (its
   // add_repo action): the composer's repository list offers it now. The Hierarchy's folder comes
