@@ -26,8 +26,8 @@ function tailnetStatus(status) {
     : 'Waiting for Tailscale. Connect Tailscale on this Mac.';
 }
 
-function statusBar(status, { online = true, available = true } = {}) {
-  if (!online || !available || !status) return { show: false, text: '', tooltip: '', label: '', on: false, phones: 0 };
+function statusBar(status, { online = true } = {}) {
+  if (!online || !status) return { show: false, text: '', tooltip: '', label: '', on: false, phones: 0 };
   if (!status.enabled && status.mode === 'tailnet') {
     const label = status.state === 'port_unavailable' ? 'Tailnet listener unavailable' : 'Waiting for Tailscale';
     return { show: true, text: `$(device-mobile) ${label}`, tooltip: tailnetStatus(status), label, on: true, phones: 0 };
@@ -103,9 +103,14 @@ const sortDevices = list => list.slice().sort((a, b) => (b.connected - a.connect
  * (local network or Tailscale, with the address and port), the phones waiting for their address
  * to be allowed, and every paired phone as a card with its details and actions.
  */
-function accessPanel(status, { online = true, available = true, now = Date.now() } = {}) {
-  if (!online || !available || !status) {
-    return { state: 'unavailable', title: 'Unavailable', detail: online ? 'This Overseer daemon has no phone access. Restart the daemon to update it.' : 'Overseer is not connected to its daemon.', toggle: null, requests: [], devices: [] };
+function accessPanel(status, { online = true, failed = false, now = Date.now() } = {}) {
+  if (!online) return { state: 'unavailable', title: 'Unavailable', detail: 'Overseer is not connected to its daemon.', toggle: null, requests: [], devices: [] };
+  // Before the daemon's first answer it is asking; when the daemon could not give one, just
+  // Unavailable (its error goes to the extension's log, never on screen).
+  if (!status) {
+    return failed
+      ? { state: 'unavailable', title: 'Unavailable', detail: '', toggle: null, requests: [], devices: [] }
+      : { state: 'loading', title: 'Checking', detail: 'Asking the daemon whether phones can connect.', toggle: null, requests: [], devices: [] };
   }
   const waiting = !status.enabled && status.mode === 'tailnet';
   const here = connected(status).length;

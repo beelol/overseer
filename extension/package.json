@@ -74,7 +74,7 @@
       { "view": "overseer.agents", "contents": "No failed agent matches this search.\n[Show All Agents](command:overseer.showAllAgents)", "when": "overseer.agentsNarrowed && overseer.agentsFiltered && overseer.agentsFilter == 'failed'" },
       { "view": "overseer.devices", "contents": "No phone is paired. Pair one to watch and answer your agents from it.\n[Pair a Phone](command:overseer.pairPhone)", "when": "(isWorkspaceTrusted || overseer.workspaceTrusted) && overseer.phoneAccessAvailable" },
       { "view": "overseer.devices", "contents": "Pairing a phone requires a trusted workspace.\n[Manage Workspace Trust](command:workbench.trust.manage)", "when": "!isWorkspaceTrusted && !overseer.workspaceTrusted && overseer.phoneAccessAvailable" },
-      { "view": "overseer.devices", "contents": "Phone access is not available until Overseer is connected to an up-to-date daemon.", "when": "!overseer.phoneAccessAvailable" }
+      { "view": "overseer.devices", "contents": "Phone access is not available until Overseer is connected to its daemon.", "when": "!overseer.phoneAccessAvailable" }
     ],
     "commands": [
       {"command":"overseer.standalone.compatibility","title":"Extension Compatibility","category":"Overseer","enablement":"overseer.standalone"},
