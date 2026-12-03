@@ -568,6 +568,18 @@ enum SwarmLaunchIdentity<'a> {
 }
 
 impl Daemon {
+    /// A new run's capability list: the harness's, and for Antigravity what the account's own agy
+    /// said over its protocol when Overseer last checked the account (AC-374).
+    pub(crate) fn run_capabilities(&self, harness: &str, profile_id: Option<&str>) -> Value {
+        let base = adapters::capabilities(harness);
+        if harness != "antigravity" {
+            return base;
+        }
+        let catalog = profile_id.and_then(|id| crate::continuity::meta_get(self, &format!("antigravity.catalog.{id}")))
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok());
+        crate::antigravity::session_capabilities(base, catalog.as_ref())
+    }
+
     fn reserve_agent_slot(&self) -> Result<AgentSlotReservation<'_>> {
         let store = self.store.lock().unwrap();
         match store.hold_app_slot("start")? {
@@ -1070,17 +1082,24 @@ impl Daemon {
                 self.record_account(id, seen["email"].as_str(), None)?;
             }
             "antigravity" => {
-                // `agy models` lists the account's models when signed in and refuses when not
-                // (antigravity::sign_in); it makes no turn. AGY does not say who is signed in, and
-                // its sign-in is in a keychain, which Overseer never reads. An answer that is
-                // neither (offline) keeps the last one, so a lost connection is never a sign-out.
+                // agy answers a new session with the account's models, thought levels and plan, or
+                // with its typed sign-in error (antigravity::probe); it makes no turn. AGY does not
+                // say who is signed in, and its sign-in is in a keychain, which Overseer never reads.
+                // An answer that is neither (offline) keeps the last one, so a lost connection is
+                // never a sign-out.
                 let key = format!("antigravity.signed_in.{id}");
                 if let Some(account) = Self::antigravity_home(&profile) {
                     account.unlock()?;
                 }
                 let mut full = adapters::base_env(&program.display().to_string());
                 full.extend(env.clone());
-                let seen = match crate::antigravity::sign_in(&program, &full, std::time::Duration::from_secs(10)) {
+                let bridge = std::env::current_exe()?;
+                let probe = crate::antigravity::probe(&bridge, &program, &full, std::time::Duration::from_secs(20));
+                if let Some(catalog) = &probe.catalog {
+                    crate::continuity::meta_set(self, &format!("antigravity.catalog.{id}"), &catalog.to_string())?;
+                    self.record_account(id, None, catalog["tier"].as_str())?;
+                }
+                let seen = match probe.sign_in {
                     crate::antigravity::SignIn::In => Some(true),
                     crate::antigravity::SignIn::Out => Some(false),
                     crate::antigravity::SignIn::Unknown => None,
@@ -1675,7 +1694,7 @@ impl Daemon {
             title: title.clone(),
             relation_source: None,
             relation_confidence: None,
-            capabilities: adapters::capabilities(harness),
+            capabilities: self.run_capabilities(harness, profile.as_ref().map(|p| p.id.as_str())),
             process_generation: 0,
             attention: None,
         };
@@ -2178,7 +2197,7 @@ impl Daemon {
             exit_reason: None, created_ms: now(), ended_ms: None, title: title.into(),
             relation_source: Some("managed-delegation".into()),
             relation_confidence: Some("exact (Overseer-created work unit)".into()),
-            capabilities: adapters::capabilities(harness), process_generation: 0, attention: None,
+            capabilities: self.run_capabilities(harness, Some(&profile.id)), process_generation: 0, attention: None,
         };
         let saved = (|| -> Result<()> {
             let store = self.store.lock().unwrap();
@@ -2404,7 +2423,7 @@ impl Daemon {
             exit_reason: None, created_ms: now(), ended_ms: None, title: source.title.clone(),
             relation_source: Some("managed-continuation".into()),
             relation_confidence: Some("exact (completed checkpoint)".into()),
-            capabilities: adapters::capabilities(harness), process_generation: 0, attention: None,
+            capabilities: self.run_capabilities(harness, Some(&profile.id)), process_generation: 0, attention: None,
         };
         {
             let store = self.store.lock().unwrap();

@@ -340,7 +340,7 @@
       runsOn.hidden = toOverseer() || form.routing === 'auto' || form.harness === 'generic' || !a;
       runsOn.textContent = a && !runsOn.hidden ? `Runs on ${a.label || a.name}` : '';
       runsOn.title = runsOn.textContent;
-      setChip(agentChip, form.routing === 'auto' ? 'sparkle' : ui.harnessMark(form.harness), agentLabel, form.routing === 'auto' ? 'Selects an eligible account, agent, model and effort for each work unit' : [hx && `${ui.HARNESS[hx.harness]} ${hx.installed ? hx.version || '' : pinWords(hx)}`, a && `${a.label || a.name}: ${a.signedIn ? 'signed in' : 'not signed in'}`, a && ui.usageDetail(a.usage)].filter(Boolean).join('\n'));
+      setChip(agentChip, form.routing === 'auto' ? 'sparkle' : ui.harnessMark(form.harness), agentLabel, form.routing === 'auto' ? 'Selects an eligible account, agent, model and effort for each work unit' : [hx && `${ui.HARNESS[hx.harness]} ${hx.installed ? hx.version || '' : pinWords(hx)}`, a && `${a.label || a.name}: ${a.signedIn ? 'signed in' : 'not signed in'}`, a && ui.usageDetail(a.usage, hx && hx.harness)].filter(Boolean).join('\n'));
       modelChip.hidden = toOverseer() || form.routing === 'auto' || form.harness === 'generic';
       const modelLabel = window.OverseerPromptTools.modelEntry(a?.modelCatalog, form.model)?.label || form.model || 'Default model';
       setChip(modelChip, 'package', modelLabel, form.model ? `Model: ${form.model}` : 'The harness default model');
@@ -564,7 +564,7 @@
         items.push({ head: `${ui.HARNESS[hx.harness] || hx.harness}${hx.installed || pinnedTool(hx) ? '' : ' · not installed'}` });
         const accts = data.accounts.filter(a => (a.harnesses || []).includes(hx.harness));
         for (const a of accts) items.push({ label: a.name, logo: ui.harnessMark(hx.harness), hint: a.signedIn ? [a.account && a.account.email ? a.short : a.plan, ui.usageText(a.usage)].filter(Boolean).join(' · ') : window.AccountGroupsText.NOT_SIGNED_IN, checked: form.routing !== 'auto' && form.harness === hx.harness && form.account === a.id,
-          title: `${a.label || a.name}: ${a.signedIn ? 'signed in' : 'not signed in'}${a.kind === 'follows-app' ? ' · follows the desktop app' : ''}` + '\n' + ui.usageDetail(a.usage), run: () => { form.routing = 'manual'; form.harness = hx.harness; form.account = a.id; if (!a.modelCatalog?.models?.some(m => m.id === form.model)) form.model = ''; save(); }, ...missing(hx),
+          title: `${a.label || a.name}: ${a.signedIn ? 'signed in' : 'not signed in'}${a.kind === 'follows-app' ? ' · follows the desktop app' : ''}` + '\n' + ui.usageDetail(a.usage, hx.harness), run: () => { form.routing = 'manual'; form.harness = hx.harness; form.account = a.id; if (!a.modelCatalog?.models?.some(m => m.id === form.model)) form.model = ''; save(); }, ...missing(hx),
           // Dimmed with why, and not choosable, while its group is off (AC-313).
           ...(a.unusable ? { disabled: true, hint: a.unusable, why: a.unusable } : {}) });
         // Every agent's accounts end with "Add account…": its provider, then a label and a group,
@@ -607,7 +607,7 @@
         const models = catalog?.models || [];
         const recommended = models.find(m => m.isDefault);
         const modelItems = [{ head: harness.harness === 'codex-app' ? 'Desktop models' : 'Models' }, { label: 'Default model', hint: recommended?.resolved || (recommended?.id ? recommended.label : undefined), icon: 'package', ...blocked, checked: !toOverseer() && form.routing !== 'auto' && form.harness === harness.harness && !form.model, run: () => choose('') },
-          ...models.filter(m => m.id).map(model => ({ label: model.label || model.id, hint: [model.resolved || (model.label !== model.id && !model.variants ? model.id : ''), model.isDefault ? 'recommended' : '', catalog?.stale ? 'last reported' : ''].filter(Boolean).join(' · '), icon: 'package', ...blocked, checked: !toOverseer() && form.routing !== 'auto' && form.harness === harness.harness && !!form.model && window.OverseerPromptTools.modelEntry(catalog, form.model) === model, run: () => choose(model.id) })),
+          ...models.filter(m => m.id).map(model => ({ label: model.label || model.id, hint: [model.resolved || (model.label !== model.id ? model.id : ''), model.isDefault ? 'recommended' : '', catalog?.stale ? 'last reported' : ''].filter(Boolean).join(' · '), icon: 'package', ...blocked, checked: !toOverseer() && form.routing !== 'auto' && form.harness === harness.harness && !!form.model && window.OverseerPromptTools.modelEntry(catalog, form.model) === model, run: () => choose(model.id) })),
           ...(!models.length ? [{ head: 'Model list unavailable' }] : []),
           { label: 'Other model…', icon: 'edit', ...missing(harness), run: () => { const current = form.harness === harness.harness ? form.model : ''; choose(current); post({ type: 'composerModel', harness: harness.harness, current }); } }];
         const localIndex = children.findIndex(it => it.head && it.head.startsWith('Local models'));
