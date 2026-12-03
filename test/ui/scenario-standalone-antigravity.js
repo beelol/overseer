@@ -118,7 +118,7 @@ for (const r of rows) console.log(JSON.stringify(r).split('{{CWD}}').join(file))
     await s.selectAgent('Save the commit id', { settle: 500 });
     const chat = await cdp.webview(`document.body.dataset.runId === ${JSON.stringify(no)} && !!document.querySelector('#view-mode')`);
     await chat.eval(`document.querySelector('[data-view="chat"]')?.click()`);
-    const refused = await chat.waitFor(`(() => { const end = document.querySelector('.turn-foot .done')?.textContent; return end ? { end, step: document.querySelector('.tool-result')?.textContent.trim() } : null; })()`, 15000).catch(() => null);
+    const refused = await chat.waitFor(`(() => { const end = [...document.querySelectorAll('.turn-foot .done')].map(e => e.textContent.trim()).filter(Boolean).pop(); return end ? { end, step: document.querySelector('.tool-result')?.textContent.trim() } : null; })()`, 15000).catch(() => null);
     check('a refused command reads refused, and the turn says Antigravity refused it', refused && refused.step === 'refused' && refused.end === 'Antigravity refused a command', refused);
     await s.screenshot('refused');
   } catch (e) { result.error = String(e && e.stack || e); s.note('ERROR', result.error); await s.screenshot('error').catch(() => {}); }
