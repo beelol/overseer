@@ -67,10 +67,11 @@ const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
     check('the Accounts view shows reported usage per account, with reset times, on hover',
       /5 hours 95%/.test(claudeHover) && /resets/.test(claudeHover) && /5 hours 20%/.test(codexHover), { claudeHover, codexHover });
 
-    // Per-run tokens and cost in the chat.
+    // Per-run tokens and cost in the chat: the footer of the turn that reported them. A line from
+    // before the first turn (the worktree's base) opens its own section, whose footer stays empty.
     await s.selectRun(cost.run.id);
     const actor = await s.agentView(cost.run.id, { view: 'chat', ms: 20000 });
-    const foot = await actor.waitFor(`(() => { const u = document.querySelector('#agent-chat-view #conv .turn-foot .usage'); return u?.checkVisibility() && u.textContent && { text: u.textContent, title: u.title }; })()`, 20000);
+    const foot = await actor.waitFor(`(() => { const u = [...document.querySelectorAll('#agent-chat-view #conv .turn-foot .usage')].find(u => u.checkVisibility() && u.textContent); return u && { text: u.textContent, title: u.title }; })()`, 20000);
     check('per-run tokens and cost as the harness reported them (chat turn footer)', /tokens/.test(foot.text) && /\$0\.04/.test(foot.text) && /18,423 in/.test(foot.title), foot);
 
     // Composer: the near-limit account warns and suggests another compatible account.

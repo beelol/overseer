@@ -17,7 +17,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const QUALIFIED: &str = "2.1.311";
+const QUALIFIED: &str = "2.1.332";
 
 fn real_claude() -> Option<PathBuf> {
     let path = std::env::var("PATH").ok()?;

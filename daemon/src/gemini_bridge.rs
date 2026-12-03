@@ -373,6 +373,8 @@ pub struct Turn {
     pub mode: Option<String>,
     /// agy's thought level for this turn: the one the bridge set (else agy's first update), or agy's own change since.
     pub effort: Option<String>,
+    /// The slash commands last sent: agy repeats the same list, and only a change is sent again.
+    commands: Option<Vec<Value>>,
 }
 
 impl Turn {
@@ -446,6 +448,10 @@ impl Turn {
             "available_commands_update" if self.flavor == Flavor::Antigravity => {
                 let names: Vec<Value> = u["availableCommands"].as_array().into_iter().flatten().take(256)
                     .filter_map(|c| c["name"].as_str()).map(|n| json!(clip(n, 80))).collect();
+                if self.commands.as_ref() == Some(&names) {
+                    return Vec::new();
+                }
+                self.commands = Some(names.clone());
                 vec![json!({"b": "commands", "harness": "antigravity", "names": names})]
             }
             "current_mode_update" => {
@@ -1377,6 +1383,7 @@ mod tests {
         assert!(tools.iter().any(|t| t["name"] == "mcp_probe_ping" && t["output"] == "pong hi"));
         let commands = lines.iter().find(|l| l["b"] == "commands").unwrap();
         assert_eq!(commands["names"], json!(["goal", "compact", "schedule", "browser", "plan", "grill-me", "learn"]));
+        assert_eq!(lines.iter().filter(|l| l["b"] == "commands").count(), 1, "agy's repeated, unchanged list is sent once");
         assert!(lines.iter().any(|l| l["b"] == "context" && l["window"] == 1048576));
         assert!(lines.iter().any(|l| l["b"] == "delta" && l["text"] == "checked."));
         assert!(!lines.iter().any(|l| l.to_string().contains("thought")), "thinking is not output, as for Claude Code");

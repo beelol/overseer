@@ -9,17 +9,17 @@ importers:
   .:
     dependencies:
       '@openai/codex':
-        specifier: 0.165.0-alpha.1.2-darwin-arm64
-        version: 0.165.0-alpha.1.2-darwin-arm64
+        specifier: 0.174.0-darwin-arm64
+        version: 0.174.0-darwin-arm64
 
 packages:
 
-  '@openai/codex@0.165.0-alpha.1.2-darwin-arm64':
-    resolution: {integrity: sha512-PWCpvNFWGgUI13qjrETLSpkMjogwa7D0Y6TqWv9apWrWbCXLZ6pEctJs6mo6COnlnJYzvpxxy0pwxpb7valkpA==}
+  '@openai/codex@0.174.0-darwin-arm64':
+    resolution: {integrity: sha512-ie0JZzv1LN9jfbD8qNHYFSFNKdcaupfzHyxlXEyIpmyImAOq3Hf5Gj0FvQybgPIj7whAbypDM7Ym8ykf2AVANA==}
     engines: {node: '>=16'}
     cpu: [arm64]
     os: [darwin]
 
 snapshots:
 
-  '@openai/codex@0.165.0-alpha.1.2-darwin-arm64': {}
+  '@openai/codex@0.174.0-darwin-arm64': {}

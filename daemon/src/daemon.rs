@@ -6188,7 +6188,7 @@ mod codex_instructions_tests {
 
     fn schema(name: &str) -> Value {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../fixtures/codex-instructions/schema-0.165.0-alpha.1.2").join(format!("{name}.json"));
+            .join("../fixtures/codex-instructions/schema-0.174.0").join(format!("{name}.json"));
         serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
     }
 

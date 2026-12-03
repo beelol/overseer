@@ -185,6 +185,12 @@ fn current_production_harness_versions_use_only_their_exact_qualified_codecs() {
             "codex-0.165.0-alpha.1.2",
         ),
         (
+            "codex-app",
+            "codex-cli 0.174.0",
+            "codex_elicitation_url_decline",
+            "codex-0.174.0",
+        ),
+        (
             "claude",
             "2.1.311",
             "claude_elicitation_url_decline",

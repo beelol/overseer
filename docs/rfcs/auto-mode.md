@@ -166,7 +166,7 @@ The judge never names an account, never widens what is eligible, and never grant
 
 **Cold start.** Without any history, the judge still works: it uses the vendor's starting levels and the reasons found in the task. An unmeasured route is not free and an unseen premium route is not preferred.
 
-With the pinned Codex `0.165.0-alpha.1.2` catalog the candidates are: light, gpt-6-luna (starting level high) and gpt-6.1-terra (no vendor level; its tool default is low); general, gpt-6.1-sol (no vendor level; tool default low; the catalog default model) and gpt-6-sol (tool default medium); frontier, gpt-6-astra (starting level low). gpt-6.2-sol and gpt-6.2-astra are in the table and join when an account's list has them. Claude Code `2.1.311`: haiku, sonnet and opus, each starting at medium. The derived `model/list` fixture is `fixtures/codex-models/`.
+With the pinned Codex `0.174.0` catalog the candidates are: light, gpt-6-luna (starting level high) and gpt-6.1-terra (no vendor level; its tool default is low); general, gpt-6.2-sol (tool default low; the catalog default model), gpt-6.1-sol (no vendor level; tool default low) and gpt-6-sol (tool default medium); frontier, gpt-6.2-astra (tool default low) and gpt-6-astra (starting level low). Claude Code `2.1.311`: haiku, sonnet and opus, each starting at medium. The recorded `model/list` fixture is `fixtures/codex-models/`.
 
 ## Local-only telemetry from actual work
 

@@ -32,7 +32,7 @@ All license texts are in `media/vendor/licenses/`.
 | --- | --- | --- | --- |
 | Codicons font and CSS | `media/vendor/codicons/` | `@vscode/codicons` 0.0.46-24 (Microsoft) | CC-BY-4.0 (font/icons), MIT (code) |
 | Markdown parser | `media/vendor/marked.umd.js` | `marked` 14.0.0 | MIT |
-| HTML sanitizer | `media/vendor/purify.min.js` | `dompurify` 3.4.17 | MPL-2.0 OR Apache-2.0 |
+| HTML sanitizer | `media/vendor/purify.min.js` | `dompurify` 3.5.1 | MPL-2.0 OR Apache-2.0 |
 | Syntax highlighting | `media/vendor/highlight.min.js` | `@highlightjs/cdn-assets` 11.12.0 (common languages) | BSD-3-Clause |
 | GitHub logo | `media/logos.js` | GitHub's own logo kit, https://brand.github.com/foundations/logo | GitHub's, not an open licence (`LICENSES/LicenseRef-GitHub-Logo.txt`) |
 | QR code encoder (Pair a Phone) | `media/vendor/toqr.js` | `toqr` 0.1.1, https://github.com/kitten/toqr (`dist/toqr.js` of the npm package, unchanged; SHA-256 `13ebe3e35afaacfab3d205ef8b6d88169e04805e4fadc9f7a112dd83c541d049`) | MIT |

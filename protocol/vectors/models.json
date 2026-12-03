@@ -3,7 +3,7 @@
   "spec": "docs/rfcs/phone-remote-protocol.md",
   "vectors": [
     {
-      "from": "fixtures/codex-models/model-list-0.165.0-alpha.1.2.json",
+      "from": "fixtures/codex-models/model-list-0.174.0.json",
       "name": "codex",
       "params": {
         "profile_id": "system-codex"
@@ -12,6 +12,60 @@
         "catalog": {
           "expires_ms": 1790000300000,
           "models": [
+            {
+              "default_effort": "low",
+              "displayName": "GPT-6.2-Sol",
+              "efforts": [
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max",
+                "ultra"
+              ],
+              "is_default": true,
+              "modalities": [
+                "text",
+                "image"
+              ],
+              "model": "gpt-6.2-sol"
+            },
+            {
+              "default_effort": "low",
+              "displayName": "GPT-6.2-Astra",
+              "efforts": [
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max",
+                "ultra"
+              ],
+              "is_default": false,
+              "modalities": [
+                "text",
+                "image"
+              ],
+              "model": "gpt-6.2-astra"
+            },
+            {
+              "default_effort": "low",
+              "displayName": "GPT-6.1 Terra",
+              "efforts": [
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max",
+                "ultra"
+              ],
+              "is_default": false,
+              "modalities": [
+                "text",
+                "image"
+              ],
+              "model": "gpt-6.1-terra"
+            },
             {
               "default_effort": "low",
               "displayName": "GPT-6.1-Sol",
@@ -23,7 +77,7 @@
                 "max",
                 "ultra"
               ],
-              "is_default": true,
+              "is_default": false,
               "modalities": [
                 "text",
                 "image"
@@ -101,24 +155,6 @@
               ],
               "model": "gpt-5.6-sol",
               "upgrade": "gpt-6-sol"
-            },
-            {
-              "default_effort": "low",
-              "displayName": "GPT-6.1 Terra",
-              "efforts": [
-                "low",
-                "medium",
-                "high",
-                "xhigh",
-                "max",
-                "ultra"
-              ],
-              "is_default": false,
-              "modalities": [
-                "text",
-                "image"
-              ],
-              "model": "gpt-6.1-terra"
             },
             {
               "default_effort": "medium",

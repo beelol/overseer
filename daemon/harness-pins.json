@@ -4,13 +4,13 @@
   "tools": {
     "codex": {
       "name": "Codex",
-      "version": "0.165.0-alpha.1.2",
-      "reports": "codex-cli 0.165.0-alpha.1.2",
+      "version": "0.174.0",
+      "reports": "codex-cli 0.174.0",
       "platforms": {
         "darwin-arm64": {
           "package": "@openai/codex",
-          "package_version": "0.165.0-alpha.1.2-darwin-arm64",
-          "integrity": "sha512-PWCpvNFWGgUI13qjrETLSpkMjogwa7D0Y6TqWv9apWrWbCXLZ6pEctJs6mo6COnlnJYzvpxxy0pwxpb7valkpA==",
+          "package_version": "0.174.0-darwin-arm64",
+          "integrity": "sha512-ie0JZzv1LN9jfbD8qNHYFSFNKdcaupfzHyxlXEyIpmyImAOq3Hf5Gj0FvQybgPIj7whAbypDM7Ym8ykf2AVANA==",
           "binary": "vendor/aarch64-apple-darwin/bin/codex",
           "os": "darwin",
           "cpu": "arm64",
@@ -18,8 +18,8 @@
         },
         "darwin-x64": {
           "package": "@openai/codex",
-          "package_version": "0.165.0-alpha.1.2-darwin-x64",
-          "integrity": "sha512-buqerCWRry0+qfSS19iel8dyLPG2dE8Aj4MukSuLFj2SiYUiWbczB7KD/DsG5B+5VGZvA8v4MrnMXTjtc/LcHw==",
+          "package_version": "0.174.0-darwin-x64",
+          "integrity": "sha512-1LyS4j3cZMJ3Hcad2z9nYWw+c/NXBQTlTfbKJJEXtK4scp3ukqBmo8Zy34GGNgm6k83HF9LYBmSxgt+nom6O5g==",
           "binary": "vendor/x86_64-apple-darwin/bin/codex",
           "os": "darwin",
           "cpu": "x64",
@@ -29,21 +29,21 @@
     },
     "claude": {
       "name": "Claude Code",
-      "version": "2.1.311",
-      "reports": "2.1.311 (Claude Code)",
+      "version": "2.1.332",
+      "reports": "2.1.332 (Claude Code)",
       "platforms": {
         "darwin-arm64": {
           "package": "@anthropic-ai/claude-code-darwin-arm64",
-          "package_version": "2.1.311",
-          "integrity": "sha512-PHxqWpXJ7ED6ZD+2xNiTfiPoK9Aq5siPMhZ2lLHwA1HB10XluHP4dSJ6YSA24Hb4cD/P3nTlhFMauk2VPdMMNA==",
+          "package_version": "2.1.332",
+          "integrity": "sha512-L/F5mypyB7SK59cesiAqGv1bVNd+8xTn0LF5kV6EGL6UMhofVJMFlokhDRoxNzANNC5i/5JdzfJyDOKUbZObiA==",
           "binary": "claude",
           "os": "darwin",
           "cpu": "arm64"
         },
         "darwin-x64": {
           "package": "@anthropic-ai/claude-code-darwin-x64",
-          "package_version": "2.1.311",
-          "integrity": "sha512-DEMAnoIk6qVaZ7r+o/QsFH532HOO9c6I+0mE2WuTygq5H8Gr7jgzpK7HVB6d1xzAuliu6MEw32G+oo//gYuvqw==",
+          "package_version": "2.1.332",
+          "integrity": "sha512-i0GV2ejBOeHMXs+XPCd1IaJj1GV3VdZl8hiQD6hLMR/N7f4Nt8q4Edj1GYJCKXPLJa/zsE9Uv6r9rZ/ldVFQPQ==",
           "binary": "claude",
           "os": "darwin",
           "cpu": "x64"

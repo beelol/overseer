@@ -1,4 +1,5 @@
-//! What Overseer does with each pinned harness's exact usage-limit reply (Codex 0.165.0-alpha.1.2
+//! What Overseer does with each pinned harness's exact usage-limit reply (Codex 0.174.0, the same
+//! words and fields as 0.165.0-alpha.1.2
 //! `exec --json`, Claude Code 2.1.311 stream-json), played by fixtures/fake-harness/recorded-account.js
 //! from fixtures/recorded-accounts/*/limit.jsonl (the README there cites the source of each line).
 //! No model, login or network: zero paid turns.
