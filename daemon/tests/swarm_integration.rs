@@ -4,6 +4,20 @@ use common::*;
 use serde_json::json;
 use std::os::unix::fs::PermissionsExt;
 
+/// A verifier held at a gate: it writes `entered` as it starts and exits 0 once the test creates
+/// `release`. Five minutes is only its own hang guard, so a test that fails leaves nothing running.
+fn gated_verifier(dir: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
+    let (verifier, entered, release) = (dir.join("gated-check.py"), dir.join("checker-entered"), dir.join("checker-release"));
+    std::fs::write(&verifier, format!(
+        "#!/usr/bin/env python3\nimport pathlib, time\npathlib.Path({:?}).write_text('started')\nfor _ in range(30000):\n    if pathlib.Path({:?}).exists():\n        raise SystemExit(0)\n    time.sleep(0.01)\nraise SystemExit(1)\n",
+        entered.to_string_lossy(), release.to_string_lossy())).unwrap();
+    std::fs::set_permissions(&verifier, std::fs::Permissions::from_mode(0o755)).unwrap();
+    (verifier, entered, release)
+}
+
+/// The daemon's ten-second verifier limit, out of reach while a test holds its verifier at a gate.
+const VERIFIER_LIMIT_OUT_OF_REACH: (&str, &str) = ("OVERSEER_TEST_SWARM_VERIFIER_DEADLINE_MS", "600000");
+
 fn accepted_patch(d: &Daemon, run: &str, job: &str, artifact: &str, patch: &str) {
     accepted_patch_at(d,run,job,artifact,patch,1);
 }
@@ -100,20 +114,19 @@ fn acknowledged_dependent_patch_holds_later_integration_after_conflict() {
     let branch=integrated["workspace_path"].as_str().unwrap();
     let first_commit=integrated["commit"].as_str().unwrap();
     accepted_patch(&d,run,"unrelated","unrelated-patch",&second_patch);
+    // The integration is held just before its commit until the conflict has been opened.
+    let gates=tmp();
+    let commit_gate=gates.path().join("commit");
     let request=json!({"run_id":run,"generation":1,"revision":1,
         "job_id":"unrelated","artifact_id":"unrelated-patch","repo":checkout,
-        "base_revision":base,"fixture_delay_before_commit_ms":2000});
+        "base_revision":base,"fixture_gate_before_commit":commit_gate});
     let interrupted=std::thread::scope(|scope| {
         let worker=scope.spawn(||d.try_call("swarm.integrate",request));
+        gate::arrived(&commit_gate.with_extension("waiting"),"the integration reaching its commit");
         let db=rusqlite::Connection::open(d.home.path().join("overseer.sqlite")).unwrap();
-        let until=std::time::Instant::now()+std::time::Duration::from_secs(5);
-        loop {
-            let count:i64=db.query_row("SELECT COUNT(*) FROM swarm_integration_intents
-                WHERE run_id=?1",[run],|r|r.get(0)).unwrap();
-            if count==1 { break; }
-            assert!(std::time::Instant::now()<until,"integration intent did not persist");
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
+        let count:i64=db.query_row("SELECT COUNT(*) FROM swarm_integration_intents
+            WHERE run_id=?1",[run],|r|r.get(0)).unwrap();
+        assert_eq!(count,1,"the in-flight integration persisted its intent");
         d.call("swarm.conflict.open",json!({"run_id":run,"generation":1,
             "revision":1,"conflict_id":"late-route","left_job_id":"left",
             "left_artifact_id":"left-evidence","right_job_id":"right",
@@ -129,11 +142,12 @@ fn acknowledged_dependent_patch_holds_later_integration_after_conflict() {
             ]})).unwrap_err();
         assert!(early_revision.contains("integration intent requires reconciliation"),
             "{early_revision}");
+        gate::release(&commit_gate);
         worker.join().unwrap()
     }).unwrap_err();
     assert!(interrupted.contains("disputed integrated patch"),"{interrupted}");
     let db=rusqlite::Connection::open(d.home.path().join("overseer.sqlite")).unwrap();
-    let until=std::time::Instant::now()+std::time::Duration::from_secs(5);
+    let until=std::time::Instant::now()+gate::HANG_GUARD;
     loop {
         let count:i64=db.query_row("SELECT COUNT(*) FROM swarm_integration_intents
             WHERE run_id=?1",[run],|r|r.get(0)).unwrap();
@@ -757,8 +771,6 @@ fn unrelated_plan_revision_preserves_an_accepted_patch_for_integration() {
 
 #[test]
 fn stop_remains_responsive_during_slow_integration_and_cannot_ack_its_patch() {
-    use std::time::{Duration, Instant};
-
     let d = Daemon::start(&[]);
     let t = tmp();
     let checkout = repo(&t.path().join("slow-integration"));
@@ -773,25 +785,26 @@ fn stop_remains_responsive_during_slow_integration_and_cannot_ack_its_patch() {
     d.call("swarm.plan",json!({"id":run,"generation":1,"revision":0,
         "jobs":[{"id":"writer","title":"Change a.txt","acceptance":"patch","deps":[]}]}));
     accepted_patch(&d, &run, "writer", "slow-patch", &patch);
+    // The integration is held just before its commit, and released only after Stop has answered:
+    // Stop answering at all proves it did not wait for Git integration (no stopwatch).
+    let gates = tmp();
+    let commit_gate = gates.path().join("commit");
     let request = json!({"run_id":run,"generation":1,"revision":1,
         "job_id":"writer","artifact_id":"slow-patch","repo":checkout,
-        "base_revision":base,"fixture_delay_before_commit_ms":2000});
+        "base_revision":base,"fixture_gate_before_commit":commit_gate});
     let integration = std::thread::scope(|scope| {
         let worker = scope.spawn(|| d.try_call("swarm.integrate", request));
+        gate::arrived(&commit_gate.with_extension("waiting"), "the integration reaching its commit");
         let db = rusqlite::Connection::open(d.home.path().join("overseer.sqlite")).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        loop {
-            let started: i64 = db.query_row(
-                "SELECT COUNT(*) FROM swarm_integration_intents WHERE run_id=?1",
-                [&run], |row| row.get(0)).unwrap();
-            if started == 1 { break; }
-            assert!(Instant::now() < deadline, "integration did not reach intent");
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        let begin = Instant::now();
-        let stopped = d.call("swarm.stop",json!({"run_id":run,"generation":1,"revision":1}));
-        assert!(begin.elapsed() < Duration::from_secs(1), "Stop waited for Git integration");
+        let started: i64 = db.query_row(
+            "SELECT COUNT(*) FROM swarm_integration_intents WHERE run_id=?1",
+            [&run], |row| row.get(0)).unwrap();
+        assert_eq!(started, 1, "the in-flight integration persisted its intent");
+        let stopped = d.try_call("swarm.stop",json!({"run_id":run,"generation":1,"revision":1}))
+            .unwrap_or_else(|e| panic!("Stop waited for Git integration (held at its commit): {e}"));
+        assert!(!worker.is_finished(), "the integration was still held while Stop answered");
         assert!(["stopping","stopped"].contains(&stopped["status"].as_str().unwrap()));
+        gate::release(&commit_gate);
         worker.join().unwrap()
     });
     let error = integration.unwrap_err();
@@ -855,26 +868,27 @@ fn late_dependency_conflict_cannot_commit_an_in_flight_patch() {
         }
     }
     accepted_patch(&d,&run,"patch","dependent-patch",&patch);
+    // Held just before its commit until the conflict is open: the conflict answering while the
+    // integration is still held proves it did not wait for it (no stopwatch).
+    let gates=tmp();
+    let commit_gate=gates.path().join("commit");
     let request=json!({"run_id":run,"generation":1,"revision":1,
         "job_id":"patch","artifact_id":"dependent-patch","repo":checkout,
-        "base_revision":base,"fixture_delay_before_commit_ms":2000});
+        "base_revision":base,"fixture_gate_before_commit":commit_gate});
     let outcome=std::thread::scope(|scope| {
         let worker=scope.spawn(||d.try_call("swarm.integrate",request));
+        gate::arrived(&commit_gate.with_extension("waiting"),"the integration reaching its commit");
         let db=rusqlite::Connection::open(d.home.path().join("overseer.sqlite")).unwrap();
-        let until=Instant::now()+Duration::from_secs(5);
-        loop {
-            let pending:i64=db.query_row("SELECT COUNT(*) FROM swarm_integration_intents
-                WHERE run_id=?1",[&run],|r|r.get(0)).unwrap();
-            if pending==1 { break; }
-            assert!(Instant::now()<until,"integration did not reach intent");
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        let start=Instant::now();
-        d.call("swarm.conflict.open",json!({"run_id":run,"generation":1,
+        let pending:i64=db.query_row("SELECT COUNT(*) FROM swarm_integration_intents
+            WHERE run_id=?1",[&run],|r|r.get(0)).unwrap();
+        assert_eq!(pending,1,"the in-flight integration persisted its intent");
+        d.try_call("swarm.conflict.open",json!({"run_id":run,"generation":1,
             "revision":1,"conflict_id":"route-disagreement","left_job_id":"left",
             "left_artifact_id":"left-evidence","right_job_id":"right",
-            "right_artifact_id":"right-evidence","reason":"Route results disagree"}));
-        assert!(start.elapsed()<Duration::from_secs(1),"conflict waited for integration");
+            "right_artifact_id":"right-evidence","reason":"Route results disagree"}))
+            .unwrap_or_else(|e| panic!("conflict waited for integration (held at its commit): {e}"));
+        assert!(!worker.is_finished(),"the integration was still held while the conflict opened");
+        gate::release(&commit_gate);
         worker.join().unwrap()
     });
     let error=outcome.unwrap_err();
@@ -886,7 +900,7 @@ fn late_dependency_conflict_cannot_commit_an_in_flight_patch() {
     let workspace:String=db.query_row("SELECT workspace_path FROM swarm_integrations
         WHERE run_id=?1",[&run],|r|r.get(0)).unwrap();
     assert_eq!(git(std::path::Path::new(&workspace),&["rev-parse","HEAD"]),base);
-    let until=Instant::now()+Duration::from_secs(5);
+    let until=Instant::now()+gate::HANG_GUARD;
     loop {
         let pending:i64=db.query_row("SELECT COUNT(*) FROM swarm_integration_intents
             WHERE run_id=?1",[&run],|r|r.get(0)).unwrap();
@@ -957,7 +971,7 @@ fn late_conflict_reconciles_an_unacknowledged_isolated_commit_after_restart() {
         "right_artifact_id":"right-evidence","reason":"Route results disagree"}));
     d.kill9();
     d.spawn();
-    let until=Instant::now()+Duration::from_secs(5);
+    let until=Instant::now()+gate::HANG_GUARD;
     loop {
         let pending:i64=db.query_row("SELECT COUNT(*) FROM swarm_integration_intents
             WHERE run_id=?1",[&run],|r|r.get(0)).unwrap();
@@ -1593,17 +1607,12 @@ fn completion_requires_a_current_passed_combined_check() {
 fn stop_remains_responsive_while_combined_checker_is_running() {
     use std::io::{BufRead, BufReader, Write};
     use std::os::unix::net::UnixStream;
-    use std::time::{Duration, Instant};
 
+    // The checker is held at a gate until Stop has answered, so Stop answering while the
+    // verification is still running proves it did not wait for the checker (no stopwatch).
     let t = tmp();
-    let verifier = t.path().join("slow-check.py");
-    std::fs::write(
-        &verifier,
-        "#!/usr/bin/env python3\nimport time\ntime.sleep(2)\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&verifier, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let d = Daemon::start(&[("OVERSEER_SWARM_VERIFIER_PATH", verifier.to_str().unwrap())]);
+    let (verifier, entered, release) = gated_verifier(t.path());
+    let d = Daemon::start(&[("OVERSEER_SWARM_VERIFIER_PATH", verifier.to_str().unwrap()), VERIFIER_LIMIT_OUT_OF_REACH]);
     let checkout = repo(&t.path().join("source"));
     let base = git(&checkout, &["rev-parse", "HEAD"]);
     std::fs::write(checkout.join("a.txt"), "changed\n").unwrap();
@@ -1630,11 +1639,11 @@ fn stop_remains_responsive_while_combined_checker_is_running() {
     let socket = d.socket();
     let run_owned = run.to_string();
     let checker = std::thread::spawn(move || {
-        let mut conn = UnixStream::connect(socket).unwrap();
-        conn.set_read_timeout(Some(Duration::from_secs(10)))
-            .unwrap();
+        let conn = UnixStream::connect(socket).unwrap();
+        // A hang guard only: the checker answers once the test releases its verifier.
+        conn.set_read_timeout(Some(gate::HANG_GUARD)).unwrap();
         writeln!(
-            conn,
+            &conn,
             "{}",
             json!({"id":1,"method":"swarm.verify","params":{
             "run_id":run_owned,"generation":1,"revision":1,"request_id":"slow-check"}})
@@ -1644,22 +1653,12 @@ fn stop_remains_responsive_while_combined_checker_is_running() {
         BufReader::new(conn).read_line(&mut line).unwrap();
         serde_json::from_str::<serde_json::Value>(&line).unwrap()
     });
+    gate::arrived(&entered, "the verifier starting");
     let db = rusqlite::Connection::open(d.home.path().join("overseer.sqlite")).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(3);
-    loop {
-        let started: i64 = db
-            .query_row(
-                "SELECT COUNT(*) FROM swarm_verifications WHERE run_id=?1 AND status='running'",
-                [run],
-                |r| r.get(0),
-            )
-            .unwrap();
-        if started == 1 {
-            break;
-        }
-        assert!(Instant::now() < deadline, "verifier did not start");
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    let verification = || -> String {
+        db.query_row("SELECT status FROM swarm_verifications WHERE run_id=?1 AND request_id='slow-check'", [run], |r| r.get(0)).unwrap()
+    };
+    assert_eq!(verification(), "running");
     let overlapping = d
         .try_call(
             "swarm.verify",
@@ -1668,16 +1667,12 @@ fn stop_remains_responsive_while_combined_checker_is_running() {
         )
         .unwrap_err();
     assert!(overlapping.contains("already running"), "{overlapping}");
-    let begin = Instant::now();
-    let stopped = d.call(
-        "swarm.stop",
-        json!({"run_id":run,"generation":1,"revision":1}),
-    );
-    assert!(
-        begin.elapsed() < Duration::from_secs(2),
-        "Stop waited for checker"
-    );
+    let stopped = d
+        .try_call("swarm.stop", json!({"run_id":run,"generation":1,"revision":1}))
+        .unwrap_or_else(|e| panic!("Stop waited for the checker (held at its gate): {e}"));
+    assert_eq!(verification(), "running", "Stop answered while the checker was still running");
     assert_eq!(stopped["status"], "stopping");
+    gate::release(&release);
     let result = checker.join().unwrap();
     assert_eq!(result["result"]["status"], "interrupted", "{result}");
     assert_eq!(d.call("swarm.get",json!({"id":run}))["status"],"stopped");
@@ -1690,14 +1685,8 @@ fn stopped_run_recovers_after_orphaned_checker_exits() {
     use std::time::{Duration, Instant};
 
     let t = tmp();
-    let verifier = t.path().join("orphan-check.py");
-    let entered = t.path().join("orphan-entered");
-    let release = t.path().join("orphan-release");
-    std::fs::write(&verifier,format!(
-        "#!/usr/bin/env python3\nimport pathlib,time\npathlib.Path({:?}).write_text('started')\nfor _ in range(500):\n    if pathlib.Path({:?}).exists():\n        raise SystemExit(0)\n    time.sleep(0.02)\nraise SystemExit(1)\n",
-        entered.to_string_lossy(),release.to_string_lossy())).unwrap();
-    std::fs::set_permissions(&verifier,std::fs::Permissions::from_mode(0o755)).unwrap();
-    let mut d=Daemon::start(&[("OVERSEER_SWARM_VERIFIER_PATH",verifier.to_str().unwrap())]);
+    let (verifier, entered, release) = gated_verifier(t.path());
+    let mut d=Daemon::start(&[("OVERSEER_SWARM_VERIFIER_PATH",verifier.to_str().unwrap()),VERIFIER_LIMIT_OUT_OF_REACH]);
     let checkout=repo(&t.path().join("source"));
     let base=git(&checkout,&["rev-parse","HEAD"]);
     std::fs::write(checkout.join("a.txt"),"changed\n").unwrap();
@@ -1722,19 +1711,16 @@ fn stopped_run_recovers_after_orphaned_checker_exits() {
         let mut line=String::new();
         let _=BufReader::new(conn).read_line(&mut line);
     });
-    let deadline=Instant::now()+Duration::from_secs(3);
-    while !entered.exists() {
-        assert!(Instant::now()<deadline,"verifier never started");
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    gate::arrived(&entered,"the verifier starting");
     assert_eq!(d.call("swarm.stop",json!({"run_id":run,"generation":1,
         "revision":1}))["status"],"stopping");
     d.kill9();
     pending.join().unwrap();
     d.spawn();
     assert_eq!(d.call("swarm.get",json!({"id":run}))["status"],"stopping");
-    std::fs::write(&release,"go").unwrap();
-    let deadline=Instant::now()+Duration::from_secs(5);
+    gate::release(&release);
+    // A hang guard only: the run settles once the orphaned checker has exited.
+    let deadline=Instant::now()+gate::HANG_GUARD;
     while d.call("swarm.get",json!({"id":run}))["status"]!="stopped" {
         assert!(Instant::now()<deadline,"orphaned checker kept run stopping");
         std::thread::sleep(Duration::from_millis(50));
@@ -1752,15 +1738,8 @@ fn restart_waits_for_orphaned_verifier_then_retries_without_reusing_its_pass() {
     use std::time::{Duration, Instant};
 
     let t = tmp();
-    let verifier = t.path().join("restart-check.py");
-    let entered = t.path().join("checker-entered");
-    let release = t.path().join("checker-release");
-    std::fs::write(&verifier, format!(
-        "#!/usr/bin/env python3\nimport pathlib, time\npathlib.Path({:?}).write_text('started')\nfor _ in range(250):\n    if pathlib.Path({:?}).exists():\n        raise SystemExit(0)\n    time.sleep(0.02)\nraise SystemExit(1)\n",
-        entered.to_string_lossy(), release.to_string_lossy()
-    )).unwrap();
-    std::fs::set_permissions(&verifier, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let mut d = Daemon::start(&[("OVERSEER_SWARM_VERIFIER_PATH", verifier.to_str().unwrap())]);
+    let (verifier, entered, release) = gated_verifier(t.path());
+    let mut d = Daemon::start(&[("OVERSEER_SWARM_VERIFIER_PATH", verifier.to_str().unwrap()), VERIFIER_LIMIT_OUT_OF_REACH]);
     let checkout = repo(&t.path().join("source"));
     let base = git(&checkout, &["rev-parse", "HEAD"]);
     std::fs::write(checkout.join("a.txt"), "changed\n").unwrap();
@@ -1800,19 +1779,16 @@ fn restart_waits_for_orphaned_verifier_then_retries_without_reusing_its_pass() {
         let mut line = String::new();
         let _ = BufReader::new(conn).read_line(&mut line);
     });
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while !entered.exists() {
-        assert!(Instant::now() < deadline, "verifier never started");
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    gate::arrived(&entered, "the verifier starting");
     d.kill9();
     pending.join().unwrap();
     d.spawn();
     let next = json!({"run_id":run,"generation":1,"revision":1,"request_id":"after-crash"});
     let blocked = d.try_call("swarm.verify", next.clone()).unwrap_err();
     assert!(blocked.contains("already running"), "{blocked}");
-    std::fs::write(&release, "go").unwrap();
-    let deadline = Instant::now() + Duration::from_secs(4);
+    gate::release(&release);
+    // A hang guard only: the retry is refused until the orphaned verifier has exited.
+    let deadline = Instant::now() + gate::HANG_GUARD;
     let passed = loop {
         match d.try_call("swarm.verify", next.clone()) {
             Ok(result) => break result,

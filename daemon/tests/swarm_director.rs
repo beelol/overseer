@@ -578,10 +578,10 @@ fn twenty_results_are_one_review_turn_and_stop_does_not_wait_for_it() {
             "job_id":format!("j{n}"),"decision":"accept","evidence":[format!("proof-{n}")]}))["status"],
             "accepted");
     }
-    // Stop while the director's turn is still open.
-    let begin = std::time::Instant::now();
-    d.call("swarm.stop", json!({"run_id":id,"generation":1,"revision":1}));
-    assert!(begin.elapsed() < std::time::Duration::from_secs(2));
+    // Stop while the director's turn is still open: it answers without waiting for that turn to
+    // close (nothing closes it here, so a Stop that waited would never answer).
+    d.try_call("swarm.stop", json!({"run_id":id,"generation":1,"revision":1}))
+        .unwrap_or_else(|e| panic!("Stop waited for the director's open turn: {e}"));
     assert!(d.try_call("swarm.attempt.register", json!({"run_id":id,"generation":1,
         "revision":1,"job_id":"extra"})).is_err(), "no new attempt after Stop");
     let at = now();

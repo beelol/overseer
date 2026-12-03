@@ -38,9 +38,13 @@ const { Session, makeRepo, latestVsix, delay, until, repoRoot } = require('./har
       })()`);
       return { ...dom, slots: (await s.editorSlots()).map(slot => slot.map(l => l.replace(/^\*/, ''))) };
     };
-    const fixed = l => !l.auxiliary && !l.panel && l.breadcrumbs === 0 && l.slots.length === 2 && l.slots[1].includes('Overseer') && !l.slots[0].includes('Overseer');
+    // The host can name a slot a moment before the window has drawn it, so the drawn widths count too:
+    // the Agent view takes about two thirds (scenario-standalone-identity.js).
+    const sized = ([agent, chat, ...more]) => more.length === 0 && Math.abs(agent / (agent + chat) - 0.66) < 0.03;
+    const undecorated = l => !l.auxiliary && !l.panel && l.breadcrumbs === 0;
+    const fixed = l => undecorated(l) && l.slots.length === 2 && sized(l.widths) && l.slots[1].includes('Overseer') && !l.slots[0].includes('Overseer');
     // AC-66: with no Agent there is no Agent view; Overseer chat has the whole width.
-    const alone = l => !l.auxiliary && !l.panel && l.breadcrumbs === 0 && l.slots.length === 1 && l.slots[0].includes('Overseer');
+    const alone = l => undecorated(l) && l.slots.length === 1 && l.widths.length === 1 && l.slots[0].includes('Overseer');
     const start = await until(layout, alone, 30000, 200);
     check('the fixed slots at startup with no Agent: Overseer chat alone, the full width; no breadcrumbs, secondary side bar or panel', alone(start), start);
     const primaryReady = await s.editorView(`window.__overseer?.mode() === 'composer'`).then(() => true, () => false);
@@ -61,7 +65,7 @@ const { Session, makeRepo, latestVsix, delay, until, repoRoot } = require('./har
       await s.selectRun(run.id);
       const agent = await s.agentView(run.id);
       const chat = await agent.eval("document.body.dataset.view === 'chat'");
-      const current = await until(layout, l => l.slots[0].includes(title), 10000, 200);
+      const current = await until(layout, l => l.slots[0].includes(title) && fixed(l), 30000, 200);
       check(`${title} opens Chat in the Agent view slot, Overseer chat stays right, and the layout is unchanged`, chat && current.slots[0].includes(title) && kept(current), { current, first });
       await s.screenshot(screenshot);
     };
@@ -73,8 +77,9 @@ const { Session, makeRepo, latestVsix, delay, until, repoRoot } = require('./har
     const withChat = await layout();
     check('Diffs and Chat stay inside the Agent view; the layout is unchanged', kept(withChat) && withChat.slots[0].includes('Agent: Edit a file'), withChat);
 
-    await cdp.command('Overseer: New Agent'); await delay(1500);
-    const l3 = await layout();
+    await cdp.command('Overseer: New Agent');
+    // Waited on, not timed: the empty Agent view taking its slot.
+    const l3 = await until(layout, l => l.slots[0].includes('New agent') && fixed(l), 30000, 200);
     // AC-66: New Agent opens an empty Agent view in the Agent view's slot; the composer on the right starts it.
     check('New Agent keeps the layout: an empty Agent view in its slot, Overseer chat on the right', kept(l3) && l3.slots[0].includes('New agent'), l3);
     await s.screenshot('home-beside');
