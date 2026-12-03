@@ -2,6 +2,41 @@
 const { spawn } = require('child_process');
 const fs = require('fs'), os = require('os'), path = require('path');
 const valid = v => typeof v === 'string' && v.length <= 256 && /^[a-zA-Z0-9][a-zA-Z0-9._:/[\]-]*$/.test(v);
+// Antigravity's documented effort levels, lightest first (antigravity.google/docs/cli/commands/effort).
+const AGY_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+/**
+ * `agy models` lists a model once per effort ("gemini-4-hydrogen-low", "Gemini 4 Hydrogen (Low)").
+ * Those rows become one model with its efforts. `variants` keeps agy's own name for each effort,
+ * because `--model` takes only those full names. The model's own id is its medium one, Google's
+ * default. A model that does not list medium, or is not named this way, stays as agy listed it.
+ */
+function groupByEffort(rows) {
+  const families = new Map();
+
+  for (const row of rows) {
+    const name = /^(.+) \((\w+)\)$/.exec(row.displayName);
+    const effort = name?.[2].toLowerCase();
+    if (!AGY_EFFORTS.includes(effort) || !row.model.endsWith(`-${effort}`)) continue;
+
+    const stem = row.model.slice(0, -effort.length - 1);
+    const family = families.get(stem) || { displayName: name[1], variants: {} };
+    family.variants[effort] = row.model;
+    families.set(stem, family);
+  }
+
+  const grouped = new Map();
+  for (const { displayName, variants } of families.values()) {
+    if (!variants.medium) continue;
+
+    const efforts = AGY_EFFORTS.filter(effort => variants[effort]);
+    const model = { model: variants.medium, displayName, efforts, variants };
+    for (const id of Object.values(variants)) grouped.set(id, model);
+  }
+
+  return [...new Set(rows.map(row => grouped.get(row.model) || row))];
+}
+
 function normalize(raw) {
   const seen = new Set();
   return (Array.isArray(raw) ? raw : []).slice(0, 2048).flatMap(m => {
@@ -12,7 +47,7 @@ function normalize(raw) {
     const efforts = Array.isArray(m.efforts) ? m.efforts.filter(e => typeof e === 'string' && /^[a-z]{1,16}$/.test(e)).slice(0, 16) : [];
     return [{ id: value === 'default' ? '' : value, label: typeof m.displayName === 'string' ? m.displayName.slice(0, 120) : value,
       resolved: valid(m.resolvedModel) ? m.resolvedModel : undefined, isDefault: value === 'default' || m.isDefault === true || m.is_default === true,
-      ...(efforts.length ? { efforts } : {}) }];
+      ...(efforts.length ? { efforts } : {}), ...(m.variants ? { variants: m.variants } : {}) }];
   }).sort((a,b) => Number(b.isDefault) - Number(a.isDefault));
 }
 // opts.cwd: run there (a worktree, for its own commands) and keep it; opts.pick(response) chooses
@@ -60,7 +95,7 @@ function readCLI(program, harness, extraEnv = {}, timeout = 10000, opts = {}) {
     child.on('close',code=>{
       if(done) return;
       // `agy models`: one model a line, its id, a tab and its name.
-      if(harness==='antigravity' && code===0) finish(null,text.split(/\r?\n/).map(l=>l.split('\t')).filter(([id,name])=>valid(id)&&name).map(([model,name])=>({model,displayName:name.trim()})));
+      if(harness==='antigravity' && code===0) finish(null,groupByEffort(text.split(/\r?\n/).map(l=>l.split('\t')).filter(([id,name])=>valid(id)&&name).map(([model,name])=>({model,displayName:name.trim()}))));
       else if(harness==='opencode' && code===0) finish(null,text.split(/\r?\n/).filter(valid).map(model=>({model})));
       else finish(Error('Model catalog unavailable'));
     });

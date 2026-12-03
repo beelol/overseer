@@ -63,7 +63,7 @@
       composer.append(tools, this.prompt, row);
       this.queuedEl = el('div', 'queued'); this.queuedEl.hidden = true; this.queuedEl.id = 'queued';
       this.landBar = el('div', 'land-bar'); this.landBar.id = this.elementId('land'); this.landBar.hidden = true; this.landBar.setAttribute('role', 'group'); this.landBar.setAttribute('aria-label', "The agent's work");
-      this.tools = window.OverseerPromptTools.create(this.prompt, tools, this.tray, { post: m => this.post(m), liveMode: true, idPrefix: this.opts.idPrefix || '', harness: () => this.msg?.run.harness, target: () => this.msg?.workspace ? { workspace_id: this.msg.workspace.id } : null, catalog: () => this.msg?.modelCatalog,
+      this.tools = window.OverseerPromptTools.create(this.prompt, tools, this.tray, { post: m => this.post(m), liveMode: true, idPrefix: this.opts.idPrefix || '', harness: () => this.msg?.run.harness, target: () => this.msg?.workspace ? { workspace_id: this.msg.workspace.id } : null, catalog: () => this.msg?.modelCatalog, runModel: () => this.msg?.run.model,
         notice: t => this.notice(t), onChange: () => {} });
       // G3: "/" lists the harness's commands and skills; the head shows how full its context is.
       this.slash = window.OverseerSlash.create(this.prompt, { idPrefix: this.opts.idPrefix || '', harness: () => this.msg?.run.harness, runId: () => this.runId, post: m => this.post(m) });

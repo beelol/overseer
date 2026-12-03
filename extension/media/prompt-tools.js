@@ -13,7 +13,7 @@
     codex: { model: true, efforts: [],
       modes: [['workspace-write', 'Can edit', 'edit'], ['read-only', 'Read only', 'eye']] },
     opencode: { model: false, efforts: [], modes: [] },
-    // Each of its models is listed once per effort ("Gemini 4 Hydrogen (Low)"), so no second effort menu.
+    // Efforts come from the account's list, per model: agy has a name for each one (`variants`).
     antigravity: { model: true, efforts: [],
       modes: [['acceptEdits', 'Accept edits', 'edit'], ['plan', 'Plan only', 'checklist'], ['auto', 'Auto', 'rocket']] },
   };
@@ -23,6 +23,17 @@
   const LIVE_HARNESSES = ['claude', 'codex', 'codex-app'];
   const MAX_IMAGES = 4, MAX_BYTES = 5 * 1024 * 1024;
 
+  /** The list's entry for a model id: its own id, or agy's name for one of its efforts (`variants`). */
+  function modelEntry(catalog, id) {
+    return (catalog?.models || []).find(m => m.id === id || Object.values(m.variants || {}).includes(id));
+  }
+
+  /** The effort in a model's own name ("gemini-4-hydrogen-low" is low); '' when its name has none. */
+  function namedEffort(catalog, id) {
+    const variants = modelEntry(catalog, id)?.variants || {};
+    return Object.keys(variants).find(effort => variants[effort] === id) || '';
+  }
+
   /**
    * The efforts a model offers, as its list reports them (`catalog`: the account's own list, G9):
    * the chosen model's (the list's default model when none is chosen), else the levels the
@@ -30,7 +41,7 @@
    */
   function effortsFor(harness, catalog, modelId) {
     const models = catalog?.models || [];
-    const chosen = models.find(m => m.id === modelId) || (!modelId ? models.find(m => m.isDefault) : undefined);
+    const chosen = modelEntry(catalog, modelId) || (!modelId ? models.find(m => m.isDefault) : undefined);
     return Array.isArray(chosen?.efforts) && chosen.efforts.length ? chosen.efforts : (OPTIONS[harness] || { efforts: [] }).efforts;
   }
   /** The "Reasoning effort" part of a menu: Default, then each level; `choose('')` is Default. */
@@ -64,7 +75,8 @@
         c.append(x); c.title = `${img.name || 'image'} · ${Math.round(img.bytes / 1024)} KB`; tray.append(c);
       }
       const o = opts();
-      const set = [state.model && modelLabel(state.model), state.effort && `${state.effort} effort`, state.mode && (o.modes.find(m => m[0] === state.mode) || [])[1]].filter(Boolean);
+      const effort = namedEffort(catalog(), chosenModel()) || separateEffort();
+      const set = [state.model && modelLabel(state.model), effort && `${effort} effort`, state.mode && (o.modes.find(m => m[0] === state.mode) || [])[1]].filter(Boolean);
       const live = liveOn() && state.live && state.live !== 'manual' ? (LIVE_MODES.find(m => m[0] === state.live) || [])[1] : '';
       if (live) {
         const c = el('button', 'chip quiet opt-chip live-mode-chip'); c.type = 'button'; c.id = (ctx.idPrefix || '') + 'live-mode';
@@ -86,16 +98,36 @@
     const catalog = () => (ctx.catalog && ctx.catalog()) || undefined;
     /** The chosen model's efforts as its list reports them (the default model's when none is chosen). */
     // The New Agent composer picks its model in the agent menu (ctx.model); a chat picks it here.
-    const efforts = () => effortsFor(ctx.harness(), catalog(), ctx.model ? ctx.model() : state.model);
-    const modelLabel = id => (catalog()?.models || []).find(m => m.id === id)?.label || id;
+    const chosenModel = () => ctx.model ? ctx.model() : state.model;
+    /** The model whose name holds the effort: the chosen one, else the one the chat's agent is on. */
+    const namedModel = () => [chosenModel() || ctx.runModel?.()].find(id => namedEffort(catalog(), id)) || '';
+    const efforts = () => effortsFor(ctx.harness(), catalog(), chosenModel() || namedModel());
+    /** The effort to send beside the model: one it offers, and never beside a name that already holds it. */
+    const separateEffort = () => !namedModel() && efforts().includes(state.effort) ? state.effort : '';
+    const modelLabel = id => modelEntry(catalog(), id)?.label || id;
+
+    /** The "Reasoning effort" items. Where each effort is a model name of its own, a level picks that name. */
+    function effortMenu(levels) {
+      const current = namedModel();
+      if (!current) return effortItems(levels, state.effort, e => { state.effort = e; renderTray(); });
+
+      const { variants } = modelEntry(catalog(), current);
+      const pick = effort => {
+        if (ctx.setModel) ctx.setModel(variants[effort]);
+        else state.model = variants[effort];
+        renderTray();
+      };
+      const items = effortItems(levels, namedEffort(catalog(), current), pick);
+      return items.filter(item => item.label !== 'Default'); // the name always says one
+    }
     function modelItems() {
       const cat = catalog(), models = cat?.models || [];
       const pick = id => () => { state.model = id; renderTray(); };
       const recommended = models.find(m => m.isDefault);
       const items = [{ head: 'Model' }, { label: recommended?.label && !recommended.id ? recommended.label : 'Default model', hint: recommended?.resolved || '', icon: 'sparkle', checked: !state.model, run: pick('') }];
-      for (const m of models.filter(m => m.id)) items.push({ label: m.label || m.id, hint: [m.resolved || (m.label && m.label !== m.id ? m.id : ''), m.isDefault ? 'recommended' : '', cat.stale ? 'last reported' : ''].filter(Boolean).join(' · '), icon: 'sparkle', checked: state.model === m.id, run: pick(m.id) });
+      for (const m of models.filter(m => m.id)) items.push({ label: m.label || m.id, hint: [m.resolved || (m.label && m.label !== m.id && !m.variants ? m.id : ''), m.isDefault ? 'recommended' : '', cat.stale ? 'last reported' : ''].filter(Boolean).join(' · '), icon: 'sparkle', checked: !!state.model && modelEntry(cat, state.model) === m, run: pick(m.id) });
       // A model chosen by name that the list does not hold stays visible and checked.
-      if (state.model && !models.some(m => m.id === state.model)) items.push({ label: state.model, icon: 'sparkle', checked: true, run: pick(state.model) });
+      if (state.model && !modelEntry(cat, state.model)) items.push({ label: state.model, icon: 'sparkle', checked: true, run: pick(state.model) });
       if (!cat || !models.length) items.push({ label: cat ? 'Model list unavailable' : 'Reading the model list…', icon: 'info', disabled: true, why: 'The account has not reported its models; Other model… takes any name' });
       items.push({ label: 'Other model…', icon: 'edit', run: () => ctx.post({ type: 'chatModel', harness: ctx.harness(), current: state.model }) });
       return items;
@@ -104,7 +136,7 @@
       const o = opts(); const items = [];
       if (o.model && !ctx.noModel) items.push(...modelItems());
       const levels = efforts();
-      if (levels.length) { if (items.length) items.push('sep'); items.push(...effortItems(levels, state.effort, e => { state.effort = e; renderTray(); })); }
+      if (levels.length) { if (items.length) items.push('sep'); items.push(...effortMenu(levels)); }
       if (liveOn()) {
         // The agent's mode, at once: Ask first, Accept edits, Auto. Claude's Plan only and Codex's
         // sandbox stay per message.
@@ -192,7 +224,7 @@
         const text = textarea.value;
         const mentioned = [...state.mentions].filter(f => text.includes('@' + f));
         const prompt = mentioned.length ? `${text.trim()}\n\nFiles mentioned (paths relative to the repository root): ${mentioned.map(f => '`' + f + '`').join(', ')}` : text;
-        const options = { model: state.model || undefined, effort: state.effort || undefined, permission_mode: state.mode || undefined,
+        const options = { model: state.model || undefined, effort: separateEffort() || undefined, permission_mode: state.mode || undefined,
           images: state.images.length ? state.images.map(i => ({ mime: i.mime, data: String(i.url).split(',')[1], name: i.name })) : undefined };
         state.images = []; state.mentions.clear(); renderTray();
         return { prompt, options };
@@ -221,5 +253,5 @@
       state,
     };
   }
-  window.OverseerPromptTools = { create, OPTIONS, effortsFor, effortItems };
+  window.OverseerPromptTools = { create, OPTIONS, modelEntry, effortsFor, effortItems };
 })();

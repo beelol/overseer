@@ -163,7 +163,7 @@
     box.append(tray, task, generic, row);
     const tools = window.OverseerPromptTools.create(task, toolsBar, tray, { post, noModel: true, harness: () => form.routing === 'auto' ? 'auto' : form.harness,
       // The chosen account's own model list and the model picked in the agent menu, for the efforts it offers.
-      catalog: () => data && data.accounts.find(a => a.id === form.account)?.modelCatalog, model: () => form.model || '', target: () => form.repo ? { repo: form.repo } : null, notice: t => { note.className = 'composer-note error'; note.replaceChildren(ui.icon('warning', 'sm'), el('span', null, t)); }, onChange: () => {} });
+      catalog: () => data && data.accounts.find(a => a.id === form.account)?.modelCatalog, model: () => form.model || '', setModel: model => { form.model = model; save(); }, target: () => form.repo ? { repo: form.repo } : null, notice: t => { note.className = 'composer-note error'; note.replaceChildren(ui.icon('warning', 'sm'), el('span', null, t)); }, onChange: () => {} });
     // G3: "/" offers Claude Code's commands for a new Claude agent (described by the harness in the
     // chosen repository for the chosen account). Overseer's own conversation and Auto have none.
     const slash = !window.OverseerSlash ? { setDescribed() {} } : window.OverseerSlash.create(task, { idPrefix: 'composer-', harness: () => target === 'agent' && form.routing !== 'auto' && form.harness === 'claude' && form.account && form.repo ? 'claude' : undefined,
@@ -341,7 +341,7 @@
       runsOn.title = runsOn.textContent;
       setChip(agentChip, form.routing === 'auto' ? 'sparkle' : ui.harnessMark(form.harness), agentLabel, form.routing === 'auto' ? 'Selects an eligible account, agent, model and effort for each work unit' : [hx && `${ui.HARNESS[hx.harness]} ${hx.installed ? hx.version || '' : pinWords(hx)}`, a && `${a.label || a.name}: ${a.signedIn ? 'signed in' : 'not signed in'}`, a && ui.usageDetail(a.usage)].filter(Boolean).join('\n'));
       modelChip.hidden = toOverseer() || form.routing === 'auto' || form.harness === 'generic';
-      const modelLabel = a?.modelCatalog?.models?.find(m => m.id === form.model)?.label || form.model || 'Default model';
+      const modelLabel = window.OverseerPromptTools.modelEntry(a?.modelCatalog, form.model)?.label || form.model || 'Default model';
       setChip(modelChip, 'package', modelLabel, form.model ? `Model: ${form.model}` : 'The harness default model');
       const own = WS.normal(form.mode) === 'worktree', box = modeChip.querySelector('input');
       box.checked = own; modeChip.title = WS.tooltip(form.mode, form.ref);
@@ -606,7 +606,7 @@
         const models = catalog?.models || [];
         const recommended = models.find(m => m.isDefault);
         const modelItems = [{ head: harness.harness === 'codex-app' ? 'Desktop models' : 'Models' }, { label: 'Default model', hint: recommended?.resolved || (recommended?.id ? recommended.label : undefined), icon: 'package', ...blocked, checked: !toOverseer() && form.routing !== 'auto' && form.harness === harness.harness && !form.model, run: () => choose('') },
-          ...models.filter(m => m.id).map(model => ({ label: model.label || model.id, hint: [model.resolved || (model.label !== model.id ? model.id : ''), model.isDefault ? 'recommended' : '', catalog?.stale ? 'last reported' : ''].filter(Boolean).join(' · '), icon: 'package', ...blocked, checked: !toOverseer() && form.routing !== 'auto' && form.harness === harness.harness && form.model === model.id, run: () => choose(model.id) })),
+          ...models.filter(m => m.id).map(model => ({ label: model.label || model.id, hint: [model.resolved || (model.label !== model.id && !model.variants ? model.id : ''), model.isDefault ? 'recommended' : '', catalog?.stale ? 'last reported' : ''].filter(Boolean).join(' · '), icon: 'package', ...blocked, checked: !toOverseer() && form.routing !== 'auto' && form.harness === harness.harness && !!form.model && window.OverseerPromptTools.modelEntry(catalog, form.model) === model, run: () => choose(model.id) })),
           ...(!models.length ? [{ head: 'Model list unavailable' }] : []),
           { label: 'Other model…', icon: 'edit', ...missing(harness), run: () => { const current = form.harness === harness.harness ? form.model : ''; choose(current); post({ type: 'composerModel', harness: harness.harness, current }); } }];
         const localIndex = children.findIndex(it => it.head && it.head.startsWith('Local models'));

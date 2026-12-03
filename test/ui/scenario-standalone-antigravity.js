@@ -84,12 +84,12 @@ for (const r of rows) console.log(JSON.stringify(r).split('{{CWD}}').join(file))
       await dash.eval(`(() => { const g = [...document.querySelectorAll('.menu-agent .menu-group-toggle')].find(b => /Antigravity/.test(b.textContent)); if (g && g.getAttribute('aria-expanded') !== 'true') g.click(); })()`);
       return dash.eval(`[...(document.querySelector('.menu-agent .menu-group[aria-label="Antigravity"]')?.querySelectorAll('.menu-item') || [])].map(b => ({ text: b.textContent, off: b.disabled }))`);
     };
-    const items = await until(menu, list => list.some(i => /Gemini 4 Hydrogen \(Low\)/.test(i.text)), 20000, 700).catch(menu);
-    check('the agent menu offers the account and its four models', items.some(i => /^Antigravity/.test(i.text) && !i.off) && items.filter(i => /Gemini 4 Hydrogen/.test(i.text) && !i.off).length === 4, items);
+    const items = await until(menu, list => list.some(i => /Gemini 4 Hydrogen/.test(i.text)), 20000, 700).catch(menu);
+    check('the agent menu offers the account and its model once, not once per effort', items.some(i => /^Antigravity/.test(i.text) && !i.off) && items.filter(i => /Gemini 4 Hydrogen/.test(i.text) && !i.off).length === 1, items);
     check('the agent menu offers Add account', items.some(i => /Add account/.test(i.text)), items);
-    await dash.eval(`[...document.querySelectorAll('.menu-agent .menu-item')].find(b => /Gemini 4 Hydrogen \\(Low\\)/.test(b.textContent)).scrollIntoView({ block: 'end' })`);
+    await dash.eval(`[...document.querySelectorAll('.menu-agent .menu-item')].find(b => /Gemini 4 Hydrogen/.test(b.textContent)).scrollIntoView({ block: 'end' })`);
     await crop(dash, '.menu-agent', 'agent-menu');
-    await dash.eval(`[...document.querySelectorAll('.menu-agent .menu-item')].find(b => /Gemini 4 Hydrogen \\(Low\\)/.test(b.textContent)).click()`);
+    await dash.eval(`[...document.querySelectorAll('.menu-agent .menu-item')].find(b => /Gemini 4 Hydrogen/.test(b.textContent)).click()`);
     await delay(400);
     const chosen = await dash.eval(`document.querySelector('.view-composer:not([hidden])').textContent`);
     check('the composer is on Antigravity and no longer asks to sign in', /Antigravity/.test(chosen) && !/not signed in/i.test(chosen), chosen.slice(0, 400));
@@ -103,6 +103,22 @@ for (const r of rows) console.log(JSON.stringify(r).split('{{CWD}}').join(file))
     await delay(1000); // its fade-in
     await s.screenshot('already-signed-in');
     await cdp.command('Notifications: Clear All Notifications').catch(() => {});
+
+    // ---------- Its effort is in the composer's own menu, and the agent starts on agy's name for it.
+    const composer = `document.querySelector('.view-composer:not([hidden])')`;
+    const levels = `[...document.querySelectorAll('.menu .menu-item')]`;
+    await dash.eval(`${composer}.querySelector('[data-action="tune"]').click()`);
+    await dash.waitFor(`${levels}.some(b => b.querySelector('.menu-label')?.textContent === 'xhigh')`, 5000);
+    const offered = await dash.eval(`${levels}.map(b => b.querySelector('.menu-label').textContent + (b.getAttribute('aria-checked') === 'true' ? ' *' : '')).slice(0, 4)`);
+    check('the effort menu offers the four efforts, on medium', JSON.stringify(offered) === JSON.stringify(['low', 'medium *', 'high', 'xhigh']), offered);
+    await crop(dash, '.menu', 'effort-menu');
+    await dash.eval(`${levels}.find(b => b.querySelector('.menu-label').textContent === 'low').click()`);
+    await dash.eval(`(() => { const task = ${composer}.querySelector('#task'); task.value = 'Say hello.'; task.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await delay(300);
+    await s.screenshot('effort-chosen');
+    await dash.eval(`${composer}.querySelector('#start').click()`);
+    const started = await until(() => s.ctl('state').runs.find(r => r.harness === 'antigravity'), r => r?.status === 'completed', 20000, 300).catch(() => null);
+    check('the agent starts on the low effort, by the name agy lists', started?.model === 'gemini-4-hydrogen-low', started && started.model);
 
     // ---------- An agent on it runs (recorded output) and shows its reply once.
     const run = s.ctl('task.create', { repo, harness: 'antigravity', profile_id: 'system-antigravity', model: 'gemini-4-hydrogen-low', prompt: 'Create hello.txt containing hi.', title: 'Create hello.txt' }).run.id;
