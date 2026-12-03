@@ -42,6 +42,7 @@ const Rollup = require('../media/rollup.js');
 const Plain = require('../media/plain-words.js');
 const WorkspaceChoice = require('../media/workspace-choice.js');
 const { AgentCopies } = require('./agent-copy');
+const { CapabilitiesPage } = require('./capabilities-page');
 const { openHarnessSession } = require('./harness-sessions');
 
 let client;
@@ -302,6 +303,7 @@ async function activate(context) {
   const overseerWindow = new OverseerWindow({ context, center, arrangement, log: say,
     handlers: { focusedAgent, selectNow: (id, opts) => selectRunNow(id, opts), select: (id, opts) => { selectedRun = id; return selectRun(id, opts); }, backToOverseer: () => backToOverseer() } });
   const standaloneWindows = new (require('./standalone-windows').StandaloneWindows)({ context, center, grid: agentGrid, review, model, arrangement, log: say, viewChanges: () => selectionOperation, chrome: standaloneChrome, outputs });
+  const capabilitiesPage = new CapabilitiesPage(context, page => standaloneWindows.openDocumentWindow(page, { end: false }));
   // No fixed slot of the standalone app ever holds a native editor: files open in the Agent view.
   const standaloneSlots = new (require('./standalone-slots').StandaloneSlots)({ context, model, review, arrangement, log: say, selected: () => arrangement.runId || selectedRun });
   review.slots = standaloneSlots; head.slots = standaloneSlots;
@@ -1385,13 +1387,7 @@ async function activate(context) {
       if (e.affectsConfiguration('overseer.chat.harness') || e.affectsConfiguration('overseer.chat.account') || e.affectsConfiguration('overseer.chat.model')) center.scheduleOverseerRouteChange();
     }),
     vscode.commands.registerCommand('overseer.autoUsage', guard(() => autoUsage.show())),
-    vscode.commands.registerCommand('overseer.showCapabilities', guard(async () => {
-      const list = await client.request('harness.list');
-      const doc = await vscode.workspace.openTextDocument({ language: 'markdown', content: '# Harness capabilities (reported by this Overseer build)\n\n' + list.map(h =>
-        `## ${h.harness} ${h.version || ''}\n\nExecutable: \`${h.program || 'n/a'}\` (${h.installed ? 'installed' : 'not installed'})\n\n` + Object.entries(h.capabilities).map(([k, v]) => `- **${k}**: ${v}`).join('\n')).join('\n\n') +
-        '\n\n## Not integrated\n\n- **Gemini CLI**: not installed on this machine; no adapter yet.\n- **Devin**: skipped — no account-login CLI path without API keys/personal access tokens was available.\n' });
-      await vscode.window.showTextDocument(doc, { preview: true });
-    })),
+    vscode.commands.registerCommand('overseer.showCapabilities', guard(async () => capabilitiesPage.show(await client.request('harness.list')))),
     vscode.commands.registerCommand('overseer.stopAll', guard(stopAll)),
     vscode.commands.registerCommand('overseer.audioMode', guard(async () => {
       // Audio Mode is one switch. Its voice is the one Voice pack choice (AC-327): the Overseer pack,
