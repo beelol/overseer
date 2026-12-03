@@ -43,7 +43,7 @@
    });
    const pin=ui.iconButton('pin','Pin to Grid',{cls:'sm agent-grid-pin'});
    pin.addEventListener('click',()=>post({type:'pin',runId:run.id,on:!(getState()?.pinned||[]).includes(run.id)}));
-   const mark=el('span','agent-grid-harness');mark.append(ui.harnessMark(run.harness,14));const voice=el('span','tile-voice');voice.append(ui.icon('mic','sm'));voice.title='Open voice request';voice.setAttribute('aria-label','Open voice request');voice.hidden=!voiceTargets.has(run.id);head.append(mark,name,voice,detail,expand,pin);
+   const mark=el('span','agent-grid-harness');mark.append(ui.harnessMark(run.harness));const voice=el('span','tile-voice');voice.append(ui.icon('mic','sm'));voice.title='Open voice request';voice.setAttribute('aria-label','Open voice request');voice.hidden=!voiceTargets.has(run.id);head.append(mark,name,voice,detail,expand,pin);
    const frame=document.createElement('iframe');frame.className='agent-surface';frame.title=`Agent: ${run.title||'Agent'}`;frame.setAttribute('sandbox','allow-scripts allow-same-origin');const retry=el('button','btn sm','Retry');retry.hidden=true;retry.addEventListener('click',()=>{retry.hidden=true;frame.hidden=false;post({type:'agentSurfaceRetry',runId:run.id,key:tiles.get(run.id)?.key});});tile.append(head,frame,retry);board.append(tile);
    return {tile,name,detail,mark,voice,harness:run.harness,expand,pin,frame,retry,key:undefined,ready:false,pending:[]};
   }
@@ -56,7 +56,7 @@
    const ids=new Set(selection.runs.map(r=>r.id));
    for(const [id,tile]of tiles)if(!ids.has(id)){retain(id,tile);tile.frame.remove();tile.tile.remove();tiles.delete(id);}
    selection.runs.forEach((run,i)=>{let tile=tiles.get(run.id);if(!tile){tile=make(run);tiles.set(run.id,tile);}tile.tile.style.order=String(i);tile.name.textContent=run.title||'Agent';tile.name.title=tile.name.textContent;tile.frame.title=`Agent: ${tile.name.textContent}`;
-    if(tile.harness!==run.harness){tile.mark.replaceChildren(ui.harnessMark(run.harness,14));tile.harness=run.harness;}
+    if(tile.harness!==run.harness){tile.mark.replaceChildren(ui.harnessMark(run.harness));tile.harness=run.harness;}
     const pinned=(state.pinned||[]).includes(run.id);tile.pin.setAttribute('aria-pressed',String(pinned));tile.pin.setAttribute('aria-label',`Pin to Grid: ${tile.name.textContent}`);tile.pin.title=pinned?'Unpin from Grid':'Pin to Grid';
     const ws=(state.workspaces||[]).find(w=>w.id===run.workspace_id),parent=run.parent_run_id&&(state.runs||[]).find(r=>r.id===run.parent_run_id);
     const oversight = state.oversight?.[run.id];

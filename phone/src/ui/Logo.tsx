@@ -3,45 +3,7 @@ import { SvgXml } from 'react-native-svg';
 
 import { useTheme, type Theme } from '@/theme';
 
-import { CONTINUITY_MARK, LOGOS, MARK, type LogoFile } from './logos.generated';
-
-/** The logo VS Code shows for a harness or a provider, by the names the daemon uses. */
-const FILES: Readonly<Record<string, string>> = {
-  claude: 'claude',
-  'claude-code': 'claudecode',
-  claudecode: 'claudecode',
-  anthropic: 'anthropic',
-  codex: 'codex',
-  openai: 'openai',
-  opencode: 'opencode',
-  github: 'github',
-};
-
-export function logoFile(name: string, scheme: Theme['scheme']): LogoFile | null {
-  const base = FILES[name.toLowerCase()];
-  if (!base) return null;
-  const file = `${base}-${scheme}`;
-  return file in LOGOS ? (file as LogoFile) : null;
-}
-
-export interface LogoProps {
-  /** A harness (`claude`, `codex`, `opencode`) or a provider (`anthropic`, `openai`, `github`). */
-  readonly name: string;
-  readonly size?: keyof Theme['phone']['size']['logo'];
-}
-
-/** A provider's logo: the same file VS Code shows, in the current theme. */
-export function Logo({ name, size = 'row' }: LogoProps) {
-  const theme = useTheme();
-  const points = theme.phone.size.logo[size];
-  const file = logoFile(name, theme.scheme);
-  if (!file) return <Mark size={points} color={theme.colors.muted} />;
-  return (
-    <View accessible={false} importantForAccessibility="no-hide-descendants" style={{ width: points, height: points }}>
-      <SvgXml xml={LOGOS[file]} width={points} height={points} />
-    </View>
-  );
-}
+import { CONTINUITY_MARK } from './logos.generated';
 
 /**
  * Continuity's mark in Overseer's brand gradient, as the Mac's chat draws it (`.cont-mark`: the
@@ -49,20 +11,11 @@ export function Logo({ name, size = 'row' }: LogoProps) {
  */
 export function ContinuityMark({ size }: { readonly size: number }) {
   const theme = useTheme();
-  const xml = CONTINUITY_MARK.replace(/<title>[^<]*<\/title>/, '')
-    .replace('<path ', `<defs><linearGradient id="ov-brand" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${theme.colors.accent}"/><stop offset="1" stop-color="${theme.colors.blue}"/></linearGradient></defs><path fill="url(#ov-brand)" `);
+  const gradient = `<defs><linearGradient id="ov-brand" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${theme.colors.accent}"/><stop offset="1" stop-color="${theme.colors.blue}"/></linearGradient></defs>`;
+  const xml = CONTINUITY_MARK.replace('stroke="black"', 'stroke="url(#ov-brand)"').replace('<path ', `${gradient}<path `);
   return (
     <View accessible={false} importantForAccessibility="no-hide-descendants" style={{ width: size, height: size }}>
       <SvgXml xml={xml} width={size} height={size} />
-    </View>
-  );
-}
-
-/** Overseer's mark in one colour. */
-export function Mark({ size, color }: { readonly size: number; readonly color: string }) {
-  return (
-    <View accessible={false} importantForAccessibility="no-hide-descendants" style={{ width: size, height: size }}>
-      <SvgXml xml={MARK} width={size} height={size} color={color} />
     </View>
   );
 }

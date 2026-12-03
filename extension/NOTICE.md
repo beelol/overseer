@@ -34,15 +34,13 @@ All license texts are in `media/vendor/licenses/`.
 | Markdown parser | `media/vendor/marked.umd.js` | `marked` 14.0.0 | MIT |
 | HTML sanitizer | `media/vendor/purify.min.js` | `dompurify` 3.4.17 | MPL-2.0 OR Apache-2.0 |
 | Syntax highlighting | `media/vendor/highlight.min.js` | `@highlightjs/cdn-assets` 11.12.0 (common languages) | BSD-3-Clause |
-| Claude, Claude Code, Anthropic, OpenCode and GitHub logos | `media/logos.js`, `media/logos/{claude,claudecode,anthropic,opencode,github}-*.svg` | Simple Icons 16.32.0 | CC0-1.0 |
-| OpenAI and Codex logos | `media/logos.js`, `media/logos/{openai,codex}-*.svg` | LobeHub Icons (`@lobehub/icons-static-svg` 1.95.1) | MIT |
+| GitHub logo | `media/logos.js` | GitHub's own logo kit, https://brand.github.com/foundations/logo | GitHub's, not an open licence (`LICENSES/LicenseRef-GitHub-Logo.txt`) |
 | QR code encoder (Pair a Phone) | `media/vendor/toqr.js` | `toqr` 0.1.1, https://github.com/kitten/toqr (`dist/toqr.js` of the npm package, unchanged; SHA-256 `13ebe3e35afaacfab3d205ef8b6d88169e04805e4fadc9f7a112dd83c541d049`) | MIT |
 
-**About the logos (AC-65):**
-- Each mark identifies the product it names: the harness or provider an agent or account uses, or GitHub for pull requests. This follows those brands' guidelines for referring to their products.
-- Overseer is not affiliated with or endorsed by Anthropic, OpenAI, OpenCode or GitHub, and the marks remain their owners' trademarks.
-- Overseer draws the marks in one color that follows the active theme. It does not recolor, distort or combine them with other marks.
-- Every provider in Overseer has a licensed logo, so no neutral stand-in was needed. Generic programs use the codicon `terminal`.
+**About logos (AC-65):**
+- Overseer names the tools it runs (Claude Code, Codex, OpenCode and others) in plain text, with a plain icon. It ships none of their companies' logos.
+- GitHub's logo appears only on the buttons that work with GitHub, as GitHub's logo page allows. It keeps GitHub's own shape, in white or black.
+- Overseer is not affiliated with or endorsed by Anthropic, OpenAI, OpenCode, Google or GitHub. Their names and logos are their owners' trademarks, and Overseer's licence gives no rights to them.
 
 **About the QR code (AC-117):** the pairing code is drawn on this Mac by `toqr`
 (Copyright (c) Phil Pluckthun, Copyright (c) 650 Industries, Inc.), with no network request. Its

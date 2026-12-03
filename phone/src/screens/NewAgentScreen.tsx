@@ -2,7 +2,7 @@ import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 
-import { models as lists, store } from '@/model';
+import { agents, models as lists, store } from '@/model';
 import { useCapabilities } from '@/platform';
 import { routes } from '@/routes';
 import { useSession, useSessionValue } from '@/session';
@@ -136,7 +136,7 @@ export function NewAgentScreen() {
       case 'repo':
         return offer.repos.map((repo, at) => ({ id: repoIds[at] ?? repo.name, label: repo.name, ...(repo.branch ? { detail: repo.branch } : {}), icon: 'repo', selected: repo.root === chosen.repo?.root, onChoose: () => change({ repo: repo.root }) }));
       case 'agent':
-        return offer.harnesses.map((h) => ({ id: h.harness, label: h.label, ...(h.version ? { detail: h.version } : {}), logo: h.harness, selected: h.harness === chosen.harness?.harness, onChoose: () => change({ harness: h.harness }) }));
+        return offer.harnesses.map((h) => ({ id: h.harness, label: h.label, ...(h.version ? { detail: h.version } : {}), icon: agents.iconForHarness(h.harness), selected: h.harness === chosen.harness?.harness, onChoose: () => change({ harness: h.harness }) }));
       case 'account':
         return chosen.accounts.map((account) => {
           // An account whose group is off is dimmed with why, and can't be chosen (AC-313, AC-320).

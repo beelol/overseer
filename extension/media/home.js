@@ -37,10 +37,10 @@
       const items = ['codex', 'claude', 'opencode'].map(harness => {
         const choices = (state.overseerAccounts || []).filter(a => a.harness === harness || a.harnesses?.includes(harness));
         if (!choices.length) return undefined;
-        return { label: names[harness], logo: ui.harnessMark(harness, 14), children: choices.map(a => ({
+        return { label: names[harness], logo: ui.harnessMark(harness), children: choices.map(a => ({
           // Its label, then its plan chip and gray email, as every account list draws it.
           id: `overseer-account-${a.id}`, label: a.name, tail: a.signedIn ? { plan: a.plan, email: a.account?.email } : undefined, hint: a.signedIn ? undefined : 'Signed out',
-          logo: ui.harnessMark(harness, 14), checked: a.id === selected, disabled: !a.signedIn || !!a.unusable,
+          logo: ui.harnessMark(harness), checked: a.id === selected, disabled: !a.signedIn || !!a.unusable,
           // An account whose group is off is dimmed, with why (AC-313).
           ...(a.unusable ? { hint: a.unusable } : {}),
           why: a.unusable || (a.signedIn ? '' : 'Sign in from Accounts first'), run: () => post({ type: 'overseerAccount', id: a.id, harness }),

@@ -3,7 +3,7 @@
 // nested child and its child, an archived agent, two that need the owner, one that works, and
 // finished ones to review (AC-254, AC-255, AC-256).
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { agentRows, counts, emptyText, logoForHarness, needsYou, runHeader, searchLocally } from '../src/agents.ts';
+import { agentRows, counts, emptyText, iconForHarness, needsYou, runHeader, searchLocally } from '../src/agents.ts';
 import type { AgentRow, AgentsOptions } from '../src/agents.ts';
 import { load } from '../src/store.ts';
 import { TEXT } from '../src/text.ts';
@@ -22,7 +22,7 @@ afterAll(() => { vi.useRealTimers(); });
 /** A phone's row with the fields VS Code's row has. */
 function comparable(row: AgentRow): SideBarRow {
   return {
-    id: row.id, depth: row.depth, label: row.label, description: row.description, tooltip: row.tooltip, accessibilityLabel: row.accessibilityLabel, context: row.context, logo: row.logo, icon: row.icon,
+    id: row.id, depth: row.depth, label: row.label, description: row.description, tooltip: row.tooltip, accessibilityLabel: row.accessibilityLabel, context: row.context, icon: row.icon,
     badge: row.badge, statusText: row.statusText, emphasized: row.emphasized, tone: row.kind === 'section' || row.kind === 'needs' || row.emphasized ? row.badgeTone : null, expandable: row.expandable, expanded: row.expanded,
   };
 }
@@ -149,10 +149,9 @@ describe('agents list parity with VS Code', () => {
     expect(different.slice(0, 10)).toEqual([]);
   });
 
-  it('uses the side bar\'s marks, words and logos for every status, reviewed or not', async () => {
+  it('uses the side bar\'s marks, words and icons for every status, reviewed or not', async () => {
     const badge = constant('extension/src/views.js', 'STATUS_BADGE') as Record<string, [string, string]>;
     const continuity = repoModule<{ STATES: Record<string, unknown> }>('extension/media/continuity-text.js').STATES;
-    const logos = constant('extension/src/views.js', 'LOGO_FOR_HARNESS') as Record<string, string>;
     const first = state.runs.find(r => !r.parent_run_id) as State['runs'][number];
     const alone = (status: string, ended: number): State => {
       const run = { ...first, status: status as State['runs'][number]['status'], ended_ms: ended };
@@ -172,8 +171,8 @@ describe('agents list parity with VS Code', () => {
     say('every status, reviewed or not', { rows: compared, differences: different });
     expect(different).toEqual([]);
     expect(Object.keys(TEXT.badge).sort()).toEqual(Object.keys(badge).sort());
-    for (const [harness, logo] of Object.entries(logos)) expect(logoForHarness(harness)).toBe(logo);
-    expect(logoForHarness('generic')).toBeNull();
+    for (const harness of ['claude', 'codex', 'codex-app', 'opencode', 'opencode-serve']) expect(iconForHarness(harness)).toBe('hubot');
+    expect(iconForHarness('generic')).toBe('terminal');
     const fresh = agentRows(load(alone('completed', NOW - 60_000)), { now: NOW }).find(r => r.kind === 'agent') as AgentRow;
     expect(fresh).toMatchObject({ badge: '✦', statusText: 'Done, to review', toReview: true, emphasized: true });
   });
@@ -252,7 +251,7 @@ describe('agents list parity with VS Code', () => {
   it('gives the head of a conversation', () => {
     const s = load(state);
     const waiting = runHeader(s, String(nine.marks['waiting']));
-    expect(waiting).toMatchObject({ title: 'Write the permissions file', statusText: 'Needs you', statusIcon: 'shield', logo: 'claudecode', account: 'Not signed in', accountShort: 'Not signed in', branch: 'write-the-permissions-file', branchIcon: 'git-branch', canSend: true, canStop: true, placeholder: 'Message for when it finishes', child: false, active: true });
+    expect(waiting).toMatchObject({ title: 'Write the permissions file', statusText: 'Needs you', statusIcon: 'shield', icon: 'hubot', account: 'Not signed in', accountShort: 'Not signed in', branch: 'write-the-permissions-file', branchIcon: 'git-branch', canSend: true, canStop: true, placeholder: 'Message for when it finishes', child: false, active: true });
     const done = runHeader(s, String(nine.marks['showcase']));
     expect(done).toMatchObject({ statusText: 'Done', statusIcon: 'check', model: 'fixture-large', canStop: false, placeholder: 'Reply…  (@ to mention a file)', exitReason: null });
     const failed = runHeader(s, String(nine.marks['auth']));
@@ -260,7 +259,7 @@ describe('agents list parity with VS Code', () => {
     const child = runHeader(s, state.runs.find(r => r.parent_run_id)?.id ?? '');
     expect(child).toMatchObject({ child: true, canSend: false, canStop: false, placeholder: 'Sub-agents are steered through their parent' });
     const program = runHeader(s, String(nine.marks['generic']));
-    expect(program).toMatchObject({ logo: null, icon: 'terminal', account: 'Program' });
+    expect(program).toMatchObject({ icon: 'terminal', account: 'Program' });
     expect(runHeader(s, 'r-nobody')).toBeUndefined();
   });
 

@@ -71,8 +71,9 @@ shown from each source's pin.
 
 | Mod | Repository | What its recipe reads |
 |---|---|---|
-| Overtune | `overseer-mod-overtune` (v8) | Its own `overtune-acknowledgment.md`, then `AGENTS.md` of `overtune-rules` at a pinned commit (`track = "none"`: an update is offered only when the mod repository changes). |
+| Overtune | `overseer-mod-overtune` (v9) | Its own `overtune-acknowledgment.md`, then `AGENTS.md` of `overtune-rules` at a pinned commit (`track = "none"`: an update is offered only when the mod repository changes). |
 | Clear prose | `overseer-mod-clear-prose` | Its own `style.md`, in the style slot. |
+| Rust structure | `overseer-mod-rust-structure` | Its own `rules.md`, added to every turn's system text. |
 | No watermarks | `overseer-mod-no-watermarks` | Its own Claude Code settings, git hook checks and rules text. Not in the catalog: installed from GitHub like any mod. |
 | Caveman | `overseer-mod-caveman` (v4) | `skills/caveman/SKILL.md` of JuliusBrussee/caveman at the tag v4.2.0, with its `LICENSE` and `NOTICE`, in the style slot. |
 | Less tool noise | `overseer-mod-less-tool-noise` | RTK's release archive by URL and checksum; its `rtk` member replaces successful `cargo test` results on OpenCode. |

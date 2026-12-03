@@ -184,7 +184,6 @@ class Model {
 const HARNESS_NAME = { claude: 'Claude Code', codex: 'Codex', 'codex-app': 'Codex', opencode: 'OpenCode', 'opencode-serve': 'Local model', antigravity: 'Antigravity', generic: 'Program' };
 /** A state word the daemon may add later, never as snake_case (AC-245). */
 const plainStatus = s => String(s || '').replace(/_/g, ' ');
-const LOGO_FOR_HARNESS = { claude: 'claudecode', codex: 'codex', 'codex-app': 'codex', opencode: 'opencode', 'opencode-serve': 'opencode' };
 const STATUS_TEXT = { queued: 'queued', starting: 'starting', running: 'working', waiting_for_user: 'needs you', completed: 'done', failed: 'failed', interrupted: 'stopped', disconnected: 'disconnected', unknown: 'unknown' };
 // Status as a row badge (the row icon is the provider's logo, AC-68).
 const STATUS_BADGE = {
@@ -354,11 +353,8 @@ class AgentsProvider {
     if (!expandable) return vscode.TreeItemCollapsibleState.None;
     return this.collapsed.has(id) ? vscode.TreeItemCollapsibleState.Collapsed : vscode.TreeItemCollapsibleState.Expanded;
   }
-  logo(harness) {
-    const name = LOGO_FOR_HARNESS[harness];
-    if (!name || !this.extensionUri) return new vscode.ThemeIcon(harness === 'generic' ? 'terminal' : 'hubot');
-    return { light: vscode.Uri.joinPath(this.extensionUri, 'media', 'logos', `${name}-light.svg`), dark: vscode.Uri.joinPath(this.extensionUri, 'media', 'logos', `${name}-dark.svg`) };
-  }
+  /** A tool shows no company logo (NOTICE.md): its name says which it is. */
+  icon(harness) { return new vscode.ThemeIcon(harness === 'generic' ? 'terminal' : 'hubot'); }
   /** One pass over the state per snapshot: each task's newest top-level run, each run's children. */
   index() {
     const st = this.model.state;
@@ -659,7 +655,7 @@ class AgentsProvider {
     const rows = [];
     for (const target of run.capacity?.selected_targets || []) {
       const item = new vscode.TreeItem(`Target: ${target.id}`);
-      item.iconPath = this.logo(target.harness);
+      item.iconPath = this.icon(target.harness);
       const account = target.profile_id ? accountShort(this.model.profile(target.profile_id)) || 'account unknown' : 'account unknown';
       const harness = HARNESS_NAME[target.harness] || target.harness || 'Harness unknown';
       item.description = `${harness} · ${account} · ${target.attempts} attempt${target.attempts === 1 ? '' : 's'}`;
@@ -790,7 +786,7 @@ class AgentsProvider {
     const run = this.model.run(worker.overseer_run_id);
     const item = new vscode.TreeItem(run?.title || 'Worker', this.expansion('swarm-worker:' + worker.overseer_run_id, !!run && this.kidsOf(run.id).length > 0));
     item.id = `swarm-worker:${worker.overseer_run_id}`;
-    item.iconPath = this.logo(worker.harness);
+    item.iconPath = this.icon(worker.harness);
     item.description = plainStatus(worker.status === 'running' ? 'working' : worker.status);
     const profile = worker.profile_id ? this.model.profile(worker.profile_id) : undefined;
     item.tooltip = [HARNESS_NAME[worker.harness] || worker.harness, accountLabel(profile), worker.model, worker.status].filter(Boolean).join(' · ');
@@ -826,7 +822,7 @@ class AgentsProvider {
     const item = new vscode.TreeItem(a.title || task?.title || run.title);
     item.id = 'needs:' + run.id;
     // The provider's mark (AC-68), the reason as text, and the same status badge as the agent's row.
-    item.iconPath = this.logo(run.harness);
+    item.iconPath = this.icon(run.harness);
     item.resourceUri = vscode.Uri.from({ scheme: 'overseer-agent', path: '/' + run.id });
     item.description = a.label;
     item.tooltip = `${task?.title || run.title}\n${a.detail}`;
@@ -854,7 +850,7 @@ class AgentsProvider {
     const when = ago(run.ended_ms || run.created_ms);
     const item = new vscode.TreeItem(task.title || run.title);
     item.id = 'review:' + run.id;
-    item.iconPath = this.logo(run.harness);
+    item.iconPath = this.icon(run.harness);
     item.resourceUri = vscode.Uri.from({ scheme: 'overseer-agent', path: '/' + run.id });
     item.description = [State, when].filter(Boolean).join(' · ');
     item.tooltip = `${task.title || run.title}\n${State}, to review · ${path.basename(task.repo_root || '')}`;
@@ -914,7 +910,7 @@ class AgentsProvider {
     const kids = this.kidsOf(run.id).length + this.earlierAgents(run).length;
     const item = new vscode.TreeItem(task.title, this.expansion('agent:' + task.id, kids > 0));
     item.id = this.rowId('agent:' + task.id, kids > 0);
-    item.iconPath = this.logo(run.harness);
+    item.iconPath = this.icon(run.harness);
     item.resourceUri = vscode.Uri.from({ scheme: 'overseer-agent', path: '/' + run.id });
     // Working agents show their badge (●); finished ones say how long ago. Oversight (AC-199):
     // held, watched, watching and in conflict, from the daemon's state.
@@ -961,7 +957,7 @@ class AgentsProvider {
       const name = { claude: 'Claude Code', codex: 'Codex', 'codex-app': 'Codex', opencode: 'OpenCode', 'opencode-serve': 'Local model', antigravity: 'Antigravity' }[run.harness] || run.harness;
       const item = new vscode.TreeItem(`Earlier: ${name}`);
       item.id = 'earlier:' + run.id;
-      item.iconPath = this.logo(run.harness === 'opencode-serve' ? 'opencode' : run.harness);
+      item.iconPath = this.icon(run.harness);
       item.description = `handed off · ${why}`;
       item.tooltip = new vscode.MarkdownString(`**${run.title}**\n\nHanded off: ${why}.\n\n${[name, run.model].filter(Boolean).join(' · ')}`);
       item.accessibilityInformation = { label: `Earlier agent, ${name}, handed off, ${why}` };
@@ -974,7 +970,7 @@ class AgentsProvider {
     const kids = this.kidsOf(run.id).length;
     const item = new vscode.TreeItem(run.title, this.expansion('run:' + run.id, kids > 0));
     item.id = this.rowId('run:' + run.id, kids > 0);
-    item.iconPath = this.logo(run.harness);
+    item.iconPath = this.icon(run.harness);
     item.resourceUri = vscode.Uri.from({ scheme: 'overseer-agent', path: '/' + run.id });
     item.description = ACTIVE.has(run.status) ? '' : ago(run.ended_ms || run.created_ms);
     const status = STATUS_TEXT[run.status] || run.status;
@@ -986,7 +982,6 @@ class AgentsProvider {
   }
 }
 
-const LOGO = { openai: 'openai', anthropic: 'claude', local: 'opencode', devin: undefined };
 const SHORT = { openai: 'ChatGPT', anthropic: 'Claude', local: 'OpenCode' };
 
 class AccountsProvider {
@@ -1020,12 +1015,6 @@ class AccountsProvider {
     try { return JSON.stringify(this.getChildren().map(node => [row(node), this.getChildren(node).map(child => [row(child), this.getChildren(child).map(row)])])); } catch { return undefined; }
   }
   getTreeItem(node) { return node.item; }
-  /** Provider logo (AC-65) for native views; codicon fallback. */
-  logo(provider, fallback) {
-    const name = LOGO[provider];
-    if (!name || !this.extensionUri) return new vscode.ThemeIcon(fallback);
-    return { light: vscode.Uri.joinPath(this.extensionUri, 'media', 'logos', `${name}-light.svg`), dark: vscode.Uri.joinPath(this.extensionUri, 'media', 'logos', `${name}-dark.svg`) };
-  }
   /** The account groups (AC-308): Personal first, from the daemon's state. */
   groups() {
     const groups = this.model.state.account_groups || this.model.all?.account_groups;
@@ -1096,7 +1085,7 @@ class AccountsProvider {
         const pr = row.provider, g = row.group;
         const item = new vscode.TreeItem(row.label, row.expanded ? vscode.TreeItemCollapsibleState.Expanded : vscode.TreeItemCollapsibleState.None);
         item.id = row.id;
-        item.iconPath = row.logo ? this.logo(pr.id, 'account') : new vscode.ThemeIcon(row.icon);
+        item.iconPath = new vscode.ThemeIcon(row.icon);
         item.description = row.description;
         item.tooltip = pr.available ? `${pr.label}${groups.length > 1 ? ' in ' + g.name : ''}\nAccount login only; no API keys.` : Plain.plain(pr.why, 200);
         // The short tree adds accounts from its one "Add account" row; the full tree from each provider.
@@ -1120,7 +1109,7 @@ class AccountsProvider {
       const kind = n.group ? 'group' : n.account ? 'account' : n.provider ? 'provider' : n.addGroup ? 'add-group' : n.addAccount ? 'add-account' : 'row';
       const themed = it.iconPath && typeof it.iconPath.id === 'string';
       const row = { id: it.id, kind, label: String(it.label), description: it.description || '', title: words(it),
-        ...(themed ? { icon: it.iconPath.id } : { logo: n.account?.provider || n.provider?.id }),
+        ...(themed ? { icon: it.iconPath.id } : {}),
         dim: !!(themed && it.iconPath.color && it.iconPath.color.id === 'disabledForeground') };
       this.nodes.set(row.id, n);
       const c = it.contextValue || '';
@@ -1190,7 +1179,7 @@ class AccountsProvider {
       const usage = this.model.accountUsage?.get(a.id);
       const near = usage?.reported ? (usage.windows || []).filter(w => w.used >= 0.8).sort((x, y) => y.used - x.used)[0] : undefined;
       item.description = `${detail}${near ? ` · ${Math.round(near.used * 100)}% of ${near.label}` : ''}`;
-      item.iconPath = st?.logged_in ? this.logo(a.provider, 'account') : new vscode.ThemeIcon('circle-slash');
+      item.iconPath = st?.logged_in ? new vscode.ThemeIcon('account') : new vscode.ThemeIcon('circle-slash');
       item.accessibilityInformation = { label: `${a.name}, ${st?.logged_in ? 'signed in' : 'not signed in'}${detail && st?.logged_in ? ', ' + detail : ''}${a.kind === 'follows-app' ? `, ${COMPUTER_SIGN_IN.toLowerCase()}` : ''}` };
       item.tooltip = new vscode.MarkdownString(`**${a.name}** — ${node.provider.label}${(p.account || a.account)?.email ? `\n\n${(p.account || a.account).label}` : ''}\n\n${a.kind === 'follows-app' ? `${COMPUTER_SIGN_IN}: it follows ${a.follows}. It changes when that app switches accounts; Overseer never signs it out.` : `Fixed account with its own credential folder: \`${p.home || ''}\`. The desktop app switching accounts does not change it.`}\n\nUsable by: ${(a.harnesses || []).map(h => HARNESS_NAME[h] || h).join(', ')}${a.last_used_ms ? `\n\nLast used ${new Date(a.last_used_ms).toLocaleString()}` : ''}\n\n${usage?.reported ? `Usage (${usage.source}): ${(usage.windows || []).map(w => `${w.label} ${Math.round(w.used * 100)}%${w.resets_at_ms ? `, resets ${new Date(w.resets_at_ms).toLocaleString()}` : ''}`).join('; ')}` : 'Usage: not reported by this harness yet'}`);
       // The sign-in state picks the menu: Sign In for a signed-out account, Sign Out only for a signed-in one.

@@ -31,7 +31,7 @@ The owner's bar: ultra clear, easy to approach, and polished. In practice:
 3. **Quiet until it needs you.** Neutral surfaces; color only for status and attention (running, waiting for you, failed, changed). The accent purple marks the one thing to do next.
 4. **Generous padding, tight text.** Room around content, short lines and a steady vertical rhythm, rather than dense text with thin margins.
 5. **One scale.** Spacing, type, radii, elevation and motion come from one token set used by every view.
-6. **Keep the current icon style.** Codicons everywhere (the owner likes them), except real provider logos (AC-65).
+6. **Keep the current icon style.** Codicons everywhere (AC-65).
 7. **The chat is the product.** It should feel as good as the best chat apps.
 
 ## References to study (AC-66)
@@ -62,7 +62,7 @@ plus a few third-party measurements marked "approx.". The notes and sources are 
 5. **Code blocks:** 13 px monospace, 8 px radius, a quiet header with the language; long blocks collapse. Copy appears on hover. Source: Zed.
 6. **Composer:** a rounded card (12 px radius) with a hairline border and no shadow. Chips inside it for agent, account and model. Enter sends, Shift+Enter adds a new line, Stop replaces Send while running. Sources: Claude.ai, Zed, Claude Code desktop.
 7. **Changes bar:** a quiet bar above the composer ("2 files +12 −1") that opens the review. Sources: Zed, Claude Code desktop.
-8. **Agent rows:** one line, 28–32 px high: status icon, title, then muted meta on the right (provider logo, relative time). Sources: Raycast, Zed, Codex app.
+8. **Agent rows:** one line, 28–32 px high: status icon, title, then muted meta on the right (the tool's icon, relative time). Sources: Raycast, Zed, Codex app.
 9. **Status:** running = accent with gentle motion; waiting for you = amber; done = green check; failed = red. Rows that need the user sort first and are never dimmed. Sources: Codex app, Linear.
 10. **Grouping:** runs grouped under a quiet repository header; finished runs archive out of sight. Source: Zed.
 11. **Actions:** one primary action; the rest in a `…` / ⌘K menu with shortcuts shown. Sources: Raycast, Linear.
@@ -145,13 +145,13 @@ become icons with tooltips; explanatory lines become empty states or tooltips; r
 - A tile can be pinned, so a finished agent stays on the grid.
 - Enter or a click opens the tile in the normal chat and review. Arrow keys move between tiles.
 
-## Provider logos (AC-65)
+## Tools by name, not by logo (AC-65)
 
-Accounts, harness choices, agent rows, grid tiles and the composer show real provider logos:
-Claude/Anthropic, OpenAI/Codex, OpenCode, and GitHub for pull requests.
-- **Source:** only a license that allows bundling, for example Simple Icons (CC0) or LobeHub Icons (MIT), used as each brand's guidelines allow. Each logo is recorded in a third-party notices file shipped in the VSIX.
-- **Theme:** monochrome variants in dark, light and high contrast, where color would clash.
-- **No licensed logo:** a neutral codicon instead, with the gap recorded.
+Accounts, harness choices, agent rows, grid tiles and the composer name each tool in plain text with a
+plain codicon. Anthropic's and OpenAI's brand rules ask for approval before others show their logos,
+and OpenCode's logo is too large for these places at the smallest size its rules allow.
+GitHub's logo appears on the buttons that work with GitHub, unchanged, in white or black, as GitHub's
+logo page allows for an integration. Its source and terms are in the notices file shipped in the VSIX.
 
 ## Themes (AC-56)
 
@@ -193,7 +193,7 @@ supersedes the older managed-agent chat-first behavior: primary conversation, Ag
 
 | Area | Content |
 | --- | --- |
-| Side bar (Overseer view container) | **Needs you** first, then agents by repository with native children nested; provider logos as tree icons; search; hover actions (stop, archive, pin to grid); Accounts below. Replaces the dashboard's agent rail (AC-67 to AC-71). |
+| Side bar (Overseer view container) | **Needs you** first, then agents by repository with native children nested; plain tree icons; search; hover actions (stop, archive, pin to grid); Accounts below. Replaces the dashboard's agent rail (AC-67 to AC-71). |
 | Primary conversation | Overseer conversation or new-agent composer alone initially. Explicit direct launches own primary agent chat; managed selection never replaces it (AC-72). |
 | Agent view | The per-agent surface with Audit, Follow, Diffs and Chat. Managed selection opens Audit beside the primary conversation, with or without changes. Direct-agent first edits automatically open work left (about two thirds), chat right; closing returns chat to the middle (AC-72/73). |
 | Review | One scope picker (All changes, Staged, Unstaged, Untracked) beside the comparison base; follow or manual mode (AC-74, AC-75). The Workspace Dirty view goes away. |

@@ -7,7 +7,7 @@ import { here } from './helpers/fixtures.ts';
 
 const COMMITTED: Record<string, string[]> = {
   store: ['EMPTY', 'load', 'apply', 'applyAll', 'snapshot', 'loadMarks', 'markStopping', 'rows', 'run', 'task', 'workspace', 'profile', 'turnsOf', 'marksOf', 'childrenOf', 'descendantsOf', 'rootOf', 'earlierInThread', 'inThread', 'groupOf'],
-  agents: ['agentRows', 'needsYou', 'counts', 'goalWords', 'searchLocally', 'emptyText', 'logoForHarness', 'logoForProvider', 'runHeader', 'NOT_SIGNED_IN', 'COMPUTER_SIGN_IN', 'isComputerSignIn', 'computerSignInName', 'accountName', 'accountLabel', 'accountShort', 'accountBrief', 'taskGroup', 'startedOn', 'withGroup', 'PERMISSION_MODES', 'taskMode', 'modeLabel', 'runMode'],
+  agents: ['agentRows', 'needsYou', 'counts', 'goalWords', 'searchLocally', 'emptyText', 'iconForHarness', 'runHeader', 'NOT_SIGNED_IN', 'COMPUTER_SIGN_IN', 'isComputerSignIn', 'computerSignInName', 'accountName', 'accountLabel', 'accountShort', 'accountBrief', 'taskGroup', 'startedOn', 'withGroup', 'PERMISSION_MODES', 'taskMode', 'modeLabel', 'runMode'],
   conversation: ['create', 'setRun', 'append', 'appendAll', 'build', 'belongs', 'rowsOf', 'rowAt', 'rowCount', 'visibleRows', 'toolDetail', 'requestText', 'permissionActions', 'markdownOf', 'describe', 'limitOffer'],
   markdown: ['parse', 'plainText', 'safeHref', 'opensExternally', 'knownEntities'],
   review: ['statusLetter', 'changedFiles', 'changesSummary', 'comparisonChoices', 'branchChoices', 'fileDiff', 'hunkKey', 'splitLine', 'editTarget', 'acceptParams'],

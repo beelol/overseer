@@ -1,9 +1,9 @@
-// Packaged-UI scenario for AC-56 (Overseer themes) and AC-65 (provider logos), fixture runs only.
+// Packaged-UI scenario for AC-56 (Overseer themes) and AC-65 (tools by name, not by logo), fixture runs only.
 // In Overseer Dark, Overseer Light and High Contrast: screenshots of the dashboard with a chat and
 // a diff, a terminal with ANSI colors, the agent grid, the new-agent composer and the Accounts view;
-// provider logos appear on agent rows (side-bar tree icons), the composer's agent chip and menu, grid
+// plain tool icons appear on agent rows (side-bar tree icons), the composer's agent chip and menu, grid
 // tiles and the Accounts view (native SVG icons); switching themes restyles open Overseer views
-// live; the VSIX ships the third-party notices and license texts for every bundled logo.
+// live; the VSIX ships the notices and only GitHub's logo.
 const fs = require('fs');
 const path = require('path');
 const cp = require('child_process');
@@ -24,9 +24,9 @@ const THEMES = ['Overseer Dark', 'Overseer Light', 'Default High Contrast'];
   try {
     // Licenses shipped in the VSIX (AC-65).
     const listing = cp.execFileSync('unzip', ['-l', latestVsix()], { encoding: 'utf8' });
-    const shipped = ['extension/NOTICE.md', 'extension/media/vendor/licenses/simple-icons-LICENSE.md', 'extension/media/vendor/licenses/lobehub-icons-LICENSE.txt', 'extension/media/logos.js', 'extension/media/logos/openai-dark.svg', 'extension/media/logos/claudecode-light.svg'].map(f => [f, listing.includes(f)]);
+    const shipped = ['extension/NOTICE.md', 'extension/media/logos.js'].map(f => [f, listing.includes(f)]);
     const notice = fs.readFileSync(path.join(repoRoot, 'extension/NOTICE.md'), 'utf8');
-    check('the VSIX ships the third-party notices and the license of every bundled logo source', shipped.every(([, ok]) => ok) && /Simple Icons 16\.32\.0 \| CC0-1\.0/.test(notice) && /LobeHub Icons .* \| MIT/.test(notice), shipped);
+    check('the VSIX ships the notices, GitHub\'s logo and no other company\'s', shipped.every(([, ok]) => ok) && !/media\/logos\//.test(listing) && /GitHub logo .* GitHub's own logo kit/.test(notice), shipped);
 
     const repo = makeRepo(path.join(s.root, 'look-repo'), { dirty: false });
     const settingsFile = path.join(s.profile, 'User/settings.json');
@@ -53,30 +53,30 @@ const THEMES = ['Overseer Dark', 'Overseer Light', 'Default High Contrast'];
     const dash=await s.editorView();
     const setTheme = async t => { const cur = JSON.parse(fs.readFileSync(settingsFile, 'utf8')); cur['workbench.colorTheme'] = t; fs.writeFileSync(settingsFile, JSON.stringify(cur, null, 2)); await delay(2000); };
     const rowLogos = () => cdp.evalWorkbench(`(() => { const pane = [...document.querySelectorAll('.pane')].find(p => /^(Agents|Hierarchy)/.test(p.querySelector('.pane-header')?.textContent.trim() || ''));
-      return [...pane.querySelectorAll('.monaco-list-row')].filter(r => r.offsetParent && r.getAttribute('aria-level') === '2').map(r => { const i = r.querySelector('.custom-view-tree-node-item-icon'); return ((i ? getComputedStyle(i).backgroundImage : '').match(/logos\\/([a-z-]+)\\.svg/) || [])[1] || ''; }).filter(Boolean); })()`);
+      return [...pane.querySelectorAll('.monaco-list-row')].filter(r => r.offsetParent && r.getAttribute('aria-level') === '2').map(r => (r.querySelector('.custom-view-tree-node-item-icon')?.className.match(/codicon-(hubot|terminal)/) || [])[1] || '').filter(Boolean); })()`);
 
-    // Logos in the required current locations. Native Agent account identity is tested separately.
+    // Tools show plain icons in the required current locations. Native Agent account identity is tested separately.
     const logos = { rows: await rowLogos() };
     await cdp.command('Overseer: New Agent'); await delay(1500);
     await dash.waitFor(`!!document.querySelector('[data-chip="target"]') && !!document.querySelector('[data-chip="repo"]') && !document.querySelector('[data-chip="repo"]').textContent.includes('Loading')`,20000);
     await dash.eval(`document.querySelector('[data-chip="target"]').click()`); await delay(400);
-    logos.agentMenu = await dash.eval(`[...document.querySelectorAll('.menu .menu-item svg.logo')].map(e => e.getAttribute('class'))`);
-    await dash.eval(`document.querySelector('.menu-group-toggle:has(svg.logo-codex)').click()`);
-    await dash.eval(`[...document.querySelectorAll('.menu-group[aria-label="Codex"] button.menu-item')].find(b=>b.querySelector('svg.logo-codex')).click()`);
+    logos.agentMenu = await dash.eval(`[...document.querySelectorAll('.menu .menu-item .codicon-hubot, .menu .menu-item svg.logo')].map(e => e.getAttribute('class'))`);
+    await dash.eval(`[...document.querySelectorAll('.menu-group-toggle')].find(b=>b.querySelector('.menu-label')?.textContent==='Codex').click()`);
+    await dash.eval(`[...document.querySelectorAll('.menu-group[aria-label="Codex"] button.menu-item')].find(b=>b.querySelector('.codicon-hubot')).click()`);
     await cdp.key('Escape');
-    logos.composerChip=await dash.eval(`document.querySelector('[data-chip="target"] svg.logo')?.getAttribute('class')`);
+    logos.composerChip=await dash.eval(`document.querySelector('[data-chip="target"] .codicon')?.getAttribute('class')`);
     await cdp.command('Overseer: Toggle Agent Grid'); await delay(2000);
     const grid = await s.editorView(`document.body.dataset.gridOnly==='1'&&!!document.querySelector('.agent-grid-board')`);
     await grid.waitFor(`document.querySelectorAll('.agent-grid-tile').length===3`,20000);
     logos.gridTiles = await grid.eval(`[...document.querySelectorAll('.agent-grid-tile-head svg.logo, .agent-grid-tile-head .agent-grid-harness .codicon')].map(e => e.getAttribute('class'))`);
     await s.selectRun(show.run.id, { settle: 500 });
-    // The Accounts view is the one accounts tree (account-tree.js, a webview): each provider's row draws its logo.
+    // The Accounts view is the one accounts tree (account-tree.js, a webview): each provider's row draws an account icon.
     await s.openOverseerView();
-    logos.accounts = await (await s.accountsView(20000)).eval(`[...document.querySelectorAll('#accounts .atree-row svg.logo')].filter(e => e.getBoundingClientRect().width).map(e => e.getAttribute('class'))`);
+    logos.accounts = await (await s.accountsView(20000)).eval(`[...document.querySelectorAll('#accounts .atree-row .atree-icon')].filter(e => e.getBoundingClientRect().width).map(e => e.getAttribute('class'))`);
     s.note('logos', logos);
-    check('provider logos on agent rows, composer chip and harness choices, grid tiles and Accounts',
-      logos.rows.some(c => /^claudecode-/.test(c)) && logos.rows.some(c => /^codex-/.test(c)) && /logo-/.test(logos.composerChip || '') &&
-      logos.agentMenu.some(c => /logo-codex/.test(c)) && logos.agentMenu.some(c => /logo-claudecode/.test(c)) && logos.gridTiles.some(c=>/logo-codex/.test(c)) && logos.gridTiles.some(c=>/logo-claudecode/.test(c)) && logos.gridTiles.some(c=>/codicon-terminal/.test(c)) && logos.accounts.some(c => /\blogo-openai\b/.test(c)) && logos.accounts.some(c => /\blogo-claude\b/.test(c)), logos);
+    const every = [...logos.agentMenu, ...logos.gridTiles, ...logos.accounts, logos.composerChip || ''].join(' ');
+    check('tools show plain icons, and no company logo, on agent rows, composer, harness choices, grid tiles and Accounts',
+      logos.rows.includes('hubot') && logos.rows.includes('terminal') && /codicon-hubot/.test(logos.composerChip || '') && logos.agentMenu.length > 1 && logos.gridTiles.some(c=>/codicon-hubot/.test(c)) && logos.gridTiles.some(c=>/codicon-terminal/.test(c)) && logos.accounts.some(c=>/codicon-account/.test(c)) && !/\blogo\b/.test(every), logos);
 
     // Live theme switch: open views restyle without a reload.
     const bg = async () => (await s.editorView()).eval(`getComputedStyle(document.body).backgroundColor`);
@@ -95,9 +95,9 @@ const THEMES = ['Overseer Dark', 'Overseer Light', 'Default High Contrast'];
       await s.openOverseerView();
       await s.screenshot(`dashboard-diff-${slug}`);
       await cdp.command('Overseer: Toggle Agent Grid');
-      await grid.waitFor(`document.querySelectorAll('.agent-grid-tile-head svg.logo').length===2`,20000);
-      const marks=await grid.eval(`[...document.querySelectorAll('.agent-grid-tile-head svg.logo')].map(e=>({class:e.getAttribute('class'),fill:e.getAttribute('fill'),color:getComputedStyle(e).color,width:e.getBoundingClientRect().width}))`);
-      check(`provider marks render crisply in ${theme}`,marks.length===2&&marks.every(m=>m.fill==='currentColor'&&m.width===14&&m.color!== 'rgba(0, 0, 0, 0)'),marks);
+      await grid.waitFor(`document.querySelectorAll('.agent-grid-harness .codicon-hubot').length===2`,20000);
+      const marks=await grid.eval(`[...document.querySelectorAll('.agent-grid-harness .codicon-hubot')].map(e=>({color:getComputedStyle(e).color,width:e.getBoundingClientRect().width}))`);
+      check(`tool icons show in ${theme}`,marks.length===2&&marks.every(m=>m.width>0&&m.color!=='rgba(0, 0, 0, 0)'),marks);
       await s.screenshot(`grid-${slug}`);
       await cdp.command('Overseer: New Agent');
       await dash.eval(`document.querySelector('[data-chip="target"]').click()`);

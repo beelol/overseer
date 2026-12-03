@@ -709,7 +709,7 @@ describe('the usage-limit card', () => {
     expect(app.connection.calls('run.handoff').pop()).toEqual({ run_id: run, to: 'local' });
     expect(router.pushed.pop()).toEqual(routes.agent('run-local'));
   });
-  test('a switch is Continuity\'s card, with the account\'s logo and name', async () => {
+  test('a switch is Continuity\'s card, with the account\'s name', async () => {
     const { app, run } = await open('showcase');
     await arrive(app,
       makeEvent('turn_started', { turn: { n: 9, prompt: 'write the API' } }, { run_id: run }),

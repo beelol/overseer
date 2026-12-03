@@ -1,9 +1,9 @@
 import { useMemo } from 'react';
 import { View } from 'react-native';
 
-import { text, type conversation } from '@/model';
+import { agents, text, type conversation } from '@/model';
 import { Tap } from '@/motion';
-import { Button, ContinuityMark, Icon, Logo, makeStyles, Txt, type TxtTone } from '@/ui';
+import { Button, ContinuityMark, Icon, makeStyles, Txt, type TxtTone } from '@/ui';
 
 import { useSession, useSessionValue } from '@/session';
 
@@ -46,7 +46,7 @@ function SwitchCard({ id, row, to }: { readonly id: string; readonly row: conver
       <View style={styles.switchLine}>
         <Txt kind="small" tone="muted">{t.switchedTo}</Txt>
         <View style={styles.switchAccount}>
-          {to.harness ? <Logo name={to.harness} size="header" /> : null}
+          {to.harness ? <Icon name={agents.iconForHarness(to.harness)} size="sm" tone="muted" /> : null}
           <Txt testID={`${id}.account`} kind="label" numberOfLines={1} style={styles.words}>{to.account}</Txt>
         </View>
       </View>

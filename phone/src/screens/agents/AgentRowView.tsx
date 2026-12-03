@@ -4,7 +4,7 @@ import { View, type AccessibilityActionEvent } from 'react-native';
 import { text, type agents } from '@/model';
 import { Pulse, Tap } from '@/motion';
 import { useTheme } from '@/theme';
-import { Icon, Logo, makeStyles, Txt, type IconName } from '@/ui';
+import { Icon, makeStyles, Txt, type IconName } from '@/ui';
 
 import { StatusLine } from './StatusLine';
 import { SwipeAction } from './SwipeAction';
@@ -109,7 +109,7 @@ export const AgentRowView = memo(function AgentRowView({ row, stopping, canChang
             <View style={styles.line} />
           </View>
         ) : null}
-        <View style={styles.picture}>{row.logo ? <Logo name={row.logo} size={child ? 'header' : 'row'} /> : <Icon name={ICON[row.icon ?? ''] ?? 'hubot'} size="lg" tone="muted" />}</View>
+        <View style={styles.picture}><Icon name={ICON[row.icon ?? ''] ?? 'hubot'} size="lg" tone="muted" /></View>
         <View style={styles.texts}>
           <Txt testID={`${testID}.title`} kind={child ? 'label' : 'strong'} numberOfLines={1}>
             {row.label}

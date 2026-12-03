@@ -370,8 +370,8 @@ platforms start differently and meet at the same door.
 The app has two themes, light and dark. They follow the phone's system setting and change at once
 when it changes. They look the same as Overseer Light and Overseer Dark in VS Code, because both
 are generated from one source, `extension/design/tokens.js`: colors, type scale, spacing, radii
-and motion values. A check fails when a phone token differs from that source. Provider logos are
-the same files. What differs on purpose is what a phone needs: larger touch targets, the system
+and motion values. A check fails when a phone token differs from that source. Icons come
+from the same font. What differs on purpose is what a phone needs: larger touch targets, the system
 text size, and each platform's own conventions.
 
 ## Speed

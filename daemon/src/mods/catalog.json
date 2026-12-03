@@ -84,29 +84,53 @@
  {
   "id": "overtune",
   "repo": "github.com/beelol/overseer-mod-overtune",
-  "ref": "v8",
-  "commit": "079d8e0bf8684d9e9c2d80b5814a208f608e09b7",
-  "fingerprint": "6fecbdfff46c3766b62aa481d24eb2a984f1185ee011f8a9425596dd8e3a3a5b",
+  "ref": "v9",
+  "commit": "63727413c42f4d4f8066b533a08f30e76665766a",
+  "fingerprint": "46e63a87d304b6c39f305c264a82d7e681ad780981d535ecafe62c56bb1f5fbb",
   "files": [
    {
     "bytes": 433,
     "path": ".sources.lock",
-    "sha256": "ddf12887585f9e21d5e64cfe0ac8be641743b9c834547db1fc3196133e567308"
+    "sha256": "c52f6f6adf60b55c3451d3ba7adb391bd27f6fbc9d3a7ab80a7f563345c6cd0d"
    },
    {
-    "bytes": 21181,
+    "bytes": 22173,
     "path": ".sources/overtune/AGENTS.md",
-    "sha256": "d89380051e1e18b113d5c0a5d153afe2295b6c7a049d2579062eddeadd36d626"
+    "sha256": "6277ad726f44b748aaca9a3b85ab4265cafc1f292cab1782bcc61fced57b1f81"
    },
    {
     "bytes": 826,
     "path": "mod.toml",
-    "sha256": "999e0d94793a75ccd205964c4ffb121f109f9e286abdc3f2bfb1e200e79c2279"
+    "sha256": "007d24a9d8cfee6ad48fa47141e795748a6b989c84c1e846d5de57832dd9cd16"
    },
    {
     "bytes": 234,
     "path": "overtune-acknowledgment.md",
     "sha256": "f661274c440a7bd799a978ce174e0666fe5acc9547c9dba88ae6de662978a31d"
+   }
+  ]
+ },
+ {
+  "id": "rust-structure",
+  "repo": "github.com/beelol/overseer-mod-rust-structure",
+  "ref": "v1.0.0",
+  "commit": "d19a03c71679bddd2532366ab3172ae236a7e99d",
+  "fingerprint": "5a7ee1842a1c5a98ba8bfd1b114fea57b0c9cde046dccb210d92e7664c5aa511",
+  "files": [
+   {
+    "bytes": 32,
+    "path": ".sources.lock",
+    "sha256": "eab519cbae270cf06cb5e5f55b13e899c9c472f974414efe51bbdf0c686d7b39"
+   },
+   {
+    "bytes": 321,
+    "path": "mod.toml",
+    "sha256": "2e410673d1a462634fa8204ec9039ec60cefc2529c20432509d58cdc31e8cc25"
+   },
+   {
+    "bytes": 5526,
+    "path": "rules.md",
+    "sha256": "beaeb6a131feb1c01ee0d96eeba595cc6b05e6b9b87c8b5e74c710555e6f256a"
    }
   ]
  },

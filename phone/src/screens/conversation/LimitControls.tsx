@@ -3,7 +3,7 @@ import { ScrollView, View } from 'react-native';
 
 import { text, type AccountGroup, type conversation, type Profile } from '@/model';
 import { Tap } from '@/motion';
-import { Button, Icon, Logo, makeStyles, Sheet, Txt, useMinute } from '@/ui';
+import { Button, Icon, makeStyles, Sheet, Txt, useMinute } from '@/ui';
 
 import { byGroup, resetTime } from '../accounts/accounts';
 import { AccountTree, Checkbox } from '../accounts/AccountTree';
@@ -67,7 +67,7 @@ function AccountSelect({ id, accounts, groups, grouped, why, onPick, onCheck, wa
       grouped={grouped}
       groupCheck={(group) => (onCheck ? { checked: group.enabled, disabled: watch, label: group.name, onChange: (next) => check('group', group.id, next) } : undefined)}
       groupNote={(group) => (group.enabled ? undefined : ACCOUNTS.groupOff(group.name))}
-      renderAccount={(row, { group, logo }) => {
+      renderAccount={(row, { group }) => {
         const a = byId.get(row.id);
         if (!a) return null;
         const said0 = why(a, group);
@@ -82,7 +82,7 @@ function AccountSelect({ id, accounts, groups, grouped, why, onPick, onCheck, wa
             <Tap testID={`${id}.accounts.${a.id}`} accessibilityRole="button" accessibilityLabel={said ? `${a.name}, ${said}` : a.name}
               accessibilityState={{ disabled: said0 !== null, selected: a.next }} disabled={said0 !== null} haptic="selection" scales={false}
               onPress={() => onPick(a)} style={[styles.pick, said0 ? styles.off : null]}>
-              <Logo name={logo} />
+              <Icon name="account" size="lg" tone="muted" />
               <View style={styles.texts}>
                 <Txt kind="body" numberOfLines={1}>{a.name}</Txt>
                 {said ? <Txt kind="small" tone="muted">{said}</Txt> : null}

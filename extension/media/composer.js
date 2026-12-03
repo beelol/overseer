@@ -307,7 +307,7 @@
       if (!items.length) { mentions.hidden = true; mentionAt = -1; return; }
       mentionAt = m.at; mentionIndex = Math.min(mentionIndex, items.length - 1);
       mentions.replaceChildren(...items.map((a, i) => { const b = el('button', 'agent-mention' + (i === mentionIndex ? ' active' : '')); b.type = 'button'; b.setAttribute('role', 'option'); b.setAttribute('aria-selected', String(i === mentionIndex)); b.dataset.title = a.title;
-        b.append(a.harness ? ui.harnessMark(a.harness, 14) : ui.mark('sm'), el('span', 'agent-mention-title', a.title), el('span', 'agent-mention-hint', a.status || '')); b.addEventListener('mousedown', e => { e.preventDefault(); insertMention(a.title); }); return b; }));
+        b.append(a.harness ? ui.harnessMark(a.harness) : ui.mark('sm'), el('span', 'agent-mention-title', a.title), el('span', 'agent-mention-hint', a.status || '')); b.addEventListener('mousedown', e => { e.preventDefault(); insertMention(a.title); }); return b; }));
       mentions.hidden = false;
     }
     function insertMention(title) {
@@ -339,7 +339,7 @@
       runsOn.hidden = toOverseer() || form.routing === 'auto' || form.harness === 'generic' || !a;
       runsOn.textContent = a && !runsOn.hidden ? `Runs on ${a.label || a.name}` : '';
       runsOn.title = runsOn.textContent;
-      setChip(agentChip, form.routing === 'auto' ? 'sparkle' : ui.harnessMark(form.harness, 14), agentLabel, form.routing === 'auto' ? 'Selects an eligible account, agent, model and effort for each work unit' : [hx && `${ui.HARNESS[hx.harness]} ${hx.installed ? hx.version || '' : pinWords(hx)}`, a && `${a.label || a.name}: ${a.signedIn ? 'signed in' : 'not signed in'}`, a && ui.usageDetail(a.usage)].filter(Boolean).join('\n'));
+      setChip(agentChip, form.routing === 'auto' ? 'sparkle' : ui.harnessMark(form.harness), agentLabel, form.routing === 'auto' ? 'Selects an eligible account, agent, model and effort for each work unit' : [hx && `${ui.HARNESS[hx.harness]} ${hx.installed ? hx.version || '' : pinWords(hx)}`, a && `${a.label || a.name}: ${a.signedIn ? 'signed in' : 'not signed in'}`, a && ui.usageDetail(a.usage)].filter(Boolean).join('\n'));
       modelChip.hidden = toOverseer() || form.routing === 'auto' || form.harness === 'generic';
       const modelLabel = a?.modelCatalog?.models?.find(m => m.id === form.model)?.label || form.model || 'Default model';
       setChip(modelChip, 'package', modelLabel, form.model ? `Model: ${form.model}` : 'The harness default model');
@@ -352,7 +352,7 @@
       if (!toOverseer()) {
         const local = form.harness === 'opencode-serve';
         const label = form.routing === 'auto' ? agentLabel : form.harness === 'generic' ? 'Program' : `${local ? 'OpenCode' : ui.HARNESS[form.harness] || 'Agent'} · ${local ? modelChip.textContent.replace(/\s+$/, '') : modelLabel}`;
-        setChip(targetChip, form.routing === 'auto' ? 'sparkle' : ui.harnessMark(form.harness, 14), label, label + '\n' + agentChip.title + '\n' + modelChip.title);
+        setChip(targetChip, form.routing === 'auto' ? 'sparkle' : ui.harnessMark(form.harness), label, label + '\n' + agentChip.title + '\n' + modelChip.title);
       }
       fitChips();
       tools.refresh();
@@ -562,7 +562,7 @@
         if (hx.harness === 'generic' || !GROUPS[hx.harness] || (hx.harness === 'codex-app' && !data.showAppServer)) continue;
         items.push({ head: `${ui.HARNESS[hx.harness] || hx.harness}${hx.installed || pinnedTool(hx) ? '' : ' · not installed'}` });
         const accts = data.accounts.filter(a => (a.harnesses || []).includes(hx.harness));
-        for (const a of accts) items.push({ label: a.name, logo: ui.harnessMark(hx.harness, 14), hint: a.signedIn ? [a.account && a.account.email ? a.short : a.plan, ui.usageText(a.usage)].filter(Boolean).join(' · ') : window.AccountGroupsText.NOT_SIGNED_IN, checked: form.routing !== 'auto' && form.harness === hx.harness && form.account === a.id,
+        for (const a of accts) items.push({ label: a.name, logo: ui.harnessMark(hx.harness), hint: a.signedIn ? [a.account && a.account.email ? a.short : a.plan, ui.usageText(a.usage)].filter(Boolean).join(' · ') : window.AccountGroupsText.NOT_SIGNED_IN, checked: form.routing !== 'auto' && form.harness === hx.harness && form.account === a.id,
           title: `${a.label || a.name}: ${a.signedIn ? 'signed in' : 'not signed in'}${a.kind === 'follows-app' ? ' · follows the desktop app' : ''}` + '\n' + ui.usageDetail(a.usage), run: () => { form.routing = 'manual'; form.harness = hx.harness; form.account = a.id; if (!a.modelCatalog?.models?.some(m => m.id === form.model)) form.model = ''; save(); }, ...missing(hx),
           // Dimmed with why, and not choosable, while its group is off (AC-313).
           ...(a.unusable ? { disabled: true, hint: a.unusable, why: a.unusable } : {}) });
@@ -617,7 +617,7 @@
           const harnessId = label === 'Claude Code' ? 'claude' : label === 'OpenCode' ? 'opencode' : label === 'Antigravity' ? 'antigravity' : label === 'Program' ? 'generic' : 'codex';
           // The pinned version each agent runs (harness-pins.json), or how its install stands.
           const runs = label === 'Automatic selection' || label === 'Program' ? '' : pinWords(data.harnesses.find(h => h.harness === harnessId));
-          return { label, logo: label === 'Automatic selection' ? ui.icon('sparkle', 'sm') : ui.harnessMark(harnessId, 14), ...(runs ? { hint: runs } : {}), children };
+          return { label, logo: label === 'Automatic selection' ? ui.icon('sparkle', 'sm') : ui.harnessMark(harnessId), ...(runs ? { hint: runs } : {}), children };
         })];
       ui.menu(targetChip, grouped, { label: 'Agent', expanded });
     }

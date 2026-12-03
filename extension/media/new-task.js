@@ -69,7 +69,7 @@
     tiles($('repos'), 'Repository', repoItems, form.repo, (v, moving) => { if (v === '__browse__') { if (!moving) vscode.postMessage({ type: 'browse' }); return; } chooseRepo(v); persist(); vscode.postMessage({ type: 'branches', repo: v }); render(); });
     // Auto routing is unfinished in this build: offered only when its setting is on (AC-204).
     const autoTile = data.autoRouting && data.autoEnabled === true ? [{ value: '__auto__', title: 'Auto routing', icon: 'sparkle', sub: 'Picks the agent, model and effort per work unit', tip: 'Uses available signed-in accounts and local usage evidence' }] : [];
-    tiles($('harnesses'), 'Agent', [...autoTile, ...data.harnesses.map(h => ({ value: h.harness, title: h.label, logo: ui.harnessMark(h.harness, 16), sub: h.installed ? String(h.version || 'installed').split(' ')[0] : 'not installed', tip: [h.label, h.version, ...(h.hints || [])].filter(Boolean).join(' · '),
+    tiles($('harnesses'), 'Agent', [...autoTile, ...data.harnesses.map(h => ({ value: h.harness, title: h.label, logo: ui.harnessMark(h.harness), sub: h.installed ? String(h.version || 'installed').split(' ')[0] : 'not installed', tip: [h.label, h.version, ...(h.hints || [])].filter(Boolean).join(' · '),
       status: !h.installed ? { cls: 'off', text: 'not installed' } : blocked(h.harness) ? { cls: 'warn', text: 'offline' } : { cls: 'ok', text: 'ready' }, hints: h.hints, disabled: !h.installed || !!blocked(h.harness), why: h.installed ? blocked(h.harness) || '' : 'Not installed' }))], form.routing === 'auto' ? '__auto__' : form.harness,
       v => { form.routing = v === '__auto__' ? 'auto' : 'manual'; if (v !== '__auto__') form.harness = v; if (local()) { form.account = C.LOCAL_ACCOUNT; if (!/^ollama\//.test(form.model)) form.model = ''; } else if (/^ollama\//.test(form.model)) form.model = ''; const ok = compatible().some(a => a.id === form.account); if (!ok) form.account = (compatible().find(a => a.signedIn) || {}).id; persist(); render(); });
     const accounts = compatible();
@@ -80,7 +80,7 @@
     $('auto-preference').hidden = form.routing !== 'auto';
     $('preferred-harness').value = form.preferredHarness;
     $('model-wrap').hidden = form.routing === 'auto' || local();
-    tiles($('accounts'), 'Account', accounts.map(a => ({ value: a.id, title: a.name, logo: ui.providerMark(a.provider, 16), sub: (a.account && a.account.email ? a.short : [a.plan, a.kind === 'follows-app' ? 'desktop login' : ''].filter(Boolean).join(' · ')) || (a.signedIn ? 'signed in' : ''),
+    tiles($('accounts'), 'Account', accounts.map(a => ({ value: a.id, title: a.name, logo: ui.icon('account', 'sm'), sub: (a.account && a.account.email ? a.short : [a.plan, a.kind === 'follows-app' ? 'desktop login' : ''].filter(Boolean).join(' · ')) || (a.signedIn ? 'signed in' : ''),
       tip: `${a.label || a.name}: ${a.signedIn ? 'signed in' : 'not signed in'}${a.fingerprint ? ' · id ' + a.fingerprint : ''}${a.kind === 'follows-app' ? '\nFollows the desktop app login and changes when the app switches accounts' : '\nFixed account with its own credential folder'}`,
       status: a.signedIn ? { cls: 'ok', text: 'signed in' } : { cls: 'warn', text: 'not signed in' }, hints: [a.plan, a.fingerprint && 'id ' + a.fingerprint].filter(Boolean),
       disabled: !a.signedIn, why: a.signedIn ? '' : 'Sign in first' })), form.account, v => { form.account = v; persist(); render(); });

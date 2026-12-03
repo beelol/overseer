@@ -3,7 +3,7 @@
 // Rows come from the shared tree (AccountGroupsText.tree, or the side bar's own rows built from
 // it): groups, then providers, then accounts, each indented under its parent with a chevron that
 // expands and collapses it, its checkbox (a group's or an account's own switch, or, where a caller
-// says so, whether a task may use it), its icon or provider logo, its name and only the words a
+// says so, whether a task may use it), its icon, its name and only the words a
 // checkbox can't say ("signed out", "not installed", why it can't be picked).
 //
 // A row: { id, kind, label, description?, title?, icon?, logo? (provider id), dim?,
@@ -53,7 +53,7 @@
           box.addEventListener('click', e => { e.stopPropagation(); flip(r); });
           row.append(box);
         }
-        const mark = r.logo ? ui.providerMark(r.logo, 16) : ui.icon(r.icon || 'blank', 'sm');
+        const mark = ui.icon(r.icon || 'blank', 'sm');
         mark.classList?.add('atree-icon');
         row.append(mark, el('span', 'atree-label', r.label));
         // An account: its plan chip, then what a checkbox can't say, then its email in gray at the end.
