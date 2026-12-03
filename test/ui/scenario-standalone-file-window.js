@@ -247,31 +247,24 @@ function repository(dir) {
         hover = await until(() => page.evalWorkbench(`[...document.querySelectorAll('.monaco-hover-content, .monaco-hover .hover-contents')].map(e => e.textContent).join(' ')`), text => /interface User/.test(text || ''), 15000, 300);
       }
       const shot = await page.screenshot(path.join(s.evidence, 'file-window-typescript.png'));
-      return { underlined, hover, shot };
+      return { underlined, hover, shot, point };
     });
     check('TypeScript underlines the type error in the File window (strict tsconfig found without a workspace file)', lint.underlined > 0, lint);
     check('a hover shows the imported type from the project', /interface User/.test(lint.hover || ''), lint);
+    // ⌘-click on the imported name: go to definition (a hidden window takes the pointer, not keys).
     const jumped = await inFiles(async page => {
-      await page.evalWorkbench(`document.querySelector('.monaco-editor textarea')?.focus()`);
-      await page.key('Home');
-      for (let i = 0; i < 10; i++) await page.key('ArrowRight');
-      await page.call('Input.dispatchKeyEvent', { type: 'rawKeyDown', windowsVirtualKeyCode: 123, key: 'F12', code: 'F12' }, page.workbench);
-      await page.call('Input.dispatchKeyEvent', { type: 'keyUp', windowsVirtualKeyCode: 123, key: 'F12', code: 'F12' }, page.workbench);
+      const { x, y } = lint.point;
+      for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
+        await page.call('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: 1, modifiers: 4 }, page.workbench);
+      }
       return until(async () => (await where()).elsewhere.find(t => t.active && t.label === 'user.ts · Fix sign-in'), Boolean, 15000, 200);
     });
     check('jump to definition opens the target in the File window, not a slot', !!jumped && !(await strayInMain()).length, { jumped, strays: await strayInMain() });
 
-    // Pictures: the File window's open files, two agents' tabs; the main window untouched.
-    await inFiles(async page => {
-      const press = (type, key, code, keyCode) => page.call('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode: keyCode, modifiers: 2 }, page.workbench);
-      await press('rawKeyDown', 'Control', 'ControlLeft', 17);
-      await press('rawKeyDown', 'Tab', 'Tab', 9);
-      await press('keyUp', 'Tab', 'Tab', 9);
-      await new Promise(resolve => setTimeout(resolve, 800));
-      await page.screenshot(path.join(s.evidence, 'file-window-two-agents.png'));
-      await page.key('Escape');
-      await press('keyUp', 'Control', 'ControlLeft', 17);
-    });
+    // Pictures: the File window showing a second agent's file; the main window untouched.
+    await host.command('overseer.files.openBeside', [{ runId: search, path: 'src/main.ts', line: 1 }]);
+    await until(async () => (await where()).elsewhere.find(t => t.active && t.label === 'main.ts · Add order search'), Boolean, 10000, 200);
+    await inFiles(page => page.screenshot(path.join(s.evidence, 'file-window-second-agent.png')));
     await s.screenshot('main-window-after-every-route');
 
     // ---------- 4. Never a non-piece in a main group for long.
