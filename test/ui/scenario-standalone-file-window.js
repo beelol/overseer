@@ -329,6 +329,7 @@ function repository(dir) {
 
     // An Agent chat pop-out: its own window, with no tab row; then it goes back.
     const before = new Set((await auxPages()).map(page => page.targetId));
+    await s.selectRun(signIn);
     const chatTab = await s.agentView(signIn, { view: 'chat' });
     await chatTab.waitFor(`(() => { const b = document.getElementById('agent-chat-window'); return !!b && !b.hidden && !!b.getClientRects().length; })()`, 20000);
     await chatTab.eval(`document.getElementById('agent-chat-window').click()`);
