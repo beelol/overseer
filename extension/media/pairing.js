@@ -80,7 +80,7 @@
   function renderPairButton() {
     const s = access?.state;
     $('pair').textContent = s === 'off' ? 'Turn On and Pair' : 'Pair a Phone';
-    $('pair').disabled = s === 'waiting' || s === 'unavailable';
+    $('pair').disabled = s === 'waiting' || s === 'unavailable' || s === 'loading';
     $('idle-text').textContent = s === 'waiting' ? 'A code can be made once Tailscale is connected on this Mac.'
       : s === 'off' ? 'Phone access is off. Pairing turns it on, then shows a code to scan or type on the phone.'
         : 'Show a code to scan or type on the phone. Each code works once.';
@@ -93,6 +93,7 @@
     box.dataset.state = a.state;
     $('access-title').textContent = `Phone access: ${a.title}`;
     $('access-detail').textContent = a.detail;
+    $('access-detail').hidden = !a.detail;
     const toggle = $('access-toggle');
     toggle.hidden = !a.toggle;
     toggle.disabled = false;
@@ -208,7 +209,7 @@
     const list = $('device-list');
     const n = access.devices.length;
     $('devices-count').textContent = n ? String(n) : '';
-    $('devices-empty').hidden = n > 0 || access.state === 'unavailable';
+    $('devices-empty').hidden = n > 0 || access.state === 'unavailable' || access.state === 'loading';
     list.replaceChildren(...access.devices.map(deviceCard));
     document.body.dataset.devices = String(n);
   }

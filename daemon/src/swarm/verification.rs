@@ -293,7 +293,10 @@ fn run_inner(plan: &VerificationPlan) -> Result<VerificationOutcome> {
             })
         }
     };
-    let deadline = Instant::now() + Duration::from_secs(10);
+    // Ten seconds; a test that holds its verifier at a gate puts this out of reach.
+    let limit = crate::test_hooks::var("OVERSEER_TEST_SWARM_VERIFIER_DEADLINE_MS").ok()
+        .and_then(|ms| ms.parse().ok()).map(Duration::from_millis).unwrap_or(Duration::from_secs(10));
+    let deadline = Instant::now() + limit;
     let (status, exit_code) = loop {
         match child.try_wait() {
             Ok(Some(exit)) => {

@@ -36,10 +36,9 @@ test('one phone with two sessions is one phone; a revoked or absent phone is not
   assert.strictEqual(t.statusBar(s).phones, 1);
   assert.strictEqual(t.statusBar(s).text, '$(device-mobile) 1 phone');
 });
-test('with no daemon, or a daemon without phone access, the item is hidden', () => {
+test('with no daemon, or before the daemon says, the item is hidden', () => {
   assert.strictEqual(t.statusBar(status(), { online: false }).show, false);
   assert.strictEqual(t.statusBar(undefined, { online: true }).show, false);
-  assert.strictEqual(t.statusBar(status(), { available: false }).show, false);
   assert.strictEqual(t.statusBar(status()).show, true);
 });
 test('the tooltip names the phones, the paired count and the notifications switch', () => {
@@ -105,7 +104,14 @@ test('the Phone Access window: off, on over the local network or Tailscale, and 
   const waiting = t.accessPanel(status({ enabled: false, mode: 'tailnet', state: 'waiting_for_tailscale' }), { now: NOW });
   assert.deepStrictEqual([waiting.state, waiting.title, waiting.toggle], ['waiting', 'Waiting for Tailscale', 'off']);
   assert.strictEqual(t.accessPanel(undefined, { online: false }).state, 'unavailable');
-  assert.strictEqual(t.accessPanel(status(), { available: false }).toggle, null);
+  // Before the daemon's first answer the window says it is asking; when the daemon fails, only Unavailable.
+  const asking = t.accessPanel(undefined, { online: true });
+  assert.deepStrictEqual([asking.state, asking.title, asking.toggle], ['loading', 'Checking', null]);
+  const failed = t.accessPanel(undefined, { online: true, failed: true });
+  assert.deepStrictEqual([failed.state, failed.title, failed.detail, failed.toggle], ['unavailable', 'Unavailable', '', null]);
+  assert.doesNotMatch(JSON.stringify(t.accessPanel(undefined, { failed: true, problem: 'database is locked' })), /database is locked/, 'a daemon error never reaches the window');
+  assert.strictEqual(t.accessPanel(status(), { failed: true }).state, 'on', 'a known status still shows after a failed refresh');
+  for (const panel of [asking, failed]) assert.doesNotMatch(panel.detail, /Restart the daemon/);
 });
 test('the Phone Access window lists paired phones (connected first) with every AC-119 detail, and addresses asking to be allowed', () => {
   const s = status({ address_requests: [{ address: '100.64.0.2', request: 'r1' }], devices: [

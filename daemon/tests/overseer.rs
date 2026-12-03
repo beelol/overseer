@@ -3230,6 +3230,10 @@ fn ac198_quiet_and_bounded() {
     let d = overseer_daemon_with_capture_gate(&mode_file, &capture);
     d.call("overseer.session", json!({}));
     d.call("agent.cadence", json!({"cadence": "off", "by": "owner"}));
+    // Every agent's end is owed a report, written in a check-in turn once its 30-second grace is
+    // over. On a busy Mac that turn fell inside the idle window below (an extra "check_in" turn);
+    // the reports are not this test's subject, so their grace is out of reach here.
+    sql(&d, "INSERT OR REPLACE INTO meta(key, value) VALUES('overseer.grace_ms', '86400000');");
     d.call("overseer.send", json!({"text": "What is everyone doing?", "surface": "ctl", "harness": "claude"}));
     wait_overseer_idle(&d, 30);
     // Twenty findings in three seconds: one turn. (A watcher's token files them directly.)

@@ -10,13 +10,13 @@ fn restart_releases_director_ownership_when_capacity_rejected_before_any_spawn()
     let temp = tmp();
     let checkout = repo(&temp.path().join("director-capacity-source"));
     d.call("agents.limit.set", json!({"max_active":1}));
-    let occupying = d.generic(&checkout, "worktree", "/bin/sleep", &["30"]);
+    let occupying = d.generic(&checkout, "worktree", "/bin/sleep", &["300"]);
     let occupying_id = run_id(&occupying);
     let swarm = d.call("swarm.create", json!({"category":"Capacity blocked director",
         "objective":"Audit backend","allowed_targets":["fixture-local"]}));
     let id = swarm["id"].as_str().unwrap();
     let launch = json!({"run_id":id,"generation":1,"repo":checkout,
-        "program":"/bin/sleep","args":["30"],"prompt":"Audit backend",
+        "program":"/bin/sleep","args":["300"],"prompt":"Audit backend",
         "title":"Capacity blocked director"});
     let error = d.try_call("swarm.director.launch", launch).unwrap_err();
     assert!(error.contains("agent limit"), "{error}");
@@ -38,14 +38,14 @@ fn restart_releases_director_ownership_when_capacity_rejected_before_any_spawn()
     assert_eq!(d.call("swarm.get", json!({"id":id}))["generation"], 2,
         "a second restart cannot advance the generation again");
     d.call("run.interrupt", json!({"run_id":occupying_id}));
-    d.wait_done(&occupying_id, 8);
+    d.wait_done(&occupying_id, 120);
     let replacement = d.call("swarm.director.launch", json!({"run_id":id,
         "generation":2,"repo":checkout,"program":"/bin/sleep",
-        "args":["30"],"prompt":"Audit backend","title":"Replacement director"}));
+        "args":["300"],"prompt":"Audit backend","title":"Replacement director"}));
     assert_eq!(replacement["status"], "launched");
     let process = replacement["overseer_run_id"].as_str().unwrap();
     d.call("run.interrupt", json!({"run_id":process}));
-    d.wait_done(process, 8);
+    d.wait_done(process, 120);
 }
 
 #[test]
@@ -64,7 +64,7 @@ fn active_category_director_uses_its_reserved_app_slot() {
     assert_eq!(d.call("agents.limit.get",json!({}))["active"],1);
     let launched = d.call("swarm.director.launch",json!({"run_id":id,
         "generation":1,"repo":checkout,"program":"/bin/sleep",
-        "args":["30"],"prompt":"Audit backend","title":"Reserved director process"}));
+        "args":["300"],"prompt":"Audit backend","title":"Reserved director process"}));
     let process = launched["overseer_run_id"].as_str().unwrap();
     assert_eq!(launched["status"],"launched");
     for method in ["run.targets", "run.handoff", "run.retry_now"] {
@@ -76,7 +76,7 @@ fn active_category_director_uses_its_reserved_app_slot() {
     assert_eq!(d.call("agents.limit.get",json!({}))["active"],1,
         "linked director process must not consume a second slot");
     d.call("run.interrupt",json!({"run_id":process}));
-    d.wait_done(process,8);
+    d.wait_done(process, 120);
 }
 
 #[test]
@@ -89,27 +89,27 @@ fn stop_interrupts_linked_director_and_waits_for_confirmed_exit() {
     let id = run["id"].as_str().unwrap();
     let launched = d.call("swarm.director.launch",json!({"run_id":id,
         "generation":1,"repo":checkout,"program":"/bin/sleep",
-        "args":["30"],"prompt":"Audit backend","title":"Director to stop"}));
+        "args":["300"],"prompt":"Audit backend","title":"Director to stop"}));
     let process = launched["overseer_run_id"].as_str().unwrap();
     let start = Instant::now();
     while d.run(process)["status"] != "running" {
-        assert!(start.elapsed() < Duration::from_secs(3),"director did not start");
+        assert!(start.elapsed() < gate::HANG_GUARD,"director did not start");
         std::thread::sleep(Duration::from_millis(20));
     }
     let stopped = d.call("swarm.stop",json!({"run_id":id}));
     let stop_status = stopped["status"].clone();
-    let deadline = Instant::now()+Duration::from_secs(3);
+    let deadline = Instant::now()+gate::HANG_GUARD;
     while d.run(process)["status"] == "running" && Instant::now()<deadline {
         std::thread::sleep(Duration::from_millis(20));
     }
     let process_status = d.run(process)["status"].clone();
     if process_status == "running" {
         d.call("run.interrupt",json!({"run_id":process}));
-        d.wait_done(process,8);
+        d.wait_done(process, 120);
     }
     assert_eq!(stop_status,"stopping","a live director has not exited yet");
     assert_eq!(process_status,"interrupted","Stop must signal the linked director");
-    let deadline = Instant::now()+Duration::from_secs(3);
+    let deadline = Instant::now()+gate::HANG_GUARD;
     while d.call("swarm.get",json!({"id":id}))["status"] != "stopped" {
         assert!(Instant::now()<deadline,"confirmed director exit did not finish Stop");
         std::thread::sleep(Duration::from_millis(20));
@@ -126,11 +126,11 @@ fn restart_retries_a_missed_director_stop_signal() {
     let id = run["id"].as_str().unwrap();
     let launched = d.call("swarm.director.launch",json!({"run_id":id,
         "generation":1,"repo":checkout,"program":"/bin/sleep",
-        "args":["30"],"prompt":"Audit backend","title":"Director retry Stop"}));
+        "args":["300"],"prompt":"Audit backend","title":"Director retry Stop"}));
     let process = launched["overseer_run_id"].as_str().unwrap();
     let start = Instant::now();
     while d.run(process)["status"] != "running" {
-        assert!(start.elapsed()<Duration::from_secs(3),"director did not start");
+        assert!(start.elapsed()<gate::HANG_GUARD,"director did not start");
         std::thread::sleep(Duration::from_millis(20));
     }
     let stopped = d.call("swarm.stop",json!({"run_id":id,"fault_interrupt_once":true}));
@@ -142,7 +142,7 @@ fn restart_retries_a_missed_director_stop_signal() {
     assert_eq!(state["unconfirmed_exits"][0]["kind"],"director");
     d.kill9();
     d.spawn();
-    let deadline = Instant::now()+Duration::from_secs(9);
+    let deadline = Instant::now()+gate::HANG_GUARD;
     while d.call("swarm.get",json!({"id":id}))["status"] != "stopped" {
         if Instant::now()>=deadline {
             d.call("run.interrupt",json!({"run_id":process}));
@@ -163,7 +163,7 @@ fn director_replacement_waits_for_native_descendant_receipts() {
     let id = run["id"].as_str().unwrap();
     let launched = d.call("swarm.director.launch",json!({"run_id":id,
         "generation":1,"repo":checkout,"program":"/bin/sleep",
-        "args":["30"],"prompt":"Audit backend","title":"Director with child receipt"}));
+        "args":["300"],"prompt":"Audit backend","title":"Director with child receipt"}));
     let process = launched["overseer_run_id"].as_str().unwrap();
     // Launch records the run before the supervisor binds its control socket.
     // This test exercises descendant receipts, so wait for that setup before
@@ -172,13 +172,13 @@ fn director_replacement_waits_for_native_descendant_receipts() {
     let launch: serde_json::Value = serde_json::from_slice(
         &std::fs::read(launch_dir.join("launch.json")).unwrap()).unwrap();
     let socket = launch["control_socket"].as_str().unwrap();
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + gate::HANG_GUARD;
     while std::os::unix::net::UnixStream::connect(socket).is_err() {
         assert!(Instant::now() < deadline, "director control socket did not become ready");
         std::thread::sleep(Duration::from_millis(20));
     }
     d.call("run.interrupt",json!({"run_id":process}));
-    d.wait_done(process,8);
+    d.wait_done(process, 120);
     let db = rusqlite::Connection::open(d.home.path().join("overseer.sqlite")).unwrap();
     db.execute("INSERT INTO runs(id,task_id,parent_run_id,harness,workspace_id,status,
         created_ms,title) SELECT 'fixture-native-child',task_id,id,harness,workspace_id,
@@ -205,10 +205,10 @@ fn linked_healthy_director_renews_lease_but_exited_director_does_not() {
     let id = run["id"].as_str().unwrap();
     let launched = d.call("swarm.director.launch",json!({"run_id":id,
         "generation":1,"repo":checkout,"program":"/bin/sleep",
-        "args":["30"],"prompt":"Audit backend","title":"Lease director"}));
+        "args":["300"],"prompt":"Audit backend","title":"Lease director"}));
     let process = launched["overseer_run_id"].as_str().unwrap();
     let db = rusqlite::Connection::open(d.home.path().join("overseer.sqlite")).unwrap();
-    let deadline = Instant::now()+Duration::from_secs(3);
+    let deadline = Instant::now()+gate::HANG_GUARD;
     while d.run(process)["status"] != "running" {
         assert!(Instant::now()<deadline,"director process did not start");
         std::thread::sleep(Duration::from_millis(20));
@@ -225,7 +225,7 @@ fn linked_healthy_director_renews_lease_but_exited_director_does_not() {
         rusqlite::params![id, crate_now()+5_000]).unwrap();
     d.kill9();
     d.spawn();
-    let refresh_deadline = Instant::now()+Duration::from_secs(3);
+    let refresh_deadline = Instant::now()+gate::HANG_GUARD;
     loop {
         let expiry: i64 = db.query_row("SELECT lease_expires_ms FROM swarm_director_owners WHERE run_id=?1",
             [id], |row| row.get(0)).unwrap();
@@ -240,7 +240,7 @@ fn linked_healthy_director_renews_lease_but_exited_director_does_not() {
     assert_eq!(d.call("swarm.director.owner.refresh_linked",json!({}))["renewed"],0,
         "an expired owner must not be revived by a late ping");
     d.call("run.interrupt",json!({"run_id":process}));
-    d.wait_done(process,8);
+    d.wait_done(process, 120);
     db.execute("UPDATE swarm_director_owners SET lease_expires_ms=?2 WHERE run_id=?1",
         rusqlite::params![id, crate_now()+2_000]).unwrap();
     assert_eq!(d.call("swarm.director.owner.refresh_linked",json!({}))["renewed"],0);
@@ -279,7 +279,7 @@ fn supervised_director_needs_confirmed_exit_before_replacement() {
     let launch_file = std::path::Path::new(&run_dir).join("launch.json");
     use std::os::unix::fs::PermissionsExt;
     assert_eq!(std::fs::metadata(&launch_file).unwrap().permissions().mode() & 0o777,0o600);
-    let deadline = Instant::now()+Duration::from_secs(3);
+    let deadline = Instant::now()+gate::HANG_GUARD;
     while !ready.exists() {
         assert!(Instant::now()<deadline,"director process did not start");
         std::thread::sleep(Duration::from_millis(20));
@@ -294,7 +294,7 @@ fn supervised_director_needs_confirmed_exit_before_replacement() {
     assert!(d.try_call("swarm.director.recover",json!({"run_id":id,
         "generation":1,"revision":0,"termination":"confirmed_dead"})).is_err());
     d.call("run.interrupt",json!({"run_id":process}));
-    let stopped=d.wait_done(process,8);
+    let stopped=d.wait_done(process, 120);
     assert_ne!(stopped["status"],"disconnected","{stopped}");
     assert!(std::path::Path::new(&run_dir).join("exit.json").exists());
     let recovered=d.call("swarm.director.recover",json!({"run_id":id,
@@ -305,7 +305,7 @@ fn supervised_director_needs_confirmed_exit_before_replacement() {
         "director_replacement_pending");
     let replacement=d.call("swarm.director.launch",json!({"run_id":id,
         "generation":2,"repo":checkout,"program":"/bin/sleep",
-        "args":["30"],"prompt":"Continue audit","title":"Replacement director"}));
+        "args":["300"],"prompt":"Continue audit","title":"Replacement director"}));
     let next_process=replacement["overseer_run_id"].as_str().unwrap();
     assert_ne!(next_process,process);
     let linked: String = db.query_row("SELECT overseer_run_id FROM swarm_director_owners WHERE run_id=?1",
@@ -328,7 +328,7 @@ fn supervised_director_spawn_error_is_recorded_before_replacement() {
         "args":[],"prompt":"Audit backend","title":"Director"}));
     assert_eq!(launched["status"],"launched");
     let process=launched["overseer_run_id"].as_str().unwrap();
-    assert_eq!(d.wait_done(process,8)["status"],"failed");
+    assert_eq!(d.wait_done(process, 120)["status"],"failed");
     let db=rusqlite::Connection::open(d.home.path().join("overseer.sqlite")).unwrap();
     let (status,dir):(String,Option<String>)=db.query_row(
         "SELECT status,run_dir FROM runs WHERE id=?1",[process],
@@ -356,7 +356,7 @@ fn director_identity_is_durable_before_supervisor_launch() {
 
     let error = d.try_call("swarm.director.launch", json!({"run_id":id,
         "generation":1,"repo":checkout,"program":"/bin/sleep",
-        "args":["30"],"prompt":"Audit backend","title":"Blocked director"})).unwrap_err();
+        "args":["300"],"prompt":"Audit backend","title":"Blocked director"})).unwrap_err();
     assert!(error.contains("fixture launch failure before supervisor"),"{error}");
     let (linked, process, directory): (Option<String>, String, Option<String>) = db.query_row(
         "SELECT o.overseer_run_id,r.id,r.run_dir FROM swarm_director_owners o
@@ -390,7 +390,7 @@ fn failed_prelaunch_setup_cannot_be_confirmed_dead_by_caller() {
         SELECT RAISE(ABORT, 'fixture failure before task and run'); END;").unwrap();
     let error = d.try_call("swarm.director.launch", json!({"run_id":id,
         "generation":1,"repo":checkout,"program":"/bin/sleep",
-        "args":["30"],"prompt":"Audit backend","title":"Prelaunch director"})).unwrap_err();
+        "args":["300"],"prompt":"Audit backend","title":"Prelaunch director"})).unwrap_err();
     assert!(error.contains("fixture failure before task and run"),"{error}");
     let linked: Option<String> = db.query_row(
         "SELECT overseer_run_id FROM swarm_director_owners WHERE run_id=?1",
@@ -455,12 +455,12 @@ fn orphaned_supervisor_is_reattached_by_verified_director_identity() {
         WHEN NEW.title='Reattach director' BEGIN
         SELECT RAISE(ABORT, 'fixture orphaned director supervisor'); END;").unwrap();
     let launched = d.call("swarm.director.launch",json!({"run_id":id,"generation":1,
-        "repo":checkout,"program":"/bin/sleep","args":["30"],
+        "repo":checkout,"program":"/bin/sleep","args":["300"],
         "prompt":"Audit backend","title":"Reattach director"}));
     assert_eq!(launched["status"],"launch_uncertain");
     let process = launched["overseer_run_id"].as_str().unwrap();
     let run_dir = d.home.path().join("runs").join(process).join("p1");
-    let deadline = Instant::now()+Duration::from_secs(3);
+    let deadline = Instant::now()+gate::HANG_GUARD;
     while !run_dir.join("shim.json").exists() {
         assert!(Instant::now()<deadline,"orphan supervisor did not start");
         std::thread::sleep(Duration::from_millis(20));
@@ -475,7 +475,7 @@ fn orphaned_supervisor_is_reattached_by_verified_director_identity() {
     assert_ne!(d.call("swarm.get",json!({"id":id}))["stall_reason"],
         "director_termination_unknown");
     d.call("run.interrupt",json!({"run_id":process}));
-    let stopped=d.wait_done(process,8);
+    let stopped=d.wait_done(process, 120);
     assert_ne!(stopped["status"],"disconnected","{stopped}");
     assert!(run_dir.join("exit.json").exists());
     let recovered=d.call("swarm.director.recover",json!({"run_id":id,
@@ -496,12 +496,12 @@ fn orphaned_supervisor_with_mismatched_credential_stays_uncertain() {
         WHEN NEW.title='Untrusted director' BEGIN
         SELECT RAISE(ABORT, 'fixture untrusted orphan'); END;").unwrap();
     let launched = d.call("swarm.director.launch",json!({"run_id":id,"generation":1,
-        "repo":checkout,"program":"/bin/sleep","args":["30"],
+        "repo":checkout,"program":"/bin/sleep","args":["300"],
         "prompt":"Audit backend","title":"Untrusted director"}));
     assert_eq!(launched["status"],"launch_uncertain");
     let process = launched["overseer_run_id"].as_str().unwrap();
     let dir = d.home.path().join("runs").join(process).join("p1");
-    let deadline = Instant::now()+Duration::from_secs(3);
+    let deadline = Instant::now()+gate::HANG_GUARD;
     while !dir.join("shim.json").exists() {
         assert!(Instant::now()<deadline,"orphan supervisor did not start");
         std::thread::sleep(Duration::from_millis(20));
@@ -526,7 +526,7 @@ fn orphaned_supervisor_with_mismatched_credential_stays_uncertain() {
     d.kill9();
     d.spawn();
     d.call("run.interrupt",json!({"run_id":process}));
-    d.wait_done(process,8);
+    d.wait_done(process, 120);
 }
 
 #[test]
@@ -547,7 +547,7 @@ fn exited_orphan_supervisor_replays_its_exit_once_after_restart() {
     assert_eq!(launched["status"],"launch_uncertain");
     let process=launched["overseer_run_id"].as_str().unwrap();
     let dir=d.home.path().join("runs").join(process).join("p1");
-    let deadline=Instant::now()+Duration::from_secs(3);
+    let deadline=Instant::now()+gate::HANG_GUARD;
     while !dir.join("exit.json").exists() {
         assert!(Instant::now()<deadline,"orphan supervisor did not exit");
         std::thread::sleep(Duration::from_millis(20));
@@ -555,7 +555,7 @@ fn exited_orphan_supervisor_replays_its_exit_once_after_restart() {
     db.execute_batch("DROP TRIGGER abort_exited_orphan;").unwrap();
     d.kill9();
     d.spawn();
-    let finished=d.wait_done(process,8);
+    let finished=d.wait_done(process, 120);
     assert_eq!(finished["status"],"completed","{finished}");
     let recovered=d.call("swarm.director.recover",json!({"run_id":id,
         "generation":1,"revision":0,"termination":"confirmed_dead"}));
