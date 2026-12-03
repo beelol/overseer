@@ -15,13 +15,23 @@ const { Session, makeRepo, latestVsix, delay, until, repoRoot } = require('./har
   const check = (name, ok, detail) => { result.checks.push({ name, ok: !!ok, detail }); s.note(`${ok ? 'PASS' : 'FAIL'} ${name}`, detail); };
   const recorded = path.join(repoRoot, 'fixtures/transcripts/antigravity'), agy = path.join(s.root, 'agy'), signedOut = path.join(s.root, 'signed-out');
   fs.writeFileSync(signedOut, '');
-  fs.writeFileSync(agy, `#!/bin/sh
-case "$1" in
-  --version) echo 1.5.21; exit 0 ;;
-  models) if [ -e "${signedOut}" ]; then cat "${recorded}/models-signed-out.stderr.txt" >&2; exit 1; fi; cat "${recorded}/models.stdout.txt"; exit 0 ;;
-esac
-echo hi > hello.txt
-sed "s#{{CWD}}#$PWD/hello.txt#g" "${recorded}/tool-write.jsonl"
+  // The recorded path stands for the file it writes here. A streamed reply can hold it in pieces, so
+  // each step's pieces are joined, filled in and sent as one.
+  fs.writeFileSync(agy, `#!/usr/bin/env node
+const fs = require('fs'), path = require('path'), at = ${JSON.stringify(recorded)};
+const read = f => fs.readFileSync(path.join(at, f), 'utf8');
+if (process.argv[2] === '--version') { console.log('1.5.21'); process.exit(0); }
+if (process.argv[2] === 'models') {
+  if (fs.existsSync(${JSON.stringify(signedOut)})) { process.stderr.write(read('models-signed-out.stderr.txt')); process.exit(1); }
+  process.stdout.write(read('models.stdout.txt')); process.exit(0);
+}
+const file = path.join(process.cwd(), 'hello.txt');
+fs.writeFileSync(file, 'hi\\n');
+const rows = read('tool-write.jsonl').trim().split('\\n').map(l => JSON.parse(l)), first = {};
+for (const { step_update: u } of rows) if (u && u.text_delta) {
+  if (first[u.step_index]) { first[u.step_index].text_delta += u.text_delta; u.text_delta = ''; } else first[u.step_index] = u;
+}
+for (const r of rows) console.log(JSON.stringify(r).split('{{CWD}}').join(file));
 `, { mode: 0o755 });
   /** A readable crop of one element of a webview, with a margin, once its opening animation ended. */
   const crop = async (frame, selector, label, pad = 12) => {
