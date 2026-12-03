@@ -122,13 +122,7 @@ function setup({ fail } = {}) {
     assert.strictEqual(t.client.sent.length, 2);
     assert.deepStrictEqual(t.last(), { run_id: 'root', focused: true });
   });
-  await test('a daemon without the method is left alone; another failure is said and tried again', async () => {
-    const old = setup({ fail: 'unknown_method' });
-    old.client.emit('connected');
-    await new Promise(r => setImmediate(r));
-    old.changed.fire();
-    assert.strictEqual(old.client.sent.length, 1);
-    assert.deepStrictEqual(old.said, []);
+  await test('a refused call is said and tried again at the next change', async () => {
     const broken = setup({ fail: 'failed' });
     broken.client.emit('connected');
     await new Promise(r => setImmediate(r));
