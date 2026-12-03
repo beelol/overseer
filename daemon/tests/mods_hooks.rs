@@ -3,12 +3,18 @@
 //! applied to the launch; the blocklist refuses dangerous steps at install with a clear reason.
 //! Synthetic harnesses only (fixtures/fake-harness/hooks-cli.js); no model, login or network.
 mod common;
+#[path = "common/ollama.rs"]
+mod ollama;
+#[path = "common/world.rs"]
+mod world;
 use common::*;
+use ollama::Ollama;
 use serde_json::{json, Value};
 use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
+use world::World;
 
 const LOG_SH: &str = "#!/bin/sh\nread -r line\nprintf '{}'\n";
 
@@ -319,7 +325,13 @@ files = ["{}"]
 #[test]
 fn the_app_server_and_serve_transports_call_the_same_hooks_in_order() {
     let t = tmp();
-    let d = Daemon::start(&[
+
+    // A made-up Ollama and machine: never the Mac's own models, whose load decided this test.
+    let ollama = Ollama::start();
+    ollama.install(ollama::qwen3_coder_30b()).install(ollama::qwen3_coder_30b_64k());
+    let world = World::new();
+
+    let d = world.start(&ollama.url(), &[
         ("OVERSEER_TEST_AUTO_DISABLED", "1"),
         ("OVERSEER_TEST_FLAGSHIP_DEFAULTS", "off"),
         ("OVERSEER_CODEX_PATH", repo_root().join("fixtures/fake-harness/codex-app-fixture.js").to_str().unwrap()),

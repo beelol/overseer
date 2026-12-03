@@ -52,21 +52,21 @@
     },
     "opencode": {
       "name": "OpenCode",
-      "version": "1.15.13",
-      "reports": "1.15.13",
+      "version": "1.19.6",
+      "reports": "1.19.6",
       "platforms": {
         "darwin-arm64": {
           "package": "opencode-darwin-arm64",
-          "package_version": "1.15.13",
-          "integrity": "sha512-/6LSBPUdhNdev0JwOOZePOS8QSrH5XPj2bCkZUeoSyab3i0VMFlbW1hyi93pvsyEFd68OwThoAcy9I4f6TGslQ==",
+          "package_version": "1.19.6",
+          "integrity": "sha512-GZjEsOTlr/e8fUF+lsFtTJGNIyHfUZcN9+iN6uXAbsH6t1PJABZrWE+5Lu2raX7g/EUXXCCB9NJ9L0AyMcWkKA==",
           "binary": "bin/opencode",
           "os": "darwin",
           "cpu": "arm64"
         },
         "darwin-x64": {
           "package": "opencode-darwin-x64",
-          "package_version": "1.15.13",
-          "integrity": "sha512-Qzthj88M8ieMhzuhOi1al6MU0SVyBWWKLtKkmjDabotn+XSlg1dfA2T1Pap5RqV9Z8rH+6LEt4hP4SNFrJGaew==",
+          "package_version": "1.19.6",
+          "integrity": "sha512-70AIcsjh9ywsh+cuRmSkMziKm/doJ0u9J/5BvU/ZCBpRYPWlKupGNWFRNua3xfjMqSjGuAmbQI2HjFpN+1OPyg==",
           "binary": "bin/opencode",
           "os": "darwin",
           "cpu": "x64"
