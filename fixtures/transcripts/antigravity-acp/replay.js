@@ -9,7 +9,10 @@
 //
 // The recordings' folder ({{CWD}}) becomes the folder it runs in. With a file named `signed-out` in
 // $HOME, or AGY_REPLAY_SIGNED_OUT=1, a session cannot start, as agy answered when signed out
-// (signed-out.jsonl). With
+// (signed-out.jsonl). With AGY_REPLAY_MODE_CHANGE set to one of agy's mode ids, agy's recorded
+// `current_mode_update` to that mode is sent before each prompt's answer, as when agy changes its
+// own mode. With AGY_REPLAY_EFFORT_CHANGE set to one of agy's thought levels, agy's recorded
+// `config_option_update` showing that level (thought-level.jsonl) is sent the same way. With
 // AGY_REPLAY_LOG set, each process's home folder, arguments and OVERSEER_* variable names, and every
 // message it receives, are added to that file.
 'use strict';
@@ -22,7 +25,7 @@ const here = __dirname, cwd = process.cwd();
 const read = name => fs.readFileSync(path.join(here, name), 'utf8').split('\n').filter(Boolean)
   .map(line => JSON.parse(line.split('{{CWD}}').join(cwd)));
 const signedOut = process.env.AGY_REPLAY_SIGNED_OUT === '1' || fs.existsSync(path.join(process.env.HOME || '', 'signed-out'));
-const recordings = signedOut ? [read('signed-out.jsonl')] : ['session.jsonl', 'session-2.jsonl', 'resume.jsonl'].map(read);
+const recordings = signedOut ? [read('signed-out.jsonl')] : ['session.jsonl', 'session-2.jsonl', 'resume.jsonl', 'thought-level.jsonl'].map(read);
 const log = m => { if (process.env.AGY_REPLAY_LOG) fs.appendFileSync(process.env.AGY_REPLAY_LOG, JSON.stringify(m) + '\n'); };
 log({ home: process.env.HOME, argv: process.argv.slice(2), overseer_env: Object.keys(process.env).filter(k => k.startsWith('OVERSEER_')).sort() });
 
@@ -42,6 +45,14 @@ function exchanges(rows) {
   return out;
 }
 const known = recordings.flatMap(exchanges);
+
+/** agy's recorded update saying its mode is now `id` (AGY_REPLAY_MODE_CHANGE), if asked for. */
+const modeChange = process.env.AGY_REPLAY_MODE_CHANGE && recordings.flat().map(r => r.msg)
+  .find(m => m.method === 'session/update' && m.params.update.sessionUpdate === 'current_mode_update' && m.params.update.currentModeId === process.env.AGY_REPLAY_MODE_CHANGE);
+/** agy's recorded update showing thought level `level` (AGY_REPLAY_EFFORT_CHANGE), if asked for. */
+const effortChange = process.env.AGY_REPLAY_EFFORT_CHANGE && read('thought-level.jsonl').map(r => r.msg)
+  .find(m => m.method === 'session/update' && m.params.update.sessionUpdate === 'config_option_update'
+    && m.params.update.configOptions.some(o => o.id === 'thought_level' && o.currentValue === process.env.AGY_REPLAY_EFFORT_CHANGE));
 
 const promptText = p => ((p.params && p.params.prompt) || []).filter(b => b.type === 'text').map(b => b.text).join('\n');
 function find(msg) {
@@ -76,6 +87,10 @@ async function play(exchange, id) {
   for (const row of exchange.after) {
     const m = { ...row.msg };
     if (row.dir === 'out') continue; // what the recording's client sent: the asker sends its own
+    // agy says each mode it was set to after answering, so a recording that set two modes in a row
+    // holds the first one's update inside the second's answer: it belongs to a request not made here.
+    const u = m.method === 'session/update' && m.params.update;
+    if (u && u.sessionUpdate === 'current_mode_update' && exchange.request.method === 'session/set_mode' && u.currentModeId !== exchange.request.params.modeId) continue;
     if (m.method === 'session/request_permission') {
       const asked = `replay-${m.id}-${Date.now()}`;
       m.id = asked;
@@ -98,6 +113,8 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
   busy = busy.then(async () => {
     const exchange = find(msg);
     if (!exchange) { send({ jsonrpc: '2.0', id: msg.id, error: { code: -32602, message: `the recordings hold no answer to ${msg.method}` } }); return; }
+    if (modeChange && msg.method === 'session/prompt') send({ ...modeChange, params: { ...modeChange.params, sessionId: msg.params.sessionId } });
+    if (effortChange && msg.method === 'session/prompt') send({ ...effortChange, params: { ...effortChange.params, sessionId: msg.params.sessionId } });
     await play(exchange, msg.id);
   });
 });

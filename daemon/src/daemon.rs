@@ -4274,6 +4274,37 @@ impl Daemon {
             Norm::Commands(list) => {
                 ev("harness_commands", "harness", "exact", list, None)?;
             }
+            // The harness changed its own mode (AC-360): the agent's mode follows it, and the
+            // change is recorded as the owner's and Overseer's are.
+            Norm::Mode(mode) => {
+                let launch: Value = store.conn.query_row("SELECT launch FROM runs WHERE id=?1", [&run.id], |r| r.get::<_, Option<String>>(0))?
+                    .and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
+                if crate::handoff::mode_in_launch(&run.harness, &launch).as_deref() != Some(mode.as_str()) {
+                    let mut launch = if launch.is_object() { launch } else { json!({"generic": {}}) };
+                    let generic = if launch.get("generic").is_some() { &mut launch["generic"] } else { &mut launch };
+                    if !generic["opts"].is_object() {
+                        generic["opts"] = json!({});
+                    }
+                    generic["opts"]["mode"] = json!(mode);
+                    generic["approve"] = json!(mode);
+                    store.conn.execute("UPDATE runs SET launch=?2 WHERE id=?1", rusqlite::params![run.id, launch.to_string()])?;
+                    ev("overseer_action", "harness", "exact", json!({"action": "mode", "mode": mode, "label": crate::overseer::modes::label(&mode), "live": true, "by": "harness", "harness": run.harness}), None)?;
+                }
+            }
+            // The harness changed its own effort (AC-362): the agent's effort follows it, for this
+            // and its next turns, and the change is in its record as the harness's.
+            Norm::Effort(effort) => {
+                let launch: Value = store.conn.query_row("SELECT launch FROM runs WHERE id=?1", [&run.id], |r| r.get::<_, Option<String>>(0))?
+                    .and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
+                let mut launch = if launch.is_object() { launch } else { json!({"generic": {}}) };
+                let generic = if launch.get("generic").is_some() { &mut launch["generic"] } else { &mut launch };
+                if !generic["opts"].is_object() {
+                    generic["opts"] = json!({});
+                }
+                generic["opts"]["effort"] = json!(effort);
+                store.conn.execute("UPDATE runs SET launch=?2, effort=?3 WHERE id=?1", rusqlite::params![run.id, launch.to_string(), effort])?;
+                ev("overseer_action", "harness", "exact", json!({"action": "effort", "effort": effort, "by": "harness", "harness": run.harness}), None)?;
+            }
             // G3: how full the agent's context window is, from the harness's own numbers only.
             Norm::Context(c) => {
                 if c["compacted"] == true {
@@ -5551,7 +5582,7 @@ impl Daemon {
                 if let Some(goal) = goals.get(&id) { run["goal"] = goal.clone(); }
                 run["queue"] = crate::overseer::session::stored_queue(&store, &id)?;
                 // The Overseer mode it runs in, the same on every harness (AC-328).
-                if matches!(run["harness"].as_str(), Some("claude" | "codex" | "codex-app" | "opencode" | "opencode-serve")) {
+                if matches!(run["harness"].as_str(), Some("claude" | "codex" | "codex-app" | "opencode" | "opencode-serve" | "antigravity")) {
                     let launch: Value = store.conn.query_row("SELECT launch FROM runs WHERE id=?1", [&id], |r| r.get::<_, Option<String>>(0)).ok().flatten()
                         .and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
                     let harness = run["harness"].as_str().unwrap_or_default().to_string();
