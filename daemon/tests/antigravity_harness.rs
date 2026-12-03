@@ -22,8 +22,10 @@ fn antigravity() -> A {
 f="{f}"
 case "$1" in
   --version) echo 1.5.21; exit 0 ;;
-  models) if [ -e "{at}/signed-out" ]; then cat "$f/models-signed-out.stderr.txt" >&2; exit 1; fi; cat "$f/models.stdout.txt"; exit 0 ;;
+  models) if [ "$HOME" != "{home}" ] && [ ! -e "$HOME/signed-in" ]; then cat "$f/models-signed-out.stderr.txt" >&2; exit 1; fi
+    if [ -e "{at}/signed-out" ]; then cat "$f/models-signed-out.stderr.txt" >&2; exit 1; fi; cat "$f/models.stdout.txt"; exit 0 ;;
 esac
+printf '%s\n' "$HOME" >> "{at}/homes"
 for a in "$@"; do printf '%s\n' "$a" >> "{at}/args"; done
 # A refused command: the recorded write's lines up to its step, as the shell step agy names
 # run_command, then the recorded end of a turn whose command agy refused. (That turn's own step
@@ -32,10 +34,12 @@ command() {{ sed -n "$1" "$f/tool-write.jsonl" | sed -e 's#"write_file"#"run_com
 case "$*" in
   *"run two"*) command 1,5p 2; command 4,5p 3; cat "$f/command-refused.jsonl"; exit 0 ;;
   *"run one"*) command 1,5p 2; sed -n 's/^ "stderr": "\(.*\)\\n"$/\1/p' "$f/command-refused.meta.json" >&2; sleep 1; cat "$f/command-refused.jsonl"; exit 0 ;;
+  *"on a refused account"*) sed -n 's/^ "stderr": "\(.*\)\\n"$/\1/p' "$f/account-refused.meta.json" | sed 's/\\n/\
+/g' >&2; cat "$f/account-refused.jsonl"; exit 1 ;;
   *"say a warning"*) echo "warning: something else" >&2; cat "$f/reply.jsonl"; exit 0 ;;
 esac
 case "$*" in *--conversation*) cat "$f/resume.jsonl" ;; *) cat "$f/tool-write.jsonl" ;; esac
-"##, f = fixtures.display())).unwrap();
+"##, f = fixtures.display(), home = std::env::var("HOME").unwrap())).unwrap();
     std::fs::set_permissions(&agy, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     let d = Daemon::start(&[("OVERSEER_ANTIGRAVITY_PATH", agy.to_str().unwrap())]);
     let repo = repo(&r.path().join("repo"));
@@ -122,4 +126,50 @@ fn a_refused_command_shows_as_refused_and_the_turn_says_so() {
     let (ended, events) = run("say a warning");
     assert_eq!(ended["status"], "completed");
     assert!(of(&events, "output").iter().any(|p| p["role"] == "stderr" && p["text"] == "warning: something else"));
+}
+
+#[test]
+fn added_accounts_sign_in_run_and_sign_out_apart_from_each_other() {
+    let a = antigravity();
+    let add = |name: &str| a.d.call("account.create", json!({"provider": "antigravity", "name": name}))["account"]["id"].as_str().unwrap().to_string();
+    let (work, home) = (add("Work"), add("Home"));
+    let signed_in = |id: &str| a.d.call("profile.status", json!({"id": id}))["logged_in"].clone();
+    let folder = |id: &str| PathBuf::from(a.d.call("profile.login_command", json!({"id": id}))["env"]["HOME"].as_str().unwrap());
+
+    assert_ne!(folder(&work), folder(&home));
+    assert_eq!((signed_in(&work), signed_in(&home), signed_in("system-antigravity")), (json!(false), json!(false), json!(true)));
+    std::fs::write(folder(&work).join("signed-in"), "").unwrap();
+    assert_eq!((signed_in(&work), signed_in(&home)), (json!(true), json!(false)), "one account's sign-in is its own");
+
+    let created = a.d.call("task.create", json!({"repo": a.repo, "harness": "antigravity", "profile_id": work, "prompt": "make hello.txt", "title": "hello"}));
+    assert_eq!(created["launch_error"], Value::Null, "{created}");
+    assert_eq!(a.d.wait_done(&run_id(&created), 30)["status"], "completed");
+    let homes = std::fs::read_to_string(a.r.path().join("homes")).unwrap();
+    assert_eq!(homes.trim(), folder(&work).display().to_string(), "agy ran with that account's folder");
+
+    // The keychain is the account's own: signing out deletes it, and removing the account all of it.
+    let keychain = folder(&work).join("Library/Keychains/antigravity.keychain-db");
+    assert_eq!(keychain.exists(), cfg!(target_os = "macos"));
+    assert_eq!(a.d.call("profile.logout", json!({"id": work}))["exit"], 0);
+    assert!(!keychain.exists());
+    let gone = folder(&home);
+    a.d.call("account.remove", json!({"id": home}));
+    assert!(!gone.exists());
+    assert_eq!(signed_in("system-antigravity"), true);
+}
+
+#[test]
+fn an_account_google_refuses_is_said_plainly_with_no_verification_link() {
+    let a = antigravity();
+    let created = a.d.call("task.create", json!({"repo": a.repo, "harness": "antigravity", "profile_id": "system-antigravity", "prompt": "on a refused account", "title": "refused"}));
+    let run = run_id(&created);
+    let ended = a.d.wait_done(&run, 30);
+    let said = "Google does not let this account use Antigravity. Choose another account.";
+    assert_eq!(ended["status"], "failed");
+    assert!(ended["exit_reason"].as_str().unwrap().ends_with(said), "{ended}");
+
+    let events = a.d.events(&run);
+    assert!(events.iter().any(|e| e["kind"] == "error" && e["payload"]["message"] == said), "{events:?}");
+    let all = serde_json::to_string(&events).unwrap();
+    assert!(!all.contains("{{LINK}}") && !all.to_lowercase().contains("verify your account"), "{all}");
 }

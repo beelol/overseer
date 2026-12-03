@@ -45,8 +45,8 @@ pub fn providers() -> Value {
         {"id": "google", "label": "Google / Gemini", "harnesses": ["gemini"], "available": installed("gemini"),
          "sign_in": "Gemini CLI's own sign-in in this account's folder: Sign in with Google (Gemini Code Assist Standard or Enterprise) or Vertex AI. A personal Google AI Pro or Ultra plan cannot be used: Google serves it only in its own Antigravity apps.",
          "why": if installed("gemini") { Value::Null } else { json!("Gemini CLI is not installed (npm install -g @google/gemini-cli)") }},
-        {"id": "antigravity", "label": "Google / Antigravity", "harnesses": ["antigravity"], "available": installed("antigravity"), "computer_only": true,
-         "sign_in": "Antigravity's own sign-in on this computer: Add account opens agy's sign-in, where you choose Sign in with Google. Google AI Pro and Ultra plans work here. AGY keeps one sign-in in the Keychain, so Overseer uses this computer's sign-in and adds no other Antigravity account.",
+        {"id": "antigravity", "label": "Google / Antigravity", "harnesses": ["antigravity"], "available": installed("antigravity"),
+         "sign_in": "Antigravity's own sign-in with Google, in this account's own folder. Google AI Pro and Ultra plans work here.",
          "why": if installed("antigravity") { Value::Null } else { json!("Overseer has no Antigravity CLI for this Mac") }},
         {"id": "devin", "label": "Devin", "harnesses": [], "available": false, "why": "Devin has no account-login CLI yet (only API keys, which Overseer does not use)"},
     ])
@@ -238,6 +238,9 @@ impl Daemon {
         let canon = std::fs::canonicalize(&home).unwrap_or(home.clone());
         if !canon.starts_with(&root) || canon == root {
             bail!("refusing to remove a folder outside Overseer's profiles directory");
+        }
+        if let Some(account) = Self::antigravity_home(&profile) {
+            account.sign_out()?;
         }
         std::fs::remove_dir_all(&canon)?;
         {

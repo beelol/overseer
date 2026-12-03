@@ -23,9 +23,14 @@ Section 6 still forbids:
 
 If these are broken, Google may suspend Antigravity access, and the terms say this will not affect the rest of the Google account.
 
+## Several accounts of one person
+
+The terms and the FAQ, checked on 2026-12-03, say nothing against one person signing in to several of their own accounts. What they forbid is sharing, pooling or reselling entitlements across several users (6(c)). They do not mention changing accounts at a usage limit, so Overseer never does that by itself for Antigravity: you choose the account.
+
 ## How Overseer stays inside the terms
 
 - **Only the official CLI.** Overseer starts the unmodified `agy` binary in headless mode (`agy -p --output-format stream-json`) and reads what it prints. It does not patch, wrap or replace the binary.
-- **No credentials.** Overseer never reads, copies or forwards AGY's sign-in. AGY keeps that sign-in in the macOS Keychain and uses it itself. You sign in from Add account, which runs `agy`'s own login command.
+- **No credentials.** Overseer never reads, copies or forwards AGY's sign-in. AGY keeps that sign-in in a macOS keychain and uses it itself. Add account runs `agy`'s own login command: Overseer opens the Google page it prints and passes it the one-time code you paste. The code works only for that `agy` process, and Overseer does not keep it.
 - **No model proxying.** Every turn is a full AGY agent turn with AGY's own tools and loop. Overseer does not use AGY to answer model calls for another agent loop.
-- **One person, one account.** The account is yours, and Overseer adds no way to share it.
+- **Your own accounts, kept apart.** This Mac's own Antigravity sign-in is used as it is. Each account you add has its own home folder and its own keychain, so `agy` finds only that account's sign-in. Overseer combines no accounts and adds no way to share one.
+- **No way around Google's decision.** When Google does not let an account use Antigravity, Overseer says so and stops. It does not show or open Google's page to verify the account.

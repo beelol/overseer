@@ -17,6 +17,7 @@ const { holdFocus } = require('./focus-hold');
 const { AgentHead } = require('./agent-head');
 const { NewTaskPanel } = require('./new-task');
 const { PullRequests } = require('./pull-request');
+const AntigravitySignIn = require('./antigravity-sign-in');
 const { Landing } = require('./landing');
 const { MergeDialog } = require('./merge-dialog');
 const { PermissionToasts } = require('./permission-toasts');
@@ -990,14 +991,16 @@ async function activate(context) {
     const cmd = await client.request('profile.login_command', { id: profileId, device });
     // OpenCode runs local models only: it has no sign-in.
     if (cmd.sign_in === false) { vscode.window.showInformationMessage(cmd.why || 'This agent needs no sign-in.'); return; }
-    // Antigravity has one sign-in per computer: signed in already, a new one would replace it.
+    // Signed in already, a new sign-in would replace this account's.
     if (profile?.harness === 'antigravity') {
       const now = await client.request('profile.status', { id: profileId });
       if (now.logged_in === true && !now.deferred) {
         await refreshAccounts();
-        const choice = await vscode.window.showInformationMessage(`${cmd.profile.name} is already signed in on this computer.`, 'Switch Account');
+        const choice = await vscode.window.showInformationMessage(`${cmd.profile.name} is already signed in.`, 'Switch Account');
         if (choice !== 'Switch Account') return;
       }
+      await signInAntigravity(cmd);
+      return;
     }
     const terminal = vscode.window.createTerminal({ name: `Sign in: ${cmd.profile.name}`, shellPath: cmd.program, shellArgs: cmd.args, env: cmd.env });
     terminal.show();
@@ -1008,6 +1011,24 @@ async function activate(context) {
       await refreshAccounts();
     });
     context.subscriptions.push(done);
+  }
+
+  async function signInAntigravity(cmd) {
+    const name = cmd.profile.name;
+    const askCode = async ended => {
+      const gone = new vscode.CancellationTokenSource(); // agy stopped waiting: so does the box
+      ended.then(() => gone.cancel());
+      return vscode.window.showInputBox({ title: `Sign in ${name}`, prompt: 'Sign in on the Google page that opened, then paste the code it shows.',
+        placeHolder: 'Code from Google', password: true, ignoreFocusOut: true }, gone.token);
+    };
+
+    const outcome = await AntigravitySignIn.signIn(cmd, { askCode });
+    if (outcome === 'cancelled') return;
+
+    launcher.modelDiscovery.cache.delete(cmd.profile.id); // the models are the signed-in account's
+    await refreshAccounts();
+    if (outcome === 'signed-in') vscode.window.showInformationMessage(`Signed in to ${name}.`);
+    else vscode.window.showWarningMessage(`${name} was not signed in. Sign in again for a new code.`);
   }
 
   /**
@@ -1375,14 +1396,6 @@ async function activate(context) {
         provider = pick.p;
       }
       if (!provider.available || provider.id === 'devin') { vscode.window.showInformationMessage(`${provider.label} is not available: ${provider.why || 'no account login'}`); return; }
-      // Antigravity keeps one sign-in per computer, in the Keychain: adding it signs in this
-      // computer's account, which is already listed, in agy's own sign-in.
-      if (provider.computer_only) {
-        const own = (model.state.profiles || []).find(p => p.is_system && (provider.harnesses || []).includes(p.harness));
-        if (!own) { vscode.window.showInformationMessage(`${provider.label} is not ready yet: ${provider.why || 'Overseer is still setting it up'}`); return; }
-        await signIn(own.id);
-        return;
-      }
       // A short label, its name everywhere (AC-309): the add can't finish without one.
       const name = await vscode.window.showInputBox({ title: `Label for the ${provider.label} account`, prompt: 'A short label, shown everywhere: for example ChatGPT Work', validateInput: v => !v.trim() ? 'A label is required' : v.trim().length > 24 ? 'At most 24 characters' : undefined });
       if (!name) return;

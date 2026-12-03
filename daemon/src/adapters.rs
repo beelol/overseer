@@ -760,13 +760,19 @@ pub fn launch(harness: &str, req: &LaunchReq) -> Result<Launch> {
             if let Some(a) = req.extra_args.iter().find(|a| crate::antigravity::forbidden_arg(a)) {
                 bail!("the Antigravity argument {a} is not allowed: Overseer sets the prompt, conversation and mode itself, and never bypass");
             }
+            // An added account's keychain is locked after a restart of the Mac.
+            let real_home = std::env::var("HOME").unwrap_or_default();
+            let account = crate::antigravity::AccountHome::of_env(&req.profile_env, &real_home);
+            if let Some(account) = &account {
+                account.unlock()?;
+            }
             // Read before agy starts, so the rules name the folders as Git has them now.
             let sandbox = if req.permission_mode == Some("auto") {
                 let tree = match crate::git::toplevel(req.cwd) {
                     Ok(tree) => tree,
                     Err(_) => std::fs::canonicalize(req.cwd)?, // not a repository
                 };
-                crate::antigravity::auto_settings(&tree, crate::git::common_dir(req.cwd).ok().as_deref())
+                crate::antigravity::auto_settings(&tree, crate::git::common_dir(req.cwd).ok().as_deref(), account.as_ref())
             } else { String::new() };
             let args = crate::antigravity::launch_args(req.prompt, model, effort, req.permission_mode, req.resume_session, &sandbox)?;
             (args, None, true)

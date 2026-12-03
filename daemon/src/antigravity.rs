@@ -3,8 +3,11 @@
 //! Section 6 of the Antigravity terms allows running the unmodified harness through its supported
 //! interfaces, including calling the CLI in headless mode from another harness
 //! (docs/harnesses/antigravity-terms.md). Overseer starts the official `agy` binary and reads what
-//! it prints. It never reads AGY's sign-in, which AGY keeps in the macOS Keychain, and it never
+//! it prints. It never reads AGY's sign-in, which AGY keeps in the macOS keychain, and it never
 //! uses AGY as a model proxy.
+//!
+//! AGY keeps one sign-in, in the default keychain of its home folder. This Mac's own sign-in is used
+//! as it is. Each account Overseer adds gets a home folder of its own, with its own keychain in it.
 //!
 //! One process runs each turn. AGY prints three kinds of event (antigravity.google/docs/cli/headless):
 //! `init` once, `step_update` for each step or piece of text, and `result` once at the end. Every
@@ -14,8 +17,9 @@ use anyhow::{bail, Result};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use crate::adapters::Norm;
@@ -42,9 +46,10 @@ pub const EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
 /// repository's common Git folder (`git`), and nothing wider. What would make Git run the agent's
 /// own program outside the sandbox stays denied: the hooks, the configuration, and the files that
 /// say where a worktree's Git data is. A commit writes none of them.
-pub fn auto_settings(worktree: &Path, git: Option<&Path>) -> String {
-    // A rule is `action(path)`: a path with a character the rules read as a pattern gets none.
-    let rule = |p: &Path| p.to_str().filter(|s| p.is_absolute() && !s.contains(['(', ')', '*', '?', '[', ']', '{', '}', '\n'])).map(|s| format!("write_file({s})"));
+///
+/// An added account's `home` adds what its commands need of the real home folder (`AccountHome`).
+pub fn auto_settings(worktree: &Path, git: Option<&Path>, home: Option<&AccountHome>) -> String {
+    let rule = |p: &Path| path_rule("write_file", p);
     let mut settings = json!({"enableTerminalSandbox": true, "toolPermission": "proceed-in-sandbox"});
     let allow: Vec<String> = [Some(worktree), git].into_iter().flatten().filter_map(rule).collect();
     let mut kept = Vec::new();
@@ -58,9 +63,131 @@ pub fn auto_settings(worktree: &Path, git: Option<&Path>) -> String {
     }
     let deny: Vec<String> = kept.iter().filter_map(|p| rule(p)).collect();
     // Every protected path must be expressible, or Git's folder is not opened at all.
-    let allow = if deny.len() == kept.len() { allow } else { allow.into_iter().take(1).collect() };
+    let mut allow = if deny.len() == kept.len() { allow } else { allow.into_iter().take(1).collect() };
+    allow.extend(home.into_iter().flat_map(AccountHome::rules));
     settings["permissions"] = json!({"allow": allow, "deny": deny});
     settings.to_string()
+}
+
+/// One of agy's permission rules, `action(path)`. A path with a character the rules read as a pattern
+/// gets none.
+fn path_rule(action: &str, path: &Path) -> Option<String> {
+    let text = path.to_str()?;
+    let plain = path.is_absolute() && !text.contains(['(', ')', '*', '?', '[', ']', '{', '}', '\n']);
+    plain.then(|| format!("{action}({text})"))
+}
+
+/// What agy 1.5.21's sandbox opens by itself under its home folder: developer tools, Git's
+/// configuration and, to write, the caches. Measured with a file in each place; agy has no list of
+/// it. An added account's home folder is its own, so there agy is told to open these in the real one.
+const HOME_READ: &[&str] = &[
+    ".cargo/config.toml", ".cargo/registry", ".cargo/git", ".cargo/bin", ".cargo/env", ".rustup",
+    ".npm", ".nvm", ".fnm", ".bun", ".volta", ".deno", ".pyenv", ".sdkman", ".dotnet", "go/pkg/mod", "go/bin",
+    ".local/bin", ".local/share/uv", ".local/share/fnm", ".local/share/pnpm", "Library/pnpm", "Library/Python",
+    ".gitconfig", ".gitignore", ".gitignore_global", ".config/git",
+];
+const HOME_WRITE: &[&str] = &[".cache", "Library/Caches"];
+
+/// An added account's home folder, where agy finds that account's sign-in and keeps its conversations.
+/// Only agy itself gets it as `HOME`: the commands an agent runs get the real one back (`shell`).
+pub struct AccountHome {
+    dir: PathBuf,
+    real: PathBuf,
+}
+
+impl AccountHome {
+    /// `profile` is the account's folder in Overseer's data folder; `real` the person's home folder.
+    pub fn new(profile: &Path, real: &Path) -> Self {
+        Self { dir: profile.join("antigravity"), real: real.to_path_buf() }
+    }
+
+    /// The account folder a launch environment names (`env`), if it is an added account's.
+    pub fn of_env(env: &BTreeMap<String, String>, real: &str) -> Option<Self> {
+        let shell = Path::new(env.get("ZDOTDIR")?);
+        Some(Self { dir: shell.parent()?.to_path_buf(), real: real.into() })
+    }
+
+    /// The folder with the files a shell reads first.
+    fn shell(&self) -> PathBuf {
+        self.dir.join("shell")
+    }
+
+    fn keychain(&self) -> PathBuf {
+        // Not `login.keychain-db`: macOS treats that name as the Mac's own and does not unlock it again.
+        self.dir.join("Library/Keychains/antigravity.keychain-db")
+    }
+
+    pub fn env(&self) -> BTreeMap<String, String> {
+        let shell = self.shell();
+        BTreeMap::from([
+            ("HOME".into(), self.dir.display().to_string()),
+            ("ZDOTDIR".into(), shell.display().to_string()),
+            ("BASH_ENV".into(), shell.join("bash").display().to_string()),
+        ])
+    }
+
+    /// Creates the folder, the shell files that give commands the real home folder back, and the
+    /// keychain. Nothing already there is replaced.
+    pub fn create(&self) -> Result<()> {
+        let shell = self.shell();
+        for dir in [&self.dir, &shell, &self.dir.join("Library/Keychains"), &self.dir.join("Library/Preferences")] {
+            crate::paths::ensure_private_dir(dir)?;
+        }
+
+        let real = self.real.display().to_string().replace('\'', r"'\''");
+        let restore = format!("export HOME='{real}'\nunset ZDOTDIR BASH_ENV\n");
+        std::fs::write(shell.join("bash"), &restore)?;
+        std::fs::write(shell.join(".zshenv"), format!("{restore}[ -r \"$HOME/.zshenv\" ] && . \"$HOME/.zshenv\"\ntrue\n"))?;
+
+        self.unlock()
+    }
+
+    /// Opens the account's keychain, which macOS locks at a restart, and creates it the first time.
+    /// Its password is empty, so nobody is asked for one: like Codex's and Claude Code's own sign-in
+    /// files, it is kept by its folder, which only this user can open.
+    pub fn unlock(&self) -> Result<()> {
+        if !cfg!(target_os = "macos") {
+            return Ok(());
+        }
+        static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+
+        let keychain = self.keychain().display().to_string();
+        if !self.keychain().exists() {
+            self.security(&["create-keychain", "-p", "", &keychain])?;
+            self.security(&["list-keychains", "-d", "user", "-s", &keychain])?;
+            self.security(&["default-keychain", "-d", "user", "-s", &keychain])?;
+            self.security(&["set-keychain-settings", &keychain])?; // never locks by itself
+        }
+        self.security(&["unlock-keychain", "-p", "", &keychain])
+    }
+
+    /// Signs this account out: its keychain, which holds only agy's sign-in, is deleted.
+    pub fn sign_out(&self) -> Result<()> {
+        if cfg!(target_os = "macos") && self.keychain().exists() {
+            self.security(&["delete-keychain", &self.keychain().display().to_string()])?;
+        }
+        Ok(())
+    }
+
+    /// macOS's own keychain tool with the account's folder as its home, so the Mac's keychains and
+    /// their settings are never touched.
+    fn security(&self, args: &[&str]) -> Result<()> {
+        let out = Command::new("/usr/bin/security").args(args).env_clear().env("HOME", &self.dir).stdin(Stdio::null()).output()?;
+        if !out.status.success() {
+            bail!("macOS could not prepare this Antigravity account's keychain ({})", args[0]);
+        }
+        Ok(())
+    }
+
+    /// What agy's sandbox is told to open for this account's commands.
+    fn rules(&self) -> Vec<String> {
+        let read = HOME_READ.iter().map(|p| path_rule("read_file", &self.real.join(p)));
+        let write = HOME_WRITE.iter().map(|p| path_rule("write_file", &self.real.join(p)));
+        let shell = path_rule("read_file", &self.shell());
+
+        std::iter::once(shell).chain(read).chain(write).flatten().collect()
+    }
 }
 
 fn agy_mode(mode: &str) -> Option<&'static str> {
@@ -217,6 +344,7 @@ pub fn parse(v: &Value) -> Vec<Norm> {
                 "SUCCESS" => out.push(Norm::TurnDone { ok: true, summary: None }),
                 "ERROR" | "INVALID" => {
                     let message = result["error"].as_str().filter(|m| !m.is_empty()).unwrap_or("Antigravity ended the turn with an error.");
+                    let message = if account_refused(message) { ACCOUNT_REFUSED } else { message };
                     out.push(Norm::Error { class: "other".into(), message: crate::adapters::truncate(message, 2000), semantic_authority: false });
                     out.push(Norm::TurnDone { ok: false, summary: Some(crate::adapters::truncate(message, 400)) });
                 }
@@ -232,7 +360,24 @@ pub fn parse(v: &Value) -> Vec<Norm> {
     out
 }
 
-/// Whether this computer's Antigravity is signed in, as `agy models` answers. It makes no turn.
+/// What agy 1.5.21 says, in the turn's error and on stderr, when Google does not let the signed-in
+/// account use Antigravity (recorded: account-refused.jsonl). The rest of it sends the person to a
+/// Google page to verify the account, which Overseer never shows or opens.
+const NOT_ELIGIBLE: &str = "Eligibility check failed:";
+
+/// What Overseer says instead.
+pub const ACCOUNT_REFUSED: &str = "Google does not let this account use Antigravity. Choose another account.";
+
+fn account_refused(text: &str) -> bool {
+    text.trim_start().trim_start_matches("error: ").starts_with(NOT_ELIGIBLE)
+}
+
+/// What agy wrote on stderr, as Overseer keeps it: nothing of a refused account's, whose turn says it.
+pub fn kept_stderr(lines: Vec<String>) -> Vec<String> {
+    if lines.iter().any(|line| account_refused(line)) { Vec::new() } else { lines }
+}
+
+/// Whether an Antigravity account is signed in, as `agy models` answers. It makes no turn.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum SignIn {
     In,
@@ -312,7 +457,7 @@ pub fn capabilities() -> Value {
         "usage": "supported (each model call's tokens)", "quota": "partial (AGY reports no typed limit kind; its error text is shown, not classified)",
         "model": "supported (--model, per turn; agy models lists them)", "effort": "supported (--effort, per turn)",
         "permission_mode": "supported (acceptEdits and plan as --mode; Auto is acceptEdits with commands in agy's sandbox, because agy's own Auto is not on every account; never --dangerously-skip-permissions)", "images": "unsupported",
-        "account_login": "this computer's Antigravity sign-in only (AGY keeps it in the Keychain; Overseer never reads it)",
+        "account_login": "supported (agy acp --login; this Mac's own sign-in, and added accounts each in a home folder and keychain of their own; Overseer never reads them)",
         "verification": "stream-json parsing from recordings of real agy 1.5.21 runs (fixtures/transcripts/antigravity)"
     })
 }
@@ -346,15 +491,74 @@ mod tests {
         std::fs::write(tree.join(".git"), format!("gitdir: {}\n", own.display())).unwrap();
         let read = |text: String| serde_json::from_str::<Value>(&text).unwrap();
         let w = |p: &Path| format!("write_file({})", p.display());
-        let s = read(auto_settings(&tree, Some(&git)));
+        let s = read(auto_settings(&tree, Some(&git), None));
         assert_eq!((s["enableTerminalSandbox"].as_bool(), s["toolPermission"].as_str()), (Some(true), Some("proceed-in-sandbox")));
         assert_eq!(s["permissions"]["allow"], json!([w(&tree), w(&git)]), "these two folders only");
         assert_eq!(s["permissions"]["deny"], json!([w(&git.join("hooks")), w(&git.join("config")), w(&git.join("config.worktree")),
             w(&tree.join(".git")), w(&own.join("commondir")), w(&own.join("gitdir")), w(&own.join("config.worktree"))]));
         // A path agy would read as a pattern is never opened; the worktree still is.
-        let s = read(auto_settings(&tree, Some(&dir.path().join("shop (old)/.git"))));
+        let s = read(auto_settings(&tree, Some(&dir.path().join("shop (old)/.git")), None));
         assert_eq!(s["permissions"]["allow"], json!([w(&tree)]));
-        assert_eq!(read(auto_settings(&tree, None))["permissions"], json!({"allow": [w(&tree)], "deny": []}));
+        assert_eq!(read(auto_settings(&tree, None, None))["permissions"], json!({"allow": [w(&tree)], "deny": []}));
+    }
+
+    #[test]
+    fn an_added_accounts_commands_get_the_real_home_folder_and_only_its_tool_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = AccountHome::new(&dir.path().join("p-1"), Path::new("/Users/o'neil"));
+        home.create().unwrap();
+        let env = home.env();
+        assert_eq!(env["HOME"], dir.path().join("p-1/antigravity").display().to_string());
+
+        for shell in ["/bin/zsh", "/bin/bash"].into_iter().filter(|s| Path::new(s).exists()) {
+            let out = Command::new(shell).args(["-c", "echo $HOME; echo ${ZDOTDIR:-none}"]).env_clear().envs(&env).output().unwrap();
+            assert_eq!(String::from_utf8_lossy(&out.stdout), "/Users/o'neil\nnone\n", "{shell}");
+        }
+
+        let again = AccountHome::of_env(&env, "/Users/o'neil").unwrap();
+        let settings: Value = serde_json::from_str(&auto_settings(Path::new("/w"), None, Some(&again))).unwrap();
+        let allow: Vec<&str> = settings["permissions"]["allow"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+        assert!(allow.contains(&"write_file(/w)") && allow.contains(&"read_file(/Users/o'neil/.gitconfig)"), "{allow:?}");
+        let opened: Vec<&str> = allow.iter().copied().filter(|r| r.contains("antigravity")).collect();
+        assert_eq!(opened, [format!("read_file({})", dir.path().join("p-1/antigravity/shell").display())], "never its sign-in");
+        let written: Vec<&str> = allow.iter().copied().filter(|r| r.starts_with("write_file")).collect();
+        assert_eq!(written, ["write_file(/w)", "write_file(/Users/o'neil/.cache)", "write_file(/Users/o'neil/Library/Caches)"]);
+        assert!(!allow.iter().any(|r| r.ends_with("/.cargo)") || r.ends_with("/.config)") || r.ends_with("/.ssh)")), "folders with sign-ins stay closed");
+    }
+
+    /// The real macOS tool, on keychains in a temporary folder.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn each_added_account_has_its_own_keychain_and_the_macs_own_settings_stay() {
+        let own = || {
+            let ask = |what: &str| Command::new("/usr/bin/security").args([what, "-d", "user"]).output().unwrap().stdout;
+            (ask("list-keychains"), ask("default-keychain"))
+        };
+        let before = own();
+        let dir = tempfile::tempdir().unwrap();
+        let account = |name: &str| AccountHome::new(&dir.path().join(name), Path::new("/Users/me"));
+        let (one, two) = (account("p-1"), account("p-2"));
+        one.create().unwrap();
+        two.create().unwrap();
+
+        let keep = |home: &AccountHome, args: &[&str]| Command::new("/usr/bin/security").args(args).env_clear().env("HOME", &home.dir).output().unwrap();
+        assert!(keep(&one, &["add-generic-password", "-s", "agy-test", "-a", "me", "-w", "dummy"]).status.success());
+        let find = ["find-generic-password", "-s", "agy-test"];
+        assert!(keep(&one, &find).status.success());
+        assert!(!keep(&two, &find).status.success(), "the other account does not see it");
+        assert!(!Command::new("/usr/bin/security").args(find).output().unwrap().status.success(), "nor does the Mac's own sign-in");
+
+        // Locked, as after a restart, it opens again without a password; signed out, it is gone.
+        assert!(keep(&one, &["lock-keychain", &one.keychain().display().to_string()]).status.success());
+        one.unlock().unwrap();
+        assert!(keep(&one, &find).status.success());
+        one.sign_out().unwrap();
+        one.unlock().unwrap();
+        assert!(!keep(&one, &find).status.success());
+
+        two.sign_out().unwrap();
+        one.sign_out().unwrap();
+        assert!(own() == before, "the Mac's own keychains and settings are as they were");
     }
 
     #[test]
@@ -447,6 +651,19 @@ mod tests {
         assert!(out.iter().any(|n| matches!(n, Norm::Error { class, message, .. } if class == "other" && message.contains("code 503"))));
         assert!(!out.iter().any(|n| matches!(n, Norm::Refused(_))));
         assert!(matches!(out.last(), Some(Norm::TurnDone { ok: false, .. })));
+    }
+
+    /// Google refused the signed-in account: the turn says so, without agy's way to a verification page.
+    #[test]
+    fn a_recorded_refused_account_is_said_plainly_and_never_offers_to_verify_it() {
+        let out = recorded(include_str!("../../fixtures/transcripts/antigravity/account-refused.jsonl"));
+        assert!(out.contains(&Norm::Error { class: "other".into(), message: ACCOUNT_REFUSED.into(), semantic_authority: false }));
+        assert_eq!(out.last(), Some(&Norm::TurnDone { ok: false, summary: Some(ACCOUNT_REFUSED.into()) }));
+
+        let meta: Value = serde_json::from_str(include_str!("../../fixtures/transcripts/antigravity/account-refused.meta.json")).unwrap();
+        let lines = meta["stderr"].as_str().unwrap().lines().map(str::to_string).collect();
+        assert!(kept_stderr(lines).is_empty());
+        assert_eq!(kept_stderr(vec!["warning: something else".into()]), ["warning: something else"]);
     }
 
     #[test]

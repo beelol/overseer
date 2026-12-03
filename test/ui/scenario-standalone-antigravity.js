@@ -1,8 +1,8 @@
-// Antigravity in the standalone app: its one account shows as signed in or not as `agy models` says,
-// the agent menu offers that account and its own models, and adding an account already signed in says
-// so instead of opening a sign-in. `agy` is a script that prints what agy 1.5.21 printed, recorded in
-// fixtures/transcripts/antigravity; no Google account is used. Pictures of the Accounts list signed
-// out and in, the agent menu, the composer and the finished agent. Hidden fixture windows only.
+// Antigravity in the standalone app: this Mac's account shows as signed in or not as `agy models` says,
+// the agent menu offers it with its own models, and Add account signs in a second one through Google's
+// page and its code, with no terminal. An account Google refuses is said plainly. `agy` is a script that
+// prints what agy 1.5.21 printed, recorded in fixtures/transcripts/antigravity; no Google account is
+// used and no page is opened. Hidden fixture windows only.
 const fs = require('fs'), path = require('path');
 const { Session, makeRepo, latestVsix, delay, until, repoRoot } = require('./harness');
 (async () => {
@@ -14,15 +14,26 @@ const { Session, makeRepo, latestVsix, delay, until, repoRoot } = require('./har
   }
   const check = (name, ok, detail) => { result.checks.push({ name, ok: !!ok, detail }); s.note(`${ok ? 'PASS' : 'FAIL'} ${name}`, detail); };
   const recorded = path.join(repoRoot, 'fixtures/transcripts/antigravity'), agy = path.join(s.root, 'agy'), signedOut = path.join(s.root, 'signed-out');
+  const LINK = 'https://accounts.google.com/o/oauth2/auth?client_id=stand-in&redirect_uri=https%3A%2F%2Fexample.invalid%2Fcallback';
   fs.writeFileSync(signedOut, '');
+  // What opens a page in the person's browser here only writes down the page.
+  const browser = path.join(s.root, 'browser'), opened = path.join(s.root, 'opened');
+  fs.writeFileSync(browser, `#!/bin/sh\nprintf '%s\\n' "$@" >> "${opened}"\n`, { mode: 0o755 });
   // The recorded path stands for the file it writes here. A streamed reply can hold it in pieces, so
   // each step's pieces are joined, filled in and sent as one.
   fs.writeFileSync(agy, `#!/usr/bin/env node
 const fs = require('fs'), path = require('path'), at = ${JSON.stringify(recorded)};
 const read = f => fs.readFileSync(path.join(at, f), 'utf8');
 if (process.argv[2] === '--version') { console.log('1.5.21'); process.exit(0); }
+// An added account has a home folder of its own, and signs in with the code "good-code".
+const added = /[/]profiles[/]/.test(process.env.HOME), own = path.join(process.env.HOME, 'signed-in');
+if (process.argv[2] === 'acp') {
+  console.log('Open this link in a browser to log in with Google:\\n\\n  ${LINK}\\n\\nThen paste the authorization code, or the full URL of the page you land on, and press Enter:\\n');
+  process.stdin.once('data', d => { const ok = String(d).trim() === 'good-code'; if (ok) fs.writeFileSync(own, ''); process.exit(ok ? 0 : 1); });
+  return;
+}
 if (process.argv[2] === 'models') {
-  if (fs.existsSync(${JSON.stringify(signedOut)})) { process.stderr.write(read('models-signed-out.stderr.txt')); process.exit(1); }
+  if (added ? !fs.existsSync(own) : fs.existsSync(${JSON.stringify(signedOut)})) { process.stderr.write(read('models-signed-out.stderr.txt')); process.exit(1); }
   process.stdout.write(read('models.stdout.txt')); process.exit(0);
 }
 // A refused command: the recorded write's lines up to its step, as agy's shell step, then the recorded
@@ -33,6 +44,11 @@ if (process.argv.some(a => a.includes('rev-parse'))) {
   for (const r of step) console.log(JSON.stringify(r).split('{{CWD}}').join(process.cwd()));
   process.stdout.write(read('command-refused.jsonl')); process.stderr.write(JSON.parse(read('command-refused.meta.json')).stderr);
   process.exit(0);
+}
+// An account Google does not let use Antigravity, as recorded.
+if (added) {
+  process.stderr.write(JSON.parse(read('account-refused.meta.json')).stderr); process.stdout.write(read('account-refused.jsonl')); process.exitCode = 1;
+  return;
 }
 // Two commands in agy's sandbox, as recorded.
 if (process.argv.some(a => a.includes('commit it'))) { process.stdout.write(read('sandbox-commit.jsonl')); process.exit(0); }
@@ -59,7 +75,7 @@ for (const r of rows) console.log(JSON.stringify(r).split('{{CWD}}').join(file))
     const repo = makeRepo(path.join(s.root, 'shop'), { dirty: false });
     s.settings({ 'workbench.colorTheme': 'Overseer Dark', 'overseer.home.sendTo': 'agent', 'overseer.followNewRuns': false });
     s.install(latestVsix());
-    s.launch(repo, { OVERSEER_ANTIGRAVITY_PATH: agy, OVERSEER_CODEX_PATH: '/nonexistent/codex', OVERSEER_CLAUDE_PATH: '/nonexistent/claude', OVERSEER_OPENCODE_PATH: '/nonexistent/opencode', OVERSEER_UI_REQUIRE_HIDDEN: '1' });
+    s.launch(repo, { BROWSER: browser, OVERSEER_ANTIGRAVITY_PATH: agy, OVERSEER_CODEX_PATH: '/nonexistent/codex', OVERSEER_CLAUDE_PATH: '/nonexistent/claude', OVERSEER_OPENCODE_PATH: '/nonexistent/opencode', OVERSEER_UI_REQUIRE_HIDDEN: '1' });
     const cdp = await s.connect();
     await s.waitOnline();
 
@@ -94,15 +110,35 @@ for (const r of rows) console.log(JSON.stringify(r).split('{{CWD}}').join(file))
     const chosen = await dash.eval(`document.querySelector('.view-composer:not([hidden])').textContent`);
     check('the composer is on Antigravity and no longer asks to sign in', /Antigravity/.test(chosen) && !/not signed in/i.test(chosen), chosen.slice(0, 400));
 
-    // ---------- Add account, already signed in: it says so; no terminal opens.
+    // ---------- Add account: a second one, signed in through Google's page and its code. No terminal.
     await menu();
     await dash.eval(`document.getElementById('composer-add-account-antigravity').click()`);
-    const said = await cdp.waitFor(`(() => { const t = [...document.querySelectorAll('.notification-list-item')].map(e => e.textContent).find(t => /already signed in on this computer/.test(t)); return t || null; })()`, 10000).catch(() => null);
-    check('adding the account again says it is signed in and offers Switch Account', /Switch Account/.test(said || ''), said);
+    await cdp.input('Label for the Google / Antigravity account', 'Antigravity Work');
+    const press = async text => {
+      const button = `[...document.querySelectorAll('.notifications-toasts .monaco-button')].find(b => b.textContent.trim() === ${JSON.stringify(text)})`;
+      await cdp.waitFor(`!!${button}`, 15000);
+      await cdp.evalWorkbench(`${button}.click()`);
+    };
+    await press('Sign In');
+    const box = `(() => { const w = document.querySelector('.quick-input-widget'); return !!w && w.style.display !== 'none' && /Sign in Antigravity Work/.test(w.querySelector('.quick-input-title')?.textContent || ''); })()`;
+    await cdp.waitFor(box, 15000);
+    check('the Google sign-in page agy printed was opened, unchanged', (fs.existsSync(opened) ? fs.readFileSync(opened, 'utf8') : '').split('\n').includes(LINK), fs.existsSync(opened) && fs.readFileSync(opened, 'utf8'));
+    await delay(500);
+    await s.screenshot('paste-code');
+    await cdp.input('Sign in Antigravity Work', 'good-code');
+    const said = await cdp.waitFor(`[...document.querySelectorAll('.notification-list-item')].map(e => e.textContent).find(t => /Signed in to Antigravity Work/.test(t)) || null`, 15000).catch(() => null);
+    check('the pasted code signs the new account in', !!said, said);
     check('no sign-in terminal opened', await cdp.evalWorkbench(`![...document.querySelectorAll('.terminal-tabs-entry, .terminal-wrapper')].length`));
-    await delay(1000); // its fade-in
-    await s.screenshot('already-signed-in');
+    const rows = () => av.eval(`[...document.querySelectorAll('#accounts .atree-row[data-row^="profile:"]')].map(r => r.textContent).filter(t => /Antigravity/.test(t))`);
+    const both = await until(rows, list => list.length === 2 && !list.some(t => /Not signed in/.test(t)), 15000, 300).catch(rows);
+    check('both accounts are listed, signed in', both.length === 2 && !both.some(t => /Not signed in/.test(t)), both);
+    await crop(av, '#accounts', 'two-accounts', 32);
     await cdp.command('Notifications: Clear All Notifications').catch(() => {});
+    const second = s.ctl('state').profiles.find(p => p.name === 'Antigravity Work')?.id;
+    const picks = await until(menu, list => list.some(i => /Antigravity Work/.test(i.text)), 15000, 700).catch(menu);
+    check('the agent menu offers both accounts', picks.some(i => /Antigravity Work/.test(i.text) && !i.off), picks);
+    await crop(dash, '.menu-agent', 'agent-menu-two-accounts');
+    await dash.eval(`[...document.querySelectorAll('.menu-agent .menu-item')].find(b => /Gemini 4 Hydrogen/.test(b.textContent)).click()`);
 
     // ---------- Its effort is in the composer's own menu, and the agent starts on agy's name for it.
     const composer = `document.querySelector('.view-composer:not([hidden])')`;
@@ -143,6 +179,16 @@ for (const r of rows) console.log(JSON.stringify(r).split('{{CWD}}').join(file))
     const marks = (await s.agentRows()).filter(r => r.label === 'Save the commit id').map(r => r.aria || '');
     check('the agents list does not show it as completed', marks.length && marks.every(a => /failed/i.test(a) && !/completed/i.test(a)), marks);
     await s.screenshot('refused');
+
+    // ---------- An account Google does not let use Antigravity: said plainly, with no page to verify it.
+    const not = s.ctl('task.create', { repo, harness: 'antigravity', profile_id: second, prompt: 'Say hello.', title: 'Refused account' }).run.id;
+    await until(() => s.ctl('state').runs.find(r => r.id === not)?.status, v => v === 'failed', 20000, 300);
+    await s.selectAgent('Refused account', { settle: 500 });
+    const turned = await cdp.webview(`document.body.dataset.runId === ${JSON.stringify(not)} && !!document.querySelector('#view-mode')`);
+    await turned.eval(`document.querySelector('[data-view="chat"]')?.click()`);
+    const words = await turned.waitFor(`/does not let this account use Antigravity/.test(document.body.innerText) && document.body.innerText`, 15000).catch(() => turned.eval(`document.body.innerText`));
+    check('a refused account is said plainly, with no link or word about verifying it', /Google does not let this account use Antigravity\. Choose another account\./.test(words) && !/verify|\{\{LINK|eligib|exit code/i.test(words), words.slice(0, 1500));
+    await s.screenshot('refused-account');
 
     // ---------- Auto: commands that ran in agy's sandbox.
     const yes = s.ctl('task.create', { repo, harness: 'antigravity', profile_id: 'system-antigravity', model: 'gemini-4-hydrogen-low', permission_mode: 'auto', prompt: 'Write the commit id to head.txt and commit it.', title: 'Commit the id' }).run.id;

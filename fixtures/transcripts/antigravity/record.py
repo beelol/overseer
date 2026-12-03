@@ -16,7 +16,8 @@ turn Overseer ran, whose command agy refused. `sandbox-commit` is a whole turn O
 two commands in agy's sandbox, in a repository under the Mac's temporary folder. `server-unavailable` is one in a worktree under
 `~/Library/Application Support`: its first command ran, then the model's server answered 503. `sandbox-limits` is a whole turn in that same layout: it
 wrote a file, committed it, and was stopped from adding a Git hook and from reading the daemon's database. Its
-repository is {{REPO}} and the daemon's data folder {{DATA}}."""
+repository is {{REPO}} and the daemon's data folder {{DATA}}. `account-refused` is one turn on an account Google does not
+let use Antigravity: no model ran, and {{LINK}} stands for the page agy sends the person to."""
 import json, os, re, signal, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))

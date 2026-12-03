@@ -694,8 +694,8 @@ impl Daemon {
     }
 
     pub fn create_profile(&self, name: &str, harness: &str) -> Result<Profile> {
-        if !["codex", "claude", "opencode", "gemini"].contains(&harness) {
-            bail!("profiles are only needed for account-based harnesses (codex, claude, opencode, gemini)");
+        if !["codex", "claude", "opencode", "gemini", "antigravity"].contains(&harness) {
+            bail!("profiles are only needed for account-based harnesses (codex, claude, opencode, gemini, antigravity)");
         }
         let name = name.trim();
         if name.is_empty() || name.len() > 80 {
@@ -707,9 +707,19 @@ impl Daemon {
         let profile = Profile { id, name: name.into(), harness: harness.into(), home: Some(home.display().to_string()), is_system: false, created_ms: now(), account: None };
         // Create the harness credential folder now (0700), so a sign-in never starts without it.
         let _ = Self::profile_env(&profile);
+        if let Some(account) = Self::antigravity_home(&profile) {
+            account.create()?;
+        }
         self.store.lock().unwrap().insert_profile(&profile)?;
         self.emit(None, None, "profile", "daemon", "exact", json!({"profile": profile}))?;
         Ok(profile)
+    }
+
+    /// An added Antigravity account's own home folder; none for this Mac's own sign-in.
+    pub fn antigravity_home(profile: &Profile) -> Option<crate::antigravity::AccountHome> {
+        let folder = profile.home.as_deref().filter(|_| profile.harness == "antigravity")?;
+        let real = std::env::var("HOME").unwrap_or_default();
+        Some(crate::antigravity::AccountHome::new(Path::new(folder), Path::new(&real)))
     }
 
     pub fn profile_env(profile: &Profile) -> BTreeMap<String, String> {
@@ -736,6 +746,7 @@ impl Daemon {
                 env.extend(paths::system_opencode_env());
             }
         }
+        env.extend(Self::antigravity_home(profile).map(|account| account.env()).unwrap_or_default());
         if let Some(home) = &profile.home {
             let home = Path::new(home);
             match profile.harness.as_str() {
@@ -850,6 +861,9 @@ impl Daemon {
         if profile.harness == "antigravity" {
             env.insert("AGY_CLI_DISABLE_AUTO_UPDATE".into(), "true".into());
         }
+        if let Some(account) = Self::antigravity_home(&profile) {
+            account.unlock()?;
+        }
         Ok(json!({"program": program, "args": args, "env": env, "profile": profile}))
     }
 
@@ -868,6 +882,13 @@ impl Daemon {
                 let removed = crate::accounts::gemini_sign_out(&dir)?;
                 self.emit(None, None, "profile", "daemon", "exact", json!({"profile_id": id, "action": "logout", "exit": 0}))?;
                 return Ok(json!({"exit": 0, "output": if removed { "Signed out of Gemini for this account." } else { "This Gemini account was not signed in." }}));
+            }
+            "antigravity" => {
+                // agy signs out only from its own chat: this account's sign-in is its own keychain.
+                let account = Self::antigravity_home(&profile).ok_or_else(|| anyhow!("this Antigravity account has no folder of its own"))?;
+                account.sign_out()?;
+                self.emit(None, None, "profile", "daemon", "exact", json!({"profile_id": id, "action": "logout", "exit": 0}))?;
+                return Ok(json!({"exit": 0, "output": "Signed out of Antigravity for this account."}));
             }
             _ => bail!("logout for {} is done with its own auth command", profile.harness),
         };
@@ -1051,9 +1072,12 @@ impl Daemon {
             "antigravity" => {
                 // `agy models` lists the account's models when signed in and refuses when not
                 // (antigravity::sign_in); it makes no turn. AGY does not say who is signed in, and
-                // its sign-in is in the Keychain, which Overseer never reads. An answer that is
+                // its sign-in is in a keychain, which Overseer never reads. An answer that is
                 // neither (offline) keeps the last one, so a lost connection is never a sign-out.
                 let key = format!("antigravity.signed_in.{id}");
+                if let Some(account) = Self::antigravity_home(&profile) {
+                    account.unlock()?;
+                }
                 let mut full = adapters::base_env(&program.display().to_string());
                 full.extend(env.clone());
                 let seen = match crate::antigravity::sign_in(&program, &full, std::time::Duration::from_secs(10)) {
@@ -1069,8 +1093,9 @@ impl Daemon {
                 result["method"] = json!("antigravity-sign-in");
                 if seen.is_none() { result["deferred"] = json!(true); }
                 result["detail"] = json!(match (seen, logged_in) {
-                    (Some(true), _) => "Signed in with Antigravity's own sign-in on this computer.",
-                    (Some(false), _) => "Not signed in. Sign in from Add account.",
+                    (Some(true), _) if profile.is_system => "Signed in with Antigravity's own sign-in on this computer.",
+                    (Some(true), _) => "Signed in with Antigravity's own sign-in, in this account's own folder.",
+                    (Some(false), _) => "Not signed in.",
                     (None, Some(_)) => "Antigravity did not answer just now; this is its last answer.",
                     (None, None) => "Antigravity has not said yet whether it is signed in.",
                 });
@@ -4393,7 +4418,7 @@ impl Daemon {
                 let ok = ok && state.refused.is_none();
                 let summary = state.refused.clone().or(summary);
                 let role = if state.refused.is_some() { "system" } else { "stderr" };
-                for text in std::mem::take(&mut state.held_stderr) {
+                for text in crate::antigravity::kept_stderr(std::mem::take(&mut state.held_stderr)) {
                     ev("output", "harness", "exact", json!({"role": role, "text": text}), None)?;
                 }
                 // Words that never became a finished message are dropped, never kept as one.
@@ -4804,7 +4829,7 @@ impl Daemon {
             return Ok(());
         }
         // agy ended without a result: what it wrote on stderr is all it said.
-        for text in &state.held_stderr {
+        for text in crate::antigravity::kept_stderr(state.held_stderr.clone()) {
             self.emit(Some(&run.task_id), Some(&run.id), "output", "harness", "exact", json!({"role": "stderr", "text": text}))?;
         }
         let interrupted = dir.join("interrupt.requested").exists();
