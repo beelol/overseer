@@ -119,8 +119,8 @@ pub fn provider_words(harness: &str) -> &'static str {
 
 /// How every surface names the account an agent runs on (AC-235): the provider and its plan,
 /// the email with its local part shortened, and the account's own name. This computer's own
-/// sign-in is named by its email (or "Not signed in"), with "This computer's sign-in" as its
-/// `tip`. `short` leaves out the name when the email already says it.
+/// sign-in is named by its email while signed in, else by its provider ("Not signed in"), with
+/// "This computer's sign-in" as its `tip`. `short` leaves out the name when the email already says it.
 pub fn shown(p: &Profile, email: Option<&str>, plan: Option<&str>) -> Value {
     let provider = provider_words(&p.harness);
     let plan = plan.and_then(plan_words);

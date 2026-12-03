@@ -47,7 +47,12 @@ const useStyles = makeStyles((theme) => ({
   green: { backgroundColor: theme.colors.green },
 }));
 
-const ICON: Readonly<Record<string, IconName>> = { terminal: 'terminal', hubot: 'hubot' };
+/** The icons phone/model gives a row, as the Mac's side bar draws them. Overseer's own row has the speech bubble. */
+const ICON: Readonly<Record<string, IconName>> = {
+  terminal: 'terminal',
+  hubot: 'hubot',
+  'comment-discussion': 'comment-discussion',
+};
 
 const ARCHIVE = 'archive';
 const MORE = 'longpress';

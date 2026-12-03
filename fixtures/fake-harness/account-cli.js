@@ -65,7 +65,9 @@ if (args[0] === 'auth') {
   const file = path.join(dir, '.fixture-login.json');
   if (args[1] === 'status') {
     const d = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null;
-    console.log(JSON.stringify(d ? { loggedIn: true, authMethod: 'claude.ai', email: d.email, subscriptionType: d.plan } : { loggedIn: false, authMethod: 'none' }));
+    // Signed out: recorded 2.1.332 answer, exit 1.
+    if (!d) { process.stdout.write(fs.readFileSync(path.join(__dirname, '../claude-config/auth-status-signed-out-2.1.332.json'))); process.exit(1); }
+    console.log(JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', email: d.email, subscriptionType: d.plan }));
   } else if (args[1] === 'login') {
     const a = next(); fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(file, JSON.stringify({ email: a.email, plan: a.plan }));

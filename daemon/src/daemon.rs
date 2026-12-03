@@ -2,6 +2,7 @@
 
 use crate::adapters::{self, InterruptPlan, LaunchReq, Norm};
 use crate::git;
+use crate::harness::AccountStatus;
 use crate::paths;
 use crate::redact::redact;
 use crate::shim::{self, ExitInfo, LaunchFile, ShimInfo};
@@ -18,10 +19,6 @@ use tokio::sync::broadcast;
 
 /// `waiting_for_connection` and `waiting_for_memory` are Continuity's: the run has no process,
 /// keeps its message and its worktree, and is started again by Overseer (daemon/src/handoff.rs).
-/// When each Codex profile's account was last read with Codex's own `account/read`, and for which
-/// login (AC-235).
-static CODEX_ACCOUNT_READS: std::sync::OnceLock<Mutex<HashMap<String, (i64, String)>>> = std::sync::OnceLock::new();
-
 pub const ACTIVE: &[&str] = &["queued", "starting", "running", "waiting_for_user", "waiting_for_connection", "waiting_for_memory"];
 const RAW_SEGMENTS_KEPT: u64 = 4;
 pub const DEFAULT_AUTO_EXECUTION_BUDGET_MS: u64 = 300_000;
@@ -905,6 +902,7 @@ impl Daemon {
             _ => bail!("logout for {} is done with its own auth command", profile.harness),
         };
         let out = run_with_env(&program, &args, &Self::profile_env(&profile))?;
+        crate::harness::forget_sign_in(id);
         self.emit(None, None, "profile", "daemon", "exact", json!({"profile_id": id, "action": "logout", "exit": out.0}))?;
         Ok(json!({"exit": out.0, "output": redact(&out.1)}))
     }
@@ -912,7 +910,7 @@ impl Daemon {
     /// Keeps the account a profile is signed in to, as every surface shows it (AC-235): the email
     /// shortened here, so the full address is never stored or sent. A change reaches every client
     /// as a `profile` event.
-    fn record_account(&self, id: &str, email: Option<&str>, plan: Option<&str>) -> Result<()> {
+    pub(crate) fn record_account(&self, id: &str, email: Option<&str>, plan: Option<&str>) -> Result<()> {
         let email = email.and_then(crate::accounts::short_email);
         let plan = plan.map(str::to_string).filter(|p| crate::accounts::plan_words(p).is_some());
         let was: Option<String> = self.store.lock().unwrap().conn
@@ -935,13 +933,40 @@ impl Daemon {
         Ok(())
     }
 
+    /// Signed out: no email or plan; this computer's sign-in named by email gets its provider's name back.
+    fn record_signed_out(&self, id: &str) -> Result<()> {
+        let was: Option<String> = self.store.lock().unwrap().conn
+            .query_row("SELECT email FROM account_shown WHERE profile_id=?1", rusqlite::params![id], |r| r.get::<_, Option<String>>(0))
+            .optional()?.flatten();
+        self.record_account(id, None, None)?;
+        let profile = self.profile(id)?;
+        let first = crate::accounts::provider_words(&profile.harness);
+        let named_by_email = was.as_deref() == Some(profile.name.as_str())
+            || crate::accounts::short_email(&profile.name).as_deref() == Some(profile.name.as_str());
+        if profile.is_system && named_by_email && profile.name != first {
+            self.store.lock().unwrap().rename_profile(id, first)?;
+            self.emit(None, None, "profile", "daemon", "exact", json!({"profile_id": id, "action": "account"}))?;
+        }
+        Ok(())
+    }
+
     pub fn profile_status(&self, id: &str) -> Result<Value> {
+        Ok(self.profile_report(id)?.0)
+    }
+
+    /// The account's status as its harness reports it.
+    pub(crate) fn account_status(&self, id: &str) -> Result<AccountStatus> {
+        Ok(self.profile_report(id)?.1)
+    }
+
+    fn profile_report(&self, id: &str) -> Result<(Value, AccountStatus)> {
+        let early = |v: Value| { let status = AccountStatus::from_logged_in(&v["logged_in"]); Ok((v, status)) };
         let profile = self.profile(id)?;
         // Nothing runs on an account that is off, or in a group that is off (AC-324): no sign-in
         // read either. It shows "off".
         let refused = crate::account_groups::require_background(&self.store.lock().unwrap().conn, id);
         if let Err(e) = refused {
-            return Ok(json!({"profile_id": id, "installed": adapters::resolve_program(&profile.harness).is_some(), "logged_in": null,
+            return early(json!({"profile_id": id, "installed": adapters::resolve_program(&profile.harness).is_some(), "logged_in": null,
                 "off": true, "detail": e.to_string()}));
         }
         // OpenCode's auth-list opens/migrates the same database as run. Coordinate
@@ -969,7 +994,7 @@ impl Daemon {
             }
             Ok(None)
         };
-        if let Some(last) = deferred_status()? { return Ok(last); }
+        if let Some(last) = deferred_status()? { return early(last); }
         let probe_gate = (profile.harness == "opencode").then(|| self.profile_gate(id));
         let probe_deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         let _probe_guard = if let Some(gate) = probe_gate.as_ref() {
@@ -978,7 +1003,7 @@ impl Daemon {
                     Ok(guard) => break guard,
                     Err(std::sync::TryLockError::Poisoned(_)) => bail!("OpenCode profile gate unavailable"),
                     Err(std::sync::TryLockError::WouldBlock) => {
-                        if let Some(last) = deferred_status()? { return Ok(last); }
+                        if let Some(last) = deferred_status()? { return early(last); }
                         if std::time::Instant::now() >= probe_deadline {
                             bail!("OpenCode metadata read timed out waiting for profile");
                         }
@@ -987,14 +1012,14 @@ impl Daemon {
                 }
             })
         } else { None };
-        if let Some(last) = deferred_status()? { return Ok(last); }
+        if let Some(last) = deferred_status()? { return early(last); }
         let env = Self::profile_env(&profile);
         let Some(program) = adapters::resolve_program(&profile.harness) else {
             // A pinned tool on its way (harness_pins): installing, not "not installed".
             if crate::harness_pins::pinned(&profile.harness).is_some() {
-                return Ok(json!({"profile_id": id, "installed": false, "installing": true, "logged_in": false, "detail": "installing"}));
+                return early(json!({"profile_id": id, "installed": false, "installing": true, "logged_in": false, "detail": "installing"}));
             }
-            return Ok(json!({"profile_id": id, "installed": false, "logged_in": false, "detail": format!("{} not installed", profile.harness)}));
+            return early(json!({"profile_id": id, "installed": false, "logged_in": false, "detail": format!("{} not installed", profile.harness)}));
         };
         let version = if profile.harness == "opencode" {
             let mut full_env = adapters::base_env(&program.display().to_string());
@@ -1004,145 +1029,22 @@ impl Daemon {
             Some(String::from_utf8_lossy(&output).trim().to_string())
         } else { adapters::version_of(&program) };
         let mut result = json!({"profile_id": id, "installed": true, "program": program, "version": version});
-        match profile.harness.as_str() {
-            "codex" => {
-                let (code, out) = run_with_env(&program, &["login", "status"], &env)?;
-                let logged = code == 0 && out.contains("Logged in");
-                result["logged_in"] = json!(logged);
-                result["method"] = json!(if out.contains("ChatGPT") { "chatgpt-account" } else if out.contains("API key") { "api-key (not allowed by Overseer)" } else { "none" });
-                result["detail"] = json!(redact(out.trim()));
-                let home = env.get("CODEX_HOME").cloned().unwrap_or_else(|| format!("{}/.codex", std::env::var("HOME").unwrap_or_default()));
-                if let Some(identity) = codex_identity(Path::new(&home).join("auth.json").as_path()) {
-                    result["identity"] = identity;
-                }
-                if out.contains("API key") {
-                    result["logged_in"] = json!(false);
-                    result["detail"] = json!("This profile uses an API key. Overseer requires ChatGPT account login.");
-                }
-                if result["logged_in"] == true {
-                    // Codex's own account read names the account (AC-235); never while an agent of
-                    // this profile runs (its own session reads it), and the last one stays shown.
-                    let busy = self.store.lock().unwrap().runs()?.iter().any(|r| r.profile_id.as_deref() == Some(id) && ACTIVE.contains(&r.status.as_str()));
-                    // Read again when the login changed (its identity's fingerprint) or ten minutes on:
-                    // every client asks for every account's status often, and each read starts Codex.
-                    let who = result["identity"]["account_fingerprint"].as_str().unwrap_or_default().to_string()
-                        + result["identity"]["plan"].as_str().unwrap_or_default();
-                    let fresh = {
-                        let mut seen = CODEX_ACCOUNT_READS.get_or_init(Default::default).lock().unwrap();
-                        let fresh = seen.get(id).is_some_and(|(at, was)| *was == who && now() - at < 10 * 60 * 1000);
-                        if !fresh && !busy { seen.insert(id.to_string(), (now(), who)); }
-                        fresh
-                    };
-                    if !busy && !fresh {
-                        let mut full = adapters::base_env(&program.display().to_string());
-                        full.extend(env.clone());
-                        let read = crate::auto_collect::codex_account(&program, &full, &adapters::neutral_dir(), std::time::Duration::from_secs(5));
-                        let plan = result["identity"]["plan"].as_str().map(str::to_string);
-                        match read {
-                            Ok(account) => self.record_account(id, account["email"].as_str(), account["planType"].as_str().or(plan.as_deref()))?,
-                            Err(_) => self.record_account(id, None, plan.as_deref())?,
-                        }
-                    }
-                } else {
-                    CODEX_ACCOUNT_READS.get_or_init(Default::default).lock().unwrap().remove(id);
-                    self.record_account(id, None, None)?;
-                }
+        let status = match crate::harness::Harness::of(&profile).reporter() {
+            Some(reporter) => {
+                let probe = crate::harness::Probe { daemon: self, profile: &profile, program: &program, env: &env, deadline: probe_deadline };
+                let status = reporter.account_status(&probe, &mut result)?;
+                result["logged_in"] = status.logged_in();
+                if status == AccountStatus::SignedOut { self.record_signed_out(id)?; }
+                status
             }
-            "claude" => {
-                let (_, out) = run_with_env(&program, &["auth", "status"], &env)?;
-                let parsed: Value = serde_json::from_str(&out).unwrap_or(Value::Null);
-                let logged = parsed["loggedIn"].as_bool().unwrap_or(false);
-                result["logged_in"] = json!(logged);
-                result["method"] = parsed["authMethod"].clone();
-                let who = ["email", "emailAddress", "accountUuid", "orgId"].iter().filter_map(|k| parsed[*k].as_str()).collect::<Vec<_>>().join("|");
-                if !who.is_empty() {
-                    result["identity"] = json!({"fingerprint": fingerprint(&who), "plan": parsed["subscriptionType"].clone()});
-                }
-                if parsed["authMethod"].as_str().map(|m| m.contains("api")).unwrap_or(false) {
-                    result["logged_in"] = json!(false);
-                    result["detail"] = json!("This profile uses an API key. Overseer requires Claude account login.");
-                }
-                if result["logged_in"] == true {
-                    let email = parsed["email"].as_str().or(parsed["emailAddress"].as_str());
-                    // The plan as Claude Code names it in its own account record ("Ultra"), else
-                    // the auth status's subscriptionType ("max").
-                    let plan = crate::accounts::claude_json_path(&env).and_then(|path| crate::accounts::claude_plan_display(&path))
-                        .or_else(|| crate::auto_collect::bounded_plan(parsed.get("subscriptionType")));
-                    self.record_account(id, email, plan.as_deref())?;
-                } else {
-                    self.record_account(id, None, None)?;
-                }
-            }
-            "gemini" => {
-                let seen = env.get("GEMINI_CLI_HOME").map(|d| crate::accounts::gemini_sign_in(Path::new(d)))
-                    .unwrap_or_else(|| json!({"logged_in": false, "detail": "This Gemini account has no folder of its own."}));
-                for key in ["logged_in", "method", "detail"] {
-                    result[key] = seen[key].clone();
-                }
-                self.record_account(id, seen["email"].as_str(), None)?;
-            }
-            "antigravity" => {
-                // agy answers a new session with the account's models, thought levels and plan, or
-                // with its typed sign-in error (antigravity::probe); it makes no turn. AGY does not
-                // say who is signed in, and its sign-in is in a keychain, which Overseer never reads.
-                // An answer that is neither (offline) keeps the last one, so a lost connection is
-                // never a sign-out.
-                let key = format!("antigravity.signed_in.{id}");
-                if let Some(account) = Self::antigravity_home(&profile) {
-                    account.unlock()?;
-                }
-                let mut full = adapters::base_env(&program.display().to_string());
-                full.extend(env.clone());
-                let bridge = std::env::current_exe()?;
-                let probe = crate::antigravity::probe(&bridge, &program, &full, std::time::Duration::from_secs(20));
-                if let Some(catalog) = &probe.catalog {
-                    crate::continuity::meta_set(self, &format!("antigravity.catalog.{id}"), &catalog.to_string())?;
-                    self.record_account(id, None, catalog["tier"].as_str())?;
-                }
-                let seen = match probe.sign_in {
-                    crate::antigravity::SignIn::In => Some(true),
-                    crate::antigravity::SignIn::Out => Some(false),
-                    crate::antigravity::SignIn::Unknown => None,
-                };
-                if let Some(signed_in) = seen {
-                    crate::continuity::meta_set(self, &key, if signed_in { "1" } else { "0" })?;
-                }
-                let logged_in = seen.or_else(|| crate::continuity::meta_get(self, &key).map(|v| v == "1"));
-                result["logged_in"] = json!(logged_in);
-                result["method"] = json!("antigravity-sign-in");
-                if seen.is_none() { result["deferred"] = json!(true); }
-                result["detail"] = json!(match (seen, logged_in) {
-                    (Some(true), _) if profile.is_system => "Signed in with Antigravity's own sign-in on this computer.",
-                    (Some(true), _) => "Signed in with Antigravity's own sign-in, in this account's own folder.",
-                    (Some(false), _) => "Not signed in.",
-                    (None, Some(_)) => "Antigravity did not answer just now; this is its last answer.",
-                    (None, None) => "Antigravity has not said yet whether it is signed in.",
-                });
-            }
-            "opencode" => {
-                let mut full_env = adapters::base_env(&program.display().to_string());
-                full_env.extend(env.clone());
-                let output = crate::auto_collect::opencode_profile_output(&program, &full_env,
-                    &adapters::neutral_dir(), &["auth", "list"], probe_deadline)?;
-                let out = String::from_utf8_lossy(&output);
-                let clean = strip_ansi(&out);
-                let count = clean.lines().find_map(|l| l.trim().trim_start_matches('└').trim().strip_suffix(" credentials").and_then(|n| n.trim().parse::<i64>().ok()));
-                // Local models only: nothing to sign in to. The read
-                // stays because it first opens OpenCode's database, serialized with launches; any
-                // stored provider credentials are counted, never used.
-                result["logged_in"] = json!(true);
-                result["local_only"] = json!(true);
-                result["credentials"] = json!(count);
-                result["detail"] = json!(adapters::OPENCODE_LOCAL_ONLY);
-            }
-            _ => {}
-        }
+            None => AccountStatus::Unknown,
+        };
         if profile.harness == "opencode" {
             result["observed_ms"] = json!(now());
             result["stale"] = json!(false);
             crate::continuity::meta_set(self, &cache_key, &serde_json::to_string(&result)?)?;
         }
-        Ok(result)
+        Ok((result, status))
     }
 
     // ------------------------------------------------------------------ snapshots
@@ -3604,7 +3506,7 @@ impl Daemon {
             let children = self.store.lock().unwrap().children(run_id)?;
             for child in children.into_iter().filter(|child| child.relation_source.as_deref() == Some("managed-delegation") && ACTIVE.contains(&child.status.as_str())) {
                 if let Err(error) = self.interrupt_with_origin(&child.id, None, by_owner) {
-                    child_interrupt_errors.push(json!({"run_id":child.id,"error":error.to_string()}));
+                    child_interrupt_errors.push(json!({"run_id":child.id,"error":crate::server::shown_error(&error)}));
                 }
             }
         }
@@ -3797,7 +3699,7 @@ impl Daemon {
                 }
                 Ok(None) => {}
                 Err(e) => {
-                    let _ = daemon.emit(None, Some(&run_id), "daemon_error", "daemon", "exact", json!({"message": e.to_string()}));
+                    let _ = daemon.emit(None, Some(&run_id), "daemon_error", "daemon", "exact", json!({"message": crate::server::shown_error(&e)}));
                 }
             }
         });
@@ -4939,7 +4841,11 @@ impl Daemon {
                 }
                 continue;
             }
-            if p.is_system || self.profile_status(&p.id).is_ok_and(|s| s["logged_in"] == true) { return Ok(p); }
+            // This computer's sign-in unless reported signed out; others only when signed in.
+            let reports_signed_out = crate::harness::Harness::of(&p).reporter().is_some_and(|r| r.reports_signed_out());
+            let status = || self.account_status(&p.id).ok();
+            let taken = if p.is_system { !reports_signed_out || status() != Some(AccountStatus::SignedOut) } else { matches!(status(), Some(AccountStatus::SignedIn { .. })) };
+            if taken { return Ok(p); }
         }
         if let Some(e) = refused { return Err(e.into()); }
         let names: Vec<String> = { let store = self.store.lock().unwrap(); crate::account_groups::groups(&store.conn)?.into_iter().filter(|g| groups.contains(&g.id)).map(|g| g.name).collect() };
@@ -5931,12 +5837,12 @@ pub fn fingerprint(value: &str) -> String {
     digest.iter().take(8).map(|b| format!("{b:02x}")).collect()
 }
 
-fn strip_ansi(s: &str) -> String {
+pub(crate) fn strip_ansi(s: &str) -> String {
     let re = regex::Regex::new(r"\x1b\[[0-9;]*[A-Za-z]").unwrap();
     re.replace_all(s, "").to_string()
 }
 
-fn run_with_env(program: &Path, args: &[&str], env: &BTreeMap<String, String>) -> Result<(i32, String)> {
+pub(crate) fn run_with_env(program: &Path, args: &[&str], env: &BTreeMap<String, String>) -> Result<(i32, String)> {
     let mut base = adapters::base_env(&program.display().to_string());
     base.extend(env.clone());
     let out = std::process::Command::new(program).args(args).current_dir(adapters::neutral_dir()).env_clear().envs(&base).stdin(std::process::Stdio::null()).output()?;

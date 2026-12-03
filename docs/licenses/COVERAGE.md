@@ -266,7 +266,7 @@ it counts licences that are not valid or are deprecated SPDX ids.
 | Ecosystem | Package | Version | Licence | Text | Upstream | Status |
 | --- | --- | --- | --- | --- | --- | --- |
 | npm | @types/trusted-types | 2.0.7 | MIT | [LICENSE](../../THIRD_PARTY_NOTICES.md#npm-@types/trusted-types-2.0.7) | [npm](https://www.npmjs.com/package/@types/trusted-types/v/2.0.7) | ok |
-| npm | dompurify | 3.4.17 | (MPL-2.0 OR Apache-2.0) | [LICENSE](../../THIRD_PARTY_NOTICES.md#npm-dompurify-3.4.17) | [npm](https://www.npmjs.com/package/dompurify/v/3.4.17) | ok |
+| npm | dompurify | 3.5.1 | (MPL-2.0 OR Apache-2.0) | [LICENSE](../../THIRD_PARTY_NOTICES.md#npm-dompurify-3.5.1) | [npm](https://www.npmjs.com/package/dompurify/v/3.5.1) | ok |
 | npm | marked | 14.0.0 | MIT | [LICENSE.md](../../THIRD_PARTY_NOTICES.md#npm-marked-14.0.0) | [npm](https://www.npmjs.com/package/marked/v/14.0.0) | ok |
 | npm | monaco-editor | 0.56.0 | MIT | [LICENSE](../../THIRD_PARTY_NOTICES.md#npm-monaco-editor-0.56.0) | [npm](https://www.npmjs.com/package/monaco-editor/v/0.56.0) | ok |
 <!-- /licenses:npm-1 -->

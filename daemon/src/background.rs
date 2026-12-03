@@ -157,7 +157,7 @@ impl Daemon {
         for run in self.active_roots()? {
             match self.interrupt(&run.id) {
                 Ok(_) => interrupted.push(run.id),
-                Err(e) => failed.push(json!({"run_id": run.id, "message": e.to_string()})),
+                Err(e) => failed.push(json!({"run_id": run.id, "message": crate::server::shown_error(&e)})),
             }
         }
         Ok(json!({"interrupted": interrupted, "failed": failed}))
