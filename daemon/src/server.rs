@@ -3437,6 +3437,13 @@ fn dispatch_inner(d: &Arc<Daemon>, method: &str, p: &Value) -> Result<Value> {
             store.put_auto_model_catalog(&profile.id, &catalog)?;
             json!({"profile_id":profile.id,"catalog":catalog})
         }
+        // What an Antigravity account offers (models, thought levels, plan), as agy last answered the
+        // account check's no-turn session; null until it has answered once.
+        "antigravity.catalog" => {
+            let profile = d.profile(s(p, "profile_id")?)?;
+            let stored = crate::continuity::meta_get(d, &format!("antigravity.catalog.{}", profile.id));
+            json!({"profile_id": profile.id, "catalog": stored.and_then(|v| serde_json::from_str::<Value>(&v).ok())})
+        }
         "auto.models.list" => {
             let profile = d.profile(s(p, "profile_id")?)?;
             let recorded = d.store.lock().unwrap().auto_model_catalog(&profile.id)?;

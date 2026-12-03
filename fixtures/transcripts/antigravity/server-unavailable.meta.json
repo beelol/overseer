@@ -1,6 +1,0 @@
-{
- "exit": 3,
- "agy_version": "1.5.21",
- "model": "gemini-4-hydrogen-low",
- "stderr": "error: Our servers are experiencing high traffic right now, please try again in a minute. (UNAVAILABLE (code 503): No capacity available for model gemini-4-hydrogen-low on the server)\nAGY_ERROR: {\"short_error\":\"UNAVAILABLE (code 503): No capacity available for model gemini-4-hydrogen-low on the server\",\"status\":\"UNAVAILABLE\",\"error_code\":503,\"code_kind\":\"http\",\"retryable\":true,\"error_id\":\"00000000-0000-4000-8000-000000000000-11-2010\"}\n"
-}

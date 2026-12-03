@@ -74,9 +74,9 @@ pub fn honours(harness: &str, mode: &str) -> bool {
         "codex" => matches!(mode, "auto" | "plan"),
         // OpenCode's command line takes no permission mode and does not ask: Auto only.
         "opencode" => mode == "auto",
-        // Headless Antigravity cannot ask. Its own Auto is not on every account, so Auto is Accept
-        // edits with its commands in agy's sandbox (antigravity::auto_settings).
-        "antigravity" => matches!(mode, "auto" | "acceptEdits" | "plan"),
+        // Antigravity asks Overseer over its protocol; Auto runs as Accept edits where agy does not
+        // offer its own Auto (gemini_bridge::agy_session_mode).
+        "antigravity" => all,
         _ => false,
     }
 }

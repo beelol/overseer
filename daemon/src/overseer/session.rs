@@ -292,6 +292,13 @@ impl Daemon {
     }
 
     fn append_message_for_turn(&self, session: &str, source: &str, surface: Option<&str>, text: &str, card: Option<&Value>, turn: Option<&Value>) -> Result<Value> {
+        self.append_message_with_words(session, source, surface, text, card, turn, None)
+    }
+
+    /// `owner_words`: for an owner's message the daemon wrapped in its own notes, the owner's own
+    /// words alone (AC-231); `None` when the whole text is the owner's.
+    #[allow(clippy::too_many_arguments)]
+    fn append_message_with_words(&self, session: &str, source: &str, surface: Option<&str>, text: &str, card: Option<&Value>, turn: Option<&Value>, owner_words: Option<&str>) -> Result<Value> {
         let id = format!("m-{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
         let now = crate::daemon::now();
         let text = crate::redact::redact(&if source == "overseer" { without_operator_notes(text) } else { text.to_string() });
@@ -300,6 +307,13 @@ impl Daemon {
         let card = card.as_ref();
         let seq: i64 = {
             let store = self.store.lock().unwrap();
+            // Before the message itself: the message's own row number is read right after it.
+            if let Some(words) = owner_words {
+                let words = crate::redact::redact(words);
+
+                store.conn.execute("INSERT INTO overseer_message_words(message_id, owner_words) VALUES(?1, ?2)", rusqlite::params![id, words])?;
+            }
+
             store.conn.execute("INSERT INTO overseer_messages(id, session_id, ts, source, surface, text, card) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)", rusqlite::params![id, session, now, source, surface, text, card.map(|c| c.to_string())])?;
             store.conn.last_insert_rowid()
         };
@@ -659,13 +673,21 @@ impl Daemon {
     }
 
     /// A message from the owner: appended, then a turn (or queued behind the running one).
-    pub fn overseer_send(self: &Arc<Self>, text: &str, surface: &str, harness: Option<&str>, profile_id: Option<&str>, model: Option<&str>) -> Result<Value> {
-        self.overseer_send_as(text, surface, harness, profile_id, model, false)
-    }
-
     /// `steer`: while Overseer is answering, the words go into that answer's turn where its
     /// harness takes messages mid-turn (crate::steer); otherwise they wait for the turn's end.
     pub fn overseer_send_as(self: &Arc<Self>, text: &str, surface: &str, harness: Option<&str>, profile_id: Option<&str>, model: Option<&str>, steer: bool) -> Result<Value> {
+        self.overseer_send_wrapped(text, surface, harness, profile_id, model, steer, None)
+    }
+
+    /// The owner's words wrapped in the daemon's notes for Overseer (Voice Mode's spoken requests):
+    /// Overseer reads `text`; the message records `owner_words` apart, so only the owner's own words
+    /// reach a new agent's start context (AC-231).
+    pub fn overseer_send_spoken(self: &Arc<Self>, text: &str, owner_words: &str) -> Result<Value> {
+        self.overseer_send_wrapped(text, "voice", None, None, None, false, Some(owner_words))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn overseer_send_wrapped(self: &Arc<Self>, text: &str, surface: &str, harness: Option<&str>, profile_id: Option<&str>, model: Option<&str>, steer: bool, owner_words: Option<&str>) -> Result<Value> {
         let text = text.trim();
         if text.is_empty() {
             bail!("nothing to send");
@@ -701,7 +723,7 @@ impl Daemon {
         }
         let session = self.overseer_session()?;
         let sid = session["id"].as_str().unwrap().to_string();
-        let msg = self.append_message(&sid, "owner", Some(surface), text, None)?;
+        let msg = self.append_message_with_words(&sid, "owner", Some(surface), text, None, None, owner_words)?;
         let harness = harness.filter(|h| !h.is_empty()).map(str::to_string).or_else(|| session["harness"].as_str().map(str::to_string)).unwrap_or_else(|| "claude".into());
         let session = self.overseer_session()?;
         let run_id = session["run_id"].as_str().map(str::to_string);

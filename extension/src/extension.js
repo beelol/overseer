@@ -20,7 +20,6 @@ const { PullRequests } = require('./pull-request');
 const AntigravitySignIn = require('./antigravity-sign-in');
 const { Landing } = require('./landing');
 const { MergeDialog } = require('./merge-dialog');
-const { PermissionToasts } = require('./permission-toasts');
 const { TaskLauncher, worktreeSetup } = require('./task-launcher');
 const { Steering } = require('./run-actions');
 const { PhoneAccess } = require('./phone-access');
@@ -489,29 +488,13 @@ async function activate(context) {
   require('./notice-center').center.attach({ client, model });
   // Output and tool events do not change the daemon's state summary; streaming skips the refresh.
   const STREAM_ONLY = new Set(['output', 'tool', 'tool_result']);
-  // A permission's toast (AC-240): news only; one replayed after a restart only while it still waits (B4).
-  // TODO(notices): this toast is the last VSCodium toast about an agent; it should read the Notice list
-  // (center.list.waiting()) and become a Mac banner or a bubbled card instead.
-  const permissionToasts = new PermissionToasts({
-    live: () => client.live,
-    pending: (runId, requestId) => { const run = model.run(runId); return !!run?.attention && run.attention.request_id === requestId; },
-    refresh: () => model.refresh(),
-    show: event => {
-      // The toast names the agent (AC-240); it stays quiet only when that agent is on screen.
-      const run = model.run(event.run_id); const root = (run && model.rootRun(run)) || run;
-      if (root && onScreen().includes(root.id)) return;
-      const who = root ? `“${agentTitle(root)}”` : 'An agent';
-      const what = event.payload?.kind === 'question' ? 'asked a question' : `requested permission to use ${event.payload?.tool || 'a tool'}`;
-      vscode.window.showWarningMessage(`${who} ${what}.`, 'Show').then(choice => { if (!choice) return; if (center.active) { center.open(); selectRun(root?.id || event.run_id); } else outputs.show(event.run_id, { preserveFocus: false }); });
-    },
-  });
+  // A permission or question is the agent's Notice card (and Needs you); away from Overseer the
+  // daemon posts the Mac banner (AC-240). No VSCodium pop-up about an agent.
   client.on('event', event => {
     if (!STREAM_ONLY.has(event.kind)) model.scheduleRefresh();
     // A switch, a move or a setting changes what each account says (AC-313, AC-324).
     if (event.kind === 'profile' || event.kind === 'usage' || event.kind === 'account_groups' || (event.kind === 'harness_install' && (event.payload?.installed || event.payload?.failed))) accountsSoon();
-    permissionToasts.onEvent(event);
   });
-  client.on('replayed', () => { permissionToasts.onReplayed().catch(error => say('permission toasts: ' + error.message)); });
 
   const requireTrust = () => {
     if (!vscode.workspace.isTrusted) throw new Error('Overseer only launches or controls agents in a trusted workspace.');

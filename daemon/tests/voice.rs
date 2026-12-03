@@ -3590,6 +3590,30 @@ fn ac_capture_withdrawn_predecessor_cannot_cancel_open_successor() {
     env.d.call("run.interrupt", json!({"run_id":run}));
 }
 
+/// AC-231 with Voice Mode: a new agent starts with what the owner said to Overseer, in the owner's
+/// own words. The daemon's notes on a spoken request ("Candidates from the daemon…", how to answer
+/// in Voice Mode) are Overseer's alone and never reach the agent.
+#[test]
+fn ac231_a_new_agent_gets_the_owner_s_spoken_words_without_the_daemon_s_notes() {
+    let env = voice_daemon(&[]);
+    env.d.call("voice.set", json!({"settle_seconds": 1, "start_defaults": {"harness": "claude", "workspace_mode": "worktree"}}));
+    let r = tmp();
+    let site = repo(&r.path().join("site"));
+    agent(&env.d, &site, "Phone");
+    let live = listening(&env);
+    let first = say(&env, "Tell Phone to keep the old format for now.");
+    wait_state(&live, &first, "sent");
+    let before = run_ids(&env);
+    let start = say(&env, "Start an agent in the site repo to write the changelog.");
+    wait_state(&live, &start, "sent");
+    let run = new_run(&env, &before);
+    let prompt = first_prompt(&env, run["id"].as_str().unwrap());
+    assert!(prompt.contains("The owner said: “Tell Phone to keep the old format for now.”"), "the owner's own words: {prompt}");
+    for note in ["Candidates from the daemon", "Spoken aloud to you", "Request V-"] {
+        assert!(!prompt.contains(note), "the daemon's note “{note}” reached the agent: {prompt}");
+    }
+}
+
 // ---------------------------------------------------------------------- AC-216
 
 /// Waits until Overseer has answered aloud and the follow-up window is open (AC-216).

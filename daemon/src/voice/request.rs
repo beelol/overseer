@@ -992,7 +992,7 @@ impl Voice {
         message.push_str(&format!("{}\nRequest {id}: {words}", if weak { VOICE_NOTE } else { VOICE_NOTE_TAKEN }));
         update(&d, &id, "state", "thinking");
         announce(self, &id);
-        match d.overseer_send(&message, "voice", None, None, None) {
+        match d.overseer_send_spoken(&message, words) {
             Ok(r) => json!({"taken": true, "request": id, "queued": r["queued"]}),
             Err(e) => {
                 // Overseer cannot be reached: said once, kept as not sent, never sent later (AC-175).
@@ -1987,7 +1987,7 @@ fn ask_again(v: &Arc<Voice>, o: &Open) {
         "{ASKED_AGAIN}, so it is yours: act on it; do not answer NOT_FOR_OVERSEER.)\n{VOICE_NOTE_TAKEN}\nRequest {}: {}",
         o.id, o.words
     );
-    if let Err(e) = v.d.overseer_send(&message, "voice", None, None, None) {
+    if let Err(e) = v.d.overseer_send_spoken(&message, &o.words) {
         v.close(&o.id, "not_sent", Some(&format!("Not sent: {e}")));
         speak_when_free(v, "I can't reach Overseer right now, so nothing was sent.");
     }

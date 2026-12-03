@@ -29,7 +29,7 @@ The terms and the FAQ, checked on 2026-12-03, say nothing against one person sig
 
 ## How Overseer stays inside the terms
 
-- **Only the official CLI.** Overseer starts the unmodified `agy` binary in headless mode (`agy -p --output-format stream-json`) and reads what it prints. It does not patch, wrap or replace the binary.
+- **Only the official CLI.** Overseer starts the unmodified `agy` binary in its Agent Client Protocol mode (`agy acp`), as a third-party interface over that protocol, and reads what it reports. It does not patch, wrap or replace the binary.
 - **No credentials.** Overseer never reads, copies or forwards AGY's sign-in. AGY keeps that sign-in in a macOS keychain and uses it itself. Add account runs `agy`'s own login command: Overseer opens the Google page it prints and passes it the one-time code you paste. The code works only for that `agy` process, and Overseer does not keep it.
 - **No model proxying.** Every turn is a full AGY agent turn with AGY's own tools and loop. Overseer does not use AGY to answer model calls for another agent loop.
 - **Your own accounts, kept apart.** This Mac's own Antigravity sign-in is used as it is. Each account you add has its own home folder and its own keychain, so `agy` finds only that account's sign-in. Overseer combines no accounts and adds no way to share one.
