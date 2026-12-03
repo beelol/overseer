@@ -3,16 +3,16 @@
 // 1. Every route from the design's table "How plain editors get in today" is fired. A plain click
 //    keeps a file in the Agent view, as does Overseer chat's `open_file`; ⌘-click, ⌘Enter, Open
 //    beside, Find File's Open beside and Overseer's own documents open in the File window, its tabs
-//    named by agent; ⌘N opens a window of its own; ⌘P is Overseer's Find File.
+//    named by agent; ⌘N opens untitled text as a File window tab; ⌘P is Overseer's Find File.
 // 2. Where VSCodium or an extension chooses the place (default placement, a named slot), the guard
-//    moves the editor out at once: a file to the File window, untitled text to a window of its own.
+//    moves the editor out at once: a file, untitled text or a VSCodium page, as a tab of the File window.
 // 3. In the File window, TypeScript's language server works without a workspace file: an error is
 //    underlined, a hover shows the type, and jump to definition stays in the File window.
 // 4. All along, a non-piece is never left in a main group, and the pieces keep their order and width.
 // 5. After a restart, no old Overseer chat look action is carried out again.
 // 6. Only the File window shows VSCodium's tab strip (patchset file-window-tabs), each tab named by
-//    its agent; its close button and a middle-click close a tab. The main window, an Agent chat
-//    pop-out and the plain windows the guard opens keep no tab row, and the pieces gain no empty strip.
+//    its agent; its close button and a middle-click close a tab. The main window and an Agent chat
+//    pop-out keep no tab row, the guard opens no window but the File window, and the pieces gain no empty strip.
 const fs = require('fs'), path = require('path');
 const { Session, latestVsix, until, git } = require('./harness');
 
@@ -209,15 +209,16 @@ function repository(dir) {
     // ---------- ⌘N, and what VSCodium or an extension places itself.
     const untitled = async () => (await where()).elsewhere.filter(t => /^untitled:/.test(t.uri || '') && /^Untitled-/.test(t.label)).length;
     let untitledBefore = await untitled();
-    await route('⌘N', 'a plain window of its own', async () => {
+    await route('⌘N', 'a File window tab', async () => {
       await cdp.command('Overseer: Talk to Overseer');
       await cdp.key('n', { meta: true });
     }, async () => {
       const count = await until(untitled, n => n > untitledBefore, 10000, 100);
-      return { ok: count > untitledBefore, count, strays: await strayInMain() };
+      const tab = await inFileWindow((await where()).elsewhere.filter(t => /^Untitled-/.test(t.label)).at(-1)?.label || 'Untitled-');
+      return { ok: count > untitledBefore && !!tab, count, strays: await strayInMain() };
     });
     untitledBefore = await untitled();
-    await route('New Untitled Text File (the workbench command)', 'moved to a plain window of its own', async () => {
+    await route('New Untitled Text File (the workbench command)', 'a File window tab', async () => {
       await cdp.command('Overseer: Talk to Overseer');
       await host.command('workbench.action.files.newUntitledFile');
     }, async () => {
@@ -237,9 +238,9 @@ function repository(dir) {
       await s.screenshot('main-after-forced-editor');
       return { ok: !!tab && !(await strayInMain()).length, tab };
     });
-    await route('Settings', 'its own window, never a slot', () => host.command('overseer.openSettings', ['overseer']), async () => {
-      await new Promise(resolve => setTimeout(resolve, 1500));
-      return { ok: !(await strayInMain()).length, strays: await strayInMain() };
+    await route('Settings', 'a File window tab, never a slot', () => host.command('overseer.openSettings', ['overseer']), async () => {
+      const tab = await until(() => inFileWindow('Settings'), Boolean, 10000, 100);
+      return { ok: !!tab && !(await strayInMain()).length, strays: await strayInMain() };
     });
     await route('Reset Overseer Layout', 'the pieces as they were, the File window kept', () => cdp.command('Overseer: Reset Overseer Layout'), async () => {
       await new Promise(resolve => setTimeout(resolve, 1500));
@@ -324,8 +325,8 @@ function repository(dir) {
     const sameGroups = mainTabs.groups.length === tabsAtStart.groups.length && mainTabs.groups.every((g, i) => Math.abs(g.w - tabsAtStart.groups[i].w) <= 2 && Math.abs(g.h - tabsAtStart.groups[i].h) <= 2 && g.strip === tabsAtStart.groups[i].strip);
     check('the main window still shows no tabs or tab row', !mainTabs.marked && !mainTabs.labels.length && !mainTabs.rows, mainTabs);
     check('the main window\'s pieces are unchanged, with no empty strip above or below them', sameGroups && mainTabs.groups.every(g => g.strip !== null && g.strip <= 1), { start: tabsAtStart.groups, now: mainTabs.groups });
-    const plain = (await auxPages()).filter(page => page.targetId !== files?.targetId && /^Untitled-/.test(page.title));
-    check('a plain window the guard opened (untitled text) shows no tabs or tab row', plain.length > 0 && plain.every(page => !page.marked && !page.labels.length && !page.rows), plain.map(({ session, ...page }) => page));
+    const others = (await auxPages()).filter(page => page.targetId !== files?.targetId);
+    check('the guard opened no window but the File window (untitled text and Settings are its tabs)', !others.length && named(files.labels, 'Settings') && files.labels.some(label => /^Untitled-/.test(label)), { others: others.map(({ session, ...page }) => page), files: files?.labels });
 
     // An Agent chat pop-out: its own window, with no tab row; then it goes back.
     const before = new Set((await auxPages()).map(page => page.targetId));
@@ -343,7 +344,8 @@ function repository(dir) {
     await s.agentView(signIn, { view: 'follow' });
 
     // Closing tabs in the File window: its close button, then a middle-click, as stock.
-    const keep = ['main.ts · Fix sign-in', 'main.ts · Add order search', 'user.ts · Fix sign-in'];
+    // Untitled-1 stays too: after the restart below, untitled text comes back with the File window.
+    const keep = ['main.ts · Fix sign-in', 'main.ts · Add order search', 'user.ts · Fix sign-in', 'Untitled-1'];
     const closings = [];
     for (let round = 0; round < 12; round++) {
       const page = await fileWindow();
@@ -389,7 +391,7 @@ function repository(dir) {
     check(`where VSCodium or an extension placed an editor in a slot, it was out within ${MAX_OUT_MS} ms`, longest <= MAX_OUT_MS, flashes);
     check('Overseer\'s own routes never put a non-piece in a main group', result.routes.filter(r => !placed.has(r.route)).every(r => !r.flashes.length), result.routes.map(r => [r.route, r.flashes]));
 
-    // ---------- 5. A restart: the File window comes back, untitled text stays in its own window, and old look actions do not replay.
+    // ---------- 5. A restart: the File window comes back with its untitled text, and old look actions do not replay.
     look({ action: 'open_worktree', agent: search, path: worktree(search), why: 'look' });
     await until(() => cdp.evalWorkbench(`!!document.querySelector('.quick-input-widget') && document.querySelector('.quick-input-widget').style.display !== 'none'`), Boolean, 10000, 200);
     await cdp.key('Escape');
@@ -410,7 +412,7 @@ function repository(dir) {
     const back = await where();
     const newest = logs().map(file => [file, fs.statSync(file).mtimeMs]).sort((a, b) => b[1] - a[1])[0]?.[0];
     const relaunch = newest ? fs.readFileSync(newest, 'utf8').split('\n').filter(line => /file window: back|slots: /.test(line)) : [];
-    check('after a restart, the File window and the windows of their own are recognised, nothing is moved again', relaunch.some(line => /file window: back/.test(line)) && !relaunch.some(line => /slots: /.test(line)), relaunch);
+    check('after a restart, the File window is recognised, nothing is moved again', relaunch.some(line => /file window: back/.test(line)) && !relaunch.some(line => /slots: /.test(line)), relaunch);
     check('after a restart, nothing but the pieces is in the main window', !back.main.filter(tab => !isPiece(tab)).length, back);
     check('after a restart, the File window\'s files and the untitled text are still open outside the main window', back.elsewhere.some(t => t.label === 'main.ts · Fix sign-in') && back.elsewhere.some(t => /^Untitled/.test(t.label)), back.elsewhere.map(t => t.label));
 

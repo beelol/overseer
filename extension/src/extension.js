@@ -305,7 +305,15 @@ async function activate(context) {
   const standaloneWindows = new (require('./standalone-windows').StandaloneWindows)({ context, center, grid: agentGrid, review, model, arrangement, log: say, viewChanges: () => selectionOperation, chrome: standaloneChrome, outputs });
   // The File window: files opened beside and Overseer's own documents, in VSCodium's real editor.
   const fileWindow = new (require('./file-window').FileWindow)({ context, windows: standaloneWindows, model, log: say });
-  standaloneWindows.files = fileWindow;
+  standaloneWindows.files = fileWindow; standaloneChrome.files = fileWindow;
+  // An extension showing its output channel opens VSCodium's bottom panel over the pieces: the panel
+  // closes, and the channel opens as a tab of the File window instead (it keeps following the output).
+  context.subscriptions.push(vscode.window.onDidChangeVisibleTextEditors(editors => {
+    const output = editors.find(editor => editor.document.uri.scheme === 'output' && editor.viewColumn === undefined);
+    if (!output) return;
+    standaloneChrome.closeParts();
+    fileWindow.show(output.document, { preserveFocus: true, end: true }).catch(error => say('file window: output: ' + error.message));
+  }));
   const capabilitiesPage = new CapabilitiesPage(context, page => fileWindow.show(page));
   if (require('./test-hooks').testHook('OVERSEER_TEST_EDITOR_ROUTES') === '1') context.subscriptions.push(vscode.commands.registerCommand('overseer.test.openInSlot', (file, column) => fileWindow.testOpenInSlot(file, column)));
   // No fixed slot of the standalone app ever holds a plain editor: a click shows a file in the

@@ -1,0 +1,84 @@
+// What VSCodium's own commands do in the standalone app (extension/src/standalone-chrome.js), without an app:
+// 1. A page (Settings, Keyboard Shortcuts, Welcome, Running Extensions, the Process Explorer…) opens through the File window.
+// 2. The terminal is a tab of the File window: ⌃` brings the open one forward, New Terminal makes one.
+// 3. The bottom panel and the secondary side bar keys close them, never open them.
+// 4. Folders and VSCodium's own windows open nothing; the status bar says why.
+// 5. Closing several editors at once acts only in the File window, never on a piece.
+// Run: node test/unit/standalone-chrome.js
+'use strict';
+const assert = require('assert'), Module = require('module');
+
+const registered = new Map(), executed = [], messages = [];
+let activeGroup = { tabs: [] }, terminals = [];
+const vscode = {
+  commands: {
+    registerCommand: (id, fn) => { registered.set(id, fn); return { dispose: () => { if (registered.get(id) === fn) registered.delete(id); } }; },
+    executeCommand: async (id, ...args) => { executed.push([id, registered.has(id) ? 'taken' : 'real', ...args]); },
+  },
+  window: {
+    tabGroups: { get activeTabGroup() { return activeGroup; } },
+    setStatusBarMessage: text => { messages.push(text); return { dispose() {} }; },
+    get terminals() { return terminals; }, get activeTerminal() { return undefined; },
+  },
+};
+const load = Module._load;
+Module._load = function (name, ...args) { return name === 'vscode' ? vscode : load.call(this, name, ...args); };
+const { StandaloneChrome, PAGES, PANELS, FOLDERS, CLOSE_IN_FILES, LAYOUT } = require('../../extension/src/standalone-chrome');
+Module._load = load;
+
+(async () => {
+  const context = { subscriptions: [] };
+  const chrome = new StandaloneChrome(context);
+  const pages = [];
+  const fileGroup = { tabs: [] };
+  chrome.files = { openPage: async (id, args = []) => pages.push([id, ...args]), openResource: async uri => pages.push(['resource', uri]), holds: group => group === fileGroup };
+  const press = (id, ...args) => registered.get(id)(...args);
+
+  // 1. Pages.
+  for (const id of ['workbench.action.openSettings', 'workbench.action.openGlobalKeybindings', 'workbench.action.openWalkthrough', 'workbench.action.showRuntimeExtensions']) {
+    assert.ok(PAGES.includes(id), `${id} is a page`);
+  }
+  await press('workbench.action.openSettings', 'overseer');
+  assert.deepStrictEqual(pages.at(-1), ['workbench.action.openSettings', 'overseer'], 'Settings opens through the File window, its search kept');
+  await press('workbench.action.openProcessExplorer');
+  assert.deepStrictEqual(pages.at(-1), ['resource', 'process-explorer:default'], 'the Process Explorer opens by its address as a File window tab, not in its own always-on-top window');
+
+  // 2. The terminal.
+  await press('workbench.action.terminal.toggleTerminal');
+  assert.deepStrictEqual(pages.at(-1), ['workbench.action.createTerminalEditor'], '⌃` with no terminal makes one in the File window');
+  const shown = [];
+  terminals = [{ show: preserve => shown.push(preserve) }];
+  const before = pages.length;
+  await press('workbench.action.terminal.toggleTerminal');
+  assert.ok(shown.length === 1 && pages.length === before, '⌃` brings the open terminal forward where it is');
+  await press('workbench.action.terminal.new');
+  assert.strictEqual(pages.length, before + 1, 'New Terminal always makes another one');
+
+  // 3. The panel and the secondary side bar.
+  assert.ok(!PANELS.some(id => /terminal/.test(id)), 'no terminal key is a panel key any more');
+  executed.length = 0;
+  await press('workbench.action.togglePanel');
+  assert.deepStrictEqual(executed.map(c => c[0]).sort(), ['workbench.action.closeAuxiliaryBar', 'workbench.action.closePanel'], '⌘J closes the panel and the secondary side bar');
+  assert.ok(executed.every(c => c[1] === 'real'), 'the real close commands, with the takeover lifted');
+  assert.ok(registered.has('workbench.action.closeAuxiliaryBar'), 'the takeover is back after the call');
+
+  // 4. Folders and windows.
+  executed.length = 0;
+  for (const id of ['workbench.action.newWindow', 'workbench.action.files.openFolder', 'workbench.action.openRecent']) { assert.ok(FOLDERS.includes(id)); await press(id); }
+  assert.strictEqual(executed.length, 0, 'no folder or window opens');
+  assert.ok(messages.length === 3 && /no folders or extra windows/.test(messages[0]), 'the status bar says why, in plain words');
+
+  // 5. Closing several at once.
+  for (const id of CLOSE_IN_FILES) assert.ok(!LAYOUT.includes(id), `${id} is not also a layout command`);
+  executed.length = 0;
+  activeGroup = { tabs: [] };
+  await press('workbench.action.closeEditorsInOtherGroups');
+  await press('workbench.action.closeOtherEditors');
+  assert.strictEqual(executed.length, 0, 'in the main window nothing closes (a piece would)');
+  activeGroup = fileGroup;
+  await press('workbench.action.closeOtherEditors');
+  assert.deepStrictEqual(executed.map(c => c.slice(0, 2)), [['workbench.action.closeOtherEditors', 'real']], 'in the File window, its other tabs close');
+
+  chrome.dispose();
+  console.log('VSCodium pages, the terminal, panels, folders and closing several editors in the standalone app: PASS');
+})().catch(error => { console.error(error); process.exitCode = 1; });

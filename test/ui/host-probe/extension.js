@@ -3,8 +3,11 @@
 // No eval endpoint, TCP listener, credential access or production installation.
 const fs=require('fs'),path=require('path'),net=require('net');
 // Command ids the probe may run: Overseer's own and the workbench's (cdp.command resolves palette
-// titles to these). Anything else is refused.
-const COMMAND=/^(overseer|workbench|notifications)\.[A-Za-z0-9._-]+$/;
+// titles to these), and the few a test fires as another extension would (an extension's page, a
+// preview, a default-placement open, Release Notes). Anything else is refused. An argument
+// { $file: '/absolute/path' } is passed as that file's Uri.
+const COMMAND=/^((overseer|workbench|notifications)\.[A-Za-z0-9._-]+|vscode\.(open|diff)|markdown\.showPreview|extension\.open|git\.showOutput|update\.showCurrentReleaseNotes)$/;
+const uris=(vscode,args)=>args.map(arg=>arg&&typeof arg==='object'&&typeof arg.$file==='string'&&arg.$file.startsWith('/')?vscode.Uri.file(arg.$file):arg);
 function start(vscode,config){
  const root=fs.realpathSync(config.root),mark=JSON.parse(fs.readFileSync(path.join(root,'.ovs-test-run'),'utf8'));
  if(!/^\/private\/tmp\/ovs-ui-[A-Za-z0-9]+$/.test(root)||mark.pid!==config.ownerPid||mark.run!==config.run||!/^([a-f0-9]{48})$/.test(config.auth)||path.dirname(config.socket)!==root)throw Error('Host probe requires its owned isolated UI fixture');
@@ -31,7 +34,7 @@ function start(vscode,config){
   if(message.method==='begin'){
    if(typeof message.command!=='string'||!COMMAND.test(message.command)||!Array.isArray(message.args))throw Error('Unsupported host probe command');
    const ticket=String(++next),job={state:'pending'};jobs.set(ticket,job);
-   Promise.resolve().then(()=>vscode.commands.executeCommand(message.command,...message.args)).then(()=>{job.state='done'},error=>{job.state='failed';job.error=String(error?.message||error).slice(0,500)});
+   Promise.resolve().then(()=>vscode.commands.executeCommand(message.command,...uris(vscode,message.args))).then(()=>{job.state='done'},error=>{job.state='failed';job.error=String(error?.message||error).slice(0,500)});
    return{ticket};
   }
   if(message.method==='result'){

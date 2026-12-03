@@ -25,7 +25,7 @@ const {install,client}=require('../ui/host-api'),{start}=require('../ui/host-pro
    {id:'overseer.openCenter',title:'Open Overseer View',category:'Overseer',hidden:false,extension:'beelol.overseer'},
    {id:'overseer.hiddenOne',title:'Hidden',category:'',hidden:true,extension:'beelol.overseer'},
    {id:'workbench.x',title:'Localized',category:'',hidden:false,extension:'vscode.loc'}],registered:['overseer.openCenter','workbench.action.reloadWindow']},'palette titles come from every manifest, hidden ones marked');
-  await assert.rejects(api.begin('vscode.open',[]),/Unsupported/,'only Overseer and workbench command ids run');
+  await assert.rejects(api.begin('vscode.executeCommand',[]),/Unsupported/,'only Overseer and workbench command ids, and the few named ones a test fires as an extension would, run');await assert.rejects(api.begin('git.push',[]),/Unsupported/);await assert.rejects(api.begin('vscode.openX',[]),/Unsupported/,'a named id matches whole, never as a prefix');
   // A second window of the same app starts its own probe on the same socket: it stays idle and
   // the first window keeps answering. A socket a dead host left behind is reclaimed.
   const second=start({extensions,commands:{executeCommand(){throw Error('second window must not run commands')}},window:{tabGroups:{all:[]}}},config);

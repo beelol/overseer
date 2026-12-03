@@ -3,8 +3,9 @@
 // 1. One opener: no other extension file calls VSCodium's editor-opening API.
 // 2. Each tab names its agent: custom-label patterns per worktree; the owner's own patterns stay.
 // 3. The guard: a file in a main-window slot opens in the File window and its slot tab closes; unsaved
-//    untitled text and a VSCodium page move to a plain window of their own; pieces and the Diffs
-//    editor's own buffer stay; a tab that cannot move is not tried again on every tab change.
+//    untitled text and a VSCodium page move, as they are, into the File window as tabs (never a plain
+//    window of their own); pieces and the Diffs editor's own buffer stay; a tab that cannot move is
+//    not tried again on every tab change.
 // Run: node test/unit/file-window.js
 'use strict';
 const assert = require('assert'), fs = require('fs'), path = require('path'), Module = require('module');
@@ -69,8 +70,9 @@ function group(viewColumn, tabs = []) { const made = { viewColumn, tabs: [] }; f
   assert.deepStrictEqual(merged, { '**/index.ts': '${dirname}/index', '/wt/fix/**': 'new' }, 'the owner\'s own patterns stay; Overseer\'s old ones go');
   assert.strictEqual(moveKind(tab('a', new TabInputText(uri('/w/a.ts')))), 'file');
   assert.strictEqual(moveKind(tab('b', new TabInputTextDiff(uri('/g/b'), uri('/w/b')))), 'file');
-  assert.strictEqual(moveKind(tab('Untitled-1', new TabInputText(uri('Untitled-1', 'untitled')))), 'plain');
-  assert.strictEqual(moveKind(tab('Welcome', undefined)), 'plain');
+  assert.strictEqual(moveKind(tab('Untitled-1', new TabInputText(uri('Untitled-1', 'untitled')))), 'page');
+  assert.strictEqual(moveKind(tab('keybindings.json', new TabInputText(uri('/u/keybindings.json', 'vscode-userdata')))), 'page');
+  assert.strictEqual(moveKind(tab('Welcome', undefined)), 'page');
 }
 
 // ---------- 3. The guard.
@@ -84,17 +86,25 @@ function group(viewColumn, tabs = []) { const made = { viewColumn, tabs: [] }; f
   agentView.tabs.push(held, stray); held.group = stray.group = agentView;
   chat.tabs.push(untitled); untitled.group = chat;
 
+  let focused, focusedIndex = 0;
+  const realExecute = vscode.commands.executeCommand;
+  vscode.commands.executeCommand = async (id, ...args) => { if (id === 'workbench.action.openEditorAtIndex') focusedIndex = args[0]; return realExecute(id, ...args); };
   const state = new Map();
   const context = { subscriptions: [], workspaceState: { get: (k, d) => state.has(k) ? state.get(k) : d, update: async (k, v) => state.set(k, v) }, globalState: { get: (k, d) => d, update: async () => {} } };
   const windows = {
     enqueue: step => step(),
     request: async () => { throw new Error('no coordinator'); },
-    focusGroup: async g => calls.push(['focus', g.viewColumn]),
-    // A new window's group: the File window's, or the one a moved editor lands in.
-    real: async id => {
-      calls.push([id]);
+    focusGroup: async g => { calls.push(['focus', g.viewColumn]); focused = g; },
+    // A new window's group (the File window's); VSCodium's move of the active editor to the group at a place.
+    real: async (id, args) => {
+      calls.push([id, args && JSON.stringify(args)]);
       if (id === 'workbench.action.newEmptyEditorWindow') group(groups.length + 1);
-      if (id === 'workbench.action.moveEditorToNewWindow') { const moved = chat.tabs.pop(); group(groups.length + 1, [moved]); }
+      if (id === 'moveActiveEditor') {
+        const moved = focused.tabs.splice(focusedIndex, 1)[0], to = groups.find(g => g.viewColumn === args.value);
+        moved.group = to; to.tabs.push(moved);
+        // VSCodium closes a group its last editor left.
+        if (!focused.tabs.length) groups.splice(groups.indexOf(focused), 1);
+      }
     },
   };
   const files = new FileWindow({ context, windows, model: { state: { runs: [] } }, log: () => {} });
@@ -106,11 +116,23 @@ function group(viewColumn, tabs = []) { const made = { viewColumn, tabs: [] }; f
   const left = await slots.clear('startup');
   assert.deepStrictEqual(left, [], 'nothing stray is left in a main-window group');
   assert.deepStrictEqual(mainGroups().map(g => g.tabs.map(t => t.label)), [['Agent view', 'held.ts'], ['Overseer']], 'the pieces stay in their slots, in order; the Diffs editor\'s own buffer stays with them');
-  assert.deepStrictEqual(files.group.tabs.map(t => t.label), ['a.ts'], 'the file is in the File window');
-  assert.ok(files.plainGroups.size === 1 && [...files.plainGroups][0].tabs[0] === untitled, 'unsaved untitled text moved, as it was, to a plain window of its own');
+  assert.deepStrictEqual(files.group.tabs.map(t => t.label), ['a.ts', 'Untitled-1'], 'the file and the untitled text are tabs of the File window');
+  assert.ok(files.group.tabs.includes(untitled) && untitled.group === files.group, 'unsaved untitled text moved, as it was, into the File window as a tab');
+  assert.strictEqual(groups.length, 3, 'no plain window of its own: the main window\'s two groups and the File window');
+  assert.ok(calls.some(c => c[0] === 'moveActiveEditor' && JSON.parse(c[1]).by === 'group' && JSON.parse(c[1]).value === files.group.viewColumn), 'moved by VSCodium\'s own move to the File window\'s group');
   assert.ok(calls.some(c => c[0] === 'close' && c[1] === 'a.ts'), 'the file\'s slot tab closed once the File window showed it');
   assert.ok(calls.findIndex(c => c[0] === 'show') < calls.findIndex(c => c[0] === 'close'), 'shown in the File window before its slot tab closed (an unsaved buffer is never the last editor)');
-  assert.ok(calls.some(c => c[0] === 'workbench.action.openEditorAtIndex') && calls.some(c => c[0] === 'relayout'), 'the plain move brings its tab forward first; the slots get their widths back');
+  assert.ok(calls.some(c => c[0] === 'workbench.action.openEditorAtIndex'), 'the move brings its tab forward first');
+  assert.ok(calls.some(c => c[0] === 'relayout'), 'the slots get their widths back (a page with a minimum width pushed the dividers)');
+
+  // A page an extension opened in a group of its own: once it moves, its group closes.
+  const page = tab('Running Extensions', undefined);
+  const own = { viewColumn: 3, tabs: [page] }; page.group = own; groups.splice(2, 0, own);
+  files.group.viewColumn = 4;
+  calls.length = 0;
+  slots.watch(); await new Promise(resolve => setTimeout(resolve, 0));
+  assert.ok(files.group.tabs.includes(page) && !groups.includes(own), 'the page is a File window tab; its group is gone');
+  assert.ok(calls.some(c => c[0] === 'relayout'), 'the slots get their widths back');
   assert.strictEqual(slots.ready, true, 'from startup on, every tab change is watched');
 
   // A tab that cannot move (no window would take it) is not tried again on every tab change.
@@ -124,5 +146,5 @@ function group(viewColumn, tabs = []) { const made = { viewColumn, tabs: [] }; f
   assert.deepStrictEqual(slots.movable(), [], 'a tab found unable to move is left alone until Reset');
   assert.deepStrictEqual((await slots.clear('reset')).map(t => t.label), ['Settings'], 'Reset tries again and reports what stays');
 
-  console.log('one opener; tabs named by agent; the guard moves files to the File window and the rest to windows of their own: PASS');
+  console.log('one opener; tabs named by agent; the guard moves files and everything else into the File window as tabs: PASS');
 })().catch(error => { console.error(error); process.exitCode = 1; });

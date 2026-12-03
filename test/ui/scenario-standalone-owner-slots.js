@@ -6,7 +6,7 @@
 // 3. "While you were away" is one notice, updated in place, however often the owner comes back.
 // 4. Every way of opening a file lands in the Agent view, never in a fixed slot: Diffs' native
 //    diff button, Overseer's "open file" action and Manual edit.
-// 5. A stray editor never stays in a fixed slot: it moves to a window of its own, and Reset keeps the slots.
+// 5. A stray editor never stays in a fixed slot: it moves to the File window as a tab, and Reset keeps the slots.
 // 6. Launch never brings back an extra window, and a stray editor left at quit is not in a slot after launch.
 const fs = require('fs'), path = require('path');
 const { Session, makeRepo, latestVsix, until, repoRoot } = require('./harness');
@@ -136,7 +136,7 @@ const { nativeLists } = require('../standalone/startup-support');
     await cdp.command('Overseer: Reset Overseer Layout');
     const afterReset = await until(mainStray, t => t.length === 0, 15000, 200);
     const groupsAfter = await until(() => cdp.evalWorkbench(`document.querySelectorAll('.part.editor .editor-group-container').length`), n => n === groupsBefore, 10000, 200);
-    check('a stray editor moves out of the fixed slots to a window of its own, and Reset gives the slots back to Overseer', !!strayOut && afterReset?.length === 0 && groupsAfter === groupsBefore, { strayOut, afterReset, groupsBefore, groupsAfter, all: await stray() });
+    check('a stray editor moves out of the fixed slots to the File window, and Reset gives the slots back to Overseer', !!strayOut && afterReset?.length === 0 && groupsAfter === groupsBefore, { strayOut, afterReset, groupsBefore, groupsAfter, all: await stray() });
     await s.screenshot('after-reset');
     await host.closeEditors('^Untitled', true);
 
@@ -156,7 +156,7 @@ const { nativeLists } = require('../standalone/startup-support');
     await new Promise(r => setTimeout(r, 6000));
     const windows = await windowCount();
     const strayAfterLaunch = await until(mainStray, t => t.length === 0, 15000, 200);
-    // The untitled text left at quit comes back in its own window; only that window is expected.
+    // The untitled text left at quit comes back in the File window; only that window is expected.
     const mainColumns = await cdp.evalWorkbench(`document.querySelectorAll('.part.editor .editor-group-container').length`);
     const ownWindows = new Set((await stray()).filter(t => t.column > mainColumns).map(t => t.column)).size;
     check('a piece sent back before quitting does not come back as a window on launch', sentBack === 1 && windows === 1 + ownWindows, { sentBack, windows, ownWindows });

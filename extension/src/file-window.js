@@ -3,8 +3,9 @@
 // harness capabilities, an Auto usage record, a mod's file). Its tabs are VSCodium's real text
 // editor, so extensions, language servers and linting work there, and each tab names the agent
 // whose worktree holds the file. The main window keeps its three pieces: the guard
-// (standalone-slots.js) moves anything else that lands there into this window, or, when it is not
-// a file (unsaved untitled text, a VSCodium page), into a plain window of its own.
+// (standalone-slots.js) moves anything else that lands there into this window as a tab, files and
+// everything else alike (unsaved untitled text, Settings, Keyboard Shortcuts, an extension's page, a
+// preview, a terminal), so whatever opens can be closed with its tab's ×.
 //
 // This is the one place Overseer opens a VSCodium editor (test/unit/file-window.js checks it).
 const vscode = require('vscode');
@@ -13,6 +14,8 @@ const settingsWrites = require('./settings-writes');
 
 const ROLE = 'tool:files';
 const TITLE = 'Files';
+// A window VSCodium opened on its own, held only while its editor moves into the File window.
+const STRAY = 'tool:stray';
 const LABELS = 'workbench.editor.customLabels.patterns';
 const OWNED_LABELS = 'overseer.fileWindow.labels';
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -50,27 +53,30 @@ function mergeLabels(current, owned, wanted) {
   return { ...merged, ...wanted };
 }
 
-/** How a tab moves out of the main window: 'file' to the File window, 'plain' to a window of its own. */
+/**
+ * How a tab moves out of the main window into the File window: 'file' (a file on disk or its diff)
+ * opens there again by its path, named by its agent; 'page' (unsaved untitled text, a VSCodium page,
+ * a preview, a terminal) moves there as it is, contents, undo and state included.
+ */
 function moveKind(tab) {
   const input = tab?.input;
-  if (input instanceof vscode.TabInputTextDiff) return 'file';
-  if (!(input instanceof vscode.TabInputText)) return 'plain';
-  return input.uri.scheme === 'untitled' ? 'plain' : 'file';
+  if (input instanceof vscode.TabInputTextDiff) return input.modified?.scheme === 'file' ? 'file' : 'page';
+  if (input instanceof vscode.TabInputText) return input.uri.scheme === 'file' ? 'file' : 'page';
+  return 'page';
 }
 
 class FileWindow {
   constructor({ context, windows, model, log }) {
     Object.assign(this, { context, windows, model, log });
     this.group = undefined;
-    this.plainGroups = new Set();
     this.labelsWritten = Promise.resolve();
     model?.emitter?.event?.(() => this.updateLabels());
     context.subscriptions.push(vscode.window.tabGroups.onDidChangeTabGroups(() => this.forgetClosed()));
   }
 
-  /** Whether `group` is the File window's or a plain window the guard made (never a main slot). */
+  /** Whether `group` is the File window's (never a main slot). */
   holds(group) {
-    return !!group && (group === this.group || this.plainGroups.has(group)) && vscode.window.tabGroups.all.includes(group);
+    return !!group && group === this.group && vscode.window.tabGroups.all.includes(group);
   }
 
   /**
@@ -104,15 +110,60 @@ class FileWindow {
     await this.name();
   }
 
-  /** ⌘N: new untitled text in a plain window of its own, never over a piece. */
+  /** ⌘N: new untitled text, a tab of the File window, never over a piece. */
   newUntitled() {
     return this.windows.enqueue(async () => {
-      const group = await this.newWindow();
-      this.plainGroups.add(group);
-
+      const group = await this.ensureWindow();
       const document = await vscode.workspace.openTextDocument({ content: '' });
       await vscode.window.showTextDocument(document, { viewColumn: group.viewColumn, preview: false });
+      await this.name();
     }, { propagate: true });
+  }
+
+  /**
+   * A VSCodium page opened by its own command (Settings, Keyboard Shortcuts, a terminal), as a tab of
+   * the File window. VSCodium opens a page in the active group, so the File window is made the active
+   * one first and the page opens there, never in a slot. If it still lands elsewhere it is moved at
+   * once, and the slots get their widths back.
+   */
+  openPage(id, args = []) {
+    return this.windows.enqueue(async () => {
+      const group = await this.ensureWindow();
+      await this.activate(group);
+      const before = new Set(vscode.window.tabGroups.all.flatMap(other => other.tabs));
+      await this.windows.real(id, ...args);
+
+      const opened = await this.opened(before);
+      if (!opened || this.holds(opened.group)) return this.name();
+      this.log?.(`file window: ${opened.label || id} opened outside the File window; moving it`);
+      if (await this.adoptPage(opened)) await this.windows.fixedLayout?.();
+    }, { propagate: true });
+  }
+
+  /** A VSCodium page that has an address of its own (the Process Explorer), opened as a File window tab. */
+  openResource(uri) {
+    return this.windows.enqueue(async () => {
+      const group = await this.ensureWindow();
+      await vscode.commands.executeCommand('vscode.open', vscode.Uri.parse(uri), { viewColumn: group.viewColumn, preview: false });
+      await this.name();
+    }, { propagate: true });
+  }
+
+  /** The File window becomes the active window (the native coordinator focuses it), when it is named. */
+  async activate(group) {
+    if (vscode.window.tabGroups.activeTabGroup === group || this.named !== group) return;
+    await this.windows.request('focus', { role: ROLE }).catch(() => false);
+    for (let i = 0; i < 40 && vscode.window.tabGroups.activeTabGroup !== group; i++) await sleep(50);
+  }
+
+  /** The tab a command just opened or brought forward: the active one, once it is not one of `before`. */
+  async opened(before) {
+    for (let i = 0; i < 40; i++) {
+      const tab = vscode.window.tabGroups.activeTabGroup?.activeTab;
+      if (tab && (!before.has(tab) || this.holds(tab.group))) return tab;
+      await sleep(50);
+    }
+    return undefined;
   }
 
   /** Test builds only: what another extension does when it names a main-window slot outright. */
@@ -137,10 +188,8 @@ class FileWindow {
   async ensureWindow() {
     if (this.holds(this.group)) return this.group;
 
-    const group = await this.newWindow();
-    this.group = group;
-    this.plainGroups.delete(group);
-    return group;
+    this.group = await this.newWindow();
+    return this.group;
   }
 
   /** A new empty window: its editor group. */
@@ -158,8 +207,12 @@ class FileWindow {
 
   /** Names the File window and keeps its place, once its first file has given it a title to find. */
   async name() {
-    const label = this.group?.activeTab?.label;
-    if (!label || this.named === this.group) return;
+    if (!this.group || this.named === this.group) return;
+    // A terminal's tab has no label for a moment.
+    const shown = () => this.group?.activeTab;
+    for (let i = 0; i < 20 && shown() && !shown().label; i++) await sleep(100);
+    const label = shown()?.label;
+    if (!label) return;
 
     // The window's title follows its file a moment later; without a coordinator (no app) there is nothing to name.
     let bound = {};
@@ -172,16 +225,9 @@ class FileWindow {
     this.named = this.group;
   }
 
-  /** Whether a native window title is a plain window's: they have no page identity, only a title. */
-  ownsTitle(title) {
-    const labels = [...this.plainGroups].filter(group => this.holds(group)).map(group => group.activeTab?.label).filter(Boolean);
-    return labels.some(label => title.replace(/^● /, '').startsWith(label));
-  }
-
-  /** The File window or a plain window was closed: it is forgotten. */
+  /** The File window was closed: it is forgotten. */
   forgetClosed() {
     const open = vscode.window.tabGroups.all;
-    for (const group of this.plainGroups) if (!open.includes(group)) this.plainGroups.delete(group);
     if (!this.group || open.includes(this.group)) return;
 
     this.group = undefined;
@@ -190,13 +236,12 @@ class FileWindow {
   }
 
   /**
-   * Moves a tab out of the main window: a file into the File window, anything else (unsaved
-   * untitled text, a VSCodium page) into a plain window of its own, contents and all. True when the
-   * tab left the main window.
+   * Moves a tab out of the main window into the File window: a file by its path, anything else
+   * (unsaved untitled text, a VSCodium page) as it is. True when the tab left the main window.
    */
   async adopt(tab) {
     if (moveKind(tab) === 'file') return this.adoptFile(tab);
-    return this.adoptPlain(tab);
+    return this.adoptPage(tab);
   }
 
   /** The same document opens in the File window first, so closing the main tab loses nothing. */
@@ -211,32 +256,51 @@ class FileWindow {
     return vscode.window.tabGroups.close(tab, true).then(() => true, () => false);
   }
 
-  /** VSCodium's own move to a new window keeps unsaved text, its undo and any page's state. */
-  async adoptPlain(tab) {
-    const group = tab.group;
-    const index = group.tabs.indexOf(tab);
-    if (index < 0) return false;
+  /**
+   * VSCodium's own move of the active editor to another group (here the File window's, by its place
+   * among all windows' groups) keeps unsaved text, its undo and any page's state. True once the tab
+   * is out of its group and the File window shows it.
+   */
+  async adoptPage(tab) {
+    const source = tab.group, label = tab.label;
+    const target = await this.ensureWindow();
+    const index = source.tabs.indexOf(tab);
+    if (index < 0 || !vscode.window.tabGroups.all.includes(source)) return false;
 
-    await this.windows.focusGroup(group);
+    await this.focusSource(source, label);
     await vscode.commands.executeCommand('workbench.action.openEditorAtIndex', index);
-    const before = new Set(vscode.window.tabGroups.all);
-    await this.windows.real('workbench.action.moveEditorToNewWindow');
+    await this.windows.real('moveActiveEditor', { to: 'position', by: 'group', value: target.viewColumn });
 
     for (let i = 0; i < 60; i++) {
-      const made = vscode.window.tabGroups.all.find(other => !before.has(other) && other.tabs.length);
-      if (made) { this.plainGroups.add(made); return true; }
+      const left = !vscode.window.tabGroups.all.includes(source) || !source.tabs.includes(tab);
+      if (left && this.group.tabs.some(other => other.label === label)) { await this.name(); return true; }
       await sleep(50);
     }
     return false;
   }
 
   /**
+   * The group a stray is in, made active. A window VSCodium opened on its own (the Process Explorer's)
+   * is no main window, so its group cannot be reached by stepping through groups: the native
+   * coordinator finds it by its title and focuses it.
+   */
+  async focusSource(source, label) {
+    try { return await this.windows.focusGroup(source); } catch (error) {
+      const bound = await this.windows.request('bind', { role: STRAY, title: label }).catch(() => ({}));
+      if (!bound.detached) throw error;
+      await this.windows.request('focus', { role: STRAY });
+      for (let i = 0; i < 40 && vscode.window.tabGroups.activeTabGroup !== source; i++) await sleep(50);
+      if (vscode.window.tabGroups.activeTabGroup !== source) throw error;
+    }
+  }
+
+  /**
    * After a relaunch the workbench brings back the windows that held editors, unnamed: the first
-   * one holding only files is the File window again, the others are windows of their own.
+   * one holding a file (else the first) is the File window again. Any other window it brought back
+   * is no slot either; the guard moves its tabs into the File window.
    */
   async adoptRestored(groups) {
-    const files = groups.find(group => group.tabs.every(tab => moveKind(tab) === 'file'));
-    for (const group of groups) if (group !== files) this.plainGroups.add(group);
+    const files = groups.find(group => group.tabs.some(tab => moveKind(tab) === 'file')) || groups[0];
     if (!files) return;
 
     this.group = files;

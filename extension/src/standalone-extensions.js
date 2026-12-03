@@ -26,4 +26,26 @@ async function installLocalVsix() {
   try { await vscode.commands.executeCommand('workbench.extensions.installExtension', file); }
   catch (error) { throw localInstallFailure(error); }
 }
-module.exports = { installLocalVsix, localInstallFailure };
+
+/**
+ * ⇧⌘X in the standalone app (no Extensions view beside the agents list): the extensions installed,
+ * each opening its page as a tab of the File window (Disable, Uninstall, its settings), plus finding
+ * one in the gallery (Open VSX) by its id, whose page has Install, and installing a local VSIX.
+ */
+async function chooseExtension() {
+  const installed = vscode.extensions.all.filter(extension => !extension.packageJSON?.isBuiltin && !extension.id.startsWith('vscode.'))
+    .map(extension => ({ label: extension.packageJSON?.displayName || extension.id, description: extension.id, id: extension.id }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+  const find = { label: '$(search) Find an extension by its id…', description: 'publisher.name, from Open VSX', action: 'find' };
+  const vsix = { label: '$(desktop-download) Install from a VSIX file…', action: 'vsix' };
+  const pick = await vscode.window.showQuickPick([find, vsix, { label: 'Installed', kind: vscode.QuickPickItemKind.Separator }, ...installed],
+    { title: 'Extensions', placeHolder: 'Open an extension\'s page, or find one to install' });
+  if (!pick) return;
+  if (pick.action === 'vsix') return installLocalVsix();
+
+  const id = pick.action === 'find'
+    ? await vscode.window.showInputBox({ title: 'Find an extension', prompt: 'Its id, as publisher.name (for example redhat.vscode-yaml)', validateInput: text => /^[\w-]+\.[\w.-]+$/.test(text.trim()) ? undefined : 'Type publisher.name' })
+    : pick.id;
+  if (id) await vscode.commands.executeCommand('extension.open', id.trim());
+}
+module.exports = { installLocalVsix, localInstallFailure, chooseExtension };

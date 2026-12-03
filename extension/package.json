@@ -82,6 +82,7 @@
       {"command": "overseer.standalone.rollback", "title": "Roll Back Standalone Application\u2026", "category": "Overseer", "enablement": "overseer.standalone"},
 
       {"command": "overseer.standalone.installVsix", "title": "Install Local Extension with Source and License Review\u2026", "category": "Overseer", "enablement": "overseer.standalone"},
+      {"command": "overseer.extensions", "title": "Extensions\u2026", "category": "Overseer", "enablement": "overseer.standalone"},
 
       {"command": "overseer.windows.menu", "title": "Windows: Arrange Overseer Views\u2026", "category": "Overseer", "icon": "$(multiple-windows)", "enablement": "overseer.standalone"},
       {"command": "overseer.windows.detach", "title": "Detach Focused View to New Window", "category": "Overseer", "icon": "$(multiple-windows)", "enablement": "overseer.standalone"},
@@ -351,6 +352,7 @@
         {"command": "overseer.standalone.rollback", "when": "overseer.standalone"},
 
         {"command": "overseer.standalone.installVsix", "when": "overseer.standalone"},
+        {"command": "overseer.extensions", "when": "overseer.standalone"},
 
         {"command": "overseer.windows.menu", "when": "false"},
         {"command": "overseer.windows.detach", "when": "false"},
@@ -394,6 +396,8 @@
     ],
     "configurationDefaults": {
       "chat.titleBar.signIn.enabled": false,
+      "workbench.editor.useModal": "off",
+      "terminal.integrated.defaultLocation": "editor",
       "[overseer-inspection]": {
         "editor.lineNumbers": "off", "editor.minimap.enabled": false, "editor.renderLineHighlight": "none", "editor.folding": false,
         "editor.glyphMargin": false, "editor.wordWrap": "on", "editor.guides.indentation": false, "editor.stickyScroll.enabled": false,

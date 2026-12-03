@@ -8,15 +8,40 @@ const vscode = require('vscode');
 
 const OVERSEER_SIDEBAR = 'workbench.view.extension.overseer';
 // Every built-in side bar or panel view: showing one shows Overseer's agents list instead.
-const VIEWS = ['workbench.view.explorer', 'workbench.view.search', 'workbench.view.scm', 'workbench.view.debug', 'workbench.view.extensions',
+const VIEWS = ['workbench.view.explorer', 'workbench.view.search', 'workbench.view.scm', 'workbench.view.debug',
   'workbench.view.extension.test', 'workbench.view.remote', 'workbench.files.action.focusFilesExplorer', 'workbench.explorer.fileView.focus',
   'workbench.view.search.focus', 'workbench.action.findInFiles', 'workbench.action.replaceInFiles', 'workbench.scm.focus', 'workbench.view.scm.focus',
-  'workbench.extensions.action.showInstalledExtensions', 'workbench.extensions.search', 'outline.focus', 'timeline.focus', 'workbench.action.openView', 'workbench.action.quickOpenView',
+  'outline.focus', 'timeline.focus', 'workbench.action.openView', 'workbench.action.quickOpenView',
   'workbench.action.toggleSidebarVisibility', 'workbench.action.closeSidebar', 'workbench.action.toggleActivityBarVisibility', 'workbench.action.focusSideBar'];
-// The panel (Problems, Output, Debug Console, Terminal as a panel) and the secondary side bar.
+// The panel (Problems, Output, Debug Console) and the secondary side bar: never opened. If something
+// else opened them (an extension showing its output), these keys close them again.
 const PANELS = ['workbench.action.togglePanel', 'workbench.action.focusPanel', 'workbench.action.toggleMaximizedPanel', 'workbench.actions.view.problems',
-  'workbench.action.output.toggleOutput', 'workbench.debug.action.toggleRepl', 'workbench.action.terminal.toggleTerminal', 'workbench.action.terminal.focus',
-  'terminal.focus', 'workbench.panel.markers.view.focus', 'workbench.action.toggleAuxiliaryBar', 'workbench.action.focusAuxiliaryBar', 'workbench.action.closeAuxiliaryBar'];
+  'workbench.action.output.toggleOutput', 'workbench.debug.action.toggleRepl', 'workbench.panel.markers.view.focus',
+  'workbench.action.toggleAuxiliaryBar', 'workbench.action.focusAuxiliaryBar', 'workbench.action.closeAuxiliaryBar'];
+// The terminal: a tab of the File window (terminal.integrated.defaultLocation is the editor area).
+const TERMINAL = ['workbench.action.terminal.toggleTerminal', 'workbench.action.terminal.focus', 'terminal.focus'];
+const NEW_TERMINAL = ['workbench.action.terminal.new', 'workbench.action.terminal.newInActiveWorkspace', 'workbench.action.createTerminalEditor',
+  'workbench.action.createTerminalEditorSide', 'workbench.action.createTerminalEditorSameGroup'];
+// VSCodium's pages: each opens as a tab of the File window.
+const PAGES = ['workbench.action.openSettings', 'workbench.action.openSettings2', 'workbench.action.openGlobalSettings', 'workbench.action.openSettingsJson',
+  'workbench.action.openApplicationSettingsJson', 'workbench.action.openRawDefaultSettings', 'workbench.action.openWorkspaceSettings', 'workbench.action.openWorkspaceSettingsFile',
+  'workbench.action.openFolderSettings', 'workbench.action.openAccessibilitySettings', 'workbench.action.openGlobalKeybindings', 'workbench.action.openGlobalKeybindingsFile',
+  'workbench.action.openDefaultKeybindingsFile', 'workbench.action.openWalkthrough', 'welcome.showAllWalkthroughs', 'workbench.action.showRuntimeExtensions',
+  'workbench.action.files.newUntitledFile', 'workbench.action.files.newFile'];
+// The Process Explorer: VSCodium opens it in an always-on-top window of its own; here, by its address, a File window tab.
+const PROCESS_EXPLORER = 'process-explorer:default';
+// Folders and VSCodium's own windows: Overseer opens no folder, workspace or empty window of VSCodium's.
+const FOLDERS = ['workbench.action.newWindow', 'workbench.action.files.openFolder', 'workbench.action.files.openFileFolder', 'workbench.action.files.openFolderViaWorkspace',
+  'workbench.action.openWorkspace', 'workbench.action.openRecent', 'workbench.action.quickOpenRecent', 'workbench.action.duplicateWorkspaceInNewWindow',
+  'workbench.action.addRootFolder', 'workbench.action.files.openFolderInNewWindow', 'workbench.action.files.openFileFolderInNewWindow', 'workbench.action.openWorkspaceInNewWindow',
+  'workbench.action.closeFolder', 'workbench.action.reloadWindowWithExtensionsDisabled'];
+// Closing several editors at once: only in the File window, whose tabs they mean; never a piece.
+const CLOSE_IN_FILES = ['workbench.action.closeOtherEditors', 'workbench.action.closeEditorsInGroup', 'workbench.action.closeEditorsToTheLeft',
+  'workbench.action.closeEditorsToTheRight', 'workbench.action.closeUnmodifiedEditors', 'workbench.action.closeActivePinnedEditor',
+  'workbench.action.revertAndCloseActiveEditor', 'workbench.action.closeEditorInAllGroups', 'workbench.action.closeEditorsInOtherGroups'];
+// The Extensions view: Overseer's Extensions list instead, each extension's page a tab of the File window.
+const EXTENSIONS = ['workbench.view.extensions', 'workbench.extensions.action.showInstalledExtensions', 'workbench.extensions.search'];
+const FOLDERS_REASON = 'Overseer opens no folders or extra windows: start an agent on a repository, or open a file with ⌘O.';
 // Anything that splits, moves, joins, maximizes or re-docks editor groups: the three slots stay fixed.
 const LAYOUT = ['workbench.action.splitEditor', 'workbench.action.splitEditorRight', 'workbench.action.splitEditorLeft', 'workbench.action.splitEditorUp', 'workbench.action.splitEditorDown',
   'workbench.action.splitEditorOrthogonal', 'workbench.action.splitEditorInGroup', 'workbench.action.splitEditorToNextGroup', 'workbench.action.splitEditorToPreviousGroup',
@@ -25,7 +50,7 @@ const LAYOUT = ['workbench.action.splitEditor', 'workbench.action.splitEditorRig
   'workbench.action.moveEditorToNewWindow', 'workbench.action.copyEditorToNewWindow', 'workbench.action.moveEditorGroupToNewWindow', 'workbench.action.copyEditorGroupToNewWindow',
   'workbench.action.newEmptyEditorWindow', 'workbench.action.restoreEditorsToMainWindow',
   'workbench.action.joinAllGroups', 'workbench.action.joinTwoGroups', 'workbench.action.closeGroup', 'workbench.action.closeActiveEditorGroup', 'workbench.action.closeAllGroups',
-  'workbench.action.closeAllEditors', 'workbench.action.closeEditorsInGroup', 'workbench.action.closeEditorsAndGroup', 'workbench.action.closeOtherEditors',
+  'workbench.action.closeAllEditors', 'workbench.action.closeEditorsAndGroup',
   'workbench.action.moveEditorToNextGroup', 'workbench.action.moveEditorToPreviousGroup', 'workbench.action.moveEditorToLeftGroup', 'workbench.action.moveEditorToRightGroup',
   'workbench.action.moveEditorToAboveGroup', 'workbench.action.moveEditorToBelowGroup', 'workbench.action.moveEditorToFirstGroup', 'workbench.action.moveEditorToLastGroup',
   'workbench.action.moveActiveEditorGroupLeft', 'workbench.action.moveActiveEditorGroupRight', 'workbench.action.moveActiveEditorGroupUp', 'workbench.action.moveActiveEditorGroupDown',
@@ -42,8 +67,16 @@ class StandaloneChrome {
     this.context = context; this.log = log; this.handlers = new Map(); this.registrations = new Map(); this.lifted = 0;
     const sidebar = () => vscode.commands.executeCommand(OVERSEER_SIDEBAR).then(undefined, () => {});
     for (const id of VIEWS) this.take(id, sidebar);
-    for (const id of PANELS) this.take(id, () => undefined);
+    for (const id of PANELS) this.take(id, () => this.closeParts());
     for (const id of LAYOUT) this.take(id, () => undefined);
+    // The File window (set by the extension once it exists): pages, the terminal, closing its tabs.
+    for (const id of PAGES) this.take(id, (...args) => this.files ? this.files.openPage(id, args) : this.run(id, ...args));
+    this.take('workbench.action.openProcessExplorer', () => this.files ? this.files.openResource(PROCESS_EXPLORER) : this.run('workbench.action.openProcessExplorer'));
+    for (const id of TERMINAL) this.take(id, () => this.terminal());
+    for (const id of NEW_TERMINAL) this.take(id, () => this.terminal({ fresh: true }));
+    for (const id of EXTENSIONS) this.take(id, () => vscode.commands.executeCommand('overseer.extensions'));
+    for (const id of FOLDERS) this.take(id, () => { vscode.window.setStatusBarMessage(FOLDERS_REASON, 6000); });
+    for (const id of CLOSE_IN_FILES) this.take(id, (...args) => this.files?.holds(vscode.window.tabGroups.activeTabGroup) ? this.run(id, ...args) : undefined);
     // ⌘T is Find File. Code OSS's own search for symbols would open what it finds in a plain editor.
     this.take('workbench.action.showAllSymbols', () => vscode.commands.executeCommand('overseer.findFile'));
     // ⌘W closes an ordinary editor (an Agent's file), never one of the three pieces or its slot.
@@ -56,6 +89,16 @@ class StandaloneChrome {
     // A brand-new data folder can open Code OSS's own Chat in the secondary side bar (on the right)
     // before the app's built-in defaults are read: close it and the panel once, at startup.
     setTimeout(() => { for (const id of ['workbench.action.closeAuxiliaryBar', 'workbench.action.closePanel']) this.run(id).then(undefined, () => {}); }, 0);
+  }
+  /** The bottom panel and the secondary side bar, if anything opened them: closed. */
+  closeParts() {
+    return Promise.all(['workbench.action.closePanel', 'workbench.action.closeAuxiliaryBar'].map(id => this.run(id).then(undefined, () => {})));
+  }
+  /** ⌃`: the newest terminal, brought forward where it is; else a new one, a tab of the File window. */
+  terminal({ fresh = false } = {}) {
+    const open = !fresh && (vscode.window.activeTerminal || vscode.window.terminals.at(-1));
+    if (open) { open.show(false); return undefined; }
+    return this.files ? this.files.openPage('workbench.action.createTerminalEditor') : this.run('workbench.action.createTerminalEditor');
   }
   take(id, handler) {
     this.handlers.set(id, handler);
@@ -81,4 +124,4 @@ class StandaloneChrome {
   dispose() { this.disposed = true; for (const registration of this.registrations.values()) registration.dispose(); this.registrations.clear(); }
 }
 
-module.exports = { StandaloneChrome, VIEWS, PANELS, LAYOUT };
+module.exports = { StandaloneChrome, VIEWS, PANELS, LAYOUT, PAGES, TERMINAL, NEW_TERMINAL, FOLDERS, EXTENSIONS, CLOSE_IN_FILES };

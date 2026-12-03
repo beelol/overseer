@@ -116,6 +116,7 @@ class StandaloneWindows {
     this.status.tooltip = 'Pop out or send back the Agent view, the Agent grid or Overseer chat'; this.status.command = 'overseer.windows.menu';
     context.subscriptions.push(this.status, vscode.commands.registerCommand('overseer.windows.menu', () => this.menu()));
     context.subscriptions.push(vscode.commands.registerCommand('overseer.standalone.installVsix', () => this.enqueue(() => require('./standalone-extensions').installLocalVsix())));
+    context.subscriptions.push(vscode.commands.registerCommand('overseer.extensions', () => require('./standalone-extensions').chooseExtension()));
     require('./standalone-update').registerUpdates(context, this.review.client, log);
     // A tool window open when the app quit (Phone Access, Mods, Extension compatibility) is not
     // brought back: without a serializer the workbench restored its window as an empty editor group
@@ -186,34 +187,11 @@ class StandaloneWindows {
   /** Whether this editor group is a tool window's own (never one of the main window's slots). */
   toolGroup(group) {
     for (const panel of (this.tools || new Map()).values()) { try { if (panel.viewColumn === group.viewColumn) return true; } catch {} }
-    if (this.files?.holds(group)) return true;
-    return !!this.settingsGroup && group === this.settingsGroup && vscode.window.tabGroups.all.includes(group);
+    return !!this.files?.holds(group);
   }
-  /** Code OSS's Settings, asked for by an Overseer control: in a window of its own, never a slot. */
+  /** Code OSS's Settings, asked for by an Overseer control: a tab of the File window, never a slot. */
   openSettingsWindow(query) {
-    return this.enqueue(async () => {
-      const settingsTab = () => { const tab = vscode.window.tabGroups.activeTabGroup?.activeTab; return tab && !tab.input && /settings/i.test(tab.label) ? tab : undefined; };
-      // Already open in its own window: it shows the new search there.
-      if (this.settingsGroup && vscode.window.tabGroups.all.includes(this.settingsGroup)) {
-        await this.focusGroup(this.settingsGroup).catch(() => {});
-        await vscode.commands.executeCommand('workbench.action.openSettings', query); return;
-      }
-      const before = new Set(vscode.window.tabGroups.all);
-      await vscode.commands.executeCommand('workbench.action.openSettings', query);
-      for (let i = 0; i < 60 && !settingsTab(); i++) await new Promise(resolve => setTimeout(resolve, 50));
-      if (!settingsTab()) return;
-      // Settings moves straight into a window of its own; the main window keeps its slots.
-      await this.real('workbench.action.moveEditorToNewWindow');
-      let group;
-      for (let i = 0; i < 60 && !(group = vscode.window.tabGroups.all.find(g => !before.has(g) && g.tabs.some(t => !t.input && /settings/i.test(t.label)))); i++) await new Promise(resolve => setTimeout(resolve, 50));
-      this.settingsGroup = group;
-      await this.fixedLayout();
-    }, { propagate: true });
-  }
-  /** A window that is a tool's own (Settings and a plain window have no page identity, only a title). */
-  toolTitle(title) {
-    const t = String(title || '');
-    return (/Settings/.test(t) && !!this.settingsGroup && vscode.window.tabGroups.all.includes(this.settingsGroup)) || !!this.files?.ownsTitle(t);
+    return this.files.openPage('workbench.action.openSettings', query === undefined ? [] : [query]);
   }
   /** Tool windows open now, by name (tests and Where am I). */
   openTools() { return [...(this.tools || new Map()).keys()]; }
@@ -1102,7 +1080,7 @@ class StandaloneWindows {
       await this.real('workbench.action.restoreEditorsToMainWindow');
     }
     await new Promise(resolve => setTimeout(resolve, 100));
-    const remaining = (await this.request('list')).filter(w => w.role !== 'main' && !String(w.role || '').startsWith('tool:') && !this.toolTitle(w.title));
+    const remaining = (await this.request('list')).filter(w => w.role !== 'main' && !String(w.role || '').startsWith('tool:'));
     if (remaining.length) throw new Error(`Some windows could not return safely: ${remaining.map(w => w.role ? this.panel(w.role)?.title || pieceTitle(w.role, this.model) : w.title || 'Unassigned editor window').join(', ')}. They remain open with their buffers.`);
     this.roles.clear(); this.agentViewPinned = false; await this.save(); await this.saveAgentView();
     for (const role of new Set([...roles, ...detached.map(win => win.role)])) await this.request('forget', { role });

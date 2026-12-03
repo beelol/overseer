@@ -2,8 +2,9 @@
 // Agent grid, Overseer chat) and no tabs to close anything with. A plain VSCodium editor that lands
 // in one of those slots traps the owner. A click on a file shows it in its agent's Agent view; the
 // guard here moves anything else that lands in a main-window group out at once: a file to the File
-// window (file-window.js), anything else (unsaved untitled text, a VSCodium page) to a plain window
-// of its own. It runs on every tab change, at startup and on Reset Overseer Layout.
+// window (file-window.js), and anything else (unsaved untitled text, a VSCodium page, a preview, a
+// terminal) there too, as it is, as a tab. It runs on every tab change, at startup and on Reset
+// Overseer Layout.
 const vscode = require('vscode');
 const path = require('path');
 const { isOurs } = require('./layout');
@@ -41,7 +42,10 @@ class StandaloneSlots {
       .catch(error => this.log(`slots: ${error.message}`))
       .finally(() => { this.sweeping = false; this.watch(); });
   }
-  /** Inside the window queue: the strays go, then the slots get their widths back. */
+  /**
+   * Inside the window queue: the strays go, then the slots get their widths back (a page such as
+   * Settings has a minimum width, and while it was in a slot it pushed the dividers).
+   */
   async sweep() {
     const moved = await this.route(this.movable());
     if (moved) await this.relayout?.();
@@ -80,8 +84,8 @@ class StandaloneSlots {
     return this.review.manager.showSurfaceFile(id, target.rel, { line, from });
   }
   /**
-   * Strays that arrived in a main-window slot leave it: a file for the File window, anything else
-   * for a plain window of its own, unsaved text included. A tab that could not move stays.
+   * Strays that arrived in a main-window slot leave it for the File window, as tabs, unsaved text
+   * included. A tab that could not move stays.
    */
   async route(tabs) {
     this.routing = true;
