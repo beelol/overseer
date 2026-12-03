@@ -1180,7 +1180,12 @@ async function activate(context) {
     await model.refresh();
     try { const list = await client.request('account.list'); model.accounts = list.accounts.map(a => ({ ...a, name: accountName(a) })); model.providers = list.providers; } catch (e) { say('account.list: ' + e.message); }
     await Promise.all(model.state.profiles.map(async p => {
-      try { model.profileStatus.set(p.id, await client.request('profile.status', { id: p.id })); } catch (e) { say(e.message); }
+      try {
+        const before = model.profileStatus.get(p.id), now = await client.request('profile.status', { id: p.id });
+        // Models read while the account was signed out (none) are read again once it is signed in.
+        if (now.logged_in === true && before && before.logged_in !== true) launcher.modelDiscovery.cache.delete(p.id);
+        model.profileStatus.set(p.id, now);
+      } catch (e) { say(e.message); }
       await accountUsage.refresh(p, { active: model.state.runs.some(r => r.profile_id === p.id && ACTIVE.has(r.status)) });
     }));
     accounts.refresh();
