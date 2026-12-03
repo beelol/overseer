@@ -18,6 +18,7 @@ pub mod base32;
 pub mod noise;
 pub mod phone;
 pub mod http;
+pub mod gate;
 
 pub const BIN: &str = env!("CARGO_BIN_EXE_overseerd");
 
@@ -69,6 +70,12 @@ impl Daemon {
             key == "OVERSEER_TEST_AUTO_DISABLED" && value == "1");
         if !env.iter().any(|(k, _)| k == "OVERSEER_SWARM_FIXTURE_API") {
             env.push(("OVERSEER_SWARM_FIXTURE_API".to_string(), "1".to_string()));
+        }
+        // Nor the Mac's own Ollama, where a test could load a real model: a test that needs one brings
+        // the made-up server (common/ollama.rs).
+        if !env.iter().any(|(k, _)| k.starts_with("OVERSEER_OLLAMA_")) {
+            env.push(("OVERSEER_OLLAMA_URL".to_string(), "http://127.0.0.1:9".to_string()));
+            env.push(("OVERSEER_OLLAMA_CANDIDATES".to_string(), "/nonexistent/ollama".to_string()));
         }
         // Nor the network: Continuity's probes stay off unless a test brings its own network fixture.
         if !env.iter().any(|(k, _)| k == "OVERSEER_TEST_NET" || k == "OVERSEER_CONTINUITY_PROBES") {
