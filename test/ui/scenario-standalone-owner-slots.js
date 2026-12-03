@@ -138,6 +138,7 @@ const { nativeLists } = require('../standalone/startup-support');
     const groupsAfter = await until(() => cdp.evalWorkbench(`document.querySelectorAll('.part.editor .editor-group-container').length`), n => n === groupsBefore, 10000, 200);
     check('a stray editor moves out of the fixed slots to a window of its own, and Reset gives the slots back to Overseer', !!strayOut && afterReset?.length === 0 && groupsAfter === groupsBefore, { strayOut, afterReset, groupsBefore, groupsAfter, all: await stray() });
     await s.screenshot('after-reset');
+    await host.closeEditors('^Untitled', true);
 
     // ---------- 6. Launch: no extra window; a stray editor left at quit is gone.
     const work = await s.agentView(editor);
@@ -147,7 +148,6 @@ const { nativeLists } = require('../standalone/startup-support');
     await out.waitFor(`document.getElementById('ov-window')?.getAttribute('aria-label') === 'Send back'`, 10000);
     await out.eval(`document.getElementById('ov-window').click()`);
     const sentBack = await until(windowCount, n => n === 1, 20000, 150);
-    await host.closeEditors('^Untitled', true);
     await host.command('workbench.action.files.newUntitledFile');
     await until(stray, t => t.length === 1, 10000, 150);
     await s.quit(); s.launch(repo, env); cdp = await s.connect();
@@ -156,7 +156,10 @@ const { nativeLists } = require('../standalone/startup-support');
     await new Promise(r => setTimeout(r, 6000));
     const windows = await windowCount();
     const strayAfterLaunch = await until(mainStray, t => t.length === 0, 15000, 200);
-    check('a piece sent back before quitting does not come back as a window on launch', sentBack === 1 && windows === 1, { sentBack, windows });
+    // The untitled text left at quit comes back in its own window; only that window is expected.
+    const mainColumns = await cdp.evalWorkbench(`document.querySelectorAll('.part.editor .editor-group-container').length`);
+    const ownWindows = new Set((await stray()).filter(t => t.column > mainColumns).map(t => t.column)).size;
+    check('a piece sent back before quitting does not come back as a window on launch', sentBack === 1 && windows === 1 + ownWindows, { sentBack, windows, ownWindows });
     check('a stray editor left at quit is not in a fixed slot after launch', strayAfterLaunch?.length === 0, strayAfterLaunch);
     await s.screenshot('after-launch');
 
