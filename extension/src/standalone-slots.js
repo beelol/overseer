@@ -42,6 +42,12 @@ class StandaloneSlots {
     }
     return undefined;
   }
+  /** The agent whose Agent view shows a run's files: its root, unless the run has a worktree of its own. */
+  ownerOf(runId) {
+    const run = this.model.run(runId);
+    const root = this.model.rootRun?.(run) || run;
+    return !root || root.workspace_id !== run.workspace_id ? runId : root.id;
+  }
   /**
    * Show a file in the Agent view. `file` is absolute, or relative to `runId`'s worktree.
    * True when the surface took it.
@@ -51,8 +57,7 @@ class StandaloneSlots {
     if (runId && !path.isAbsolute(file)) target = { runId, rel: file };
     else target = this.agentFor(file);
     if (!target) return false;
-    const root = this.model.rootRun?.(this.model.run(target.runId)) || this.model.run(target.runId);
-    const id = root?.id || target.runId;
+    const id = this.ownerOf(target.runId);
     await this.review.open(id);
     return this.review.manager.showSurfaceFile(id, target.rel, { line, from });
   }

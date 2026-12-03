@@ -1,7 +1,9 @@
 [
+  "../src/shared/file-match.js",
   "review/browser.css",
   "review/browser.js",
   "review/editing-client.js",
+  "review/file-filter.js",
   "review/hide-accepted.js",
   "review/monaco.css",
   "review/monaco.js",

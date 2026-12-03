@@ -1,0 +1,6 @@
+{
+ "exit": 1,
+ "agy_version": "1.5.21",
+ "model": null,
+ "stderr": "error: Eligibility check failed: Your current account is not eligible for Antigravity. Verify your account to continue.\n\nAlternatively, try signing in with another personal Google account.\n\nPlease verify your account in your browser to continue:\n{{LINK}}\n"
+}

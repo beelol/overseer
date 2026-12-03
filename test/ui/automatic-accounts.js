@@ -28,7 +28,7 @@ const root = process.env.OVERSEER_ROOT || path.resolve(__dirname, '../..');
     await page.addScriptTag({ content: fs.readFileSync(path.join(root, 'extension/media/ui.js'), 'utf8') });
     await page.evaluate(() => {
       window.messages = [];
-      window.OverseerPromptTools = { create: () => ({ refresh() {}, take() { return { prompt: '', options: {} }; } }) };
+      window.OverseerPromptTools = { modelEntry: (catalog, id) => (catalog?.models || []).find(m => m.id === id), create: () => ({ refresh() {}, take() { return { prompt: '', options: {} }; } }) };
     });
     for (const file of ['automatic-accounts.js', 'continuity-text.js', 'continuity.js', 'workspace-choice.js', 'composer.js']) {
       const source = path.join(root, 'extension/media', file);

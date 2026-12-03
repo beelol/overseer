@@ -146,6 +146,7 @@ pub fn harness_name(harness: &str) -> &'static str {
         "codex" | "codex-app" => "Codex",
         "opencode" | "opencode-serve" => "OpenCode",
         "gemini" => "Gemini",
+        "antigravity" => "Antigravity",
         _ => "the agent",
     }
 }
@@ -667,7 +668,7 @@ fn targets_in_order(d: &Daemon, run: &Run, status: Option<&Status>, same_provide
         // checked (found by the UI scenario, where Continuity's probes are off: a Claude task was
         // told no other account was on while a Codex account was). Gemini's hosts are not probed:
         // it is offered unless its runs report it unreachable.
-        let probed = !same_provider && provider != gemini_bridge::PROVIDER;
+        let probed = !same_provider && provider != gemini_bridge::PROVIDER && provider != "antigravity";
         let left_out = |h: Option<&continuity::Health>| if probed { h.is_none_or(|h| h.reachable != Some(true)) } else { h.is_some_and(|h| h.reachable == Some(false)) };
         if status.is_some_and(|status| left_out(status.providers.get(&provider)))
             && !(same_provider && provider == failing)
@@ -679,6 +680,7 @@ fn targets_in_order(d: &Daemon, run: &Run, status: Option<&Status>, same_provide
             "openai" => "codex-app",
             "anthropic" => "claude",
             "google" => gemini_bridge::HARNESS,
+            "antigravity" => "antigravity",
             _ => continue,
         };
         if crate::adapters::resolve_program(harness).is_none() {
@@ -852,7 +854,7 @@ pub fn unavailable_accounts(d: &Daemon, run: &Run) -> Vec<Value> {
     let left = left_accounts(&d.store.lock().unwrap().conn, run);
     let profiles = d.store.lock().unwrap().profiles().unwrap_or_default();
     let mut out = Vec::new();
-    for harness in ["claude", "codex-app", gemini_bridge::HARNESS] {
+    for harness in ["claude", "codex-app", gemini_bridge::HARNESS, "antigravity"] {
         if crate::adapters::resolve_program(harness).is_none() {
             continue;
         }

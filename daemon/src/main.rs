@@ -61,6 +61,7 @@ mod harness_pins;
 mod mlx_runtime;
 mod opencode_bridge;
 mod gemini_bridge;
+mod antigravity;
 mod overseer;
 mod paths;
 mod pending_requests;

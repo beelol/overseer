@@ -19192,6 +19192,7 @@ Licence: [MIT](#licence-MIT).
 <a id="file-extension/branch-diff/review/comparison.js"></a>
 <a id="file-extension/branch-diff/review/editing-client.js"></a>
 <a id="file-extension/branch-diff/review/editing.js"></a>
+<a id="file-extension/branch-diff/review/file-filter.js"></a>
 <a id="file-extension/branch-diff/review/hide-accepted.js"></a>
 <a id="file-extension/branch-diff/review/monaco.css"></a>
 <a id="file-extension/branch-diff/review/monaco.js"></a>
@@ -19204,7 +19205,7 @@ Licence: [MIT](#licence-MIT).
 
 ### MIT: 2026 Artem Kotov; 2026 the Branch Diff (Local) authors (extension/branch-diff/LICENSE); STATION 42 INTERACTIVE LLC
 
-Files: `extension/branch-diff/review/browser.css`, `extension/branch-diff/review/browser.js`, `extension/branch-diff/review/comparison.js`, `extension/branch-diff/review/editing-client.js`, `extension/branch-diff/review/editing.js`, `extension/branch-diff/review/hide-accepted.js`, `extension/branch-diff/review/monaco.css`, `extension/branch-diff/review/monaco.js`, `extension/branch-diff/review/panel.js`, `extension/branch-diff/review/presentation.js`, `extension/branch-diff/review/statistics-client.js`, `extension/branch-diff/review/statistics-worker.js`, `extension/branch-diff/review/statistics.js`, `extension/branch-diff/review/text-decoding.js`.
+Files: `extension/branch-diff/review/browser.css`, `extension/branch-diff/review/browser.js`, `extension/branch-diff/review/comparison.js`, `extension/branch-diff/review/editing-client.js`, `extension/branch-diff/review/editing.js`, `extension/branch-diff/review/file-filter.js`, `extension/branch-diff/review/hide-accepted.js`, `extension/branch-diff/review/monaco.css`, `extension/branch-diff/review/monaco.js`, `extension/branch-diff/review/panel.js`, `extension/branch-diff/review/presentation.js`, `extension/branch-diff/review/statistics-client.js`, `extension/branch-diff/review/statistics-worker.js`, `extension/branch-diff/review/statistics.js`, `extension/branch-diff/review/text-decoding.js`.
 
 Licence: [MIT](#licence-MIT).
 

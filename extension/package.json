@@ -120,6 +120,9 @@
       { "command": "overseer.closeAgentView", "title": "Close Agent View", "category": "Overseer" },
       { "command": "overseer.talk", "title": "Talk to Overseer", "category": "Overseer", "icon": "$(comment-discussion)" },
       { "command": "overseer.switchAgent", "title": "Switch Agent…", "category": "Overseer", "icon": "$(list-selection)" },
+      { "command": "overseer.findFile", "title": "Find File…", "category": "Overseer", "icon": "$(go-to-file)" },
+      { "command": "overseer.findFileEverywhere", "title": "Find File in Every Agent…", "category": "Overseer", "icon": "$(go-to-file)" },
+      { "command": "overseer.findFile.chooseAgent", "title": "Choose Which Agent's File", "category": "Overseer" },
       { "command": "overseer.nextNeedsYou", "title": "Go to Next Agent That Needs You", "category": "Overseer", "icon": "$(bell-dot)" },
       { "command": "overseer.allowPermission", "title": "Allow Pending Request", "category": "Overseer", "icon": "$(check)", "enablement": "isWorkspaceTrusted || overseer.workspaceTrusted" },
       { "command": "overseer.denyPermission", "title": "Deny Pending Request", "category": "Overseer", "icon": "$(circle-slash)", "enablement": "isWorkspaceTrusted || overseer.workspaceTrusted" },
@@ -237,6 +240,9 @@
       { "command": "overseer.jumpTo", "key": "ctrl+alt+m", "mac": "cmd+alt+m" },
       { "command": "overseer.switchAgent", "key": "ctrl+alt+a", "mac": "cmd+alt+a" },
       { "command": "overseer.chooseAgentToFollow", "key": "ctrl+alt+shift+a", "mac": "cmd+alt+shift+a" },
+      { "command": "overseer.findFile", "key": "ctrl+t", "mac": "cmd+t" },
+      { "command": "overseer.findFileEverywhere", "key": "ctrl+t", "mac": "cmd+t", "when": "sideBarFocus" },
+      { "command": "overseer.findFile.chooseAgent", "key": "ctrl+enter", "mac": "cmd+enter", "when": "overseer.findingFile" },
       { "command": "overseer.nextNeedsYou", "key": "ctrl+alt+j", "mac": "cmd+alt+j" },
       { "command": "overseer.allowPermission", "key": "ctrl+alt+y", "mac": "cmd+alt+y", "when": "overseer.connected" },
       { "command": "overseer.denyPermission", "key": "ctrl+alt+x", "mac": "cmd+alt+backspace", "when": "overseer.connected" },
@@ -332,6 +338,7 @@
         { "command": "overseer.head.manualEdit", "when": "activeWebviewPanelId == 'overseer.review' && overseer.headMode == 'follow'", "group": "navigation@89" }
       ],
       "commandPalette": [
+        {"command": "overseer.findFile.chooseAgent", "when": "false"},
         {"command":"overseer.standalone.compatibility","when":"overseer.standalone"},
         {"command": "overseer.standalone.checkUpdates", "when": "overseer.standalone"},
         {"command": "overseer.standalone.rollback", "when": "overseer.standalone"},
@@ -440,7 +447,7 @@
     }
   },
   "scripts": {
-    "check": "node --check src/extension.js && node --check src/daemon-client.js && node --check src/standalone.js && node --check src/standalone-windows.js && node --check src/standalone-slots.js && node --check src/standalone-extensions.js && node --check src/standalone-update.js && node --check src/client-preferences.js && node --check src/views.js && node --check src/mods.js && node --check src/mods-text.js && node --check media/mods-panel.js && node --check src/merge-dialog.js && node --check media/merge-dialog.js && node --check src/swarm-controls.js && node --check src/review.js && node --check src/agent-head.js && node --check src/line-diff.js && node --check src/output-panel.js && node --check src/phone-access.js && node --check src/phone-text.js && node --check media/pairing.js && node --check branch-diff/review/panel.js && node --check src/arrangement.js && node --check src/inspection-empty.js && node --check src/layout.js && node --check src/focus-hold.js && node --check src/overseer-window.js",
+    "check": "node --check src/extension.js && node --check src/daemon-client.js && node --check src/standalone.js && node --check src/standalone-windows.js && node --check src/standalone-slots.js && node --check src/file-index.js && node --check src/find-files.js && node --check src/standalone-extensions.js && node --check src/standalone-update.js && node --check src/client-preferences.js && node --check src/views.js && node --check src/mods.js && node --check src/mods-text.js && node --check media/mods-panel.js && node --check src/merge-dialog.js && node --check media/merge-dialog.js && node --check src/swarm-controls.js && node --check src/review.js && node --check src/agent-head.js && node --check src/line-diff.js && node --check src/output-panel.js && node --check src/phone-access.js && node --check src/phone-text.js && node --check media/pairing.js && node --check branch-diff/review/panel.js && node --check src/arrangement.js && node --check src/inspection-empty.js && node --check src/layout.js && node --check src/focus-hold.js && node --check src/overseer-window.js",
     "build:review": "node branch-diff/scripts/build-review.js",
     "package": "node scripts/package.js",
     "test": "node ../test/unit/run.js"

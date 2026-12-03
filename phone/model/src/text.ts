@@ -130,7 +130,7 @@ export const TEXT = {
 
   /** A harness by name (ui.js HARNESS). */
   harness: {
-    claude: from(UI, 'Claude Code'), codex: from(UI, 'Codex'), 'codex-app': from(UI, 'Codex'), opencode: from(UI, 'OpenCode'), generic: from(UI, 'Program'),
+    claude: from(UI, 'Claude Code'), codex: from(UI, 'Codex'), 'codex-app': from(UI, 'Codex'), opencode: from(UI, 'OpenCode'), antigravity: from(UI, 'Antigravity'), generic: from(UI, 'Program'),
     // Continuity's local models (Gate L): continuity.js adds the name to ui.js's.
     'opencode-serve': from(CONTINUITY_TEXT, 'Local model'),
   } as Readonly<Record<string, string>>,
@@ -197,6 +197,7 @@ export const TEXT = {
     times: shaped(CONVERSATION, '`${v} ${n}×`', (verb: string, n: number) => `${verb} ${n}×`),
     stepsFailed: shaped(CONVERSATION, '`${g.failed} failed`', (n: number) => `${n} failed`),
     failedResult: from(CONVERSATION, 'failed'),
+    refusedResult: from(CONVERSATION, 'refused'),
     exit: shaped(CONVERSATION, '`exit ${exit[1]}`', (code: string) => `exit ${code}`),
     added: shaped(CONVERSATION, '`+${card.desc.added || 0}`', (n: number) => `+${n}`),
     removed: shaped(CONVERSATION, '`−${card.desc.removed || 0}`', (n: number) => `−${n}`),
