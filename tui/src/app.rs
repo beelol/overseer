@@ -249,6 +249,8 @@ pub struct NewAgentForm {
     pub mode: usize,
     /// The last effort and permission mode chosen for each harness, kept like VS Code's composer.
     pub remembered: HashMap<String, (String, String)>,
+    /// The account with an API key the owner was told is billed per use: Enter again starts on it.
+    pub api_key_told: Option<String>,
 }
 
 /// What each harness takes at start (T-32), as VS Code's composer offers them
@@ -2051,7 +2053,14 @@ impl App {
                 self.form.error = Some(format!("No account for {harness}. Add one in VS Code (Accounts) first."));
                 return;
             };
-            params["profile_id"] = json!(f.accounts[ai].0);
+            let account = f.accounts[ai].0.clone();
+            let uses_key = self.state.profile(&account).and_then(|p| p.account.as_ref()).is_some_and(|shown| shown.uses_api_key());
+            if uses_key && f.api_key_told.as_deref() != Some(account.as_str()) {
+                self.form.error = Some(format!("{} uses an API key, billed per use by Anthropic. Press Enter again to start on it.", f.accounts[ai].1));
+                self.form.api_key_told = Some(account);
+                return;
+            }
+            params["profile_id"] = json!(account);
             if !f.model.trim().is_empty() {
                 params["model"] = json!(f.model.trim());
             }
@@ -2653,7 +2662,9 @@ impl App {
                 }
                 // S: ChatGPT's device-code sign-in (for another browser or device).
                 let device = c == 'S' && a.family == "codex";
-                self.request("profile.login_command", json!({ "id": a.id, "device": device }), Pending::Login(a.name.clone()));
+                // S: Claude Code's sign-in to the Anthropic Console, which makes the account an API key.
+                let api_key = c == 'S' && a.family == "claude" && !a.follows_app;
+                self.request("profile.login_command", json!({ "id": a.id, "device": device, "api_key": api_key }), Pending::Login(a.name.clone()));
             }
             _ => {}
         }

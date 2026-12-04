@@ -63,7 +63,9 @@ grid in the middle, and Overseer chat on the right.
 - **The Agent grid** (⌥⌘G) shows up to nine live Agent views per page, with sort, filters and pages.
   Each tile has its own tabs.
 - **Accounts and groups.** Each account is a sign-in to a provider (ChatGPT, Claude, or local models
-  through OpenCode); Overseer uses the agent program's own login and never asks for API keys. A group
+  through OpenCode) through the agent program's own login. A Claude account can use an API key
+  instead: Claude Code makes and keeps it, its usage is billed per use, and Overseer uses that
+  account only when you pick it. A group
   is a named set of accounts, such as Personal or Work. Turning a group off keeps its accounts out
   of use everywhere, and each agent records the account it started on.
 - **Continuity** keeps a task going when an account reaches its limit or the network drops: the task

@@ -2249,7 +2249,7 @@ fn dispatch_inner(d: &Arc<Daemon>, method: &str, p: &Value) -> Result<Value> {
             json!({"ok": true})
         }
         "profile.status" => d.profile_status(s(p, "id")?)?,
-        "profile.login_command" => d.login_command(s(p, "id")?, p["device"].as_bool().unwrap_or(false))?,
+        "profile.login_command" => d.login_command(s(p, "id")?, p["device"] == true, p["api_key"] == true)?,
         "profile.logout" => d.logout(s(p, "id")?)?,
         "repo.inspect" => {
             let root = crate::git::toplevel(std::path::Path::new(s(p, "path")?))?;

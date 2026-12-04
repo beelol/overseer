@@ -816,6 +816,7 @@ fn left_accounts(conn: &rusqlite::Connection, run: &Run) -> std::collections::Ha
 /// - `account_off` / `group_off`: it, or its group, is off (AC-312, AC-324);
 /// - `not_allowed`: outside the task's allowed groups (an agent's task only; Overseer's own chat
 ///   follows the global switches only, AC-323);
+/// - `api_key`: it uses an API key, so only the owner chooses it (AC-350);
 /// - `signed_out`: its harness says it is not signed in. An off account's sign-in is not read.
 fn why_not(d: &Daemon, run: &Run, profile_id: &str, settings: &continuity::Settings, left: &std::collections::HashMap<String, &'static str>) -> Option<&'static str> {
     if !settings.allows_profile(profile_id) {
@@ -831,6 +832,9 @@ fn why_not(d: &Daemon, run: &Run, profile_id: &str, settings: &continuity::Setti
         if let Ok(Some(refused)) = crate::account_groups::refusal(&store.conn, profile_id) {
             return Some(if refused.data["reason"] == "account_off" { "account_off" } else { "group_off" });
         }
+        if !crate::api_key_accounts::may_choose(&store.conn, profile_id) {
+            return Some("api_key");
+        }
         if !crate::account_groups::is_overseer_run(&store.conn, &run.id)
             && !crate::account_groups::usable_for_task(&store.conn, &run.task_id, profile_id)
         {
@@ -839,6 +843,10 @@ fn why_not(d: &Daemon, run: &Run, profile_id: &str, settings: &continuity::Setti
     }
     if !d.profile_status(profile_id).map(|s| s["logged_in"] == true).unwrap_or(false) {
         return Some("signed_out");
+    }
+    // Read again now that its sign-in was: it may have changed to a key since.
+    if !crate::api_key_accounts::may_choose(&d.store.lock().unwrap().conn, profile_id) {
+        return Some("api_key");
     }
     None
 }
@@ -1642,6 +1650,9 @@ fn switch_in_place(d: &Arc<Daemon>, run: &Run, target: &Target, reason: &str, by
     {
         let store = d.store.lock().unwrap();
         // The same checks as a move to a successor (AC-312, AC-314, AC-322).
+        if !owner {
+            crate::api_key_accounts::require_automatic(&store.conn, to)?;
+        }
         if owner || reason == "account_group_off" {
             crate::account_groups::require_owner_move(&store.conn, &run.task_id, to)?;
         } else {
@@ -1749,6 +1760,12 @@ fn handoff_checked(
         let overseer = crate::account_groups::is_overseer_run(&store.conn, &predecessor.id);
         let task = &predecessor.task_id;
         if let Some(pid) = target.profile_id.as_deref() {
+            // An account with an API key only by the owner's choice: theirs now, or the account the
+            // work was on and stays on or returns to (AC-350).
+            let chosen_by_owner = owner || !switching || reason == "back_online";
+            if !chosen_by_owner {
+                crate::api_key_accounts::require_automatic(&store.conn, pid)?;
+            }
             if overseer {
                 crate::account_groups::require_run_usable(&store.conn, &predecessor.id, pid)?;
             } else if target.to == "local" {
@@ -3176,9 +3193,12 @@ pub fn new_agents(d: &Daemon, status: &Status) -> Value {
             _ => None,
         })
         .find(|h| usable.contains(h));
+    // An account with an API key is never the default for the next agent: the owner picks it each time.
+    let store = d.store.lock().unwrap();
     let default = match (last, first) {
         (Some(r), _) => {
-            json!({"harness": shown(&r.harness), "profile_id": r.profile_id, "local": false, "why": "the harness and account you last chose"})
+            let account = r.profile_id.as_deref().filter(|id| crate::api_key_accounts::may_choose(&store.conn, id));
+            json!({"harness": shown(&r.harness), "profile_id": account, "local": false, "why": "the harness and account you last chose"})
         }
         (None, Some(h)) => {
             json!({"harness": shown(h), "profile_id": null, "local": false, "why": "the first provider in your order that can be reached"})

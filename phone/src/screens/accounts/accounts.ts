@@ -40,7 +40,7 @@ export interface Status {
   readonly installed: boolean;
   readonly signedIn: boolean;
   readonly plan: string | null;
-  /** The account is set up with an API key, which Overseer does not use. */
+  /** It uses an API key. A Claude account may (it is signed in); the others are signed out. */
   readonly apiKey: boolean;
 }
 
@@ -100,7 +100,7 @@ export function readStatus(answer: unknown): Status {
   const apiKey = method.includes('api');
   return {
     installed: given['installed'] !== false,
-    signedIn: given['logged_in'] === true && !apiKey,
+    signedIn: given['logged_in'] === true,
     plan: str(record(given['identity'])['plan']),
     apiKey,
   };

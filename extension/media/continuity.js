@@ -336,7 +336,7 @@
     if (!na || !na.default) return;
     if (isLocal(form) && !na.default.local && !form.chosenHere) {
       const accounts = ((d && d.accounts) || []).filter(a => (a.harnesses || []).includes(na.default.harness));
-      form.harness = na.default.harness; form.account = na.default.profile_id || (accounts.find(a => a.signedIn) || accounts[0] || {}).id; form.model = '';
+      form.harness = na.default.harness; form.account = na.default.profile_id || window.AccountGroupsText.firstChoice(accounts)?.id; form.model = '';
     } else if (!isLocal(form) && na.local_only && T.localChoices(c).pick) {
       form.beforeOffline = { harness: form.harness, account: form.account, model: form.model };
       useLocal(form, '');

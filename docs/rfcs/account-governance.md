@@ -41,9 +41,10 @@ for <harness>" step on the account, not a separate account.
 
 ## Rules (carried over and made explicit)
 
-- Account login only. No API keys or personal access tokens, and no API-key fallback. An
-  account whose harness reports an API-key login shows as *not usable*. The owner's
-  exception for OpenCode API keys (AC-345, below) is set aside: OpenCode is local-models only.
+- The harness's own login only. No personal access tokens, and no API-key fallback. A Claude
+  account may use an API key (AC-350, below); a Codex or Gemini account whose harness reports an
+  API-key login shows as *not usable*. The owner's exception for OpenCode API keys (AC-345, below)
+  is set aside: OpenCode is local-models only.
 - Credentials never enter Overseer's database or events. Only a one-way identity
   fingerprint, the plan and timestamps are stored.
 - Removing or signing out an account touches only its own folder. Desktop logins are
@@ -83,6 +84,31 @@ AC-46 in the main RFC is the acceptance criterion. Its Verify clause covers:
 - the desktop-linked versus fixed account behavior when the desktop app switches accounts;
 - re-sign-in and removal isolation.
 
+## API keys for Claude accounts (AC-350)
+
+- **Signing in.** Sign In on an added Claude account asks: Claude account, or API key. API key runs
+  `claude auth login --console` in the account's own `CLAUDE_CONFIG_DIR`. Claude Code opens the
+  Anthropic Console, makes a key and stores it itself. The terminal app does the same with `S`. The
+  Mac's own Claude login is signed in to outside Overseer; if it uses a key, that shows too.
+- **Where the key is.** In the macOS Keychain, in the entry Claude Code names after the account's
+  config folder. Overseer never reads it, so it can't be in the database, settings, launch files,
+  arguments, logs, events, transcripts or on the phone. Each agent's Claude Code finds it through
+  its own account's folder. Keys in the environment are still stripped from every harness.
+- **What Overseer keeps.** `claude auth status` says the method (`api_key`). Overseer keeps
+  `api_key` in the place of the plan, and every surface shows "API key" there.
+- **Who picks it.** Only the owner. `daemon/src/api_key_accounts.rs` is the one rule, and every
+  automatic choice goes through it: the default account of a start that names none, Auto, Swarm,
+  Continuity's moves, a usage limit, an account that was turned off, delegated agents, the accounts
+  Overseer offers, Overseer's own chat and the replacement of a removed default. The sign-in is
+  read again right before a choice. The owner can still pick the account when starting an agent,
+  for Overseer's chat, or on an agent's limit card. New Agent remembers the account the owner last
+  picked, a key account too, and shows it before the start.
+- **Signing out and removing.** Both run `claude auth logout` for that account, which removes the
+  key from the Keychain. The key itself stays valid in the Anthropic Console until it is deleted
+  there.
+- **Not covered.** A key the owner already has can't be typed in: Claude Code's own sign-in only
+  makes a new one.
+
 ## API keys for OpenCode accounts (AC-345)
 
 **Set aside by the owner:** OpenCode is for local models only for now. OpenCode in Overseer runs local models only, so nothing below is built on main;
@@ -111,4 +137,4 @@ were dropped; a Gemini key is used through OpenCode instead.
   is scrubbed by exact value from what Overseer stores or shows, and from a finished run's raw
   output on disk, since an agent can read its own account's store.
 - **Removing.** Remove API Key… deletes one provider's key (and its custom endpoint); removing the
-  account deletes its folder and so its store. Other harnesses still refuse keys.
+  account deletes its folder and so its store.

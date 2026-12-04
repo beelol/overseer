@@ -26,7 +26,7 @@ class NewTaskPanel {
     panel.webview.options = { enableScripts: true, localResourceRoots: localRoots(this.context.extensionUri) };
     panel.iconPath = vscode.Uri.joinPath(this.context.extensionUri, 'media', 'overseer-logo.png');
     const owner = require('./standalone').standalonePresentationOwner(this.context);
-    panel.webview.html = page(panel.webview, this.context.extensionUri, { bodyAttrs: owner ? `data-standalone-owner='${owner}' data-tool='new-agent'` : '', title: 'New Agent', css: ['new-task.css', 'continuity.css'], js: ['continuity-text.js', 'continuity.js', 'new-task.js'], body: `
+    panel.webview.html = page(panel.webview, this.context.extensionUri, { bodyAttrs: owner ? `data-standalone-owner='${owner}' data-tool='new-agent'` : '', title: 'New Agent', css: ['new-task.css', 'continuity.css'], js: ['account-groups-text.js', 'continuity-text.js', 'continuity.js', 'new-task.js'], body: `
 <main class="form" data-audit-view="new-task">
 <header class="form-head"><h1>New agent</h1><button id="close-form" class="icon-btn" type="button" aria-label="Close full form" title="Close full form"><span class="codicon codicon-close" aria-hidden="true"></span></button></header>
 <div id="error" class="error" role="alert" hidden></div>

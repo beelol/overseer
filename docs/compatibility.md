@@ -65,7 +65,11 @@ An idle or waiting agent gets its message at once. The owner's setting (`voice.d
   dirs). `*_API_KEY`, `ANTHROPIC_*`, `OPENAI_*`, `CLAUDE_CODE_OAUTH_TOKEN` and `*_ACCESS_TOKEN`
   are never forwarded and a profile cannot set them (`daemon/src/adapters.rs`, tests
   `base_env_drops_keys`, `forbidden_keys`).
-- Profile status reports API-key logins as *not signed in* for Overseer's purposes.
+- A Claude account may use an API key (Claude Code's own sign-in to the Anthropic Console, which
+  keeps the key in that account's Keychain entry). It counts as signed in, shows "API key" in place
+  of its plan, and is never chosen by Overseer, only by the owner
+  (`daemon/src/api_key_accounts.rs`). API-key logins of Codex and Gemini are still reported as *not
+  signed in*.
 - Overseer never logs out the existing (system) login; isolated profiles live under
   `~/Library/Application Support/Overseer/profiles/<id>` (0700).
 - Observed on this machine: the shared `~/.codex/auth.json` (also used by the ChatGPT

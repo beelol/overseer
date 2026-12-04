@@ -255,10 +255,11 @@ pub fn require_in_groups(conn: &Connection, profile_id: &str, allowed: &[String]
     Ok(())
 }
 
-/// Whether the account can be used now and lies in these groups (a quiet filter for pickers,
-/// failover, Auto and Continuity, so they never choose what the check would refuse; AC-322).
+/// Whether Overseer may choose the account by itself: it can be used now, lies in these groups and
+/// has no API key (a quiet filter for failover, Auto, Swarm and Continuity, so they never choose
+/// what the check would refuse; AC-322, AC-350).
 pub fn usable_in(conn: &Connection, profile_id: &str, allowed: Option<&[String]>) -> bool {
-    if !matches!(refusal(conn, profile_id), Ok(None)) {
+    if !matches!(refusal(conn, profile_id), Ok(None)) || !crate::api_key_accounts::may_choose(conn, profile_id) {
         return false;
     }
     match allowed {
@@ -537,7 +538,7 @@ pub fn task_accounts(conn: &Connection, task_id: &str) -> Result<Option<Vec<Stri
     Ok(row.flatten().and_then(|a| serde_json::from_str(&a).ok()))
 }
 
-/// THE question every path that picks an account asks for a task (AC-326): is it on, and is it in
+/// THE question every path that picks an account by itself asks for a task (AC-326): is it on, and is it in
 /// this task's allowed set (its groups, and its accounts when the owner narrowed them).
 pub fn usable_for_task(conn: &Connection, task_id: &str, profile_id: &str) -> bool {
     let Ok(groups) = switch_groups(conn, task_id) else { return false };
@@ -705,8 +706,8 @@ pub fn switch_groups(conn: &Connection, task_id: &str) -> Result<Vec<String>> {
 }
 
 /// Overseer's own move of a task to another account (failover, Auto, Continuity): only with
-/// Continuity on, only into the task's allowed groups, and only onto an account that is usable (AC-315,
-/// AC-322). The owner's own choices ("Continue on another account", a Yes to a proposal) go
+/// Continuity on, only into the task's allowed groups, only onto an account that is usable (AC-315,
+/// AC-322), and never onto one with an API key (AC-350). The owner's own choices ("Continue on another account", a Yes to a proposal) go
 /// through `require_owner_move` instead.
 pub fn require_switch_allowed(conn: &Connection, task_id: &str, to_profile: &str) -> Result<()> {
     // The owner: with Continuity on, Overseer sends any task's next turns to another
@@ -719,6 +720,7 @@ pub fn require_switch_allowed(conn: &Connection, task_id: &str, to_profile: &str
         )
         .into());
     }
+    crate::api_key_accounts::require_automatic(conn, to_profile)?;
     require_in_task(conn, task_id, to_profile)
 }
 

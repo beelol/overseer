@@ -825,19 +825,24 @@ impl Daemon {
         self.store.lock().unwrap().profile(id)?.ok_or_else(|| anyhow!("unknown profile {id}"))
     }
 
-    /// Command the UI runs in a terminal to sign in. Account login only; no API keys.
+    /// Command the UI runs in a terminal to sign in, always the harness's own. `api_key` is Claude
+    /// Code's sign-in to the Anthropic Console, which makes an API key and keeps it for this account.
     /// OpenCode runs local models only: it has no sign-in, so its
     /// answer carries the program and environment (model discovery reads them) and `sign_in: false`.
-    pub fn login_command(&self, id: &str, device: bool) -> Result<Value> {
+    pub fn login_command(&self, id: &str, device: bool, api_key: bool) -> Result<Value> {
         let profile = self.profile(id)?;
         let program = adapters::resolve_program(&profile.harness).ok_or_else(|| anyhow!("{} not installed", profile.harness))?;
         if profile.harness == "opencode" {
             return Ok(json!({"program": program, "args": [], "env": Self::profile_env(&profile), "profile": profile,
                 "sign_in": false, "why": adapters::OPENCODE_LOCAL_ONLY}));
         }
+        if api_key && (profile.harness != "claude" || profile.is_system) {
+            bail!("only a Claude account added in Overseer can sign in with an API key");
+        }
         let args: Vec<&str> = match profile.harness.as_str() {
             "codex" if device => vec!["login", "--device-auth"],
             "codex" => vec!["login"],
+            "claude" if api_key => vec!["auth", "login", "--console"],
             "claude" => vec!["auth", "login"],
             // Gemini CLI signs in from its own first screen; the owner picks the method there.
             "gemini" => vec![],
@@ -1018,16 +1023,9 @@ impl Daemon {
                 if !who.is_empty() {
                     result["identity"] = json!({"fingerprint": fingerprint(&who), "plan": parsed["subscriptionType"].clone()});
                 }
-                if parsed["authMethod"].as_str().map(|m| m.contains("api")).unwrap_or(false) {
-                    result["logged_in"] = json!(false);
-                    result["detail"] = json!("This profile uses an API key. Overseer requires Claude account login.");
-                }
                 if result["logged_in"] == true {
                     let email = parsed["email"].as_str().or(parsed["emailAddress"].as_str());
-                    // The plan as Claude Code names it in its own account record ("Ultra"), else
-                    // the auth status's subscriptionType ("max").
-                    let plan = crate::accounts::claude_json_path(&env).and_then(|path| crate::accounts::claude_plan_display(&path))
-                        .or_else(|| crate::auto_collect::bounded_plan(parsed.get("subscriptionType")));
+                    let plan = crate::accounts::claude_plan(&env, &parsed);
                     self.record_account(id, email, plan.as_deref())?;
                 } else {
                     self.record_account(id, None, None)?;
@@ -1282,7 +1280,7 @@ impl Daemon {
             // signed-in account of that harness there. Never a refused default login.
             None if harness != "generic" && chosen_groups.is_some() && p["role"] != "overseer" =>
                 Some(self.allowed_account(harness, chosen_groups.as_deref().unwrap_or_default(), overseer_accounts.as_deref())?),
-            None if harness != "generic" => Some(self.profile(&format!("system-{}", profile_harness(harness)))?),
+            None if harness != "generic" => Some(self.unnamed_account(harness)?),
             None => None,
         };
         if let Some(prof) = &profile {
@@ -1964,8 +1962,10 @@ impl Daemon {
             None if p["auto_selected"] == true => bail!("automatic delegation requires a sandbox"),
             None => None,
         };
-        let profile_id = p["profile_id"].as_str().map(str::to_string)
-            .unwrap_or_else(|| format!("system-{}", profile_harness(harness)));
+        let profile_id = match p["profile_id"].as_str() {
+            Some(named) => named.to_string(),
+            None => self.unnamed_account(harness)?.id,
+        };
         let request = json!({"parent_run_id":parent_id,"harness":harness,"profile_id":profile_id,
             "model":model,"effort":effort,"prompt":prompt,"title":title,"required_tools":required_tools});
         let mut request = request;
@@ -2038,6 +2038,9 @@ impl Daemon {
         let profile = self.profile(&profile_id)?;
         // An Auto or managed worker never starts on an account whose group is off (AC-312).
         self.require_account_usable(&profile.id)?;
+        if p["auto_selected"] == true {
+            crate::api_key_accounts::require_automatic(&self.store.lock().unwrap().conn, &profile.id)?;
+        }
         if profile.harness != profile_harness(harness) {
             bail!("delegation profile belongs to another harness");
         }
@@ -4809,8 +4812,35 @@ impl Daemon {
         Ok(())
     }
 
+    /// The Mac's default login of a harness, for work that names no account (AC-350): refused when it
+    /// uses an API key now, because nobody chose to pay per use.
+    fn unnamed_account(&self, harness: &str) -> Result<Profile> {
+        let profile = self.profile(&format!("system-{}", profile_harness(harness)))?;
+        self.reread_claude_sign_in(&profile);
+        crate::api_key_accounts::require_automatic(&self.store.lock().unwrap().conn, &profile.id)?;
+
+        Ok(profile)
+    }
+
+    /// The Mac's own Claude login changes outside Overseer, so whether it uses an API key is read
+    /// again before Overseer chooses it. A failed read keeps what was last known.
+    fn reread_claude_sign_in(&self, profile: &Profile) {
+        if profile.harness == "claude" {
+            let _ = self.profile_status(&profile.id);
+        }
+    }
+
+    /// Whether Overseer may choose this account now: its harness says it is signed in, and not with
+    /// an API key. The sign-in is read first, so an account that just changed counts as it is.
+    pub(crate) fn signed_in_for_automatic_use(&self, id: &str) -> bool {
+        let signed_in = self.profile_status(id).is_ok_and(|status| status["logged_in"] == true);
+
+        signed_in && crate::api_key_accounts::may_choose(&self.store.lock().unwrap().conn, id)
+    }
+
     /// An account of this harness that a task in these groups may start on (AC-321): the Mac's
     /// default login when it is usable and in them, else the first usable, signed-in account there.
+    /// Never one with an API key (AC-350).
     pub(crate) fn allowed_account(&self, harness: &str, groups: &[String], accounts: Option<&[String]>) -> Result<Profile> {
         let family = profile_harness(harness);
         let mut profiles: Vec<Profile> = self.store.lock().unwrap().profiles()?.into_iter()
@@ -4825,11 +4855,19 @@ impl Daemon {
             if !crate::account_groups::usable_in(&self.store.lock().unwrap().conn, &p.id, Some(groups)) {
                 let store = self.store.lock().unwrap();
                 if refused.is_none() && crate::account_groups::group_of(&store.conn, &p.id).is_ok_and(|g| groups.contains(&g.id)) {
-                    refused = crate::account_groups::refusal(&store.conn, &p.id).ok().flatten();
+                    refused = crate::account_groups::refusal(&store.conn, &p.id).ok().flatten()
+                        .or_else(|| crate::api_key_accounts::refusal(&store.conn, &p.id).ok().flatten());
                 }
                 continue;
             }
-            if p.is_system || self.profile_status(&p.id).is_ok_and(|s| s["logged_in"] == true) { return Ok(p); }
+            if p.is_system {
+                self.reread_claude_sign_in(&p);
+                let uses_key = crate::api_key_accounts::refusal(&self.store.lock().unwrap().conn, &p.id)?;
+                if uses_key.is_none() { return Ok(p); }
+                refused = refused.or(uses_key);
+                continue;
+            }
+            if self.signed_in_for_automatic_use(&p.id) { return Ok(p); }
         }
         if let Some(e) = refused { return Err(e.into()); }
         let names: Vec<String> = { let store = self.store.lock().unwrap(); crate::account_groups::groups(&store.conn)?.into_iter().filter(|g| groups.contains(&g.id)).map(|g| g.name).collect() };

@@ -400,11 +400,12 @@
           return { text: allInOff ? `Every ${name} account is in a group that is off (${offGroups.join(', ')}). Turn one on to start.` : `Every ${name} account is off${offGroups.length ? ` or in a group that is off (${offGroups.join(', ')})` : ''}. Turn one on to start.`, fix: 'Account groups', command: 'overseer.accounts.focus' };
         }
         if (a && a.unusable) return { text: `${a.name} can't be used: ${a.unusable}.`, fix: 'Account groups', command: 'overseer.accounts.focus' };
+        if (!a && forHarness.length) return { text: 'Choose the account for this agent.' };
         if (!a) return { text: 'Add an account for this agent.', fix: 'Add account', command: 'overseer.addProfile' };
         if (!a.signedIn) return { text: `${a.name} is not signed in.`, fix: 'Sign in', command: 'overseer.signIn', args: { profile: { id: a.id, name: a.name } } };
         const near = ui.nearLimit(a.usage);
         if (near && !form.limitAcknowledged) {
-          const better = data.accounts.filter(x => x.id !== a.id && x.signedIn && (x.harnesses || []).includes(form.harness)).sort((x, y) => (ui.nearLimit(x.usage, 0)?.used || 0) - (ui.nearLimit(y.usage, 0)?.used || 0)).find(x => !ui.nearLimit(x.usage));
+          const better = data.accounts.filter(x => x.id !== a.id && x.signedIn && !window.AccountGroupsText.usesApiKey(x) && (x.harnesses || []).includes(form.harness)).sort((x, y) => (ui.nearLimit(x.usage, 0)?.used || 0) - (ui.nearLimit(y.usage, 0)?.used || 0)).find(x => !ui.nearLimit(x.usage));
           return { warn: true, text: `${a.name} is at ${Math.round(near.used * 100)}% of its ${near.label} limit${near.resets_at_ms ? ' (resets ' + new Date(near.resets_at_ms).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) + ')' : ''}.`,
             fix: better ? `Use ${better.name}` : 'Start anyway', action: () => { if (better) form.account = better.id; else form.limitAcknowledged = true; save(); } };
         }
@@ -563,7 +564,7 @@
         items.push({ head: `${ui.HARNESS[hx.harness] || hx.harness}${hx.installed || pinnedTool(hx) ? '' : ' · not installed'}` });
         const accts = data.accounts.filter(a => (a.harnesses || []).includes(hx.harness));
         for (const a of accts) items.push({ label: a.name, logo: ui.harnessMark(hx.harness), hint: a.signedIn ? [a.account && a.account.email ? a.short : a.plan, ui.usageText(a.usage)].filter(Boolean).join(' · ') : window.AccountGroupsText.NOT_SIGNED_IN, checked: form.routing !== 'auto' && form.harness === hx.harness && form.account === a.id,
-          title: `${a.label || a.name}: ${a.signedIn ? 'signed in' : 'not signed in'}${a.kind === 'follows-app' ? ' · follows the desktop app' : ''}` + '\n' + ui.usageDetail(a.usage), run: () => { form.routing = 'manual'; form.harness = hx.harness; form.account = a.id; if (!a.modelCatalog?.models?.some(m => m.id === form.model)) form.model = ''; save(); }, ...missing(hx),
+          title: `${a.label || a.name}: ${a.signedIn ? 'signed in' : 'not signed in'}${a.kind === 'follows-app' ? ' · follows the desktop app' : ''}` + '\n' + (window.AccountGroupsText.usesApiKey(a) ? a.account.tip : ui.usageDetail(a.usage)), run: () => { form.routing = 'manual'; form.harness = hx.harness; form.account = a.id; if (!a.modelCatalog?.models?.some(m => m.id === form.model)) form.model = ''; save(); }, ...missing(hx),
           // Dimmed with why, and not choosable, while its group is off (AC-313).
           ...(a.unusable ? { disabled: true, hint: a.unusable, why: a.unusable } : {}) });
         // Every agent's accounts end with "Add account…": its provider, then a label and a group,
@@ -595,7 +596,7 @@
         const blocked = missing(harness) || (why ? { disabled: true, why, hint: 'offline' } : {});
         const choose = model => {
           const accounts = data.accounts.filter(a => (a.harnesses || []).includes(harness.harness));
-          if (form.harness !== harness.harness || !accounts.some(a => a.id === form.account)) form.account = (accounts.find(a => a.signedIn) || accounts[0] || {}).id;
+          if (form.harness !== harness.harness || !accounts.some(a => a.id === form.account)) form.account = window.AccountGroupsText.firstChoice(accounts)?.id;
           form.routing = 'manual'; form.harness = harness.harness; form.model = model; setTarget('agent', { remember: true }); save();
         };
         const selectedAccount = data.accounts.find(a => a.id === form.account && (a.harnesses || []).includes(harness.harness))
@@ -723,10 +724,10 @@
         // No remembered agent: prefer an installed harness with a signed-in account.
         if (!d.harnesses.some(h => h.harness === form.harness && (h.installed || pinnedTool(h)))) {
           const usable = d.harnesses.filter(h => (h.installed || pinnedTool(h)) && h.harness !== 'generic' && h.harness !== 'codex-app');
-          form.harness = (usable.find(h => d.accounts.some(a => a.signedIn && (a.harnesses || []).includes(h.harness))) || usable[0] || {}).harness;
+          form.harness = (usable.find(h => d.accounts.some(a => a.signedIn && !window.AccountGroupsText.usesApiKey(a) && (a.harnesses || []).includes(h.harness))) || usable[0] || {}).harness;
         }
         const compatible = d.accounts.filter(a => (a.harnesses || []).includes(form.harness));
-        if (!compatible.some(a => a.id === form.account)) form.account = (compatible.find(a => a.signedIn) || compatible[0] || {}).id;
+        if (!compatible.some(a => a.id === form.account)) form.account = window.AccountGroupsText.firstChoice(compatible)?.id;
         if (d.sharedManual !== undefined && form.routing !== 'auto' && form.harness !== 'generic') {
           Object.assign(form, d.sharedManual || { account: '', harness: '', model: '' });
         }

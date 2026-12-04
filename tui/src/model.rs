@@ -153,6 +153,13 @@ pub struct Account {
     pub name: Option<String>,
 }
 
+impl Account {
+    /// Whether it uses an API key, billed per use: the daemon says so where its plan would be.
+    pub fn uses_api_key(&self) -> bool {
+        self.plan.as_deref() == Some("API key")
+    }
+}
+
 impl Profile {
     /// The account in full: "Claude Max · sam…@work.example · Personal"; this computer's own
     /// sign-in by its account alone, "Claude Max · sam…@work.example" (AC-235).

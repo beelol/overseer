@@ -278,7 +278,8 @@ pub fn remove_account(store: &Store, id: &str) -> Result<()> {
         let mut candidates: Vec<_> = store.profiles()?.into_iter().filter(|profile|
             profile.id != id && profile.id != crate::continuity::LOCAL_CODEX_PROFILE
             && profile.id != crate::opencode_bridge::LOCAL_PROFILE
-            && compatible(profile, &harness) && settings.allows_profile(&profile.id)).collect();
+            && compatible(profile, &harness) && settings.allows_profile(&profile.id)
+            && crate::api_key_accounts::may_choose(&store.conn, &profile.id)).collect();
         candidates.sort_by(|a, b| (!a.is_system, a.created_ms, &a.id).cmp(&(!b.is_system, b.created_ms, &b.id)));
         // Effort choices are per harness and model, not per account: they stay.
         let efforts = value[field].get("efforts").cloned();
@@ -359,6 +360,17 @@ mod tests {
             if expected.is_none(){assert!(value["manual"].is_null(),"neither another harness nor an internal local-model profile is an account fallback");}
             assert_eq!(crate::continuity::load_settings_with_conn(&store.conn),settings);
         }
+    }
+    #[test]
+    fn a_removed_manual_account_is_never_replaced_by_one_with_an_api_key() {
+        let store = fixture();
+        profile(&store, "claude-key", "claude", false, 1);
+        store.record_account_shown("claude-key", None, Some(crate::api_key_accounts::PLAN), 1).unwrap();
+        choose(&store, json!({"account":"system-claude","harness":"claude","model":""}));
+
+        remove_account(&store, "system-claude").unwrap();
+
+        assert!(read(&store).unwrap()["manual"].is_null());
     }
     #[test]
     fn account_removal_preserves_explicit_null_and_concurrent_other_choice() {

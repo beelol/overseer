@@ -7,6 +7,14 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   /** A signed-out account, in the Accounts list's words, on every surface that lists accounts. */
   const NOT_SIGNED_IN = 'Not signed in';
+  /** Whether an account uses an API key, billed per use: the daemon says so where its plan would be. */
+  function usesApiKey(account) { return account?.account?.plan === 'API key'; }
+  /** The account preselected when the owner has picked none: signed in first. Never one that uses
+   *  an API key, which only the owner picks. */
+  function firstChoice(accounts) {
+    const choosable = (accounts || []).filter(a => !usesApiKey(a));
+    return choosable.find(a => a.signedIn) || choosable[0];
+  }
   /** One status bar item per group: together they read "Personal · Work off" (AC-317). */
   function statusItem(group, first) {
     const state = group.enabled ? 'on' : 'off';
@@ -259,5 +267,5 @@
       fixed: r => r.kind === 'group' ? r.group.id === menu.startGroup : !!r.account.started });
     return { switchTo, mayUse, allowedGroups, narrowed, inSetIds: accounts.filter(inSet).map(a => a.id) };
   }
-  return { NOT_SIGNED_IN, tree, treeRows, switcherRows, accountDescription, limitChoices, noneFreeWords, PROVIDER_SHORT, newTasksQuestion, newTasksChoices, shown, prefixed, startedOn, useLabel, useMenuRows, moveConfirm, statusItem, statusLine, unusable, groupOf, taskLabel, nameProblem, notDeletable, nothingUsable };
+  return { NOT_SIGNED_IN, usesApiKey, firstChoice, tree, treeRows, switcherRows, accountDescription, limitChoices, noneFreeWords, PROVIDER_SHORT, newTasksQuestion, newTasksChoices, shown, prefixed, startedOn, useLabel, useMenuRows, moveConfirm, statusItem, statusLine, unusable, groupOf, taskLabel, nameProblem, notDeletable, nothingUsable };
 });
