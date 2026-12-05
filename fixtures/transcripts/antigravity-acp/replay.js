@@ -1,0 +1,88 @@
+#!/usr/bin/env node
+// Plays back what agy 1.5.21 answered over `agy acp` (the recordings in this folder) to whatever
+// asks: the agent side of the protocol, with no model and no account. Each request gets the answer
+// agy gave to the same request in a recording, with the messages agy sent along with it; a prompt is
+// found by its text. A permission request agy made waits, as agy did, for the asker's answer.
+//
+//   replay.js acp            (`--version` prints the recorded version)
+//
+// The recordings' folder ({{CWD}}) becomes the folder it runs in. With a file named `signed-out` in
+// $HOME, a session cannot start, as agy answered when signed out (signed-out.jsonl). With
+// AGY_REPLAY_LOG set, each process's home folder and arguments, and every message it receives, are
+// added to that file.
+'use strict';
+const fs = require('fs'), path = require('path'), readline = require('readline');
+
+if (process.argv[2] === '--version') { console.log('1.5.21'); process.exit(0); }
+if (process.argv[2] !== 'acp') { console.error('replay.js takes only acp'); process.exit(2); }
+
+const here = __dirname, cwd = process.cwd();
+const read = name => fs.readFileSync(path.join(here, name), 'utf8').split('\n').filter(Boolean)
+  .map(line => JSON.parse(line.split('{{CWD}}').join(cwd)));
+const signedOut = fs.existsSync(path.join(process.env.HOME || '', 'signed-out'));
+const recordings = signedOut ? [read('signed-out.jsonl')] : ['session.jsonl', 'session-2.jsonl', 'resume.jsonl'].map(read);
+const log = m => { if (process.env.AGY_REPLAY_LOG) fs.appendFileSync(process.env.AGY_REPLAY_LOG, JSON.stringify(m) + '\n'); };
+log({ home: process.env.HOME, argv: process.argv.slice(2) });
+
+/** Every request Overseer's side sent in a recording, with what agy sent until it answered it. */
+function exchanges(rows) {
+  const out = [];
+  rows.forEach((row, i) => {
+    if (row.dir !== 'out' || !row.msg.method || row.msg.id === undefined) return;
+    const after = [];
+    for (let j = i + 1; j < rows.length; j++) {
+      const r = rows[j];
+      if (r.dir === 'in' && r.msg.id === row.msg.id && !r.msg.method) { after.push(r); break; }
+      after.push(r);
+    }
+    out.push({ request: row.msg, after });
+  });
+  return out;
+}
+const known = recordings.flatMap(exchanges);
+
+const promptText = p => ((p.params && p.params.prompt) || []).filter(b => b.type === 'text').map(b => b.text).join('\n');
+function find(msg) {
+  const same = known.filter(e => e.request.method === msg.method);
+  switch (msg.method) {
+    case 'session/prompt': return same.find(e => promptText(e.request) === promptText(msg));
+    case 'session/set_mode': return same.find(e => e.request.params.modeId === msg.params.modeId);
+    case 'session/set_model': return same.find(e => e.request.params.modelId === msg.params.modelId);
+    case 'session/set_config_option': return same.find(e => e.request.params.configId === msg.params.configId && e.request.params.value === msg.params.value);
+    default: return same[0];
+  }
+}
+
+const send = m => process.stdout.write(JSON.stringify(m) + '\n');
+const replies = new Map(); // a permission request's id → what to do once it is answered
+let busy = Promise.resolve();
+
+/** Sends what agy sent for `exchange`, as answers to `id`, waiting where agy waited. */
+async function play(exchange, id) {
+  for (const row of exchange.after) {
+    const m = { ...row.msg };
+    if (row.dir === 'out') continue; // what the recording's client sent: the asker sends its own
+    if (m.method === 'session/request_permission') {
+      const asked = `replay-${m.id}-${Date.now()}`;
+      m.id = asked;
+      await new Promise(resolve => { replies.set(asked, resolve); send(m); });
+      continue;
+    }
+    if (!m.method) m.id = id; // the answer to the request being played
+    send(m);
+  }
+}
+
+readline.createInterface({ input: process.stdin }).on('line', line => {
+  let msg;
+  try { msg = JSON.parse(line); } catch { return; }
+  log(msg);
+  if (!msg.method && replies.has(msg.id)) { const go = replies.get(msg.id); replies.delete(msg.id); go(); return; }
+  if (msg.method === 'session/cancel' || msg.id === undefined) return;
+  // Each request is answered in turn, as agy does on one connection.
+  busy = busy.then(async () => {
+    const exchange = find(msg);
+    if (!exchange) { send({ jsonrpc: '2.0', id: msg.id, error: { code: -32602, message: `the recordings hold no answer to ${msg.method}` } }); return; }
+    await play(exchange, msg.id);
+  });
+});
