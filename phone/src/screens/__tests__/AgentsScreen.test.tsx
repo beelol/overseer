@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import { State } from 'react-native-gesture-handler';
 import { fireGestureHandler, getByGestureTestId } from 'react-native-gesture-handler/jest-utils';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -13,6 +13,7 @@ import { listed } from '@/screens/agents/useAgentsList';
 import { Session, SessionProvider, type SessionCache } from '@/session';
 import { createTestApp, EMPTY_STATE, FAKE_GATEWAY, FakeConnection, makeEvent, type TestApp, type TestAppOptions } from '@/testing';
 import { router } from '@/testing/router';
+import { ICONS } from '@/ui/icons.generated';
 
 jest.mock('expo-router', () => require('@/testing/router').mockRouter());
 
@@ -165,6 +166,11 @@ describe('the agents list', () => {
     await open({ state: pending });
     expect(screen.getByTestId('agents.filter.needs')).toHaveTextContent('Needs you2');
     expect(screen.getByTestId('agents.needs.overseer.status')).toHaveTextContent('Decide');
+
+    const row = within(screen.getByTestId('agents.needs.overseer'));
+    const speechBubble = String.fromCodePoint(ICONS['comment-discussion']);
+    expect(row.getByText(speechBubble, HIDDEN)).toBeTruthy();
+
     await fireEvent.press(screen.getByTestId('agents.needs.overseer'));
     expect(router.pushed).toEqual([]);
     expect(router.replaced).toEqual([routes.overseer]);
