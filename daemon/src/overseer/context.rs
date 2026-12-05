@@ -145,10 +145,19 @@ impl Daemon {
             .ok()
             .and_then(|s| s["id"].as_str().map(str::to_string))
             .unwrap_or_default();
-        // The conversation, oldest first.
+        // The conversation, oldest first. A spoken request carries the daemon's notes for Overseer,
+        // so it is read by the owner's own words alone.
         let messages: Vec<(String, String)> = {
             let store = self.store.lock().unwrap();
-            let mut stmt = match store.conn.prepare("SELECT source, text FROM overseer_messages WHERE session_id=?1 AND source IN ('owner', 'overseer') ORDER BY seq DESC LIMIT ?2") {
+            let recent_messages = "
+                SELECT m.source, COALESCE(w.owner_words, m.text)
+                FROM overseer_messages m
+                LEFT JOIN overseer_message_words w ON w.message_id = m.id
+                WHERE m.session_id = ?1 AND m.source IN ('owner', 'overseer')
+                ORDER BY m.seq DESC
+                LIMIT ?2";
+
+            let mut stmt = match store.conn.prepare(recent_messages) {
                 Ok(s) => s,
                 Err(_) => return String::new(),
             };
