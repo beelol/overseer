@@ -774,7 +774,7 @@ async fn the_phone_reads_an_accounts_own_model_list() {
         ("OVERSEER_HARNESS_ENV_PASSTHROUGH", "FIXTURE_MODE,FIXTURE_MODEL_CATALOGS_DIR"), ("FIXTURE_MODE", "metadata-models"),
         ("FIXTURE_MODEL_CATALOGS_DIR", catalogs.to_str().unwrap()), ("OVERSEER_GATEWAY_MDNS", "off")]);
     phone::enable(&d);
-    let pinned: Value = serde_json::from_str(include_str!("../../fixtures/codex-models/model-list-0.165.0-alpha.1.2.json")).unwrap();
+    let pinned: Value = serde_json::from_str(include_str!("../../fixtures/codex-models/model-list-0.174.0.json")).unwrap();
     let work = d.call("profile.create", json!({"name": "Work", "harness": "codex"}))["id"].as_str().unwrap().to_string();
     std::fs::write(catalogs.join(&work), pinned["data"].to_string()).unwrap();
     let vectors: Value = serde_json::from_str(include_str!("../../protocol/vectors/models.json")).unwrap();
@@ -799,7 +799,7 @@ async fn the_phone_reads_an_accounts_own_model_list() {
     let listed: Vec<&str> = pinned["data"].as_array().unwrap().iter().map(|m| m["model"].as_str().unwrap()).collect();
     assert_eq!(models.iter().map(|m| m["model"].as_str().unwrap()).collect::<Vec<_>>(), listed, "every model the account lists, in its order");
     let of = |name: &str| models.iter().find(|m| m["model"] == name).unwrap_or_else(|| panic!("{name}")).clone();
-    assert_eq!((of("gpt-6.1-sol")["is_default"].as_bool(), &of("gpt-6.1-sol")["efforts"]), (Some(true), &json!(["low", "medium", "high", "xhigh", "max", "ultra"])));
+    assert_eq!((of("gpt-6.2-sol")["is_default"].as_bool(), &of("gpt-6.2-sol")["efforts"]), (Some(true), &json!(["low", "medium", "high", "xhigh", "max", "ultra"])));
     assert_eq!(of("gpt-6-luna")["efforts"], json!(["low", "medium", "high", "xhigh", "max"]), "each model has its own efforts");
     assert_eq!(of("gpt-6-luna")["displayName"], "GPT-6-Luna");
 

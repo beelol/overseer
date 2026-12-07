@@ -1,11 +1,11 @@
 # Codex developer instructions (Mods text)
 
 How Overseer gives Codex a turn's Mods text without putting it in the message, and the evidence
-for each choice. Recorded from the pinned Codex, `codex-cli 0.165.0-alpha.1.2`
+for each choice. Recorded from the pinned Codex, `codex-cli 0.174.0`
 (`daemon/harness-pins/codex-darwin-arm64.pnpm-lock.yaml`), with no account and no paid turns.
 
-- `schema-0.165.0-alpha.1.2/`: four files exactly as `codex app-server generate-json-schema`
-  wrote them (stable schema, no `--experimental`). `ThreadStartParams` and `ThreadResumeParams`
+- `schema-0.174.0/`: four files exactly as `codex app-server generate-json-schema`
+  wrote them (stable schema, no `--experimental`, its `v2/` folder). `ThreadStartParams` and `ThreadResumeParams`
   have `developerInstructions`; `TurnStartParams` has no instructions field;
   `ThreadInjectItemsParams` appends raw Responses API items to the thread's model-visible history.
 - `probe.py` and `mock-responses.js`: the probe. The pinned app server runs against a localhost

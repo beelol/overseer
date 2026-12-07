@@ -422,6 +422,7 @@ pub fn capabilities_for(harness: &str, version: Option<&str>) -> Value {
                 Some("codex-cli 0.158.0") => Some("codex-0.158"),
                 Some("codex-cli 0.164.0-alpha.11.1") => Some("codex-0.164.0-alpha.11.1"),
                 Some("codex-cli 0.165.0-alpha.1.2") => Some("codex-0.165.0-alpha.1.2"),
+                Some("codex-cli 0.174.0") => Some("codex-0.174.0"),
                 _ => None,
             };
             capabilities["native_pending_requests"] = json!(protocol.map_or_else(
@@ -436,6 +437,9 @@ pub fn capabilities_for(harness: &str, version: Option<&str>) -> Value {
             capabilities["browser"] = json!("no built-in Codex CLI/IDE browser; configured browser MCP remains unqualified");
             if matches!(version, Some("codex-cli 0.164.0-alpha.11.1" | "codex-cli 0.165.0-alpha.1.2")) {
                 capabilities["verification"] = json!("schema-qualified against the exact ChatGPT-bundled Codex; native provider/browser outcome remains unverified");
+            }
+            if version == Some("codex-cli 0.174.0") {
+                capabilities["verification"] = json!("schema-qualified against the pinned npm Codex's generated app-server schema; native provider/browser outcome remains unverified");
             }
         }
         "claude" => {
@@ -1016,13 +1020,19 @@ pub fn permission_reply_always(harness: &str, request_id: &str, allow: bool, inp
 /// `to_codex_protocol_error` maps every usage limit, depleted credit and spend cap to
 /// `usageLimitExceeded`, a refresh that failed for good to `unauthorized`, and a request that got
 /// no HTTP answer to a variant whose `httpStatusCode` is null). Anything else is "other".
+/// Codex 0.174.0 gives an API key's, project's or organization's spend limit its own value
+/// (`apiKeySpendLimitExceeded`, `projectSpendLimitExceeded`, `organizationSpendLimitExceeded`;
+/// 0.165 sent those as `usageLimitExceeded`), and capacity on a policy-restricted route
+/// `policyCapacityUnavailable`, which Codex retries as it does `serverOverloaded`
+/// (rust-v0.174.0: v2/shared.rs lines 76-94, protocol/src/error.rs lines 538-540 and 591-607).
 pub fn codex_error_class(info: &Value) -> &'static str {
     if let Some(kind) = info.as_str() {
         return match kind {
-            "usageLimitExceeded" => "quota",
+            "usageLimitExceeded" | "apiKeySpendLimitExceeded" | "projectSpendLimitExceeded"
+            | "organizationSpendLimitExceeded" => "quota",
             "rateLimitExceeded" => "rate_limit",
             "unauthorized" => "auth",
-            "serverOverloaded" | "internalServerError" => "service_unavailable",
+            "serverOverloaded" | "policyCapacityUnavailable" | "internalServerError" => "service_unavailable",
             "contextWindowExceeded" => "context_window",
             "modelNotFound" => "model_unavailable",
             _ => "other",
@@ -1403,9 +1413,9 @@ pub fn parse_codex_app(v: &Value) -> Vec<Norm> {
     }
 }
 
-/// Every server notification of the pinned Codex app server (rust-v0.165.0-alpha.1.2,
+/// Every server notification of the pinned Codex app server (rust-v0.174.0,
 /// app-server-protocol/src/protocol/common.rs `server_notification_definitions!`).
-const CODEX_NOTIFICATIONS: [&str; 86] = ["error","thread/started","thread/status/changed","thread/readState/changed","thread/archived","thread/deleted","thread/unarchived","thread/closed","thread/reverted","skills/changed","thread/name/updated","thread/attachment/updated","thread/goal/updated","thread/prediction/updated","thread/goal/cleared","thread/queue/changed","project/changed","thread/project/updated","thread/environment/connected","thread/environment/disconnected","thread/settings/updated","thread/tokenUsage/updated","turn/started","hook/started","turn/completed","hook/completed","turn/diff/updated","turn/plan/updated","item/started","item/autoApprovalReview/started","item/autoApprovalReview/completed","autoApprovalReview/strictReviewRequired","item/completed","rawResponseItem/completed","rawResponse/completed","item/agentMessage/delta","item/plan/delta","command/exec/outputDelta","process/outputDelta","process/exited","item/commandExecution/outputDelta","item/commandExecution/terminalInteraction","item/fileChange/outputDelta","item/fileChange/patchUpdated","serverRequest/resolved","item/mcpToolCall/progress","mcpServer/oauthLogin/completed","mcpServer/startupStatus/updated","mcpServer/event/stream/notification","account/updated","account/gatewayOAuth/changed","account/rateLimits/updated","app/list/updated","remoteControl/status/changed","externalAgentConfig/import/progress","externalAgentConfig/import/completed","fs/changed","item/reasoning/summaryTextDelta","item/reasoning/summaryPartAdded","item/reasoning/textDelta","thread/compacted","model/rerouted","model/verification","modelProvider/authRecoveryStarted","modelProvider/authRecoveryCompleted","turn/moderationMetadata","model/safetyBuffering/updated","warning","guardianWarning","deprecationNotice","configWarning","fuzzyFileSearch/sessionUpdated","fuzzyFileSearch/sessionCompleted","thread/realtime/started","thread/realtime/itemAdded","thread/realtime/item/started","thread/realtime/item/transcript/delta","thread/realtime/item/completed","thread/realtime/transcript/delta","thread/realtime/transcript/done","thread/realtime/outputAudio/delta","thread/realtime/sdp","thread/realtime/error","thread/realtime/closed","windows/worldWritableWarning","windowsSandbox/setupCompleted"];
+const CODEX_NOTIFICATIONS: [&str; 88] = ["error","thread/started","thread/status/changed","thread/readState/changed","thread/archived","thread/deleted","thread/unarchived","thread/closed","thread/reverted","skills/changed","thread/name/updated","thread/section/changed","thread/attachment/updated","thread/goal/updated","thread/prediction/updated","thread/goal/cleared","thread/queue/changed","project/changed","thread/project/updated","thread/environment/connected","thread/environment/disconnected","thread/settings/updated","thread/tokenUsage/updated","turn/started","hook/started","turn/completed","hook/completed","turn/diff/updated","turn/plan/updated","item/started","item/autoApprovalReview/started","item/autoApprovalReview/completed","autoApprovalReview/strictReviewRequired","item/completed","rawResponseItem/completed","rawResponse/completed","item/agentMessage/delta","item/plan/delta","command/exec/outputDelta","process/outputDelta","thread/search/partial","process/exited","item/commandExecution/outputDelta","item/commandExecution/terminalInteraction","item/fileChange/outputDelta","item/fileChange/patchUpdated","serverRequest/resolved","item/mcpToolCall/progress","mcpServer/oauthLogin/completed","mcpServer/startupStatus/updated","mcpServer/event/stream/notification","account/updated","account/gatewayOAuth/changed","account/rateLimits/updated","app/list/updated","remoteControl/status/changed","externalAgentConfig/import/progress","externalAgentConfig/import/completed","fs/changed","item/reasoning/summaryTextDelta","item/reasoning/summaryPartAdded","item/reasoning/textDelta","thread/compacted","model/rerouted","model/verification","modelProvider/authRecoveryStarted","modelProvider/authRecoveryCompleted","turn/moderationMetadata","model/safetyBuffering/updated","warning","guardianWarning","deprecationNotice","configWarning","fuzzyFileSearch/sessionUpdated","fuzzyFileSearch/sessionCompleted","thread/realtime/started","thread/realtime/itemAdded","thread/realtime/item/started","thread/realtime/item/transcript/delta","thread/realtime/item/completed","thread/realtime/transcript/delta","thread/realtime/transcript/done","thread/realtime/outputAudio/delta","thread/realtime/sdp","thread/realtime/error","thread/realtime/closed","windows/worldWritableWarning","windowsSandbox/setupCompleted"];
 
 /// Re-scope app-server norms that belong to a child thread (`params.threadId` differs from
 /// the root thread): their text/tools become that child's output, their turn completion
@@ -2457,6 +2467,28 @@ mod tests {
         }
     }
 
+    /// Codex 0.174.0's new `CodexErrorInfo` values (v2/shared.rs lines 76-94 at rust-v0.174.0):
+    /// the API spend limits are the account's limit, as 0.165 reported them (`usageLimitExceeded`);
+    /// policy-restricted capacity is retried as an overload; an inference hook's denial and a
+    /// bio-policy refusal are neither.
+    #[test]
+    fn codex_0174_error_values_keep_their_typed_class() {
+        for (info, class) in [("apiKeySpendLimitExceeded", "quota"), ("projectSpendLimitExceeded", "quota"),
+            ("organizationSpendLimitExceeded", "quota"), ("policyCapacityUnavailable", "service_unavailable"),
+            ("inferenceHookDenied", "other"), ("bioPolicy", "other")] {
+            assert_eq!(codex_error_class(&json!(info)), class, "{info}");
+        }
+    }
+
+    /// The two notifications 0.174.0 adds (`thread/section/changed`, `thread/search/partial`) are
+    /// known and not shown, like every other one Overseer does not show.
+    #[test]
+    fn codex_0174_notifications_are_known() {
+        for method in ["thread/section/changed", "thread/search/partial"] {
+            assert_eq!(parse_codex_app(&json!({"method":method,"params":{"threadId":"t"}})), vec![Norm::Ignored], "{method}");
+        }
+    }
+
     #[test]
     fn notifications_the_pinned_server_lacks_are_kept_raw() {
         assert_eq!(parse_codex_app(&json!({"method":"thread/status/changed","params":{"threadId":"t"}})), vec![Norm::Ignored]);
@@ -3069,6 +3101,7 @@ mod ac274_native_vectors {
 
         for (harness, version, protocol) in [
             ("codex-app", "codex-cli 0.165.0-alpha.1.2", "codex-0.165.0-alpha.1.2"),
+            ("codex-app", "codex-cli 0.174.0", "codex-0.174.0"),
             ("claude", "2.1.311 (Claude Code)", "claude-2.1.311"),
             ("claude", "2.1.332 (Claude Code)", "claude-2.1.332"),
         ] {
@@ -3080,6 +3113,8 @@ mod ac274_native_vectors {
             ("codex-app", "codex-cli 0.164.0-alpha.11.2"),
             ("claude", "2.1.307 (Claude Code)"),
             ("codex-app", "codex-cli 0.165.0-alpha.1.3"),
+            ("codex-app", "codex-cli 0.174.0-alpha.9"),
+            ("codex-app", "codex-cli 0.174.1"),
             ("claude", "2.1.312 (Claude Code)"),
             ("claude", "2.1.337 (Claude Code)"),
         ] {
@@ -3129,7 +3164,7 @@ mod ac274_native_vectors {
             let versions = if case["harness"] == "claude" {
                 vec![Protocol::Claude21306, Protocol::Claude21311, Protocol::Claude21332]
             } else {
-                vec![Protocol::Codex0164, Protocol::Codex0165]
+                vec![Protocol::Codex0164, Protocol::Codex0165, Protocol::Codex0174]
             };
             for current in versions {
                 assert_eq!(
@@ -3141,7 +3176,7 @@ mod ac274_native_vectors {
                 compared += 1;
             }
         }
-        assert_eq!(compared, 231);
+        assert_eq!(compared, 315);
     }
 
     #[test]

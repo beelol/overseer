@@ -624,7 +624,7 @@ export const scenarios = [
       expect(catalogs, 'the lab has no Codex that reports model lists (lab.mjs start --codex-models)');
       // A Codex account that reports the pinned Codex's own recorded `model/list`. The Mac reads
       // it, as its composer does; the phone only ever reads what the daemon then holds.
-      const pinned = JSON.parse(fs.readFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..', 'fixtures', 'codex-models', 'model-list-0.165.0-alpha.1.2.json'), 'utf8'));
+      const pinned = JSON.parse(fs.readFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..', 'fixtures', 'codex-models', 'model-list-0.174.0.json'), 'utf8'));
       const account = c.lab.call('account.list').accounts.find((a) => a.name === 'Codex models')?.id ?? c.lab.call('account.create', { provider: 'openai', name: 'Codex models' }).account.id;
       fs.writeFileSync(path.join(catalogs, account), JSON.stringify(pinned.data));
       c.lab.call('auto.models.refresh', { profile_id: account });

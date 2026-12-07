@@ -121,8 +121,8 @@ precedence = "override"
 SPDX-FileCopyrightText = ["2026 Artem Kotov", "2026 the Branch Diff (Local) authors (extension/branch-diff/LICENSE)", "STATION 42 INTERACTIVE LLC"]
 SPDX-License-Identifier = "MIT"
 
-# Codex's model/list at the pinned version, derived from openai/codex's bundled catalog
-# (codex-rs/models-manager/models.json at rust-v0.165.0-alpha.1.2; fixtures/codex-models/README.md).
+# Codex's model/list at the pinned version, recorded from the pinned app server's bundled catalog
+# (codex-rs/models-manager/models.json at rust-v0.174.0; fixtures/codex-models/README.md).
 [[annotations]]
 path = "fixtures/codex-models/model-list-*.json"
 precedence = "override"

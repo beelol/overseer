@@ -710,10 +710,10 @@ fn every_way_the_chat_starts_a_turn_shows_the_model_every_overseer_tool() {
 }
 
 /// The model list a Codex account reports (`model/list`), recorded for `label` as the daemon keeps
-/// it (auto_route::parse_codex_catalog): the pinned Codex 0.165.0-alpha.1.2's own list
-/// (fixtures/codex-models), whose default model gpt-6.1-sol offers low to ultra and defaults to low.
+/// it (auto_route::parse_codex_catalog): the pinned Codex 0.174.0's own list
+/// (fixtures/codex-models), whose default model gpt-6.2-sol offers low to ultra and defaults to low.
 fn record_codex_models(l: &Lab, label: &str) {
-    let pinned: Value = serde_json::from_str(include_str!("../../fixtures/codex-models/model-list-0.165.0-alpha.1.2.json")).unwrap();
+    let pinned: Value = serde_json::from_str(include_str!("../../fixtures/codex-models/model-list-0.174.0.json")).unwrap();
     let models: Vec<Value> = pinned["data"].as_array().unwrap().iter().filter(|m| m["hidden"] != true).map(|m| json!({
         "model": m["model"], "efforts": m["supportedReasoningEfforts"].as_array().unwrap().iter().map(|e| e["reasoningEffort"].clone()).collect::<Vec<_>>(),
         "default_effort": m["defaultReasoningEffort"], "is_default": m["isDefault"] == true, "modalities": m["inputModalities"],
@@ -760,7 +760,7 @@ fn overseers_next_turn_runs_with_the_effort_chosen_for_its_harness_and_model() {
     assert_eq!(effort_at(&l, "personal-chatgpt"), "ultra");
     choose(json!({"codex/": "minimal"}));
     l.talk("And another");
-    assert_eq!(effort_at(&l, "personal-chatgpt"), "low", "an effort gpt-6.1-sol does not offer: its own default, by name");
+    assert_eq!(effort_at(&l, "personal-chatgpt"), "low", "an effort gpt-6.2-sol does not offer: its own default, by name");
 }
 
 /// Overseer chosen directly on a Codex account: its first turn on the app server already has the
