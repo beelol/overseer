@@ -115,7 +115,7 @@ struct Listening {
     route: Route,
     port: u16,
     stop: watch::Sender<bool>,
-    mdns: Option<std::process::Child>,
+    mdns: Option<mdns::Advertisement>,
 }
 
 /// One request id being run right now; later callers with the same id wait for its reply.
@@ -269,7 +269,6 @@ pub fn configured_port(d: &Daemon) -> u16 {
 pub fn start(d: &Arc<Daemon>) {
     let _ = d.gateway.rt.set(tokio::runtime::Handle::current());
     let _ = d.store.lock().unwrap().requests_prune(now_ms());
-    stop_stale_advertiser(d);
     power::watch(d.clone());
     push::watch(d.clone());
     match setting(d, "enabled").as_deref() {
@@ -334,45 +333,11 @@ pub fn enable(d: &Arc<Daemon>, port: Option<u16>) -> Result<Value> {
 pub fn retire_for_shutdown(d: &Daemon) -> Result<()> {
     let mut shutting_down = d.gateway.shutting_down.lock().unwrap();
     if let Some(listener) = d.gateway.listening.lock().unwrap().as_mut() {
-        retire_advertiser(&mut listener.mdns, &mdns_pid_file())?;
+        listener.mdns.take();
     }
     *shutting_down = true;
     d.gateway.network_wake.notify_one();
     Ok(())
-}
-
-fn retire_advertiser(child: &mut Option<std::process::Child>, receipt: &std::path::Path) -> Result<()> {
-    let Some(process) = child.as_mut() else { return Ok(()); };
-    if process.try_wait()?.is_none() {
-        if let Err(error) = process.kill() {
-            if process.try_wait()?.is_none() {
-                return Err(error).context("stop discovery advertiser");
-            }
-        }
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
-        while process.try_wait()?.is_none() {
-            anyhow::ensure!(std::time::Instant::now() < deadline, "discovery advertiser did not exit");
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-    }
-    *child = None;
-    mdns::forget(receipt);
-    Ok(())
-}
-
-#[cfg(test)]
-#[test]
-fn retirement_reaps_owned_advertiser_before_forgetting_receipt() {
-    let dir = tempfile::tempdir().unwrap();
-    let receipt = dir.path().join("advertiser.pid");
-    std::fs::write(&receipt, b"owned fixture").unwrap();
-    let process = std::process::Command::new("/bin/sleep").arg("30").spawn().unwrap();
-    let pid = process.id();
-    let mut child = Some(process);
-    retire_advertiser(&mut child, &receipt).unwrap();
-    assert!(child.is_none());
-    assert!(!receipt.exists());
-    assert_eq!(unsafe { libc::kill(pid as libc::pid_t, 0) }, -1);
 }
 
 pub fn disable(d: &Arc<Daemon>) -> Result<Value> {
@@ -389,15 +354,14 @@ pub fn disable(d: &Arc<Daemon>) -> Result<Value> {
 
 fn stop_listening(d: &Arc<Daemon>, state: &str) -> Result<usize> {
     let listener = d.gateway.listening.lock().unwrap().take();
-    let advertisement = if let Some(mut listener) = listener {
+    if let Some(listener) = listener {
         listener.stop.send_replace(true);
-        retire_advertiser(&mut listener.mdns, &mdns_pid_file())
-    } else { Ok(()) };
+        // Dropping the advertisement withdraws it.
+        drop(listener.mdns);
+    }
     d.gateway.pairing.lock().unwrap().take();
     d.gateway.address_requests.lock().unwrap().clear();
-    let closed = end_sessions(d, |_| true, state);
-    advertisement?;
-    Ok(closed)
+    Ok(end_sessions(d, |_| true, state))
 }
 
 fn addresses(d: &Daemon, route: Route) -> Vec<String> {
@@ -430,13 +394,9 @@ pub fn end_sessions(d: &Arc<Daemon>, which: impl Fn(&Session) -> bool, state: &s
 
 // ------------------------------------------------------------------ discovery
 
-fn mdns_pid_file() -> std::path::PathBuf {
-    paths::data_dir().join("gateway").join("advertiser.pid")
-}
-
 fn advertiser_host() -> String {
     // Integration tests on this Mac can coexist with its production service
-    // name while exercising the same standard DNS-SD type and ownership path.
+    // name while exercising the same standard DNS-SD type.
     #[cfg(debug_assertions)]
     if let Ok(host) = crate::test_hooks::var("OVERSEER_TEST_MDNS_HOST") {
         return host;
@@ -445,41 +405,14 @@ fn advertiser_host() -> String {
 }
 
 /// Advertises the authoritative standard/dev service while phone access is on.
-fn advertise(port: u16, fingerprint: &str) -> Option<std::process::Child> {
+fn advertise(port: u16, fingerprint: &str) -> Option<mdns::Advertisement> {
     if std::env::var("OVERSEER_GATEWAY_MDNS").as_deref() == Ok("off") {
         return None;
     }
-    let registration = mdns::registration(paths::instance().as_deref(), &advertiser_host(), port, fingerprint, cfg!(target_os = "macos"));
-    let mut cmd = std::process::Command::new(&registration.program);
-    cmd.args(&registration.args);
-    match cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn() {
-        Ok(child) => {
-            if mdns::remember(&mdns_pid_file(), child.id() as i32, paths::instance().as_deref(), port, fingerprint, registration).is_err() {
-                crate::log("gateway: advertiser ownership receipt unavailable; restart cleanup will fail closed");
-            }
-            Some(child)
-        }
-        Err(e) => {
-            crate::log(&format!("gateway: not advertised on the network: {e}"));
-            None
-        }
-    }
-}
-
-/// An advertiser left behind by a daemon that was killed would announce a closed port.
-fn stop_stale_advertiser(d: &Daemon) {
-    let file = mdns_pid_file();
-    // Legacy PID-only receipts do not prove ownership. Keep unverified receipts
-    // without signaling anything; the next successful registration replaces them.
-    let Some(receipt) = mdns::load(&file) else { return };
-    let instance = paths::instance();
-    let Ok(identity) = d.gateway.identity() else { return };
-    if !mdns::owned(&receipt, instance.as_deref(), &advertiser_host(), &identity.fingerprint(), cfg!(target_os = "macos")) { return; }
-    let Some(current) = mdns::process(receipt.pid) else { return };
-    if !mdns::matches_process(&receipt, &current) { return; }
-    if unsafe { libc::kill(receipt.pid, libc::SIGTERM) } == 0 {
-        mdns::forget(&file);
-    }
+    let plan = mdns::registration(paths::instance().as_deref(), &advertiser_host(), port, fingerprint);
+    mdns::Advertisement::register(&plan)
+        .map_err(|e| crate::log(&format!("gateway: not advertised on the network: {e}")))
+        .ok()
 }
 
 // ------------------------------------------------------------------ connections
