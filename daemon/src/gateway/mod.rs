@@ -941,7 +941,7 @@ pub fn once(d: &Arc<Daemon>, device: &str, request_id: &str, method: &str, run: 
     }
     let claim = d.store.lock().unwrap().request_claim(device, request_id, method, now_ms());
     let reply = match claim {
-        Err(e) => json!({"error": {"code": "failed", "message": e.to_string()}}),
+        Err(e) => json!({"error": crate::server::error_value(&e)}),
         Ok(devices::Earlier::Done(earlier)) => {
             let same = d.store.lock().unwrap().request_method(device, request_id).ok().flatten().as_deref() == Some(method);
             if same {

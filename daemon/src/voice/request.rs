@@ -1102,8 +1102,9 @@ impl Voice {
                     json!({"taken":true,"built_in":action,"request":id,"run":target.id,"result":result})
                 }
                 Err(e) => {
-                    self.close(&id, "not_sent", Some(&e.to_string()));
-                    json!({"taken":false,"built_in":action,"error":e.to_string()})
+                    let shown = crate::server::shown_error(&e);
+                    self.close(&id, "not_sent", Some(&shown));
+                    json!({"taken":false,"built_in":action,"error":shown})
                 }
             });
         }
@@ -1278,9 +1279,10 @@ impl Voice {
                 Some(json!({"taken": true, "built_in": "stop", "request": id, "stopped": names}))
             }
             Err(e) => {
-                self.close(&id, "not_sent", Some(&format!("Not done: {e}")));
+                let shown = crate::server::shown_error(&e);
+                self.close(&id, "not_sent", Some(&format!("Not done: {shown}")));
                 Some(
-                    json!({"taken": true, "built_in": "stop", "request": id, "error": e.to_string()}),
+                    json!({"taken": true, "built_in": "stop", "request": id, "error": shown}),
                 )
             }
         }

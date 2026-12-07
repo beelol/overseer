@@ -49,6 +49,26 @@ impl std::fmt::Display for ProtoError {
 
 impl std::error::Error for ProtoError {}
 
+/// What every screen shows when Overseer's own database could not be read or written.
+pub const STORAGE_UNAVAILABLE: &str = "Unavailable";
+
+/// Whether SQLite itself failed somewhere in this error's chain (busy, locked, full, read-only,
+/// unopenable, damaged): a typed `rusqlite::Error::SqliteFailure`, never the error's words.
+/// Other rusqlite errors (no row, a wrong column type) are not storage failures.
+pub fn is_storage_failure(e: &anyhow::Error) -> bool {
+    e.chain().any(|cause| matches!(cause.downcast_ref::<rusqlite::Error>(), Some(rusqlite::Error::SqliteFailure(..))))
+}
+
+/// The words a screen may show for an error. A storage failure shows as "Unavailable" and its
+/// raw text goes only to the daemon log; every other error keeps its message.
+pub fn shown_error(e: &anyhow::Error) -> String {
+    if is_storage_failure(e) {
+        crate::log(&format!("storage unavailable: {}", crate::redact::redact(&format!("{e:#}"))));
+        return STORAGE_UNAVAILABLE.into();
+    }
+    e.to_string()
+}
+
 /// The error object of a reply.
 pub fn error_value(e: &anyhow::Error) -> Value {
     // The app's agent limit (AC-165): the client shows who is running.
@@ -59,6 +79,7 @@ pub fn error_value(e: &anyhow::Error) -> Value {
     match e.downcast_ref::<ProtoError>() {
         Some(p) if p.data.is_null() => json!({"code": p.code, "message": p.message}),
         Some(p) => json!({"code": p.code, "message": p.message, "data": p.data}),
+        None if is_storage_failure(e) => json!({"code": "unavailable", "message": shown_error(e)}),
         None => json!({"code": "failed", "message": e.to_string()}),
     }
 }
@@ -4035,5 +4056,40 @@ mod auto_collector_tests {
         });
         assert!(peak.load(Ordering::SeqCst) <= 4,
             "collector cap applies across concurrent decisions, not only each work unit");
+    }
+}
+
+#[cfg(test)]
+mod storage_error_tests {
+    use super::*;
+
+    fn sqlite_failure(code: rusqlite::ffi::ErrorCode) -> rusqlite::Error {
+        rusqlite::Error::SqliteFailure(rusqlite::ffi::Error { code, extended_code: 5 }, Some("database is locked".into()))
+    }
+
+    /// The UI never shows SQLite's words: the reply says "Unavailable" and keeps the raw text out.
+    #[test]
+    fn a_sqlite_failure_is_sent_as_unavailable_with_its_text_kept_out_of_the_reply() {
+        use rusqlite::ffi::ErrorCode;
+        for code in [ErrorCode::DatabaseBusy, ErrorCode::DatabaseLocked, ErrorCode::DiskFull, ErrorCode::ReadOnly] {
+            let direct = anyhow::Error::from(sqlite_failure(code));
+            let wrapped = anyhow::Error::from(sqlite_failure(code)).context("saving the task");
+            for e in [direct, wrapped] {
+                let reply = error_value(&e);
+                assert_eq!(reply, json!({"code": "unavailable", "message": "Unavailable"}), "{code:?}");
+                assert_eq!(shown_error(&e), STORAGE_UNAVAILABLE);
+                assert!(!reply.to_string().contains("locked"));
+            }
+        }
+    }
+
+    #[test]
+    fn other_errors_keep_their_code_and_message() {
+        let not_found = anyhow::Error::from(rusqlite::Error::QueryReturnedNoRows);
+        assert_eq!(error_value(&not_found)["code"], "failed", "no row is not a storage failure");
+        assert_eq!(error_value(&anyhow::anyhow!("unknown run")), json!({"code": "failed", "message": "unknown run"}));
+        assert_eq!(shown_error(&anyhow::anyhow!("unknown run")), "unknown run");
+        let typed = anyhow::Error::from(ProtoError::new("invalid_params", "bad"));
+        assert_eq!(error_value(&typed), json!({"code": "invalid_params", "message": "bad"}));
     }
 }

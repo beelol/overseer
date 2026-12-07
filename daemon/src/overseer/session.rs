@@ -757,13 +757,14 @@ impl Daemon {
                     // they are not kept to be sent again after it.
                     if let Ok(Some(successor)) = crate::handoff::switch_overseer(self, &run) {
                         let to = successor.profile_id.as_deref().map(|p| { let store = self.store.lock().unwrap(); format!("{} · {}", crate::account_groups::group_of(&store.conn, p).map(|g| g.name).unwrap_or_default(), crate::account_groups::words_for(&store.conn, p)) }).unwrap_or_default();
-                        self.append_session_message(&sid, "system", None, &format!("Overseer answers on {to}: {}", e), Some(&json!({"kind": "account_moved", "to": successor.profile_id})))?;
+                        self.append_session_message(&sid, "system", None, &format!("Overseer answers on {to}: {}", crate::server::shown_error(&e)), Some(&json!({"kind": "account_moved", "to": successor.profile_id})))?;
                         return Ok(json!({"message": msg, "queued": true, "run_id": successor.id, "moved_to": to}));
                     }
                 }
                 let data = e.downcast_ref::<crate::server::ProtoError>().map(|p| p.data.clone()).unwrap_or(Value::Null);
-                self.append_session_message(&sid, "system", None, &e.to_string(), Some(&json!({"kind": "account_refused", "message_id": msg["id"], "setting": data["setting"], "group": data["group"], "reason": data["reason"]})))?;
-                Ok(json!({"message": msg, "queued": false, "refused": {"message": e.to_string(), "data": data}}))
+                let shown = crate::server::shown_error(&e);
+                self.append_session_message(&sid, "system", None, &shown, Some(&json!({"kind": "account_refused", "message_id": msg["id"], "setting": data["setting"], "group": data["group"], "reason": data["reason"]})))?;
+                Ok(json!({"message": msg, "queued": false, "refused": {"message": shown, "data": data}}))
             }
             // Overseer's run exists but this turn could not start: the words are kept and sent
             // again once a turn can start (AC-248). A first run that cannot launch says why at
