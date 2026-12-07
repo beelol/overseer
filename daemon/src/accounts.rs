@@ -127,7 +127,12 @@ pub fn shown(p: &Profile, email: Option<&str>, plan: Option<&str>) -> Value {
     let email = email.filter(|e| !e.is_empty());
     // Every account is named by its own label, this computer's sign-in too.
     let who = p.name.clone();
-    let head = match &plan { Some(plan) => format!("{provider} {plan}"), None => provider.to_string() };
+    // A plan that already names its provider ("Antigravity Starter Quota") is shown as it is.
+    let head = match &plan {
+        Some(plan) if plan.starts_with(&format!("{provider} ")) => plan.clone(),
+        Some(plan) => format!("{provider} {plan}"),
+        None => provider.to_string(),
+    };
     let mut parts = vec![head.clone()];
     for part in [email.map(str::to_string), Some(who.clone())].into_iter().flatten() {
         if !parts.contains(&part) { parts.push(part); }
@@ -352,6 +357,8 @@ mod tests {
         assert_eq!((renamed["name"].as_str(), renamed["plan"].as_str(), renamed["email"].as_str()), (Some("Personal"), Some("Max"), Some("sam…@work.example")));
         let work = shown(&profile("Work ChatGPT", "codex", false), Some("wor…@acme.example"), Some("team"));
         assert_eq!(work["label"], "ChatGPT Team · wor…@acme.example · Work ChatGPT");
+        let agy = shown(&profile("main", "antigravity", false), None, Some("Antigravity Starter Quota"));
+        assert_eq!((agy["label"].as_str(), agy["short"].as_str()), (Some("Antigravity Starter Quota · main"), Some("Antigravity Starter Quota · main")));
         // Not signed in yet: its first label, the provider's name, said once.
         let unread = shown(&profile("ChatGPT", "codex", true), None, None);
         assert_eq!(unread["label"], "ChatGPT");
