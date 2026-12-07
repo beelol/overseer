@@ -876,7 +876,11 @@
       "input": "json?",
       "is_error": "boolean?",
       "output": "json?",
-      "status": "string?"
+      "status": "string?",
+      "exit_code": "number?"
+    },
+    "worktree_base": {
+      "summary": "string"
     },
     "file_activity": {
       "paths": "string[]",
@@ -3413,6 +3417,18 @@
       "reason": "Auto routing and Swarm come to the phone later (the partial merge, AC-204)",
       "params": "json",
       "result": "json"
+    },
+    "antigravity.catalog": {
+      "class": "read",
+      "summary": "What an Antigravity account offers (models, thought levels, plan), as agy last answered; null until it has answered once",
+      "phone": "available",
+      "params": {
+        "profile_id": "string"
+      },
+      "result": {
+        "profile_id": "string",
+        "catalog": "json?"
+      }
     },
     "auto.models.list": {
       "class": "read",

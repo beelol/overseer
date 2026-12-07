@@ -106,7 +106,7 @@ fn lease_has_no_force_or_caller_supplied_owner() {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn graceful_exit_reaps_discovery_and_preserves_saved_phone_access() {
+fn graceful_exit_withdraws_discovery_and_preserves_saved_phone_access() {
     for method in ["daemon.shutdown", "daemon.stop_all", "daemon.deploy.commit"] {
         let instance = format!("dev-mdns-exit-{}", std::process::id());
         let mut daemon = Daemon::start(&[
@@ -114,19 +114,17 @@ fn graceful_exit_reaps_discovery_and_preserves_saved_phone_access() {
             ("OVERSEER_GATEWAY_PORT", "0"),
             ("OVERSEER_GATEWAY_MDNS", "on"),
         ]);
-        let receipt = daemon.home.path().join("gateway/advertiser.pid");
         let enabled = daemon.call("gateway.enable", json!({}));
-        let pid: i64 = std::fs::read_to_string(&receipt).unwrap().trim().parse().unwrap();
-        assert!(pid_alive(pid), "fixture advertiser started");
+        let record = format!("inst={instance}");
+        assert!(advertised(&record, true), "{method}: the advertisement appears");
         let mut lease = Lease::new(&daemon);
         if method == "daemon.deploy.commit" {
             assert_eq!(lease.call("daemon.deploy.prepare", json!({}))["result"]["ok"], true);
         }
         let reply = lease.call(method, json!({}));
         assert!(reply.get("result").is_some(), "{method}: {reply}");
-        assert!(!pid_alive(pid), "{method} acknowledged before advertiser exit");
-        assert!(!receipt.exists(), "{method} left an advertiser receipt");
         wait_exit(&mut daemon);
+        assert!(advertised(&record, false), "{method}: the advertisement is withdrawn");
 
         daemon.spawn();
         let status = daemon.call("gateway.status", json!({}));
@@ -134,6 +132,21 @@ fn graceful_exit_reaps_discovery_and_preserves_saved_phone_access() {
         assert_eq!(status["fingerprint"], enabled["fingerprint"]);
         assert_eq!(daemon.call("gateway.disable", json!({}))["enabled"], false);
     }
+}
+
+/// Waits up to ten seconds for `_overseer-dev._tcp` to show (or stop showing) `record`.
+#[cfg(target_os = "macos")]
+fn advertised(record: &str, wanted: bool) -> bool {
+    let until = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < until {
+        let mut browse = std::process::Command::new("/usr/bin/dns-sd").args(["-Z", "_overseer-dev._tcp", "local"])
+            .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().unwrap();
+        std::thread::sleep(Duration::from_millis(1500));
+        let _ = browse.kill();
+        let out = browse.wait_with_output().unwrap();
+        if String::from_utf8_lossy(&out.stdout).contains(record) == wanted { return true; }
+    }
+    false
 }
 
 /// The token Overseer gave the run's current process (its private launch.json).

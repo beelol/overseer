@@ -1317,7 +1317,12 @@ async fn ac123_the_mac_stays_awake_while_it_matters() {
 /// What the network sees of `_overseer._tcp` right now, in zone format (names, ports, TXT).
 #[cfg(target_os = "macos")]
 fn advertised() -> String {
-    let mut child = std::process::Command::new("/usr/bin/dns-sd").args(["-Z", "_overseer._tcp", "local"]).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().unwrap();
+    advertised_as("_overseer._tcp")
+}
+
+#[cfg(target_os = "macos")]
+fn advertised_as(service: &str) -> String {
+    let mut child = std::process::Command::new("/usr/bin/dns-sd").args(["-Z", service, "local"]).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().unwrap();
     std::thread::sleep(Duration::from_millis(1500));
     let _ = child.kill();
     let out = child.wait_with_output().unwrap();
@@ -1329,10 +1334,15 @@ fn advertised() -> String {
 // callbacks arrive, even though their combined ten-second window is sufficient.
 #[cfg(target_os = "macos")]
 fn advertised_when(what: &str, secs: u64, matches: impl Fn(&str) -> bool) -> String {
+    advertised_as_when("_overseer._tcp", what, secs, matches)
+}
+
+#[cfg(target_os = "macos")]
+fn advertised_as_when(service: &str, what: &str, secs: u64, matches: impl Fn(&str) -> bool) -> String {
     use std::io::BufRead;
     let deadline = Instant::now() + Duration::from_secs(secs);
     let mut child = std::process::Command::new("/usr/bin/dns-sd")
-        .args(["-Z", "_overseer._tcp", "local"])
+        .args(["-Z", service, "local"])
         .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().unwrap();
     let output = child.stdout.take().unwrap();
     let shared = std::sync::Arc::new((std::sync::Mutex::new(String::new()), std::sync::Condvar::new()));
@@ -1402,26 +1412,70 @@ async fn ac120_the_gateway_is_advertised_only_while_phone_access_is_on() {
     assert!(Phone::connect(&mut fooled).await.is_err(), "an impostor with another key is refused");
     assert!(Phone::connect(&mut paired).await.is_ok(), "the paired Mac still answers");
 
-    // Off: the advertisement is withdrawn. Killed: the next start withdraws what was left behind.
+    // Off: the advertisement is withdrawn. Killed: it goes with the daemon; the next start brings it back.
     d.call("gateway.disable", json!({}));
     wait_until("the withdrawal", 10, || !advertised().contains(&record));
     d.call("gateway.enable", json!({"port": port}));
     advertised_when("the advertisement", 10, |seen| seen.contains(&record));
     d.kill9();
-    let stale = std::fs::read_to_string(d.home.path().join("gateway/advertiser.pid")).unwrap();
+    wait_until("the withdrawal when the daemon is killed", 10, || !advertised().contains(&record));
     d.spawn();
-    wait_until("one advertiser after a restart", 10, || !pid_alive(stale.trim().parse().unwrap()));
-    // Reaping the old publisher does not mean DNS-SD has registered its replacement yet.
-    // Use the same bounded real-network readiness check as initial enable, not one 1.5s sample.
     let restarted = advertised_when("the advertisement after the restart", 10, |seen| {
         seen.contains(&record) && seen.contains(&port.to_string())
     });
-    let current = std::fs::read_to_string(d.home.path().join("gateway/advertiser.pid")).unwrap();
-    assert_ne!(current.trim(), stale.trim(), "restart owns a fresh advertiser process");
-    assert!(pid_alive(current.trim().parse().unwrap()), "the replacement advertiser remains alive");
     assert!(restarted.contains(&port.to_string()), "the same gateway port is advertised after restart: {restarted}");
     d.call("gateway.disable", json!({}));
     wait_until("the withdrawal", 10, || !advertised().contains(&record));
+}
+
+/// The running processes whose parent is `pid`, as (pid, command); exited ones are left out.
+#[cfg(target_os = "macos")]
+fn children_of(pid: i64) -> Vec<(i64, String)> {
+    let out = std::process::Command::new("/bin/ps").args(["-A", "-ww", "-o", "ppid=,pid=,stat=,command="]).output().unwrap();
+    String::from_utf8_lossy(&out.stdout).lines().filter_map(|line| {
+        let mut fields = line.split_whitespace();
+        let parent = fields.next()?.parse::<i64>().ok()?;
+        let child = fields.next()?.parse::<i64>().ok()?;
+        let state = fields.next()?;
+        (parent == pid && !state.starts_with('Z')).then(|| (child, fields.collect::<Vec<_>>().join(" ")))
+    }).collect()
+}
+
+/// The command `pid` runs now, if it runs.
+#[cfg(target_os = "macos")]
+fn command_of(pid: i64) -> Option<String> {
+    let out = std::process::Command::new("/bin/ps").args(["-ww", "-o", "stat=,command=", "-p", &pid.to_string()]).output().unwrap();
+    let line = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let (state, command) = line.split_once(char::is_whitespace)?;
+    (!state.starts_with('Z')).then(|| command.trim().to_string())
+}
+
+/// A daemon killed with SIGKILL leaves nothing announcing it. Every process it started while
+/// advertising (found by its parent PID, not by name) is gone soon after, and the network no
+/// longer sees the service.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_killed_daemon_leaves_no_advertiser_behind() {
+    let instance = format!("dev-mdns-kill-{}", std::process::id());
+    let mut d = Daemon::start(&[
+        ("OVERSEER_INSTANCE", &instance),
+        ("OVERSEER_GATEWAY_PORT", "0"),
+        ("OVERSEER_GATEWAY_MDNS", "on"),
+        ("OVERSEER_TEST_AUTO_DISABLED", "1"),
+    ]);
+    let pid = d.call("hello", json!({}))["pid"].as_i64().unwrap();
+    let enabled = d.call("gateway.enable", json!({}));
+    let record = format!("inst={instance}");
+    let seen = advertised_as_when("_overseer-dev._tcp", "the advertisement", 10, |seen| seen.contains(&record));
+    assert!(seen.contains(&format!("fp={}", enabled["fingerprint"].as_str().unwrap())), "{seen}");
+    let started = children_of(pid);
+
+    d.kill9();
+    assert!(!pid_alive(pid), "the daemon is gone");
+    wait_until("every process the killed daemon started to end", 10, || {
+        started.iter().all(|(child, command)| command_of(*child).as_ref() != Some(command))
+    });
+    wait_until("the withdrawal when the daemon is killed", 10, || !advertised_as("_overseer-dev._tcp").contains(&record));
 }
 
 // ---------------------------------------------------------------- AC-130: the security review's findings
