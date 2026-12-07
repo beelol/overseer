@@ -220,6 +220,7 @@
       "runs": "Run[]",
       "workspaces": "Workspace[]",
       "profiles": "Profile[]",
+      "hidden_accounts": "string[]?",
       "turns": "record<Turn[]>",
       "oversight": "record<json>",
       "overseer": "json",
@@ -1647,6 +1648,7 @@
       "params": {},
       "result": {
         "accounts": "json[]",
+        "hidden_accounts": "json[]",
         "providers": "json[]",
         "groups": "AccountGroup[]"
       }
@@ -2143,6 +2145,20 @@
       },
       "result": {
         "groups": "AccountGroup[]"
+      }
+    },
+    "account.set_hidden": {
+      "class": "control",
+      "summary": "Hide an account from every list and picker, or show it again; its sign-in is not touched",
+      "phone": "available",
+      "params": {
+        "id": "string",
+        "hidden": "boolean"
+      },
+      "result": {
+        "profile_id": "string",
+        "hidden": "boolean",
+        "hidden_accounts": "string[]"
       }
     },
     "task.account_groups.set": {

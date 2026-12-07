@@ -208,6 +208,7 @@ design and acceptance criteria are in the [main RFC](docs/overseer-rfc.md).
 | `account.move` | Move an account to another group (a move out of a group that is off is confirmed first) | Available | Full control |
 | `account.remove` | Remove an account | Available | Full control |
 | `account.set_enabled` | Turn one account on or off | Available | Full control |
+| `account.set_hidden` | Hide an account from every list and picker, or show it again; its sign-in is not touched | Available | Full control |
 | `account.usage` | Usage and limits of one account | Available | Every phone |
 | `account_group.list` | Account groups, their accounts, and which are on | Available | Every phone |
 | `account_group.new_tasks.set` | Whether new tasks may use every group that is on, or only the one they start in | Available | Full control |

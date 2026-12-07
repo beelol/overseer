@@ -1360,7 +1360,7 @@ impl Daemon {
             // signed-in account of that harness there. Never a refused default login.
             None if harness != "generic" && chosen_groups.is_some() && p["role"] != "overseer" =>
                 Some(self.allowed_account(harness, chosen_groups.as_deref().unwrap_or_default(), overseer_accounts.as_deref())?),
-            None if harness != "generic" => Some(self.profile(&format!("system-{}", profile_harness(harness)))?),
+            None if harness != "generic" => Some(self.profile(&self.default_account(harness)?)?),
             None => None,
         };
         if let Some(prof) = &profile {
@@ -2042,8 +2042,10 @@ impl Daemon {
             None if p["auto_selected"] == true => bail!("automatic delegation requires a sandbox"),
             None => None,
         };
-        let profile_id = p["profile_id"].as_str().map(str::to_string)
-            .unwrap_or_else(|| format!("system-{}", profile_harness(harness)));
+        let profile_id = match p["profile_id"].as_str() {
+            Some(id) => id.to_string(),
+            None => self.default_account(harness)?,
+        };
         let request = json!({"parent_run_id":parent_id,"harness":harness,"profile_id":profile_id,
             "model":model,"effort":effort,"prompt":prompt,"title":title,"required_tools":required_tools});
         let mut request = request;
@@ -4919,6 +4921,21 @@ impl Daemon {
         Ok(())
     }
 
+    /// The account a start that names none runs on: the Mac's default login, unless the owner hid
+    /// it; then the first usable account of that harness in any group, as a pick never chooses a
+    /// hidden account.
+    pub(crate) fn default_account(&self, harness: &str) -> Result<String> {
+        let default = format!("system-{}", profile_harness(harness));
+        let all: Vec<String> = {
+            let store = self.store.lock().unwrap();
+            if !crate::account_groups::account_hidden(&store.conn, &default)? {
+                return Ok(default);
+            }
+            crate::account_groups::groups(&store.conn)?.into_iter().map(|g| g.id).collect()
+        };
+        Ok(self.allowed_account(harness, &all, None)?.id)
+    }
+
     /// An account of this harness that a task in these groups may start on (AC-321): the Mac's
     /// default login when it is usable and in them, else the first usable, signed-in account there.
     pub(crate) fn allowed_account(&self, harness: &str, groups: &[String], accounts: Option<&[String]>) -> Result<Profile> {
@@ -5687,7 +5704,7 @@ impl Daemon {
         }
         let account_groups = crate::account_groups::listing(&store.conn)?;
         let account_group_settings = json!({"new_tasks": crate::account_groups::new_tasks(&store.conn)?, "new_tasks_asked": crate::account_groups::new_tasks_asked(&store.conn)?});
-        Ok(json!({"cursor": store.max_seq()?, "tasks": task_values, "account_groups": account_groups, "account_group_settings": account_group_settings, "task_mode": crate::overseer::modes::task_default(&store.conn), "runs": run_values, "workspaces": workspaces, "profiles": store.profiles()?, "turns": turns, "oversight": oversight, "overseer": overseer, "landings": landings, "reviewed": reviewed, "client_preferences": client_preferences,
+        Ok(json!({"cursor": store.max_seq()?, "tasks": task_values, "account_groups": account_groups, "account_group_settings": account_group_settings, "task_mode": crate::overseer::modes::task_default(&store.conn), "runs": run_values, "workspaces": workspaces, "profiles": store.profiles()?, "hidden_accounts": crate::account_groups::hidden_accounts(&store.conn)?, "turns": turns, "oversight": oversight, "overseer": overseer, "landings": landings, "reviewed": reviewed, "client_preferences": client_preferences,
             "daemon": {"pid": std::process::id(), "started_ms": self.started_ms, "version": env!("CARGO_PKG_VERSION"), "parser_version": adapters::PARSER_VERSION,
                 "swarm_storage": if self.swarm_storage_blocked.load(std::sync::atomic::Ordering::SeqCst) { "blocked" } else { "ready" }}}))
     }

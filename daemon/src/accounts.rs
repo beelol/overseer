@@ -194,7 +194,8 @@ impl Daemon {
         let runs = store.runs()?;
         // Codex OSS needs a private CODEX_HOME internally, but it is the same
         // Continuity local-model choice as `local-ollama`, not another account.
-        let list: Vec<Value> = store.profiles()?.into_iter()
+        let hidden = crate::account_groups::hidden_accounts(&store.conn)?;
+        let all: Vec<Value> = store.profiles()?.into_iter()
             .filter(|p| p.id != crate::continuity::LOCAL_CODEX_PROFILE)
             .map(|p| {
             let used = runs.iter().filter(|r| r.profile_id.as_deref() == Some(&p.id)).map(|r| r.created_ms).max();
@@ -205,10 +206,12 @@ impl Daemon {
             json!({"group_id": status["group_id"], "group": status["group"], "enabled": status["enabled"],
                    "usable": status["usable"], "unusable_reason": status["unusable_reason"], "id": p.id, "name": p.name, "provider": provider_of(&p.harness), "harness_family": p.harness, "harnesses": harnesses,
                    "kind": if p.is_system { "follows-app" } else { "fixed" }, "follows": follows(&p), "last_used_ms": used, "active_runs": active,
-                   "removable": !p.is_system, "account": p.account})
+                   "removable": !p.is_system, "hidden": hidden.contains(&p.id), "account": p.account})
         }).collect();
+        // A hidden account leaves the list; it is listed apart, for "Show hidden accounts".
+        let (hidden, list): (Vec<Value>, Vec<Value>) = all.into_iter().partition(|a| a["hidden"] == true);
         let groups = crate::account_groups::listing(&store.conn)?;
-        Ok(json!({"accounts": list, "providers": providers(), "groups": groups}))
+        Ok(json!({"accounts": list, "hidden_accounts": hidden, "providers": providers(), "groups": groups}))
     }
 
     /// Adds an account into a group (AC-309): the one it was added from, else Personal.

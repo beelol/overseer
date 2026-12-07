@@ -234,6 +234,7 @@ export interface State {
   runs: Array<Run>;
   workspaces: Array<Workspace>;
   profiles: Array<Profile>;
+  hidden_accounts?: Array<string> | null;
   turns: Record<string, Array<Turn>>;
   oversight: Record<string, unknown>;
   overseer: unknown;
@@ -1534,6 +1535,7 @@ export interface Methods {
   /** Accounts with sign-in state and plan. */
   "account.list": { class: 'read'; params: Record<string, never>; result: {
     accounts: Array<unknown>;
+    hidden_accounts: Array<unknown>;
     providers: Array<unknown>;
     groups: Array<AccountGroup>;
   } };
@@ -1830,6 +1832,15 @@ export interface Methods {
     enabled: boolean;
   }; result: {
     groups: Array<AccountGroup>;
+  } };
+  /** Hide an account from every list and picker, or show it again; its sign-in is not touched. */
+  "account.set_hidden": { class: 'control'; params: {
+    id: string;
+    hidden: boolean;
+  }; result: {
+    profile_id: string;
+    hidden: boolean;
+    hidden_accounts: Array<string>;
   } };
   /** Set the groups and accounts one task may use. */
   "task.account_groups.set": { class: 'control'; params: {
@@ -2660,6 +2671,7 @@ export const METHOD_CLASS = {
   "account_group.overseer_use.set": 'control',
   "account.move": 'control',
   "account.set_enabled": 'control',
+  "account.set_hidden": 'control',
   "task.account_groups.set": 'control',
   "account_group.new_tasks.set": 'control',
   "daemon.deploy.prepare": 'mac_only',

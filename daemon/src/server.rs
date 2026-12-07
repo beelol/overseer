@@ -1876,7 +1876,9 @@ fn dispatch_inner(d: &Arc<Daemon>, method: &str, p: &Value) -> Result<Value> {
                 .collect();
             json!(list)
         }
-        "profile.list" => json!(d.store.lock().unwrap().profiles()?),
+        // A hidden account leaves the list (the snapshot keeps it, for names, with `hidden_accounts`).
+        "profile.list" => { let store = d.store.lock().unwrap(); let hidden = crate::account_groups::hidden_accounts(&store.conn)?;
+            json!(store.profiles()?.into_iter().filter(|p| !hidden.contains(&p.id)).collect::<Vec<_>>()) }
         // The local limit log, summed up (limit_capture.rs): `overseerd ctl limits.log`.
         "limits.log" => crate::limit_capture::summary(p),
         "client.preferences.get" => crate::client_preferences::read(&d.store.lock().unwrap())?,

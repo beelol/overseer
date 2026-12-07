@@ -45,7 +45,9 @@ pub fn migrate(conn: &Connection) -> Result<()> {
             allowed_accounts TEXT);
          CREATE TABLE IF NOT EXISTS account_group_settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
          CREATE TABLE IF NOT EXISTS account_state(
-            profile_id TEXT PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 1);",
+            profile_id TEXT PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 1);
+         CREATE TABLE IF NOT EXISTS account_hidden(
+            profile_id TEXT PRIMARY KEY, hidden_ms INTEGER NOT NULL);",
     )?;
     // allowed_accounts (AC-326): NULL is every account in the task's allowed groups.
     conn.execute(
@@ -161,6 +163,35 @@ pub fn set_account_enabled(conn: &Connection, profile_id: &str, enabled: bool) -
     Ok(())
 }
 
+/// Whether the owner hid the account: it leaves every account list and picker, and Overseer
+/// chooses it for nothing, until it is shown again. Its sign-in is never touched.
+pub fn account_hidden(conn: &Connection, profile_id: &str) -> Result<bool> {
+    Ok(conn
+        .query_row("SELECT 1 FROM account_hidden WHERE profile_id=?1", [canonical(profile_id)], |_| Ok(()))
+        .optional()?
+        .is_some())
+}
+
+/// The hidden accounts, in the order they were hidden.
+pub fn hidden_accounts(conn: &Connection) -> Result<Vec<String>> {
+    let mut stmt = conn.prepare("SELECT profile_id FROM account_hidden ORDER BY hidden_ms, profile_id")?;
+    let ids = stmt.query_map([], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(ids)
+}
+
+pub fn set_account_hidden(conn: &Connection, profile_id: &str, hidden: bool) -> Result<()> {
+    require_profile(conn, profile_id)?;
+    if hidden {
+        conn.execute(
+            "INSERT OR IGNORE INTO account_hidden(profile_id, hidden_ms) VALUES(?1, ?2)",
+            params![canonical(profile_id), now()],
+        )?;
+    } else {
+        conn.execute("DELETE FROM account_hidden WHERE profile_id=?1", [canonical(profile_id)])?;
+    }
+    Ok(())
+}
+
 fn require_profile(conn: &Connection, profile_id: &str) -> Result<()> {
     let exists = conn
         .query_row("SELECT 1 FROM profiles WHERE id=?1", [profile_id], |_| {
@@ -257,8 +288,9 @@ pub fn require_in_groups(conn: &Connection, profile_id: &str, allowed: &[String]
 
 /// Whether the account can be used now and lies in these groups (a quiet filter for pickers,
 /// failover, Auto and Continuity, so they never choose what the check would refuse; AC-322).
+/// A hidden account is never picked, though an agent already on it goes on.
 pub fn usable_in(conn: &Connection, profile_id: &str, allowed: Option<&[String]>) -> bool {
-    if !matches!(refusal(conn, profile_id), Ok(None)) {
+    if !matches!(refusal(conn, profile_id), Ok(None)) || account_hidden(conn, profile_id).unwrap_or(true) {
         return false;
     }
     match allowed {
@@ -886,6 +918,7 @@ pub fn forget_account(conn: &Connection, profile_id: &str) -> Result<()> {
         [profile_id],
     )?;
     conn.execute("DELETE FROM account_state WHERE profile_id=?1", [profile_id])?;
+    conn.execute("DELETE FROM account_hidden WHERE profile_id=?1", [profile_id])?;
     Ok(())
 }
 
@@ -1289,6 +1322,27 @@ impl Daemon {
                 }
                 Ok(out)
             }
+            "account.set_hidden" => {
+                // Hiding only changes what Overseer lists and picks: no sign-out, and an agent
+                // running on the account goes on (nothing is turned off).
+                let profile = s("id")?;
+                let hidden = p["hidden"]
+                    .as_bool()
+                    .ok_or_else(|| anyhow::anyhow!("missing boolean parameter hidden"))?;
+                {
+                    let store = self.store.lock().unwrap();
+                    set_account_hidden(&store.conn, profile, hidden)?;
+                    if hidden {
+                        crate::client_preferences::move_choices_off(&store, profile)?;
+                    }
+                }
+                if hidden {
+                    self.emit(None, None, "client_preferences", "user", "exact", json!({"changed": true}))?;
+                }
+                self.emit(None, None, "profile", "user", "exact",
+                    json!({"profile_id": profile, "action": if hidden { "hidden" } else { "unhidden" }, "at": now()}))?;
+                Ok(json!({"profile_id": profile, "hidden": hidden, "hidden_accounts": hidden_accounts(&self.store.lock().unwrap().conn)?}))
+            }
             "task.account_groups.set" => {
                 let task = s("task_id")?;
                 self.task(task)?;
@@ -1328,6 +1382,7 @@ pub fn handles(method: &str) -> bool {
             | "account_group.set_enabled"
             | "account.move"
             | "account.set_enabled"
+            | "account.set_hidden"
             | "task.account_groups.set"
             | "account_group.new_tasks.set"
             | "account_group.overseer_use"
@@ -1424,6 +1479,33 @@ mod tests {
         move_account(c, crate::opencode_bridge::LOCAL_PROFILE, &work.id).unwrap();
         set_enabled(c, &work.id, false).unwrap();
         assert!(require_usable(c, crate::continuity::LOCAL_CODEX_PROFILE).is_err(), "local models follow their group (AC-325)");
+    }
+
+    /// A hidden account leaves every pick, but nothing refuses it: an agent already on it goes on.
+    #[test]
+    fn a_hidden_account_is_never_picked_and_shows_again_unchanged() {
+        let (_d, store) = store();
+        let c = &store.conn;
+        store.insert_profile(&profile("system-claude", "claude", true)).unwrap();
+        store.insert_profile(&profile("p-a", "claude", false)).unwrap();
+        assert!(usable_in(c, "system-claude", None));
+        set_account_hidden(c, "system-claude", true).unwrap();
+        set_account_hidden(c, "system-claude", true).unwrap();
+        assert!(account_hidden(c, "system-claude").unwrap());
+        assert_eq!(hidden_accounts(c).unwrap(), vec!["system-claude".to_string()]);
+        assert!(!usable_in(c, "system-claude", None), "a pick skips it");
+        assert!(!usable_in(c, "system-claude", Some(&[PERSONAL.to_string()])));
+        assert!(usable_in(c, "p-a", None), "other accounts are unchanged");
+        require_usable(c, "system-claude").expect("an agent already on it is not refused");
+        assert!(account_enabled(c, "system-claude").unwrap(), "hiding is not turning off");
+        assert!(set_account_hidden(c, "nobody", true).is_err());
+        set_account_hidden(c, "system-claude", false).unwrap();
+        assert!(!account_hidden(c, "system-claude").unwrap());
+        assert!(hidden_accounts(c).unwrap().is_empty());
+        assert!(usable_in(c, "system-claude", None));
+        set_account_hidden(c, "p-a", true).unwrap();
+        forget_account(c, "p-a").unwrap();
+        assert!(hidden_accounts(c).unwrap().is_empty(), "a removed account leaves nothing behind");
     }
 
     /// AC-325: going local needs no switch permission, but only into the task's groups.

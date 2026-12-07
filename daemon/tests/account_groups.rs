@@ -974,3 +974,45 @@ fn ac328_bypass_permissions_is_never_set() {
     assert_eq!(modes, ["auto", "auto", "acceptEdits", "default", "plan"], "each mode's own flag; none named is Auto");
     assert!(launches.iter().flatten().all(|a| !a.contains("bypassPermissions") && a != "--dangerously-skip-permissions"), "{launches:?}");
 }
+
+/// Hide Account: the Mac's default login leaves every list and pick, an agent already on it goes
+/// on, its sign-in is untouched, and Show brings it back as it was.
+#[test]
+fn a_hidden_account_leaves_lists_and_picks_while_its_agent_goes_on() {
+    let l = lab();
+    let d = &l.d;
+    let other = l.account("personal", "Claude A");
+    let created = l.start("system-claude", "busy: 3");
+    let run = run_id(&created["result"]);
+    d.wait_status(&run, |s| s == "running", 20);
+    let hidden = d.call("account.set_hidden", json!({"id": "system-claude", "hidden": true}));
+    assert_eq!(hidden["hidden_accounts"], json!(["system-claude"]), "{hidden}");
+    // The agent on it is not stopped: its turn finishes, and a message sent after the hide runs
+    // there too.
+    assert_eq!(d.call("run.queue", json!({"run_id": run, "text": "say again"}))["delivery"], "queued");
+    until("the message after the hide ran", 30, || d.events(&run).iter().filter(|e| e["kind"] == "turn_done").count() == 2);
+    assert_eq!(settled(d, &run)["status"], "completed");
+    assert!(!d.events(&run).iter().any(|e| e["kind"] == "account_switch"), "it was not moved");
+    let now = d.runs().into_iter().find(|r| r["id"] == run.as_str()).unwrap();
+    assert_eq!(now["profile_id"], "system-claude", "it stays on its account");
+    // Gone from the lists, listed apart, and in the state for names.
+    let list = d.call("account.list", json!({}));
+    assert!(!list["accounts"].as_array().unwrap().iter().any(|a| a["id"] == "system-claude"), "{list}");
+    assert_eq!(list["hidden_accounts"].as_array().unwrap().iter().map(|a| a["id"].clone()).collect::<Vec<_>>(), vec![json!("system-claude")]);
+    assert!(!d.call("profile.list", json!({})).as_array().unwrap().iter().any(|p| p["id"] == "system-claude"));
+    let state = d.call("state", json!({}));
+    assert_eq!(state["hidden_accounts"], json!(["system-claude"]));
+    assert!(state["profiles"].as_array().unwrap().iter().any(|p| p["id"] == "system-claude"), "names still resolve");
+    // A start that names no account goes on another one.
+    let picked = reply(d, "task.create", json!({"repo": l.repo, "harness": "claude", "prompt": "say hi", "title": "say hi"}));
+    let picked_run = run_id(&picked["result"]);
+    assert_eq!(d.runs().into_iter().find(|r| r["id"] == picked_run.as_str()).unwrap()["profile_id"], other.as_str(), "{picked}");
+    assert_eq!(d.wait_done(&picked_run, 30)["status"], "completed");
+    // Its sign-in was never touched; Show brings it back.
+    assert_eq!(d.call("profile.status", json!({"id": "system-claude"}))["logged_in"], true);
+    let shown = d.call("account.set_hidden", json!({"id": "system-claude", "hidden": false}));
+    assert_eq!(shown["hidden_accounts"], json!([]));
+    let list = d.call("account.list", json!({}));
+    assert!(list["accounts"].as_array().unwrap().iter().any(|a| a["id"] == "system-claude" && a["hidden"] == false), "{list}");
+    assert_eq!(list["hidden_accounts"], json!([]));
+}
