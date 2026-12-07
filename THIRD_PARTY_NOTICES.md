@@ -19134,11 +19134,11 @@ Files: `extension/media/vendor/licenses/dompurify-LICENSE.txt`, `extension/media
 
 Licence: [Apache-2.0](#licence-Apache-2.0), [MIT](#licence-MIT), [MPL-2.0](#licence-MPL-2.0).
 
-<a id="file-fixtures/codex-models/model-list-0.165.0-alpha.1.2.json"></a>
+<a id="file-fixtures/codex-models/model-list-0.174.0.json"></a>
 
 ### Apache-2.0: OpenAI
 
-Files: `fixtures/codex-models/model-list-0.165.0-alpha.1.2.json`.
+Files: `fixtures/codex-models/model-list-0.174.0.json`.
 
 Licence: [Apache-2.0](#licence-Apache-2.0).
 

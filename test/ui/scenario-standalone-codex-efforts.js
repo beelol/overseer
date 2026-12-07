@@ -1,6 +1,6 @@
 // The composer's model and effort menu comes from the account's own model list, in the standalone app with fixture
 // harnesses only (no paid turns). This Mac's Codex sign-in reports, through the app server's
-// model/list, two models of the pinned Codex 0.165.0-alpha.1.2 catalog (gpt-6.1-sol, its default,
+// model/list, two models of the pinned Codex 0.174.0 catalog (gpt-6.2-sol, its default,
 // with efforts low to ultra; gpt-6-luna, low to max). The New Agent composer, on that account,
 // offers the default model's own efforts in its options menu, never the old "minimal".
 // Crops of the open menu in Overseer Dark and Overseer Light.
@@ -25,7 +25,7 @@ const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
   const level = (effort, description) => ({ reasoningEffort: effort, description });
   const levels = ['low', 'medium', 'high', 'xhigh', 'max'].map(e => level(e, e));
   fs.writeFileSync(path.join(catalogs, 'desktop-home'), JSON.stringify([
-    { id: 'gpt-6.1-sol', model: 'gpt-6.1-sol', upgrade: null, displayName: 'GPT-6.1-Sol', description: 'Latest workhorse model for coding and everyday work.', hidden: false, isDefault: true,
+    { id: 'gpt-6.2-sol', model: 'gpt-6.2-sol', upgrade: null, displayName: 'GPT-6.2-Sol', description: 'Fast, go-to model for coding and everyday work.', hidden: false, isDefault: true,
       defaultReasoningEffort: 'low', supportedReasoningEfforts: [...levels, level('ultra', 'ultra')], inputModalities: ['text', 'image'] },
     { id: 'gpt-6-luna', model: 'gpt-6-luna', upgrade: null, displayName: 'GPT-6-Luna', description: 'Fast and affordable model for easier tasks.', hidden: false, isDefault: false,
       defaultReasoningEffort: 'medium', supportedReasoningEfforts: levels, inputModalities: ['text', 'image'] }]));
@@ -65,7 +65,7 @@ const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
     // (The New Agent composer picks its model in the agent menu; this menu offers its efforts.)
     let shown = await menu();
     for (let i = 0; i < 40 && !shown['Reasoning effort'].length; i++) { await delay(500); shown = await menu(); }
-    check("the efforts are the account's default model's own (gpt-6.1-sol: low to ultra), with no \"minimal\"", JSON.stringify(shown['Reasoning effort']) === JSON.stringify(['Default', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']), shown);
+    check("the efforts are the account's default model's own (gpt-6.2-sol: low to ultra), with no \"minimal\"", JSON.stringify(shown['Reasoning effort']) === JSON.stringify(['Default', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']), shown);
     await crop(dash, '.menu', 'codex-model-menu-dark');
     await s.colorTheme(cdp, 'Overseer Light', `/overseer-light|vs\\b(?!-dark)/.test(document.querySelector('.monaco-workbench').className)`);
     await delay(500);

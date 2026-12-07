@@ -49,6 +49,16 @@ openai/codex tag `rust-v0.165.0-alpha.1.2`, commit `720fec862a608ae1e5878d1eecb0
   `every_codex_usage_limit_line_is_quota`.
 - Codex 0.162.1 (the CLI on the Mac when the turns were recorded) prints the same words for these
   plans: its `Display` differs only in adding no `Sci`/`SciPlus` plans to the Team branch.
+- Codex 0.174.0 (the pin since 0.165.0-alpha.1.2; openai/codex tag `rust-v0.174.0`, commit
+  `2d42293d1d32079068f1e4ed8aa70fdbf146ec01`; npm `@openai/codex@0.174.0-darwin-arm64`, integrity
+  `sha512-ie0JZzv1LN9jfbD8qNHYFSFNKdcaupfzHyxlXEyIpmyImAOq3Hf5Gj0FvQybgPIj7whAbypDM7Ym8ykf2AVANA==`) builds the
+  same lines: `UsageLimitReachedError`'s `Display` and `format_retry_timestamp` are unchanged, the app
+  server's `TurnError` and `ErrorNotification` keep their fields (its handler now builds the `TurnError`
+  with `TurnError::from`, `app-server-protocol/src/protocol/v2/thread_data.rs` lines 463-473, the same
+  fields), and `exec --json`'s error and `turn.failed` lines changed only in a type's name. One
+  difference in what the source says above: 0.174 no longer maps every spend cap to
+  `usageLimitExceeded`; an API key's, project's or organization's spend limit has its own value
+  (`fixtures/harness-errors/README.md`). The recorded turns themselves are still the 0.165 recording.
 
 `codex/limit.app-server.jsonl` is the same limit on the app server (Overseer's Ask first and Accept
 edits modes): an `error` notification, then `turn/completed` with the turn `failed`. Its `error` is

@@ -633,9 +633,9 @@ mod tests {
     /// `OVERSEER_WRITE_VECTORS=1 cargo test -p overseerd model_list_vectors`.
     fn model_list_vectors() -> Value {
         const AT: i64 = 1_790_000_000_000;
-        let pinned = "fixtures/codex-models/model-list-0.165.0-alpha.1.2.json";
+        let pinned = "fixtures/codex-models/model-list-0.174.0.json";
         let raw: Value = serde_json::from_str(include_str!(
-            "../../fixtures/codex-models/model-list-0.165.0-alpha.1.2.json")).unwrap();
+            "../../fixtures/codex-models/model-list-0.174.0.json")).unwrap();
         let codex = parse_codex_catalog(&raw, AT).unwrap();
         json!({"spec": "docs/rfcs/phone-remote-protocol.md", "method": "auto.models.list", "vectors": [
             {"name": "codex", "from": pinned, "params": {"profile_id": "system-codex"},
@@ -664,7 +664,7 @@ mod tests {
     #[test]
     fn an_accounts_model_list_is_its_tools_own() {
         let raw: Value = serde_json::from_str(include_str!(
-            "../../fixtures/codex-models/model-list-0.165.0-alpha.1.2.json")).unwrap();
+            "../../fixtures/codex-models/model-list-0.174.0.json")).unwrap();
         let listed: Vec<&str> = raw["data"].as_array().unwrap().iter().filter(|m| m["hidden"] != true)
             .map(|m| m["model"].as_str().unwrap()).collect();
         let codex = account_model_list("work", "codex", Some(parse_codex_catalog(&raw, 1_000).unwrap()), 2_000);
@@ -695,13 +695,13 @@ mod tests {
     }
 
     /// The owner's decision: route picking reads the pinned Codex's own
-    /// `model/list` (fixtures/codex-models, derived from its bundled catalog), offers no GPT
+    /// `model/list` (fixtures/codex-models, recorded from its bundled catalog), offers no GPT
     /// below 6, and gpt-6-luna joins as the cheap low-effort option.
     #[test]
     fn the_pinned_codex_catalog_becomes_the_refreshed_route_list() {
         use crate::auto_select::select;
         let raw: Value = serde_json::from_str(include_str!(
-            "../../fixtures/codex-models/model-list-0.165.0-alpha.1.2.json")).unwrap();
+            "../../fixtures/codex-models/model-list-0.174.0.json")).unwrap();
         let catalog = parse_codex_catalog(&raw, 1_000).unwrap();
         assert!(catalog.models.iter().any(|m| m.model == "gpt-5.6-luna"), "the catalog still lists the old models");
         let routes = codex_auto_routes(&catalog, &browser_tools(), None, "system-codex", 1_000);
@@ -713,23 +713,25 @@ mod tests {
             ("gpt-6-sol", "medium", CapabilityTier::General),
             ("gpt-6.1-sol", "medium", CapabilityTier::General),
             ("gpt-6.1-terra", "low", CapabilityTier::Light),
+            ("gpt-6.2-astra", "high", CapabilityTier::Frontier),
+            ("gpt-6.2-sol", "medium", CapabilityTier::General),
         ]);
         assert!(routes.iter().all(|r| !r.model.starts_with("gpt-5")), "under 6 has no reason to use now");
         assert!(routes.iter().all(|r| r.expected_cost.is_some() && r.quota == Allowance::Unknown
             && r.context_limit.is_none() && r.fit == Fit::Unknown));
         assert_eq!(routes.iter().filter(|r| r.recommended_default).map(|r| r.model.as_str()).collect::<Vec<_>>(),
-            vec!["gpt-6.1-sol"], "the catalog's own default");
+            vec!["gpt-6.2-sol"], "the catalog's own default");
         let pick = |unit| select(&unit, &routes).selected;
         assert_eq!(pick(unit("browser-check", CapabilityTier::Light, &["browser/navigate"])).as_deref(),
             Some("system-codex/gpt-6-luna/low"), "a bounded check goes to the cheapest fit");
         assert_eq!(pick(unit("routine-edit", CapabilityTier::General, &[])).as_deref(),
-            Some("system-codex/gpt-6.1-sol/medium"), "the cheaper of the two Sols at the same tier");
+            Some("system-codex/gpt-6.2-sol/medium"), "of the Sols at the same tier and rate, the catalog's default");
         let light = select(&unit("browser-check", CapabilityTier::Light, &[]), &routes);
         assert_eq!(light.basis.as_deref(), Some("lowest_rate_in_tier"), "the decision says the rate decided");
-        assert_eq!(select(&unit("diagnosis", CapabilityTier::Frontier, &[]), &routes).basis, None,
-            "nothing else at its tier to be cheaper than");
+        assert_eq!(select(&unit("diagnosis", CapabilityTier::Frontier, &[]), &routes).basis.as_deref(), Some("lowest_rate_in_tier"),
+            "GPT-6.2 Astra's published rate is below GPT-6 Astra's");
         assert_eq!(pick(unit("diagnosis", CapabilityTier::Frontier, &[])).as_deref(),
-            Some("system-codex/gpt-6-astra/high"));
+            Some("system-codex/gpt-6.2-astra/high"));
         let without_luna: Vec<_> = routes.iter().filter(|r| r.model != "gpt-6-luna").cloned().collect();
         assert_eq!(select(&unit("browser-check", CapabilityTier::Light, &[]), &without_luna).selected.as_deref(),
             Some("system-codex/gpt-6.1-terra/low"), "the next cheapest light route");

@@ -1,7 +1,7 @@
 // Usage-limit switching with each pinned harness's EXACT usage-limit reply, in the packaged
 // standalone app (AC-313, AC-314). SYNTHETIC Codex and Claude Code replay recorded accounts
 // (fixtures/fake-harness/recorded-account.js): their turns are recordings, and their usage-limit
-// answer (fixtures/recorded-accounts/*/limit.jsonl) is the shape Codex 0.165.0-alpha.1.2
+// answer (fixtures/recorded-accounts/*/limit.jsonl) is the shape Codex 0.174.0 (as 0.165.0-alpha.1.2)
 // `exec --json` and Claude Code 2.1.311 stream-json print, read from their source (the README there
 // cites each line). No real login, harness or model is used: zero paid turns.
 // For each agent, three accounts: Work A and Work B in Work, Personal P in Personal. A's turn ends

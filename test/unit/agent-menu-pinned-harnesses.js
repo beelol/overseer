@@ -14,7 +14,7 @@ try{
  const api=w.OverseerComposer.create(w.document.querySelector('#host'),{post:m=>posted.push(m)});
  const pin=(tool,version,state,extra={})=>({tool,version,state,...extra});
  const data=(opencodePin)=>({repos:[{path:'/private/fixture/my-app',name:'my-app'}],defaults:{},sharedManual:{account:'opencode-mac',harness:'opencode',model:''},trusted:true,sendTo:'agent',
-  harnesses:[{harness:'codex',installed:true,version:'codex-cli 0.165.0-alpha.1.2',pin:pin('codex','0.165.0-alpha.1.2','installed')},
+  harnesses:[{harness:'codex',installed:true,version:'codex-cli 0.174.0',pin:pin('codex','0.174.0','installed')},
    {harness:'claude',installed:false,pin:pin('claude','2.1.332','installing',{progress:{step:'downloading',bytes:40,total:100}})},
    {harness:'opencode',installed:opencodePin.state==='installed',pin:opencodePin}],
   accounts:[{id:'claude-mac',name:"Mac's default login",harnesses:['claude'],signedIn:true},
@@ -23,7 +23,7 @@ try{
  api.data(data(pin('opencode','1.15.13','failed',{error:'the download does not match the pinned checksum'})));
  w.document.querySelector('#target').click();
  const hint=label=>[...w.document.querySelectorAll('.menu-group-toggle')].find(e=>e.querySelector('.menu-label')?.textContent===label)?.querySelector('.menu-hint')?.textContent;
- assert.equal(hint('Codex'),'0.165.0-alpha.1.2','an installed pinned harness names its version');
+ assert.equal(hint('Codex'),'0.174.0','an installed pinned harness names its version');
  assert.equal(hint('Claude Code'),'2.1.332','one still installing names the version it will run');
  assert.equal(hint('OpenCode'),'1.15.13','one whose install failed names its version too');
  const menuText=w.document.querySelector('.menu').textContent;

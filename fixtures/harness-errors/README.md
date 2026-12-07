@@ -6,6 +6,15 @@ typed fields only (no word matching): `codex-app-server/` (Codex
 `codex app-server` sends it) and `claude/` (Claude Code 2.1.311 `-p --output-format stream-json`,
 npm `@anthropic-ai/claude-code-darwin-arm64@2.1.311`, integrity
 `sha512-PHxqWpXJ7ED6ZD+2xNiTfiPoK9Aq5siPMhZ2lLHwA1HB10XluHP4dSJ6YSA24Hb4cD/P3nTlhFMauk2VPdMMNA==`).
+The Codex pin moved to 0.174.0 (openai/codex `rust-v0.174.0`, commit
+`2d42293d1d32079068f1e4ed8aa70fdbf146ec01`; npm `@openai/codex@0.174.0-darwin-arm64`, integrity
+`sha512-ie0JZzv1LN9jfbD8qNHYFSFNKdcaupfzHyxlXEyIpmyImAOq3Hf5Gj0FvQybgPIj7whAbypDM7Ym8ykf2AVANA==`). Its
+schema, as `codex app-server generate-json-schema` writes it, keeps `ErrorNotification`'s and `TurnError`'s
+fields; the usage-limit, quota and overload texts are unchanged in its source, and the app server now builds
+the `TurnError` with `TurnError::from(ErrorEvent)`, the same fields the 0.165 handler built by hand. What 0.174
+adds is new `CodexErrorInfo` values; the API spend limits among them are a new form of
+`codex-app-server/spend_cap_or_credits.jsonl` (lines 10 to 15, cited there). Every other Codex line is what
+0.174 builds too, so its 0.165 references stand.
 
 `cases.json` names each file and what every line is: `error:<class>` (the class Overseer reads from
 the line's typed fields), `retry:<HTTP status|null>` (the harness's own retry notice; the turn goes
@@ -60,7 +69,7 @@ Source:
 
 ## `codex-app-server/spend_cap_or_credits.jsonl` — spend cap or credits depleted
 
-Typed signal: codexErrorInfo == "usageLimitExceeded" for every form. Which kind it is is typed only for form 1, in account/rateLimits/updated → rateLimits.rateLimitReachedType (snake_case values: rate_limit_reached, workspace_owner_credits_depleted, workspace_member_credits_depleted, workspace_owner_usage_limit_reached, workspace_member_usage_limit_reached). Forms 2 and 3 are told apart only by their words.
+Typed signal: codexErrorInfo == "usageLimitExceeded" for every form. Which kind it is is typed only for form 1, in account/rateLimits/updated → rateLimits.rateLimitReachedType (snake_case values: rate_limit_reached, workspace_owner_credits_depleted, workspace_member_credits_depleted, workspace_owner_usage_limit_reached, workspace_member_usage_limit_reached). Forms 2 and 3 are told apart only by their words. Codex 0.174.0 adds form 4, an API key's, project's or organization's spend limit (lines 10 to 15): codexErrorInfo == "apiKeySpendLimitExceeded", "projectSpendLimitExceeded" or "organizationSpendLimitExceeded" (0.165 sent these as "usageLimitExceeded"), never retried (willRetry false).
 
 Source:
 - https://github.com/openai/codex/blob/720fec862a608ae1e5878d1eecb04fb93192e93c/codex-rs/codex-api/src/rate_limits.rs#L181-L193
@@ -73,6 +82,17 @@ Source:
 - https://github.com/openai/codex/blob/720fec862a608ae1e5878d1eecb04fb93192e93c/codex-rs/protocol/src/error.rs#L101-L231
 - https://github.com/openai/codex/blob/720fec862a608ae1e5878d1eecb04fb93192e93c/codex-rs/protocol/src/error.rs#L497-L537
 - https://github.com/openai/codex/blob/720fec862a608ae1e5878d1eecb04fb93192e93c/codex-rs/protocol/src/error.rs#L418-L470
+- https://github.com/openai/codex/blob/2d42293d1d32079068f1e4ed8aa70fdbf146ec01/codex-rs/codex-api/src/error.rs#L123-L131 (0.174: the `api_key_spend_limit_exceeded`, `project_spend_limit_exceeded` and `organization_spend_limit_exceeded` error codes become `SpendLimitExceeded` with their scope)
+- https://github.com/openai/codex/blob/2d42293d1d32079068f1e4ed8aa70fdbf146ec01/codex-rs/codex-api/src/api_bridge.rs#L64-L66 (0.174: `SpendLimitExceeded` becomes `APISpendLimitExceeded`)
+- https://github.com/openai/codex/blob/2d42293d1d32079068f1e4ed8aa70fdbf146ec01/codex-rs/codex-api/src/api_bridge.rs#L262-L275 (0.174: the project and organization spend limits are no longer among the `QuotaExceeded` codes)
+- https://github.com/openai/codex/blob/2d42293d1d32079068f1e4ed8aa70fdbf146ec01/codex-rs/protocol/src/error.rs#L233-L238 (0.174: the message, `Your API key|project|organization has reached its spend limit.`)
+- https://github.com/openai/codex/blob/2d42293d1d32079068f1e4ed8aa70fdbf146ec01/codex-rs/protocol/src/error.rs#L492-L537 (0.174: never retried)
+- https://github.com/openai/codex/blob/2d42293d1d32079068f1e4ed8aa70fdbf146ec01/codex-rs/protocol/src/error.rs#L587-L607 (0.174: `to_codex_protocol_error` gives each scope its own value)
+- https://github.com/openai/codex/blob/2d42293d1d32079068f1e4ed8aa70fdbf146ec01/codex-rs/protocol/src/error.rs#L645-L661 (0.174: the ErrorEvent's message is the error's own text)
+- https://github.com/openai/codex/blob/2d42293d1d32079068f1e4ed8aa70fdbf146ec01/codex-rs/app-server-protocol/src/protocol/v2/shared.rs#L76-L94 (0.174: `CodexErrorInfo`)
+- https://github.com/openai/codex/blob/2d42293d1d32079068f1e4ed8aa70fdbf146ec01/codex-rs/app-server-protocol/src/protocol/v2/thread_data.rs#L463-L473 (0.174: `TurnError::from(ErrorEvent)`, `additionalDetails` null)
+- https://github.com/openai/codex/blob/2d42293d1d32079068f1e4ed8aa70fdbf146ec01/codex-rs/app-server/src/bespoke_event_handling.rs#L1032-L1050 (0.174: the error event becomes the error notification)
+- https://github.com/openai/codex/blob/2d42293d1d32079068f1e4ed8aa70fdbf146ec01/codex-rs/app-server/src/bespoke_event_handling.rs#L1649-L1665 (0.174: `willRetry` false)
 
 ## `codex-app-server/throttle.jsonl` — rate-limit throttle (transient 429)
 

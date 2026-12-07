@@ -7,10 +7,10 @@
     "frontier": "Demanding work: a difficult diagnosis across services, long research."
   },
   "codex": {
-    "pinned": "0.165.0-alpha.1.2",
+    "pinned": "0.174.0",
     "sources": {
-      "catalog": "https://github.com/openai/codex/blob/rust-v0.165.0-alpha.1.2/codex-rs/models-manager/models.json",
-      "model_list": "https://github.com/openai/codex/blob/rust-v0.165.0-alpha.1.2/codex-rs/app-server/src/models.rs",
+      "catalog": "https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/models-manager/models.json",
+      "model_list": "https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/app-server/src/models.rs",
       "models": "https://learn.chatgpt.com/docs/models",
       "rates": "https://learn.chatgpt.com/docs/pricing"
     },
@@ -36,27 +36,27 @@
       "gpt-6.2-sol": {
         "tier": "general", "effort": "medium",
         "rate": { "input": 50, "cached_input": 2.5, "output": 250 },
-        "why": "Docs: 'Use GPT-6.2 Sol for everyday tasks like editing code, drafting a report, or turning project notes into a plan.' Not in the pinned catalog; offered once an account lists it."
+        "why": "Catalog: 'Fast, go-to model for coding and everyday work.' (the pinned catalog's default). Docs: 'Use GPT-6.2 Sol for everyday tasks like editing code, drafting a report, or turning project notes into a plan.' Effort medium: the catalog's 'Balances speed and reasoning depth for everyday tasks'."
       },
       "gpt-6.1-sol": {
         "tier": "general", "effort": "medium",
         "rate": { "input": 50, "cached_input": 2.5, "output": 250 },
-        "why": "Catalog: 'Latest workhorse model for coding and everyday work.' (the pinned catalog's default). Effort medium: the catalog's 'Balances speed and reasoning depth for everyday tasks'."
+        "why": "Catalog: 'Previous generation model for coding and everyday work.' Effort medium: the catalog's 'Balances speed and reasoning depth for everyday tasks'."
       },
       "gpt-6-sol": {
         "tier": "general", "effort": "medium",
         "rate": { "input": 50, "cached_input": 5, "output": 250 },
-        "why": "Catalog: 'Previous generation workhorse model.' Default effort medium."
+        "why": "Catalog: 'Legacy model for coding and everyday work.' Default effort medium."
       },
       "gpt-6.2-astra": {
         "tier": "frontier", "effort": "high",
         "rate": { "input": 200, "cached_input": 10, "output": 1000 },
-        "why": "Docs: 'For demanding work across code, apps, or research, choose GPT-6.2 Astra.' Not in the pinned catalog; offered once an account lists it."
+        "why": "Catalog: 'Our most capable model for complex coding and professional work.' Docs: 'For demanding work across code, apps, or research, choose GPT-6.2 Astra.' Effort high: the catalog's 'Greater reasoning depth for complex problems'."
       },
       "gpt-6-astra": {
         "tier": "frontier", "effort": "high",
         "rate": { "input": 250, "cached_input": 25, "output": 1250 },
-        "why": "Catalog: 'Frontier intelligence for the most demanding work.' Effort high: the catalog's 'Greater reasoning depth for complex problems'."
+        "why": "Catalog: 'Previous generation model for complex coding and professional work.' Effort high: the catalog's 'Greater reasoning depth for complex problems'."
       }
     },
     "not_offered": {

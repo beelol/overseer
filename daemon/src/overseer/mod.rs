@@ -37,7 +37,7 @@ use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::ffi::OsStrExt;
 
 /// The Codex setting that shows a model the daemon's tools (its `overseer` MCP server) up front.
-/// The pinned Codex (0.165.0-alpha.1.2) defers an MCP server's tools when the model supports tool
+/// The pinned Codex (0.174.0, as 0.165.0-alpha.1.2 did) defers an MCP server's tools when the model supports tool
 /// search: they are registered but left out of what the model is told, to be found by searching
 /// (codex-rs core/src/mcp_tool_exposure.rs `append_mcp_tools`, core/src/tools/spec_plan.rs
 /// `apply_mcp_tool_exposure_policy`), and every model in its catalog does

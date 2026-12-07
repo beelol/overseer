@@ -27,7 +27,7 @@ export function modelVector(name: ModelVector): Answer {
 
 /** The pinned Codex's own `model/list`, as recorded (fixtures/codex-models): what the `codex` vector was made from. */
 export function pinnedCodexList(): { model: string; displayName: string; isDefault: boolean; efforts: string[] }[] {
-  const recorded = JSON.parse(fs.readFileSync(path.join(REPO, 'fixtures/codex-models/model-list-0.165.0-alpha.1.2.json'), 'utf8')) as {
+  const recorded = JSON.parse(fs.readFileSync(path.join(REPO, 'fixtures/codex-models/model-list-0.174.0.json'), 'utf8')) as {
     data: { model: string; displayName: string; hidden: boolean; isDefault: boolean; supportedReasoningEfforts: { reasoningEffort: string }[] }[];
   };
   return recorded.data.filter((model) => !model.hidden).map((model) => ({ model: model.model, displayName: model.displayName, isDefault: model.isDefault, efforts: model.supportedReasoningEfforts.map((effort) => effort.reasoningEffort) }));
