@@ -12132,12 +12132,12 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED 'AS IS', WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ~~~~
 
-<a id="npm-dompurify-3.4.17"></a>
+<a id="npm-dompurify-3.5.1"></a>
 <a id="npm-baseline-browser-mapping-2.11.26"></a>
 
-### dompurify 3.4.17 and 1 more
+### dompurify 3.5.1 and 1 more
 
-Licence: (MPL-2.0 OR Apache-2.0), Apache-2.0. Packages: dompurify 3.4.17, baseline-browser-mapping 2.11.26.
+Licence: (MPL-2.0 OR Apache-2.0), Apache-2.0. Packages: dompurify 3.5.1, baseline-browser-mapping 2.11.26.
 
 ~~~~text
 Apache License
