@@ -187,6 +187,11 @@ impl CodexApp {
         let run = run_id(&self.d.call("task.create", json!({"repo": self.repo, "harness": "codex-app", "title": prompt, "prompt": prompt})));
         self.d.wait_status(&run, |s| s == "running", 30);
         until("the app server's turn starts", 30, || lines(&self.trace).iter().any(|l| l == &format!("steer_turn:{prompt}")));
+        // The fixture's trace runs ahead of the daemon, which reads the app server's output on its
+        // own poll: wait until the daemon has applied the turn's start (the turn id `turn/steer`
+        // names), seen as the message the fixture sends right after `turn/started`.
+        let working = format!("working on: {prompt}");
+        until("the daemon reads the turn's start", 30, || said(&self.d, &run).iter().any(|t| t == &working));
         run
     }
     fn release(&self) { std::fs::write(&self.release, "go").unwrap(); }
