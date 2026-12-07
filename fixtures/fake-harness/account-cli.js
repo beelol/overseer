@@ -65,7 +65,7 @@ if (args[0] === 'auth') {
   const file = path.join(dir, '.fixture-login.json');
   if (args[1] === 'status') {
     const d = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null;
-    // Signed out: Claude Code 2.1.332's own answer, recorded (fixtures/claude-config), and its exit code 1.
+    // Signed out: recorded 2.1.332 answer, exit 1.
     if (!d) { process.stdout.write(fs.readFileSync(path.join(__dirname, '../claude-config/auth-status-signed-out-2.1.332.json'))); process.exit(1); }
     console.log(JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', email: d.email, subscriptionType: d.plan }));
   } else if (args[1] === 'login') {

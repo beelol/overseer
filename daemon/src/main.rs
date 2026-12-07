@@ -49,6 +49,7 @@ mod usage;
 mod voice;
 mod git;
 mod handoff;
+mod harness;
 mod way_back;
 mod local;
 mod limit_capture;

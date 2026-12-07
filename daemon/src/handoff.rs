@@ -217,9 +217,8 @@ pub fn park(
     dir: &Path,
 ) -> Result<bool> {
     if last_error.is_some_and(|(class, _)| class == "auth") {
-        // The harness said in a typed field that the account's sign-in failed: its last sign-in
-        // answer is old, and the next status read asks the harness again.
-        crate::daemon::forget_sign_in(run.profile_id.as_deref().unwrap_or(&format!("system-{}", crate::daemon::profile_harness(&run.harness))));
+        // Typed auth failure: read the sign-in again next time.
+        crate::harness::forget_sign_in(run.profile_id.as_deref().unwrap_or(&format!("system-{}", crate::daemon::profile_harness(&run.harness))));
     }
     let comparison_arm = d.store.lock().unwrap().conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM runs WHERE id=?1 AND json_extract(launch,'$.generic.mod_experiment.experiment_id') IS NOT NULL)",

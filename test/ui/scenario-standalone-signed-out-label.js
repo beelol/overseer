@@ -1,8 +1,4 @@
-// This computer's Claude Code sign-in, once signed out, reads "Not signed in" in the packaged
-// standalone app: no leftover email in its label. SYNTHETIC: the sign-in is the recorded Personal
-// Claude account (fixtures/recorded-accounts, played by fixtures/fake-harness/recorded-account.js),
-// then its `mode` file makes `auth status` say `"loggedIn": false`. No real login, harness or model:
-// zero paid turns. Hidden fixture windows only.
+// Signed-out Claude sign-in reads "Not signed in" with no leftover email. SYNTHETIC recorded account; zero paid turns.
 const fs = require('fs'), path = require('path');
 const { Session, makeRepo, latestVsix, until, repoRoot, ACCOUNT_ROWS } = require('./harness');
 
@@ -30,11 +26,10 @@ const { Session, makeRepo, latestVsix, until, repoRoot, ACCOUNT_ROWS } = require
     s.launch(repo, env);
     cdp = await s.connect();
     await s.waitOnline();
-    // Signed in: named by its account's email.
     s.ctl('profile.status', { id: 'system-claude' });
     const signedIn = await until(() => s.ctl('state').profiles.find(p => p.id === 'system-claude'), p => p?.account?.name === NAME, 20000, 250).catch(() => null);
     check('signed in, it is named by its email', !!signedIn, signedIn?.account);
-    // Its login expires: `auth status` says `"loggedIn": false`.
+    // Expire the login.
     fs.writeFileSync(path.join(sys, '.claude', 'mode'), 'signed-out');
     const status = s.ctl('profile.status', { id: 'system-claude' });
     check('Claude Code says it is signed out', status.logged_in === false, status);

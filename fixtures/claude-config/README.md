@@ -8,7 +8,5 @@ The ids, email, names and dates are replaced; the enumerated values (`billingTyp
 Claude Code wrote them for an account on its Ultra plan, whose `claude auth status --json` says
 `"subscriptionType": "max"`. Overseer reads only `planDisplayName` from it.
 
-`auth-status-signed-out-2.1.332.json` is what `claude auth status --json` (and `claude auth status`)
-printed with Claude Code 2.1.332 on a Mac whose login had expired, exiting 1; the home folder in
-its paths is replaced. Its `.claude.json` still held the expired account's `oauthAccount` record:
-only `loggedIn` says it is signed out.
+`auth-status-signed-out-2.1.332.json`: `claude auth status --json` from Claude Code 2.1.332 with an
+expired login (exit 1, home path replaced).

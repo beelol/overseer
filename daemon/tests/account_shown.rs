@@ -1,6 +1,4 @@
-//! AC-235: every surface names the account an agent runs on, as its harness reports it: the
-//! provider and plan, the email with its local part shortened, and whose login it is. Uses the
-//! SYNTHETIC account CLI (fixtures/fake-harness/account-cli.js); no real login is read.
+//! AC-235: account labels as harnesses report them. SYNTHETIC account CLI; no real login.
 
 mod common;
 use common::*;
@@ -41,7 +39,7 @@ impl Lab {
 fn ac235_the_default_login_and_a_named_account_show_provider_plan_and_shortened_email() {
     let lab = lab();
     let d = &lab.d;
-    // Before any read: its first label, the provider's name, never "Your login" or "Mac's default login".
+    // Before any read: the provider's name.
     assert_eq!(lab.account("system-claude")["label"], "Claude");
     let work = d.call("account.create", json!({"provider": "openai", "name": "Work ChatGPT"}))["account"]["id"].as_str().unwrap().to_string();
     assert_eq!(lab.account(&work)["label"], "ChatGPT · Work ChatGPT");
@@ -53,24 +51,22 @@ fn ac235_the_default_login_and_a_named_account_show_provider_plan_and_shortened_
     assert_eq!(d.call("profile.status", json!({"id": work}))["logged_in"], true);
 
     let mac = lab.account("system-claude");
-    // This computer's sign-in is named by its own account; whose sign-in it is goes in the tooltip.
     assert_eq!(mac["label"], "Claude Max · sam…@work.example");
     assert_eq!(mac["name"], "sam…@work.example");
     assert_eq!(mac["tip"], "This computer's sign-in");
     assert_eq!(mac["short"], "Claude Max · sam…@work.example");
     assert_eq!((mac["provider"].as_str(), mac["plan"].as_str(), mac["email"].as_str(), mac["default"].as_bool()), (Some("Claude"), Some("Max"), Some("sam…@work.example"), Some(true)));
-    // The Codex account comes from Codex's own account read (app-server `account/read`).
     let named = lab.account(&work);
     assert_eq!(named["label"], "ChatGPT Team · wor…@acme.example · Work ChatGPT");
     assert_eq!(named["default"], false);
-    // account.list carries the same, and the full address is never stored or sent.
+    // Full address never leaves the daemon.
     let list = d.call("account.list", json!({}));
     let listed = list["accounts"].as_array().unwrap().iter().find(|a| a["id"] == "system-claude").unwrap();
     assert_eq!(listed["account"], mac);
     let everything = format!("{}{}{}", d.call("state", json!({})), list, d.call("profile.list", json!({})));
     assert!(!everything.contains("samuel@work.example") && !everything.contains("worker@acme.example"), "a full address left the daemon");
     assert!(!everything.contains("Your login"));
-    // The change reached every client as a profile event; reading it again changes nothing.
+    // One profile event per change.
     let events = d.call("events.list", json!({"after": cursor}));
     let changed = |events: &Value| events.as_array().map(|e| e.iter().filter(|e| e["kind"] == "profile" && e["payload"]["action"] == "account").count()).unwrap_or(0);
     assert_eq!(changed(&events["events"]), 2, "{events}");
@@ -78,7 +74,7 @@ fn ac235_the_default_login_and_a_named_account_show_provider_plan_and_shortened_
     d.call("profile.status", json!({"id": "system-claude"}));
     assert_eq!(changed(&d.call("events.list", json!({"after": again}))["events"]), 0);
 
-    // This computer's sign-in switches accounts: its name follows; signing out leaves no email.
+    // Switch accounts, then sign out.
     lab.sign_in("system-claude", "ana:pro:ana.silva@work.example");
     d.call("profile.status", json!({"id": "system-claude"}));
     assert_eq!(lab.account("system-claude")["label"], "Claude Pro · ana…@work.example");
@@ -86,15 +82,12 @@ fn ac235_the_default_login_and_a_named_account_show_provider_plan_and_shortened_
     d.call("profile.logout", json!({"id": work}));
     d.call("profile.status", json!({"id": work}));
     assert_eq!(lab.account(&work)["label"], "ChatGPT · Work ChatGPT");
-    // Signed in again as the same account: named again at once.
     lab.sign_in(&work, "worker:team:worker@acme.example");
     d.call("profile.status", json!({"id": work}));
     assert_eq!(lab.account(&work)["label"], "ChatGPT Team · wor…@acme.example · Work ChatGPT");
 }
 
-/// Every account has a label on disk: this computer's sign-in is labelled by its
-/// account's email when it is first read, the owner can rename it like any account, and no account
-/// is added or renamed without a label.
+/// Every account has a label; the owner's label stays.
 #[test]
 fn every_account_has_a_label_this_computers_sign_in_too() {
     let lab = lab();
@@ -116,9 +109,7 @@ fn every_account_has_a_label_this_computers_sign_in_too() {
     assert_eq!(name("system-claude"), "Personal");
 }
 
-/// An Ultra account: `claude auth status` says "max", Claude Code's own account record says
-/// "Ultra" (`oauthAccount.planDisplayName`, fixtures/claude-config). Every surface shows Ultra;
-/// with no such record the plan is still the auth status's.
+/// The plan comes from Claude Code's account record ("Ultra"), else auth status ("Max").
 #[test]
 fn a_claude_account_shows_the_plan_claude_code_names_in_its_own_record() {
     let lab = lab();
@@ -126,7 +117,6 @@ fn a_claude_account_shows_the_plan_claude_code_names_in_its_own_record() {
     lab.sign_in("system-claude", "samuel:max:samuel@work.example");
     assert_eq!(d.call("profile.status", json!({"id": "system-claude"}))["logged_in"], true);
     assert_eq!(lab.account("system-claude")["plan"], "Max", "no account record yet: the auth status's plan");
-    // This computer's sign-in keeps its record in its config folder here (OVERSEER_TEST_SYSTEM_HOME).
     let folder = d.call("profile.login_command", json!({"id": "system-claude"}))["env"]["CLAUDE_CONFIG_DIR"].as_str().unwrap().to_string();
     std::fs::copy(fixture("claude-config/oauth-account-2.1.311.json"), std::path::Path::new(&folder).join(".claude.json")).unwrap();
     d.call("profile.status", json!({"id": "system-claude"}));
@@ -135,10 +125,7 @@ fn a_claude_account_shows_the_plan_claude_code_names_in_its_own_record() {
     assert_eq!(shown["label"], "Claude Ultra · sam…@work.example");
 }
 
-/// This computer's Claude sign-in expired: Claude Code's `auth status --json` says `"loggedIn":
-/// false` (its real 2.1.332 answer, fixtures/claude-config) while its `.claude.json` still holds
-/// the old account's record. It reads "Not signed in" (no email, its first label again), and a
-/// task Overseer starts goes to a signed-in account instead. A label the owner gave it stays.
+/// Expired sign-in (`loggedIn: false`, old record left): "Not signed in", and not picked.
 #[test]
 fn an_expired_claude_sign_in_reads_not_signed_in_and_is_not_picked() {
     let lab = lab();
@@ -146,7 +133,7 @@ fn an_expired_claude_sign_in_reads_not_signed_in_and_is_not_picked() {
     lab.sign_in("system-claude", "samuel:max:samuel@work.example");
     assert_eq!(d.call("profile.status", json!({"id": "system-claude"}))["logged_in"], true);
     assert_eq!(lab.account("system-claude")["label"], "Claude Max · sam…@work.example");
-    // The login expires: its credential is gone, its account record stays.
+    // Expire the login.
     let folder = std::path::PathBuf::from(d.call("profile.login_command", json!({"id": "system-claude"}))["env"]["CLAUDE_CONFIG_DIR"].as_str().unwrap());
     std::fs::copy(fixture("claude-config/oauth-account-2.1.311.json"), folder.join(".claude.json")).unwrap();
     std::fs::remove_file(folder.join(".fixture-login.json")).unwrap();
@@ -157,7 +144,6 @@ fn an_expired_claude_sign_in_reads_not_signed_in_and_is_not_picked() {
     assert_eq!(mac["tip"], "This computer's sign-in");
     assert!(!mac.to_string().contains("sam"), "{mac}");
 
-    // A task Overseer starts takes a signed-in Claude account, not the expired one.
     let work = d.call("account.create", json!({"provider": "anthropic", "name": "Work Claude"}))["account"]["id"].as_str().unwrap().to_string();
     lab.sign_in(&work, "worker:team:worker@acme.example");
     assert_eq!(d.call("profile.status", json!({"id": work}))["logged_in"], true);
@@ -168,7 +154,7 @@ fn an_expired_claude_sign_in_reads_not_signed_in_and_is_not_picked() {
     assert_eq!(d.run(&run)["profile_id"], work.as_str());
     d.wait_done(&run, 30);
 
-    // Signed in again: named by its email again. Renamed by the owner, it keeps that label signed out.
+    // Signed in again; an owner's label survives sign-out.
     lab.sign_in("system-claude", "samuel:max:samuel@work.example");
     d.call("profile.status", json!({"id": "system-claude"}));
     assert_eq!(lab.account("system-claude")["name"], "sam…@work.example");
@@ -179,8 +165,7 @@ fn an_expired_claude_sign_in_reads_not_signed_in_and_is_not_picked() {
     assert_eq!((renamed["label"].as_str(), renamed["email"].as_str()), (Some("Claude · Personal"), None), "{renamed}");
 }
 
-/// Every client asks for every account's status often: Overseer asks Claude Code once, and again
-/// only when its sign-in files changed (here, a sign-out).
+/// Claude Code is asked once until its sign-in files change.
 #[test]
 fn claude_is_asked_for_its_sign_in_once_until_its_files_change() {
     let t = tmp();
