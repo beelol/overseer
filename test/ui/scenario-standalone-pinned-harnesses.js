@@ -10,7 +10,7 @@ const fs = require('fs'), path = require('path'), http = require('http'), zlib =
 const { Session, makeRepo, latestVsix, delay, until, repoRoot } = require('./harness');
 const THEMES = [['Overseer Dark', 'dark', `document.querySelector('.monaco-workbench').classList.contains('vs-dark')`],
   ['Overseer Light', 'light', `document.querySelector('.monaco-workbench').classList.contains('vs') && !document.querySelector('.monaco-workbench').classList.contains('vs-dark')`]];
-const CODEX = '0.165.0-alpha.1.2', CLAUDE = '2.1.311', OPENCODE = '1.19.6';
+const CODEX = '0.165.0-alpha.1.2', CLAUDE = '2.1.332', OPENCODE = '1.19.6';
 (async () => {
   const s = new Session('standalone-pinned-harnesses'), result = { checks: [], shots: [] };
   if (!process.env.OVERSEER_STANDALONE_TEST_BUILD) {

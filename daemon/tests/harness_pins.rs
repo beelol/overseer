@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 const CODEX: &str = "0.165.0-alpha.1.2";
-const CLAUDE: &str = "2.1.311";
+const CLAUDE: &str = "2.1.332";
 const OPENCODE: &str = "1.19.6";
 const PNPM_URL: &str = "https://github.com/pnpm/pnpm/releases/download/v12.24.0/pnpm-darwin-arm64.tar.gz";
 const ADVISORIES: &str = "https://registry.npmjs.org/-/npm/v1/security/advisories/bulk";
@@ -332,7 +332,7 @@ fn a_binary_that_reports_another_version_is_refused() {
     let pins = f.write_pins("pins.json", tools_pins);
     let d = f.start(&pins, &[("OVERSEER_TEST_HARNESS_BACKOFF_MS", "50")]);
     let t = wait_tools(&d, |t| t["claude"]["state"] == "failed", 120);
-    assert!(t["claude"]["error"].as_str().unwrap().contains("not version 2.1.311"), "{}", t["claude"]);
+    assert!(t["claude"]["error"].as_str().unwrap().contains("not version 2.1.332"), "{}", t["claude"]);
 }
 
 #[test]
@@ -364,14 +364,14 @@ fn a_changed_pin_installs_the_new_version_and_removes_the_old_one_after_its_runs
     d.wait_status(&old, |s| s == "running", 30);
     // A new Overseer build pins another Claude Code version.
     let mut next = f.all_pins(true, None);
-    next["claude"] = f.pin("claude", "2.1.312", "2.1.312 (Claude Code)", "claude", true, None);
+    next["claude"] = f.pin("claude", "2.1.333", "2.1.333 (Claude Code)", "claude", true, None);
     let second = f.write_pins("second.json", next);
     d.kill9();
     d.env.retain(|(k, _)| k != "OVERSEER_TEST_HARNESS_PINS");
     d.env.push(("OVERSEER_TEST_HARNESS_PINS".into(), second.display().to_string()));
     d.spawn();
     let t = wait_tools(&d, |t| t["claude"]["state"] == "installed", 120);
-    assert!(t["claude"]["program"].as_str().unwrap().contains("/2.1.312/"), "launches switch to the new version");
+    assert!(t["claude"]["program"].as_str().unwrap().contains("/2.1.333/"), "launches switch to the new version");
     let claude_dir = d.home.path().join("harnesses/claude");
     std::thread::sleep(Duration::from_millis(800));
     assert_eq!(d.run(&old)["status"], "running", "the old run is still going");
@@ -382,6 +382,6 @@ fn a_changed_pin_installs_the_new_version_and_removes_the_old_one_after_its_runs
         assert!(Instant::now() < deadline, "the old version was never removed; run is {}", d.run(&old)["status"]);
         std::thread::sleep(Duration::from_millis(100));
     }
-    assert!(claude_dir.join("2.1.312").exists());
+    assert!(claude_dir.join("2.1.333").exists());
     f.owner_untouched();
 }

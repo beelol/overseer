@@ -20,7 +20,7 @@ const tarEntries = entries => {
   return zlib.gzipSync(Buffer.concat([...blocks, Buffer.alloc(1024)]), { level: 1 });
 };
 const pins = { schema: 2, tools: {} };
-for (const [tool, version, reports, binary] of [['codex', '0.165.0-alpha.1.2', 'codex-cli 0.165.0-alpha.1.2', 'vendor/bin/codex'], ['claude', '2.1.311', '2.1.311 (Claude Code)', 'claude'], ['opencode', '1.19.6', '1.19.6', 'bin/opencode']]) {
+for (const [tool, version, reports, binary] of [['codex', '0.165.0-alpha.1.2', 'codex-cli 0.165.0-alpha.1.2', 'vendor/bin/codex'], ['claude', '2.1.332', '2.1.332 (Claude Code)', 'claude'], ['opencode', '1.19.6', '1.19.6', 'bin/opencode']]) {
   const name = `@fixture/${tool}-darwin-arm64`;
   const script = Buffer.from(`#!/bin/sh\nif [ "$1" = --version ]; then echo '${reports}'; exit 0; fi\nexit 0\n`);
   const bytes = tarEntries([['package/package.json', Buffer.from(JSON.stringify({ name, version, os: ['darwin'], cpu: ['arm64'] })), 0o644], [`package/${binary}`, script, 0o755], ['package/payload.bin', crypto.randomBytes(SIZES[tool]), 0o644]]);

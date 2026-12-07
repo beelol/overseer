@@ -137,6 +137,9 @@ pub fn launch_qualification(
         ("claude", "2.1.311 (Claude Code)") => {
             json!({"qualification":"codec","protocol":"claude-2.1.311"})
         }
+        ("claude", "2.1.332 (Claude Code)") => {
+            json!({"qualification":"codec","protocol":"claude-2.1.332"})
+        }
         ("claude", "2.1.288 (Claude Code)") => {
             json!({"qualification":"codec","protocol":"claude-2.1.288"})
         }

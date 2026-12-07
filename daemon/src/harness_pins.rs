@@ -855,7 +855,7 @@ mod tests {
         assert_eq!(pins.tools.keys().collect::<Vec<_>>(), vec!["antigravity", "claude", "codex", "opencode"]);
         assert_eq!(pins.tools["antigravity"].version, "1.5.21");
         assert_eq!(pins.tools["codex"].version, "0.165.0-alpha.1.2");
-        assert_eq!(pins.tools["claude"].version, "2.1.311");
+        assert_eq!(pins.tools["claude"].version, "2.1.332");
         assert_eq!(pins.tools["opencode"].version, "1.19.6");
         for tool in pins.tools.values() {
             assert!(tool.platforms.contains_key("darwin-arm64"), "{} has darwin-arm64", tool.name);

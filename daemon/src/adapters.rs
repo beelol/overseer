@@ -443,6 +443,7 @@ pub fn capabilities_for(harness: &str, version: Option<&str>) -> Value {
                 Some("2.1.288 (Claude Code)") => Some("claude-2.1.288"),
                 Some("2.1.306 (Claude Code)") => Some("claude-2.1.306"),
                 Some("2.1.311 (Claude Code)") => Some("claude-2.1.311"),
+                Some("2.1.332 (Claude Code)") => Some("claude-2.1.332"),
                 _ => None,
             };
             capabilities["native_pending_requests"] = json!(protocol.map_or_else(
@@ -455,7 +456,7 @@ pub fn capabilities_for(harness: &str, version: Option<&str>) -> Value {
                 "unqualified for this exact installed version"
             });
             capabilities["browser"] = json!("Claude in Chrome is installed-capable but site permission, navigation, screenshots and tab isolation remain unqualified");
-            if matches!(version, Some("2.1.306 (Claude Code)" | "2.1.311 (Claude Code)")) {
+            if matches!(version, Some("2.1.306 (Claude Code)" | "2.1.311 (Claude Code)" | "2.1.332 (Claude Code)")) {
                 capabilities["verification"] = json!("isolated localhost transport-qualified for typed approval; native Claude in Chrome/provider outcome remains unverified");
             }
         }
@@ -1055,7 +1056,7 @@ fn codex_app_error(message: &str, source: &Value) -> Norm {
 }
 
 /// The kind of a Claude Code failure, from the typed fields its stream-json frames carry only
-/// (Claude Code 2.1.311: the assistant error frame's `error`, `api_error`, `api_error_status`; the
+/// (Claude Code 2.1.311 and 2.1.332: the assistant error frame's `error`, `api_error`, `api_error_status`; the
 /// result's `terminal_reason`, `api_error`, `api_error_status`). `usage_limit_reached` is the
 /// account's own limit; `rate_limit` without it is the server's throttle (the schema says so).
 pub fn claude_error_class(v: &Value) -> &'static str {
@@ -1648,9 +1649,12 @@ pub fn parse_claude(v: &Value) -> Vec<Norm> {
             if let Some(err) = v["error"].as_str() {
                 let text = v["message"]["content"][0]["text"].as_str().unwrap_or(err).to_string();
                 let class = claude_error_class(v);
-                // The refusal carries the limit's own numbers (api_error_params.rate_limit_info):
-                // the same meter a rate_limit_event gives.
-                if let Some(info) = v["api_error_params"].get("rate_limit_info").filter(|i| i.is_object()) {
+                // The account's own limit carries its numbers (api_error_params.rate_limit_info):
+                // the same meter a rate_limit_event gives. Claude Code 2.1.332 also puts a
+                // rate_limit_info on model_requires_usage_credits, which its schema calls that one
+                // refusal's record, not the account's meter.
+                if let Some(info) = v["api_error_params"].get("rate_limit_info")
+                    .filter(|i| i.is_object() && v["api_error"] == "usage_limit_reached") {
                     out.push(Norm::Quota(json!({"type": "rate_limit_event", "rate_limit_info": info})));
                 }
                 out.push(Norm::Error { class: class.into(), message: truncate(&text, 2000), semantic_authority: class != "other" });
@@ -2367,6 +2371,21 @@ mod tests {
         }
     }
 
+    /// Claude Code 2.1.332 (its 429 branch for a model that needs usage credits) adds
+    /// `api_error_params.rate_limit_info` to `model_requires_usage_credits`, built as
+    /// `{status: "rejected", unifiedRateLimitFallbackAvailable: false, isUsingOverage: false, ...}`.
+    /// Its schema calls that one refusal's record, so it never becomes the account's meter.
+    #[test]
+    fn claude_credits_refusal_is_not_the_account_meter() {
+        let refusal = json!({"type":"assistant","message":{"content":[{"type":"text","text":"x"}]},
+            "error":"rate_limit","is_api_error_message":true,"api_error_status":429,
+            "api_error":"model_requires_usage_credits","api_error_params":{"rate_limit_info":{
+                "status":"rejected","unifiedRateLimitFallbackAvailable":false,"isUsingOverage":false,"errorCode":"credits_required"}}});
+        let norms = parse_claude(&refusal);
+        assert!(!norms.iter().any(|n| matches!(n, Norm::Quota(_))), "{norms:?}");
+        assert_eq!(errors(norms)[0].0, "credits_required");
+    }
+
     #[test]
     fn claude_rejected_native_meter_is_quota_authority() {
         let norms = parse_claude(&json!({"type":"rate_limit_event","rate_limit_info":{
@@ -3051,6 +3070,7 @@ mod ac274_native_vectors {
         for (harness, version, protocol) in [
             ("codex-app", "codex-cli 0.165.0-alpha.1.2", "codex-0.165.0-alpha.1.2"),
             ("claude", "2.1.311 (Claude Code)", "claude-2.1.311"),
+            ("claude", "2.1.332 (Claude Code)", "claude-2.1.332"),
         ] {
             assert_eq!(capabilities_for(harness, Some(version))["native_pending_requests"],
                 format!("qualified typed codec ({protocol})"));
@@ -3061,6 +3081,7 @@ mod ac274_native_vectors {
             ("claude", "2.1.307 (Claude Code)"),
             ("codex-app", "codex-cli 0.165.0-alpha.1.3"),
             ("claude", "2.1.312 (Claude Code)"),
+            ("claude", "2.1.337 (Claude Code)"),
         ] {
             assert_eq!(
                 capabilities_for(harness, Some(version))["native_pending_requests"],
@@ -3106,9 +3127,9 @@ mod ac274_native_vectors {
         let mut compared = 0;
         for case in cases.iter().filter(|case| case.get("answer").is_some()) {
             let versions = if case["harness"] == "claude" {
-                [Protocol::Claude21306, Protocol::Claude21311]
+                vec![Protocol::Claude21306, Protocol::Claude21311, Protocol::Claude21332]
             } else {
-                [Protocol::Codex0164, Protocol::Codex0165]
+                vec![Protocol::Codex0164, Protocol::Codex0165]
             };
             for current in versions {
                 assert_eq!(
@@ -3120,7 +3141,7 @@ mod ac274_native_vectors {
                 compared += 1;
             }
         }
-        assert_eq!(compared, 210);
+        assert_eq!(compared, 231);
     }
 
     #[test]
