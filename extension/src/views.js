@@ -158,11 +158,14 @@ class Model {
     for (const r of all.runs || []) if ((all.oversight || {})[r.id]?.role === 'overseer') this.hidden.add(r.task_id);
     const swarmTasks = new Set((all.runs || []).filter(r => r.swarm_membership && !r.parent_run_id)
       .map(r => r.task_id));
-    if (!this.hidden.size && !swarmTasks.size) return all;
+    // Accounts the owner hid leave every list and picker; lookups (profile) still name them.
+    const hiddenAccounts = new Set(all.hidden_accounts || []);
+    const profiles = hiddenAccounts.size ? (all.profiles || []).filter(p => !hiddenAccounts.has(p.id)) : all.profiles;
+    if (!this.hidden.size && !swarmTasks.size) return hiddenAccounts.size ? { ...all, profiles } : all;
     const excluded = new Set([...this.hidden, ...swarmTasks]);
     const runs = (all.runs || []).filter(r => !excluded.has(r.task_id));
     const used = new Set(runs.map(r => r.workspace_id));
-    return { ...all, tasks: (all.tasks || []).filter(t => !excluded.has(t.id)), runs, workspaces: (all.workspaces || []).filter(w => used.has(w.id) || !(all.runs || []).some(r => r.workspace_id === w.id)) };
+    return { ...all, profiles, tasks: (all.tasks || []).filter(t => !excluded.has(t.id)), runs, workspaces: (all.workspaces || []).filter(w => used.has(w.id) || !(all.runs || []).some(r => r.workspace_id === w.id)) };
   }
   // Activity includes Swarm members grouped elsewhere in the tree, but not the
   // private Overseer chat. Ordinary-list filtering must not hide running agents.
@@ -171,7 +174,7 @@ class Model {
   run(id) { return this.all.runs.find(r => r.id === id); }
   task(id) { return this.all.tasks.find(t => t.id === id); }
   workspace(id) { return this.all.workspaces.find(w => w.id === id); }
-  profile(id) { return this.state.profiles.find(p => p.id === id); }
+  profile(id) { return (this.all.profiles || []).find(p => p.id === id); }
   children(runId) { return this.all.runs.filter(r => r.parent_run_id === runId); }
   rootRun(run) { let r = run; const seen = new Set(); while (r?.parent_run_id && !seen.has(r.id)) { seen.add(r.id); r = this.run(r.parent_run_id); } return r; }
   descendants(runId) {
@@ -1043,7 +1046,19 @@ class AccountsProvider {
     // like this one uses too (the limit card's), so they can't drift.
     const rows = node ? node.rows : GroupWords.tree({ groups, accounts, providers, style, adds: true });
     if (!rows) return [];
-    return rows.map(row => {
+    // The accounts the owner hid, as one row at the end that shows them again.
+    const hidden = node ? [] : (this.model.hiddenAccounts || []);
+    const showHidden = hidden.length ? [{ kind: 'show-hidden', id: 'accounts-show-hidden', label: `Show hidden accounts (${hidden.length})`, icon: 'eye', children: [] }] : [];
+    return [...rows, ...showHidden].map(row => {
+      if (row.kind === 'show-hidden') {
+        const show = new vscode.TreeItem(row.label);
+        show.id = row.id;
+        show.iconPath = new vscode.ThemeIcon(row.icon);
+        show.command = { command: 'overseer.showHiddenAccounts', title: 'Show Hidden Accounts' };
+        show.tooltip = `Hidden: ${hidden.map(a => a.name).join(', ')}. Overseer doesn't use them until you show them again.`;
+        show.contextValue = 'accounts-hidden';
+        return { item: show, showHidden: true };
+      }
       if (row.kind === 'add-group') {
         const add = new vscode.TreeItem(row.label);
         add.id = row.id;
@@ -1106,7 +1121,7 @@ class AccountsProvider {
     const words = it => typeof it.tooltip === 'string' ? it.tooltip : String(it.tooltip?.value || '').replace(/\*\*|`/g, '');
     return this.getChildren(node).map(n => {
       const it = n.item;
-      const kind = n.group ? 'group' : n.account ? 'account' : n.provider ? 'provider' : n.addGroup ? 'add-group' : n.addAccount ? 'add-account' : 'row';
+      const kind = n.group ? 'group' : n.account ? 'account' : n.provider ? 'provider' : n.addGroup ? 'add-group' : n.addAccount ? 'add-account' : n.showHidden ? 'show-hidden' : 'row';
       const themed = it.iconPath && typeof it.iconPath.id === 'string';
       const row = { id: it.id, kind, label: String(it.label), description: it.description || '', title: words(it),
         ...(themed ? { icon: it.iconPath.id } : {}),
@@ -1127,6 +1142,8 @@ class AccountsProvider {
         if (/-on$/.test(c)) menu.push({ id: 'overseer.turnAccountOff', label: 'Turn Account Off' });
         if (/-off$/.test(c)) menu.push({ id: 'overseer.turnAccountOn', label: 'Turn Account On' });
         if (/profile-isolated/.test(c)) menu.push('sep', { id: 'overseer.removeAccount', label: 'Remove Account…' });
+        // This computer's sign-in is never removed or signed out: it can only be hidden.
+        if (/^profile-system/.test(c)) menu.push('sep', { id: 'overseer.hideAccount', label: 'Hide Account' });
         row.drag = true; row.drop = true;
       } else if (n.group) {
         actions.push({ id: 'overseer.renameAccountGroup', icon: 'edit', label: 'Rename Group' });

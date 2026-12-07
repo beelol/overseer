@@ -1230,7 +1230,12 @@ async function activate(context) {
 
   async function refreshAccounts() {
     await model.refresh();
-    try { const list = await client.request('account.list'); model.accounts = list.accounts.map(a => ({ ...a, name: accountName(a) })); model.providers = list.providers; } catch (e) { say('account.list: ' + e.message); }
+    try {
+      const list = await client.request('account.list');
+      model.accounts = list.accounts.map(a => ({ ...a, name: accountName(a) }));
+      model.hiddenAccounts = (list.hidden_accounts || []).map(a => ({ ...a, name: accountName(a) }));
+      model.providers = list.providers;
+    } catch (e) { say('account.list: ' + e.message); }
     await Promise.all(model.state.profiles.map(async p => {
       try {
         const before = model.profileStatus.get(p.id), now = await client.request('profile.status', { id: p.id });
@@ -1427,6 +1432,30 @@ async function activate(context) {
       const ok = await vscode.window.showWarningMessage(`Remove the account ${p.name}?`, { modal: true, detail: 'Its own credential folder is deleted. Runs keep their history. No other account, and no desktop-app login, is affected.' }, 'Remove Account');
       if (ok !== 'Remove Account') return;
       await client.request('account.remove', { id: p.id });
+      await refreshAccounts();
+    })),
+    // This computer's sign-in can't be removed (the desktop app owns it): the owner hides it.
+    // Hiding never signs it out and never stops an agent already running on it.
+    vscode.commands.registerCommand('overseer.hideAccount', guard(async arg => {
+      const p = await accountArg(arg, 'Hide which account?', p => p.is_system); if (!p) return;
+      const running = model.all.runs.filter(r => r.profile_id === p.id && ACTIVE.has(r.status)).length;
+      const detail = ['Overseer won\'t use this account until you show it again, from Show hidden accounts in Accounts.',
+        'Its sign-in in the desktop app stays as it is.',
+        running ? `The ${running === 1 ? 'agent' : `${running} agents`} running on it keep${running === 1 ? 's' : ''} going.` : ''].filter(Boolean).join(' ');
+      const ok = await vscode.window.showWarningMessage(`Hide the account ${accountName(p)}?`, { modal: true, detail }, 'Hide Account');
+      if (ok !== 'Hide Account') return;
+      await client.request('account.set_hidden', { id: p.id, hidden: true });
+      await refreshAccounts();
+    })),
+    vscode.commands.registerCommand('overseer.showHiddenAccounts', guard(async () => {
+      await refreshAccounts();
+      const hidden = model.hiddenAccounts || [];
+      if (!hidden.length) { vscode.window.showInformationMessage('No account is hidden.'); return; }
+      const all = hidden.length > 1 ? [{ label: 'All hidden accounts', ids: hidden.map(a => a.id) }] : [];
+      const picked = await vscode.window.showQuickPick([...all, ...hidden.map(a => ({ label: a.name, description: a.account?.email || '', ids: [a.id] }))],
+        { title: 'Show a hidden account again', placeHolder: 'Overseer can use it again once it is shown' });
+      if (!picked) return;
+      for (const id of picked.ids) await client.request('account.set_hidden', { id, hidden: false });
       await refreshAccounts();
     })),
     vscode.commands.registerCommand('overseer.signIn', guard(async arg => signIn(arg?.profile?.id || (await vscode.window.showQuickPick(model.state.profiles.map(p => ({ label: p.name, id: p.id }))))?.id))),
