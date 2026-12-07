@@ -964,6 +964,10 @@ export interface EventPayloads {
     is_error?: boolean | null;
     output?: unknown | null;
     status?: string | null;
+    exit_code?: number | null;
+  };
+  worktree_base: {
+    summary: string;
   };
   file_activity: {
     paths: Array<string>;
@@ -2211,6 +2215,13 @@ export interface Methods {
   "auto.mode.get": { class: 'mac_only'; params: unknown; result: unknown };
   /** Turn Auto Mode on or off. The Mac only: Auto routing and Swarm come to the phone later (the partial merge, AC-204). */
   "auto.mode.set": { class: 'mac_only'; params: unknown; result: unknown };
+  /** What an Antigravity account offers (models, thought levels, plan), as agy last answered; null until it has answered once. */
+  "antigravity.catalog": { class: 'read'; params: {
+    profile_id: string;
+  }; result: {
+    profile_id: string;
+    catalog?: unknown | null;
+  } };
   /** An account's own model list, each model with its efforts (Codex: the list it last reported; Claude Code: its documented aliases). */
   "auto.models.list": { class: 'read'; params: {
     profile_id: string;
@@ -2813,6 +2824,7 @@ export const METHOD_CLASS = {
   "auto.dispatch": 'mac_only',
   "auto.mode.get": 'mac_only',
   "auto.mode.set": 'mac_only',
+  "antigravity.catalog": 'read',
   "auto.models.list": 'read',
   "auto.models.refresh": 'mac_only',
   "auto.opencode.local.inspect": 'mac_only',
