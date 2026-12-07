@@ -84,7 +84,7 @@ precedence = "override"
 SPDX-FileCopyrightText = ["2018+ MarkedJS (https://github.com/markedjs/)", "2011-2018 Christopher Jeffrey (https://github.com/chjj/)", "STATION 42 INTERACTIVE LLC"]
 SPDX-License-Identifier = "MIT"
 
-# DOMPurify 3.4.17 (https://github.com/cure53/DOMPurify); its build includes regenerator-runtime.
+# DOMPurify 3.5.1 (https://github.com/cure53/DOMPurify); its build includes regenerator-runtime.
 [[annotations]]
 path = ["extension/media/vendor/purify.min.js", "extension/media/vendor/licenses/dompurify-LICENSE.txt"]
 precedence = "override"
