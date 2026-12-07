@@ -96,6 +96,7 @@ impl Daemon {
         }
         if let Some(exit) = ended_early {
             // It finished without asking for a code: already signed in, or it failed.
+            crate::daemon::forget_sign_in(id);
             let status = self.profile_status(id)?;
             self.emit(None, None, "profile", "daemon", "exact", json!({"profile_id": id, "action": "login", "exit": exit, "logged_in": status["logged_in"]}))?;
             return Ok(json!({"profile_id": id, "finished": true, "exit": exit, "logged_in": status["logged_in"], "output": crate::redact::redact(&strip_ansi(&lines.join("\n")))}));
@@ -122,6 +123,7 @@ impl Daemon {
                     Err(_) => break None,
                 }
             };
+            crate::daemon::forget_sign_in(&profile_id);
             let logged_in = daemon.profile_status(&profile_id).ok().map(|s| s["logged_in"].clone()).unwrap_or(Value::Null);
             let _ = daemon.emit(None, None, "profile", "daemon", "exact", json!({"profile_id": profile_id, "action": "login", "exit": exit, "logged_in": logged_in, "timed_out": exit.is_none()}));
         });

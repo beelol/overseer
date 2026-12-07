@@ -134,3 +134,69 @@ fn a_claude_account_shows_the_plan_claude_code_names_in_its_own_record() {
     assert_eq!(shown["plan"], "Ultra", "{shown}");
     assert_eq!(shown["label"], "Claude Ultra · sam…@work.example");
 }
+
+/// This computer's Claude sign-in expired: Claude Code's `auth status --json` says `"loggedIn":
+/// false` (its real 2.1.332 answer, fixtures/claude-config) while its `.claude.json` still holds
+/// the old account's record. It reads "Not signed in" (no email, its first label again), and a
+/// task Overseer starts goes to a signed-in account instead. A label the owner gave it stays.
+#[test]
+fn an_expired_claude_sign_in_reads_not_signed_in_and_is_not_picked() {
+    let lab = lab();
+    let d = &lab.d;
+    lab.sign_in("system-claude", "samuel:max:samuel@work.example");
+    assert_eq!(d.call("profile.status", json!({"id": "system-claude"}))["logged_in"], true);
+    assert_eq!(lab.account("system-claude")["label"], "Claude Max · sam…@work.example");
+    // The login expires: its credential is gone, its account record stays.
+    let folder = std::path::PathBuf::from(d.call("profile.login_command", json!({"id": "system-claude"}))["env"]["CLAUDE_CONFIG_DIR"].as_str().unwrap());
+    std::fs::copy(fixture("claude-config/oauth-account-2.1.311.json"), folder.join(".claude.json")).unwrap();
+    std::fs::remove_file(folder.join(".fixture-login.json")).unwrap();
+    let status = d.call("profile.status", json!({"id": "system-claude"}));
+    assert_eq!(status["logged_in"], false, "{status}");
+    let mac = lab.account("system-claude");
+    assert_eq!((mac["label"].as_str(), mac["name"].as_str(), mac["email"].as_str(), mac["plan"].as_str()), (Some("Claude"), Some("Claude"), None, None), "{mac}");
+    assert_eq!(mac["tip"], "This computer's sign-in");
+    assert!(!mac.to_string().contains("sam"), "{mac}");
+
+    // A task Overseer starts takes a signed-in Claude account, not the expired one.
+    let work = d.call("account.create", json!({"provider": "anthropic", "name": "Work Claude"}))["account"]["id"].as_str().unwrap().to_string();
+    lab.sign_in(&work, "worker:team:worker@acme.example");
+    assert_eq!(d.call("profile.status", json!({"id": work}))["logged_in"], true);
+    let files = tmp();
+    let repo = repo(&files.path().join("repo"));
+    let started = d.call("task.create", json!({"repo": repo, "harness": "claude", "prompt": "say hi", "title": "o", "started_by": "overseer"}));
+    let run = run_id(&started);
+    assert_eq!(d.run(&run)["profile_id"], work.as_str());
+    d.wait_done(&run, 30);
+
+    // Signed in again: named by its email again. Renamed by the owner, it keeps that label signed out.
+    lab.sign_in("system-claude", "samuel:max:samuel@work.example");
+    d.call("profile.status", json!({"id": "system-claude"}));
+    assert_eq!(lab.account("system-claude")["name"], "sam…@work.example");
+    d.call("profile.rename", json!({"id": "system-claude", "name": "Personal"}));
+    std::fs::remove_file(folder.join(".fixture-login.json")).unwrap();
+    assert_eq!(d.call("profile.status", json!({"id": "system-claude"}))["logged_in"], false);
+    let renamed = lab.account("system-claude");
+    assert_eq!((renamed["label"].as_str(), renamed["email"].as_str()), (Some("Claude · Personal"), None), "{renamed}");
+}
+
+/// Every client asks for every account's status often: Overseer asks Claude Code once, and again
+/// only when its sign-in files changed (here, a sign-out).
+#[test]
+fn claude_is_asked_for_its_sign_in_once_until_its_files_change() {
+    let t = tmp();
+    let sys = t.path().join("desktop-home");
+    std::fs::create_dir_all(sys.join(".claude")).unwrap();
+    let counter = t.path().join("auth-reads");
+    let cli = fixture("fake-harness/claude-fixture.js");
+    let d = Daemon::start(&[("OVERSEER_CLAUDE_PATH", &cli), ("OVERSEER_TEST_SYSTEM_HOME", sys.to_str().unwrap()),
+        ("OVERSEER_HARNESS_ENV_PASSTHROUGH", "CLAUDE_FIXTURE_AUTH_COUNTER_FILE"), ("CLAUDE_FIXTURE_AUTH_COUNTER_FILE", counter.to_str().unwrap())]);
+    let reads = || std::fs::read_to_string(&counter).map(|n| n.trim().parse::<u32>().unwrap()).unwrap_or(0);
+    let before = reads();
+    for _ in 0..5 {
+        assert_eq!(d.call("profile.status", json!({"id": "system-claude"}))["logged_in"], true);
+    }
+    assert_eq!(reads() - before, 1, "one read for five status calls");
+    std::fs::write(sys.join(".claude/signed-out"), "synthetic").unwrap();
+    assert_eq!(d.call("profile.status", json!({"id": "system-claude"}))["logged_in"], false);
+    assert_eq!(reads() - before, 2);
+}

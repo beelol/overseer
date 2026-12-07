@@ -21,6 +21,40 @@ use tokio::sync::broadcast;
 /// When each Codex profile's account was last read with Codex's own `account/read`, and for which
 /// login (AC-235).
 static CODEX_ACCOUNT_READS: std::sync::OnceLock<Mutex<HashMap<String, (i64, String)>>> = std::sync::OnceLock::new();
+/// Claude Code's last `auth status --json` answer per account: when it was read, what its sign-in
+/// files looked like then (`claude_sign_in_files`), and the answer. Every client asks for every
+/// account's status often; Overseer starts Claude Code for it at most once per
+/// `CLAUDE_SIGN_IN_FRESH_MS`, or again once those files changed (a sign-in or sign-out anywhere),
+/// Overseer signed it in or out, or a turn failed with a typed authentication error
+/// (`forget_sign_in`).
+static CLAUDE_SIGN_IN_READS: std::sync::OnceLock<Mutex<HashMap<String, (i64, u64, String)>>> = std::sync::OnceLock::new();
+const CLAUDE_SIGN_IN_FRESH_MS: i64 = 30_000;
+
+/// A digest of the names, sizes and change times of an account's Claude Code files: its account
+/// record (`.claude.json`) and the files directly in its config folder. Claude Code changes them
+/// when it signs in or out; they are only looked at, never read.
+fn claude_sign_in_files(env: &BTreeMap<String, String>) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut digest = std::collections::hash_map::DefaultHasher::new();
+    let folder = env.get("CLAUDE_CONFIG_DIR").filter(|d| !d.is_empty()).map(std::path::PathBuf::from)
+        .or_else(|| env.get("HOME").cloned().or_else(|| std::env::var("HOME").ok()).map(|h| Path::new(&h).join(".claude")));
+    let mut seen: Vec<(std::ffi::OsString, u64, Option<std::time::SystemTime>)> = folder.iter()
+        .filter_map(|dir| std::fs::read_dir(dir).ok()).flatten().flatten()
+        .filter_map(|entry| entry.metadata().ok().filter(|m| m.is_file()).map(|m| (entry.file_name(), m.len(), m.modified().ok())))
+        .collect();
+    if let Some(record) = crate::accounts::claude_json_path(env) {
+        let meta = std::fs::metadata(&record).ok();
+        seen.push((record.into_os_string(), meta.as_ref().map_or(0, |m| m.len()), meta.and_then(|m| m.modified().ok())));
+    }
+    seen.sort();
+    seen.hash(&mut digest);
+    digest.finish()
+}
+
+/// The account's last sign-in answer is old: the next status read asks its harness again.
+pub(crate) fn forget_sign_in(profile_id: &str) {
+    CLAUDE_SIGN_IN_READS.get_or_init(Default::default).lock().unwrap().remove(profile_id);
+}
 
 pub const ACTIVE: &[&str] = &["queued", "starting", "running", "waiting_for_user", "waiting_for_connection", "waiting_for_memory"];
 const RAW_SEGMENTS_KEPT: u64 = 4;
@@ -905,6 +939,7 @@ impl Daemon {
             _ => bail!("logout for {} is done with its own auth command", profile.harness),
         };
         let out = run_with_env(&program, &args, &Self::profile_env(&profile))?;
+        forget_sign_in(id);
         self.emit(None, None, "profile", "daemon", "exact", json!({"profile_id": id, "action": "logout", "exit": out.0}))?;
         Ok(json!({"exit": out.0, "output": redact(&out.1)}))
     }
@@ -930,6 +965,27 @@ impl Daemon {
             }
         }
         if changed {
+            self.emit(None, None, "profile", "daemon", "exact", json!({"profile_id": id, "action": "account"}))?;
+        }
+        Ok(())
+    }
+
+    /// A harness said in a typed field that this account is signed out: it keeps no email or plan,
+    /// and this computer's sign-in, when Overseer named it by the email it was signed in to, goes
+    /// back to its first label (its provider's name), so it reads "Not signed in" like any account
+    /// that never signed in. A label the owner gave it stays.
+    fn record_signed_out(&self, id: &str) -> Result<()> {
+        let was: Option<String> = self.store.lock().unwrap().conn
+            .query_row("SELECT email FROM account_shown WHERE profile_id=?1", rusqlite::params![id], |r| r.get::<_, Option<String>>(0))
+            .optional()?.flatten();
+        self.record_account(id, None, None)?;
+        let profile = self.profile(id)?;
+        let first = crate::accounts::provider_words(&profile.harness);
+        // Overseer's own label for it is the email it was signed in to, shortened (`short_email`).
+        let named_by_email = was.as_deref() == Some(profile.name.as_str())
+            || crate::accounts::short_email(&profile.name).as_deref() == Some(profile.name.as_str());
+        if profile.is_system && named_by_email && profile.name != first {
+            self.store.lock().unwrap().rename_profile(id, first)?;
             self.emit(None, None, "profile", "daemon", "exact", json!({"profile_id": id, "action": "account"}))?;
         }
         Ok(())
@@ -1049,7 +1105,19 @@ impl Daemon {
                 }
             }
             "claude" => {
-                let (_, out) = run_with_env(&program, &["auth", "status"], &env)?;
+                let record = claude_sign_in_files(&env);
+                let cached = CLAUDE_SIGN_IN_READS.get_or_init(Default::default).lock().unwrap().get(id)
+                    .filter(|(at, was, _)| now() - at < CLAUDE_SIGN_IN_FRESH_MS && *was == record).map(|(_, _, out)| out.clone());
+                let out = match cached {
+                    Some(out) => out,
+                    None => {
+                        // Exit 1 when signed out, with the same JSON: the JSON says which.
+                        let (_, out) = run_with_env(&program, &["auth", "status", "--json"], &env)?;
+                        // As the files are after the read: a first read can create the account record.
+                        CLAUDE_SIGN_IN_READS.get_or_init(Default::default).lock().unwrap().insert(id.to_string(), (now(), claude_sign_in_files(&env), out.clone()));
+                        out
+                    }
+                };
                 let parsed: Value = serde_json::from_str(&out).unwrap_or(Value::Null);
                 let logged = parsed["loggedIn"].as_bool().unwrap_or(false);
                 result["logged_in"] = json!(logged);
@@ -1069,6 +1137,10 @@ impl Daemon {
                     let plan = crate::accounts::claude_json_path(&env).and_then(|path| crate::accounts::claude_plan_display(&path))
                         .or_else(|| crate::auto_collect::bounded_plan(parsed.get("subscriptionType")));
                     self.record_account(id, email, plan.as_deref())?;
+                } else if parsed["loggedIn"] == false {
+                    // Claude Code says in its own typed field that it is signed out (or its login
+                    // expired): its leftover account record no longer names this account.
+                    self.record_signed_out(id)?;
                 } else {
                     self.record_account(id, None, None)?;
                 }
@@ -4939,7 +5011,10 @@ impl Daemon {
                 }
                 continue;
             }
-            if p.is_system || self.profile_status(&p.id).is_ok_and(|s| s["logged_in"] == true) { return Ok(p); }
+            // This computer's sign-in is taken unless its harness says in a typed field that it is
+            // signed out (Claude Code's `auth status --json`); any other account only when signed in.
+            let signed_out = || p.harness == "claude" && self.profile_status(&p.id).is_ok_and(|s| s["logged_in"] == false);
+            if (p.is_system && !signed_out()) || (!p.is_system && self.profile_status(&p.id).is_ok_and(|s| s["logged_in"] == true)) { return Ok(p); }
         }
         if let Some(e) = refused { return Err(e.into()); }
         let names: Vec<String> = { let store = self.store.lock().unwrap(); crate::account_groups::groups(&store.conn)?.into_iter().filter(|g| groups.contains(&g.id)).map(|g| g.name).collect() };
