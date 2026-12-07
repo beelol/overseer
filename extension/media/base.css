@@ -99,6 +99,21 @@ button.chip:hover:not(:disabled) { border-color: var(--ov-border-strong); backgr
 .atree-row.dim .plan-tag, .atree-row.dim .account-email { opacity: 0.55; }
 /* An account's label keeps its room (up to 60% of the row); its email gives way first. */
 .atree-row:has(> .account-email) > .atree-label { flex-shrink: 0; max-width: 60%; }
+/* An account's usage limits on a short second line under its name (ui.usageChips): the first line
+   keeps the label, plan chip and email rules above. */
+.atree-row.has-usage { align-items: flex-start; padding-top: 2px; padding-bottom: 2px; }
+.atree-row.has-usage > .atree-twistie { height: 18px; }
+.atree-row.has-usage > .atree-check, .atree-row.has-usage > .atree-icon { margin-top: 2px; }
+.atree-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.atree-line { display: flex; align-items: center; min-width: 0; min-height: 18px; }
+.atree-line:has(> .account-email) > .atree-label { flex-shrink: 0; max-width: 60%; }
+.atree-row.dim .usage-chips { opacity: 0.55; }
+/* One outlined chip per window the harness reports, in the plan chip's shape but the muted colour;
+   near its limit, the waiting colour. They wrap rather than being cut. */
+.usage-chips { display: flex; flex-wrap: wrap; gap: 2px var(--ov-space-1); min-width: 0; color: var(--ov-muted); font-size: var(--ov-font-xs); line-height: 16px; }
+.usage-tag { flex: none; padding: 0 var(--ov-space-2); border: 1px solid var(--ov-border-strong, var(--ov-border)); border-radius: var(--ov-radius-pill); white-space: nowrap; }
+.usage-tag[data-near] { color: var(--ov-waiting); border-color: currentColor; }
+.usage-note { flex: none; white-space: nowrap; }
 .atree-picked { margin-left: auto; padding-left: var(--ov-space-2); color: var(--ov-accent); flex: none; }
 .atree-row.dim .atree-label, .atree-row.dim .atree-icon, .atree-row.dim .atree-desc { opacity: 0.55; }
 .atree-actions { display: none; margin-left: auto; padding-left: 4px; gap: 2px; flex: none; }

@@ -8,6 +8,7 @@
 //
 // A row: { id, kind, label, description?, title?, icon?, logo? (provider id), dim?,
 //   plan?, email? (an account's plan chip and gray email, ui.accountTail),
+//   usage? (an account's usage reading, drawn under its name by ui.usageChips),
 //   check?: { checked, disabled?, label? }, children?: [row], pickable?, selected?,
 //   actions?: [{ id, icon, label }] (inline buttons), menu?: [{ id, label } | 'sep'],
 //   drag?, drop?, data? }
@@ -55,12 +56,24 @@
         }
         const mark = ui.icon(r.icon || 'blank', 'sm');
         mark.classList?.add('atree-icon');
-        row.append(mark, el('span', 'atree-label', r.label));
         // An account: its plan chip, then what a checkbox can't say, then its email in gray at the end.
+        const line = [el('span', 'atree-label', r.label)];
         const tail = r.kind === 'account' ? ui.accountTail({ plan: r.plan, email: r.email }) : [];
-        if (tail[0] && tail[0].classList.contains('plan-tag')) row.append(tail.shift());
-        if (r.description) row.append(el('span', 'atree-desc', r.description));
-        row.append(...tail);
+        if (tail[0] && tail[0].classList.contains('plan-tag')) line.push(tail.shift());
+        if (r.description) line.push(el('span', 'atree-desc', r.description));
+        line.push(...tail);
+        row.append(mark);
+        const usage = r.kind === 'account' && r.usage ? ui.usageWords(r.usage) : '';
+        if (usage) {
+          // Its usage limits on a short second line under that one (ui.usageChips), so the numbers
+          // never take the name's or the email's room.
+          const main = el('span', 'atree-main'), first = el('span', 'atree-line');
+          first.append(...line);
+          main.append(first, ui.usageChips(r.usage));
+          row.append(main);
+          row.classList.add('has-usage');
+          row.dataset.usage = usage;
+        } else row.append(...line);
         if (r.selected) row.append(ui.icon('check', 'sm atree-picked'));
         const tools = el('span', 'atree-actions');
         for (const a of r.actions || []) {
@@ -77,7 +90,7 @@
         }
         if (tools.children.length) row.append(tools);
         row.title = r.title || (r.description ? `${r.label}: ${r.description}` : r.label);
-        row.setAttribute('aria-label', [r.label, r.check ? (r.check.checked ? 'checked' : 'unchecked') : '', r.plan || '', r.description || '', r.email || ''].filter(Boolean).join(', '));
+        row.setAttribute('aria-label', [r.label, r.check ? (r.check.checked ? 'checked' : 'unchecked') : '', r.plan || '', r.description || '', usage, r.email || ''].filter(Boolean).join(', '));
         row.addEventListener('click', () => {
           focus(row);
           if (r.pickable && opts.onPick) opts.onPick(r);
