@@ -5124,9 +5124,9 @@ Used by:
 - <a id="rust-rustversion-1.0.23"></a>rustversion 1.0.23
 - <a id="rust-ryu-1.0.23"></a>ryu 1.0.23
 - <a id="rust-semver-1.0.28"></a>semver 1.0.28
-- <a id="rust-serde-1.0.229"></a>serde 1.0.229
-- <a id="rust-serde_core-1.0.229"></a>serde_core 1.0.229
-- <a id="rust-serde_derive-1.0.229"></a>serde_derive 1.0.229
+- <a id="rust-serde-1.0.230"></a>serde 1.0.230
+- <a id="rust-serde_core-1.0.230"></a>serde_core 1.0.230
+- <a id="rust-serde_derive-1.0.230"></a>serde_derive 1.0.230
 - <a id="rust-serde_json-1.0.157"></a>serde_json 1.0.157
 - <a id="rust-shlex-1.3.0"></a>shlex 1.3.0
 - <a id="rust-shlex-2.0.1"></a>shlex 2.0.1
