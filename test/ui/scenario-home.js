@@ -71,21 +71,6 @@ const { initialSettings, runSettings } = require('./settings-qualification');
     check('home shows the conversation with Overseer above the composer, whose target is the remembered "Start directly" (AC-236)', target === 'agent', { target });
     // A task typed at home starts an agent with no Overseer turn, and its card appears.
     await focusTask();
-    // The started card precedes the host's asynchronous select/layout work.
-    // Observe its final direct-reply message before issuing a new palette command;
-    // reply DOM focus alone is not a completion receipt for that host operation. The start's final
-    // message is focus('chat', { restoreOnly: true }) (command-center.js 'start').
-    await home.eval(`(() => {
-      const receipt = window.__homeDirectLaunch = { runId: undefined, ready: false };
-      function receive(e) {
-        const m = e.data;
-        if (m?.type === 'notice' && m.scope === 'composer' && m.kind === 'started') receipt.runId = m.runId;
-        if (receipt.runId && m?.type === 'focus' && m.target === 'chat') {
-          receipt.ready = true; window.removeEventListener('message', receive);
-        }
-      }
-      window.addEventListener('message', receive);
-    })()`);
     await cdp.type('tidy the docs'); await delay(200); await cdp.key('Enter');
     let started;
     for (let i = 0; i < 60 && !(started = runs().find(r => r.title.startsWith('tidy the docs'))); i++) await delay(250);
@@ -95,14 +80,15 @@ const { initialSettings, runSettings } = require('./settings-qualification');
     check('the start appears in the conversation as a card', true);
     for (let i = 0; i < 60 && runs().find(r => r.id === started.id).status !== 'completed'; i++) await delay(250);
     runSettings(s, result, started.id);
-    // The start opened the agent's chat (AC-59); home is one command away (Overseer: New Agent).
+    // The start opened the agent in its Agent view (AC-59); the composer is one command away (Overseer: New Agent).
     const goHome = async () => {
       // Navigation setup awaits the actual host command once. The keyboard-only
       // composer, picker and correction assertions below still use real input.
       await s.hostProbe.command('overseer.newAgent');
       await home.waitFor(`document.body.dataset.mode === 'composer' && !!document.querySelector('#task')`, 8000);
     };
-    await home.waitFor(`window.__homeDirectLaunch?.ready && window.__homeDirectLaunch.runId === ${JSON.stringify(started.id)}`, 15000);
+    // The host's work for the start ends with the agent shown in its Agent view.
+    await s.agentView(started.id);
     await home.eval('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
     await goHome();
 
@@ -186,11 +172,9 @@ const { initialSettings, runSettings } = require('./settings-qualification');
     await cdp.type('what is the plan for the docs?'); await delay(200); await cdp.key('Enter');
     let mistaken;
     for (let i = 0; i < 60 && !(mistaken = runs().find(r => r.title.startsWith('what is the plan'))); i++) await delay(250);
-    // task.create can appear before the automatic direct-chat navigation arrives.
-    // Observe that expected navigation before returning Home, so a late launch
-    // message cannot replace the composer during native keyboard traversal.
-    await home.waitFor(`document.body.dataset.mode === 'chat' && window.__overseer.selected() === ${JSON.stringify(mistaken.id)}`,20000);
-    await home.waitFor(`document.hasFocus() && document.activeElement?.id === 'prompt'`,15000);
+    // task.create can appear before the host shows the agent. Observe that before going back to
+    // the composer, so it cannot take the keyboard during native keyboard traversal.
+    await s.agentView(mistaken.id);
     await goHome();
     await home.waitFor(`[...document.querySelectorAll('#home-conv .card')].some(c => c.dataset.kind === 'started' && /what is the plan/.test(c.textContent))`, 20000);
     await home.eval(`[...document.querySelectorAll('#home-conv .card[data-kind="started"]')].pop()?.scrollIntoView({ block: 'center' })`); await delay(200);

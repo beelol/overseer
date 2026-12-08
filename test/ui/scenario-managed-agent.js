@@ -155,16 +155,14 @@ with sqlite3.connect(sys.argv[1]) as db:
     check('switching agents and returning retains the original agent draft only', await review.eval(`document.body.dataset.runId === ${JSON.stringify(made.run.id)}`));
     await review.eval(`document.querySelector('#view-mode [data-view="audit"]').click()`);
     await home.eval(`window.overseerApi.postMessage({type:'start',form:${JSON.stringify({ repo, harness: 'generic', mode: 'worktree', program: '/bin/echo', args: '["direct fixture"]', prompt: 'Direct task', title: 'Direct task' })}})`);
-    await home.waitFor(`window.__overseer.mode() === 'chat'`, 20000);
-    check('explicit direct-agent launch still uses its primary chat', await home.eval(`window.__overseer.mode()`) === 'chat');
-    const directRun = await home.eval(`window.__overseer.selected()`);
-    const directState = s.ctl('state');
-    const launched = directState.runs.find(run => run.id === directRun);
-    check('primary chat is bound to the actual explicitly launched direct task', !!launched && launched.harness === 'generic' && directState.tasks.some(task => task.id === launched.task_id && task.title === 'Direct task'), { runId: directRun });
+    const launched = await until(() => s.ctl('state').runs.find(run => run.title === 'Direct task' || s.ctl('state').tasks.some(task => task.id === run.task_id && task.title === 'Direct task')), Boolean, 20000, 200);
+    const directRun = launched?.id;
+    const directView = directRun && await s.agentView(directRun).catch(() => null);
+    check('an agent started from the composer opens in its Agent view; Overseer chat stays Overseer\'s', !!directView && launched.harness === 'generic' && await home.eval(`window.__overseer.mode()`) === 'composer', { runId: directRun });
     await s.selectAgent('Managed audit', { settle: 500 });
     review = await cdp.webview(probe, 15000);
     await review.waitFor(`document.body.dataset.view === 'chat'`, 10000);
-    check('inspecting a managed agent also preserves deliberate direct-agent primary chat', await home.eval(`window.__overseer.mode()`) === 'chat' && await home.eval(`window.__overseer.selected()`) === directRun);
+    check('picking another agent leaves Overseer chat as it is', await home.eval(`window.__overseer.mode()`) === 'composer');
     await s.screenshot('managed-agent-selected');
   } catch (error) {
     result.error = error.message;

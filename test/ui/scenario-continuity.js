@@ -210,14 +210,15 @@ const G = 2 ** 30;
     const localDone = localRun && await waitStatus(localRun.id, /completed|failed/);
     const ws = localRun && s.ctl('state').workspaces.find(w => w.id === localRun.workspace_id);
     const wrote = ws && fs.existsSync(path.join(ws.path, 'local.txt')) ? fs.readFileSync(path.join(ws.path, 'local.txt'), 'utf8') : null;
-    const modelNote = await dash.waitFor(`[...document.querySelectorAll('#conv .cont-note')].map(n => n.textContent).find(t => /^Local model/.test(t)) || null`, 20000).catch(() => null);
+    const primary = dash; // Overseer chat stays Overseer's; the started agent's chat is in its Agent view.
+    const localChat = localRun && await agentChat(localRun.id);
+    const modelNote = localChat && await localChat.waitFor(`[...document.querySelectorAll('#conv .cont-note')].map(n => n.textContent).find(t => /^Local model/.test(t)) || null`, 20000).catch(() => null);
     const localMode = localRun && s.ctl('permission.run_mode', { run_id: localRun.id });
     check('a local agent started from the composer runs in Auto, the default mode, and completes the write check without asking, with the network fixture off', localDone === 'completed' && !asked && localMode?.mode === 'auto' && wrote === 'hello from the composer\n' && state(localRun.id).profile_id === 'local-ollama' && state(localRun.id).model === 'ollama/qwen3-coder:30b-64k', { status: localDone, asked, mode: localMode, wrote, model: localRun && state(localRun.id).model });
     check('its chat names the local model, its context and its size', /Local model qwen3-coder:30b at a 64k context · 24.3 GiB\./.test(modelNote || ''), modelNote);
     await s.screenshot('local-run-dark');
-    const primary= dash;
-    await primary.waitFor(`document.body.dataset.mode==='chat' && !!document.getElementById('prompt')`,10000);
-    await primary.eval(`const field=document.getElementById('prompt');field.value='Keep direct local draft';field.dispatchEvent(new Event('input',{bubbles:true}));`);
+    await primary.waitFor(`document.body.dataset.mode==='composer' && !!document.getElementById('task')`,10000);
+    await primary.eval(`const field=document.getElementById('task');field.value='Keep direct local draft';field.dispatchEvent(new Event('input',{bubbles:true}));`);
 
     // ---- Transition to local (AC-91): both chats, the side bar folds the predecessor ----
     behave('network', 'ok');
@@ -233,7 +234,7 @@ const G = 2 ** 30;
     // The predecessor tab shares this title. Select the successor frame by its switch card.
     dash = await agentChat(successor);
     await dash.waitFor(`!!document.querySelector('#conv .switch-card[data-reason="overseer"], #conv .switch-card[data-reason="offline"]')`,15000);
-    check('managed local successor leaves the direct primary chat and draft intact',await primary.eval(`window.__overseer.mode()==='chat' && document.getElementById('prompt').value==='Keep direct local draft'`));
+    check('a local successor leaves Overseer chat and the draft in it intact',await primary.eval(`window.__overseer.mode()==='composer' && document.getElementById('task').value==='Keep direct local draft'`));
     const opened = await dash.waitFor(`({ notes: [...document.querySelectorAll('#conv .cont-note')].map(n => n.textContent), cards: [...document.querySelectorAll('#conv .switch-card .switch-line')].map(n => n.textContent.trim()), text: document.getElementById('conv')?.textContent || '' })`, 15000);
     const rows2 = await s.agentRows();
     check('the successor is the task\'s agent; its chat is one thread with the switch card only', state(moved.run.id)?.status === 'handed_off' && opened.cards.some(t => /^Switched this agent to\s*.*Local models/.test(t)) && !/continues the work of another|Continued from|Transitioning to|What the agent was told/.test(opened.text), opened);

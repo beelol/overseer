@@ -10,7 +10,7 @@
 //           finishing each clear its Needs-you row within a second.
 //   AC-226  "show me the draft agent", "what did it make?" and "open the file it made", typed and
 //           spoken, each show the right thing; a card click opens its agent; a single agent
-//           started by a request slides the view aside, and not with the setting off.
+//           started by a request is shown in the Agent view with "Follow Overseer's agents" on, and not with it off.
 //   AC-217  home's Voice Mode button with its shortcut, home before, during and after turning it
 //           on, and the removed line.
 const fs = require('fs');
@@ -24,7 +24,8 @@ const { Session, makeRepo, latestVsix, delay, repoRoot, until } = require('./har
   const modeFile = path.join(s.root, 'claude-mode');
   const micUsers = path.join(s.root, 'mic-users');
   const THEMES = [['Overseer', 'overseer'], ['Overseer Dark', 'dark'], ['Overseer Light', 'light']];
-  const base = { 'overseer.followNewRuns': false };
+  // "Follow Overseer's agents" on: the Agent view shows the agent a request starts (AC-226).
+  const base = { 'overseer.followNewRuns': false, 'overseer.chat.followOverseerAgents': true };
   try {
     const repo = makeRepo(path.join(s.root, 'site-repo'), { dirty: false });
     s.settings({ 'workbench.colorTheme': 'Overseer', ...base });
@@ -273,8 +274,8 @@ const { Session, makeRepo, latestVsix, delay, repoRoot, until } = require('./har
     await delay(600); await s.screenshot('card-click-opens-agent');
     check('clicking a request card opens the agent it started (beside the conversation, AC-257)', clicked.back === draft.id && clicked.mode === 'composer', clicked);
 
-    // ---------- With "Show the agent I start" off, the view stays as it is.
-    s.settings({ 'workbench.colorTheme': 'Overseer', ...base, 'overseer.showStartedAgent': false });
+    // ---------- With "Follow Overseer's agents" off, the view stays as it is.
+    s.settings({ 'workbench.colorTheme': 'Overseer', ...base, 'overseer.chat.followOverseerAgents': false });
     await delay(1500);
     { const p = await s.webviewPoint(view, '#home-voice-toggle').catch(() => null); if (p && await view.eval(`document.body.dataset.voice === 'on' && document.body.dataset.mode === 'composer'`)) { await cdp.click(p.x, p.y); await delay(600); } }
     known = ids();
@@ -288,7 +289,7 @@ const { Session, makeRepo, latestVsix, delay, repoRoot, until } = require('./har
     await delay(3000);
     const stayed = { aside: await view.eval(`document.body.dataset.aside || ''`), mode: await view.eval(`window.__overseer.mode()`), selected: await selected() };
     await s.screenshot('setting-off-stays');
-    check('with "Show the agent I start" off, the view does not slide aside', stayed.aside === '' && stayed.mode === 'composer' && stayed.selected !== notes.id, stayed);
+    check('with "Follow Overseer\'s agents" off, the view stays as it is', stayed.aside === '' && stayed.mode === 'composer' && stayed.selected !== notes.id, stayed);
 
     // ---------- Asides are kept as context and never said "On it."; no card shows a token or a raw error.
     // The fixture workers' permission toasts sit over the bottom of the right primary column (AC-305),

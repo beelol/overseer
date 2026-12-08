@@ -144,23 +144,15 @@ const AUDIT = `(() => { const bad = []; for (const e of document.querySelectorAl
     await cdp.type('Refresh sessions once'); await delay(300); await cdp.key('Enter');
     const created = await until(() => s.ctl('state').runs.find((r, j) => j >= before && !r.parent_run_id), Boolean, 30000, 300);
     await waitFor(created?.id, /completed/);
-    const nowSelected = await until(() => dash.eval('window.__overseer.selected()'), id => !!created && id === created.id, 15000, 200);
-    check('⌥⌘N starts a new agent from the composer without the mouse; it becomes the selected agent', created && nowSelected === created.id, { created: created?.id, nowSelected });
+    // The agent started from the composer opens in its Agent view; Overseer chat stays Overseer's.
+    const launchedReview = created && await s.agentView(created.id).catch(() => null);
+    await launchedReview?.waitFor("document.body.dataset.view === 'diffs'", 10000, 'direct launch review settled');
+    const nowSelected = (await s.agentRows()).filter(r => r.selected).map(r => r.label);
+    check('⌥⌘N starts a new agent from the composer without the mouse; it becomes the selected agent, shown in its Agent view', created && !!launchedReview && nowSelected.includes('Refresh sessions once') && await dash.eval(`window.__overseer.mode() === 'composer'`), { created: created?.id, nowSelected });
 
     // Open Agent Chat explicitly, then use Enter to send a follow-up.
     fs.writeFileSync(modeFile, 'echo');
-    // Direct launch finishes arranging the Agent review and primary conversation after selection.
-    const launchedReview = await s.agentView(created.id);
-    await launchedReview.waitFor("document.body.dataset.view === 'diffs'", 10000, 'direct launch review settled');
-    // Splitting the composer into Agent + reply can remount the primary frame too.
-    // Bind the assertion to the live direct conversation, not the retired composer.
-    dash = await s.editorView(`window.__overseer.mode() === 'chat' && window.__overseer.selected() === ${JSON.stringify(created.id)}`);
-    await dash.waitFor("window.__overseer.mode() === 'chat' && document.activeElement?.id === 'prompt'", 10000, 'direct launch reply focused').catch(async error => {
-      s.note('direct reply focus diagnostic', await dash.eval(`({mode:window.__overseer.mode(),selected:window.__overseer.selected(),activeId:document.activeElement?.id,activeTag:document.activeElement?.tagName,focused:document.hasFocus(),visibility:document.visibilityState,promptPresent:!!document.querySelector('#prompt'),disabled:document.querySelector('#prompt')?.disabled,placeholder:document.querySelector('#prompt')?.placeholder,trace:window.__keyboardFocusTrace})`).catch(e => ({error:e.message})));
-      s.note('original composer focus trace', await composerFrame.eval('window.__keyboardFocusTrace').catch(e => ({error:e.message})));
-      throw error;
-    });
-    // Leave the reply webview by keyboard before invoking the workbench palette.
+    // Leave the webview by keyboard before invoking the workbench palette.
     const inWorkbench = () => cdp.evalWorkbench("!!document.activeElement && !['IFRAME', 'BODY'].includes(document.activeElement.tagName)");
     for (let i = 0; i < 30 && !await inWorkbench(); i++) await cdp.key('Tab', { shift: true });
     if (!await inWorkbench()) throw new Error('Keyboard focus did not return to the VS Code workbench');

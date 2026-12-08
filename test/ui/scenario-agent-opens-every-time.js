@@ -21,7 +21,7 @@ const { Session, makeRepo, latestVsix, delay, repoRoot, until } = require('./har
     s.install(latestVsix());
     fs.writeFileSync(modeFile, 'overseer');
     s.launch(repo, {
-      OVERSEER_CLAUDE_PATH: path.join(repoRoot, 'fixtures/fake-harness/claude-fixture.js'), OVERSEER_CODEX_PATH: '/nonexistent/codex', OVERSEER_OPENCODE_PATH: '/nonexistent/opencode',
+      OVERSEER_CLAUDE_PATH: path.join(repoRoot, 'fixtures/fake-harness/claude-fixture.js'), OVERSEER_CODEX_PATH: '/nonexistent/codex', OVERSEER_OPENCODE_PATH: '/nonexistent/opencode', OVERSEER_ANTIGRAVITY_PATH: '/nonexistent/agy',
       CLAUDE_FIXTURE_MODE_FILE: modeFile, OVERSEER_HARNESS_ENV_PASSTHROUGH: 'CLAUDE_FIXTURE_MODE_FILE,FIXTURE_WORKER_MS', FIXTURE_WORKER_MS: '9000',
     });
     const cdp = await s.connect();

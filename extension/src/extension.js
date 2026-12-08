@@ -9,6 +9,7 @@ const AccountGroups = require('./account-groups');
 const { AccountsView } = require('./accounts-view');
 const { AgentSearch, FILTER_LABELS } = require('./agent-search');
 const { RowGuard } = require('./row-guard');
+const { OverseerAgentFollow, SETTING: FOLLOW_OVERSEER_AGENTS } = require('./overseer-agent-follow');
 const { OutputPanels } = require('./output-panel');
 const { Review } = require('./review');
 const { CommandCenter } = require('./command-center');
@@ -249,6 +250,11 @@ async function activate(context) {
   let ownerMovedAt = 0;
   const ownerMoved = at => { const now = Date.now(); const when = Number.isFinite(at) ? Math.min(at, now) : now; if (when > ownerMovedAt) ownerMovedAt = when; };
   context.subscriptions.push(vscode.window.onDidChangeTextEditorSelection(e => { if (e.kind === vscode.TextEditorSelectionChangeKind.Keyboard || e.kind === vscode.TextEditorSelectionChangeKind.Mouse) ownerMoved(); }));
+  // The eye in Overseer chat: one stored setting, the same in every window.
+  const overseerConfig = () => vscode.workspace.getConfiguration('overseer');
+  const overseerAgentFollow = new OverseerAgentFollow({
+    read: () => overseerConfig().get(FOLLOW_OVERSEER_AGENTS, false),
+    write: on => overseerConfig().update(FOLLOW_OVERSEER_AGENTS, on, vscode.ConfigurationTarget.Global) });
   const center = new CommandCenter(context, model, { ownerInput: at => ownerMoved(at), log: say, windowWidth, select: (runId, opts) => selectRun(runId, opts), selected: () => selectedRun, client, model, launcher, attention, rollup, pinned, setPinned, archived: archivedTasks, search, steering,
     // A card, a request's stage or a Needs-you item opens its agent, or its finished work (AC-226).
     openAgent: (runId, opts) => openAgent(runId, opts),
@@ -258,7 +264,8 @@ async function activate(context) {
     track: runId => arrangement.track(runId), untrack: () => arrangement.untrack(),
     gridEmpty: () => goHome(`The grid is empty: no agent is working or pinned.${rollupNote()} Start one here.`),
     // AC-257: from Overseer's conversation back to the agent it left.
-    backToAgent: runId => backToAgent(runId) });
+    backToAgent: runId => backToAgent(runId),
+    overseerAgentFollow: { on: () => overseerAgentFollow.on, set: on => overseerAgentFollow.set(on) } });
   const gridSurfaces = new (require('./agent-grid-surfaces').AgentGridSurfaces)(context, client, model, outputs, say);
   context.subscriptions.push(gridSurfaces);
   const agentGrid = new CommandCenter(context, model, { ...center.handlers, gridOnly: true, surfaces: gridSurfaces, onMode: undefined, gridEmpty: undefined,
@@ -656,6 +663,20 @@ async function activate(context) {
     if (event?.kind !== 'overseer_action') return;
     if (lookActions.wanted(event)) lookAction(event).catch(e => say('overseer look: ' + e.message));
   });
+  // "Follow Overseer's agents" on: the Agent view shows the agent Overseer last started or sent a
+  // turn to. The keyboard stays where it is.
+  async function showOverseerAgent(runId) {
+    for (let i = 0; i < 20 && !model.run(runId); i++) { await model.refresh(); if (!model.run(runId)) await new Promise(r => setTimeout(r, 150)); }
+    if (model.run(runId)) await selectRun(runId, { automatic: true, focusHead: false });
+  }
+  client.on('replayed', replayed => overseerAgentFollow.started(replayed?.cursor));
+  client.on('event', event => {
+    const runId = overseerAgentFollow.actedOn(event);
+    if (runId && overseerAgentFollow.on && ownerIsHere()) showOverseerAgent(runId).catch(e => say('follow Overseer\'s agents: ' + e.message));
+  });
+  context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(e => {
+    if (e.affectsConfiguration(`overseer.${FOLLOW_OVERSEER_AGENTS}`)) center.followOverseerAgents(overseerAgentFollow.on);
+  }));
   // A repository added to Overseer's projects, by any caller (repo_added) or by Overseer chat (its
   // add_repo action): the composer's repository list offers it now. The Hierarchy's folder comes
   // with the model's refresh on every event.

@@ -248,7 +248,7 @@ async function overseerStartLeavesTheViewAlone() {
   assert(!manifest.includes('showStartedAgent'), 'and no setting for it');
 
   const calls = [];
-  const wiring = between('  // Look actions act only on events newer than the app\'s start', '  // A repository added to Overseer\'s projects');
+  const wiring = between('  // Look actions act only on events newer than the app\'s start', '  // "Follow Overseer\'s agents" on:');
   const look = between('  async function lookAction(event) {', '  /**\n   * Shows a file of an agent\'s worktree');
   const client = { handlers: [], replayed: [], on(kind, handler) { (kind === 'event' ? client.handlers : client.replayed).push(handler); } };
   new Function('client', 'require', 'selectRun', 'head', 'arrangement', 'showWork', 'ownerIsHere', 'say', 'center', `let selectedRun = 'shown';${look}${wiring}`)(

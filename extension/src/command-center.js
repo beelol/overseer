@@ -89,6 +89,11 @@ class CommandCenter {
     }, () => undefined);
   }
 
+  /** "Follow Overseer's agents" changed (here or in another window): the eye shows it. */
+  followOverseerAgents(on) {
+    this.panel?.webview.postMessage({ type: 'followOverseerAgents', on: on === true });
+  }
+
   pushComposerData() {
     const panel = this.panel;
     if (!panel) { this.composerWaitingPanel = undefined; return Promise.resolve(); }
@@ -100,6 +105,7 @@ class CommandCenter {
     loading.promise = Promise.resolve().then(() => this.handlers.launcher.data()).then(data => {
       // The mode saved since the data was read wins: a composer never shows an older one.
       if (this.panel === panel) panel.webview.postMessage({ type: 'composerData', data: { ...data, ...(this.taskMode ? { taskMode: this.taskMode } : {}),
+        followOverseerAgents: this.handlers.overseerAgentFollow?.on() === true,
         sendTo: vscode.workspace.getConfiguration('overseer').get('home.sendTo', 'overseer') === 'agent' ? 'agent' : 'overseer' } });
     }).catch(error => {
       if (!this.client.connected && this.panel === panel) { this.composerWaitingPanel = panel; return; }
@@ -425,7 +431,7 @@ class CommandCenter {
       case 'composerAutoRouting': {
         await this.handlers.launcher.setAutoRouting(m.enabled);
         post({ type: 'notice', scope: 'composer', kind: 'autoRouting', enabled: m.enabled });
-        post({ type: 'composerData', data: { ...await this.handlers.launcher.data(), ...(this.taskMode ? { taskMode: this.taskMode } : {}), sendTo: vscode.workspace.getConfiguration('overseer').get('home.sendTo', 'overseer') === 'agent' ? 'agent' : 'overseer' } }); return;
+        post({ type: 'composerData', data: { ...await this.handlers.launcher.data(), ...(this.taskMode ? { taskMode: this.taskMode } : {}), followOverseerAgents: this.handlers.overseerAgentFollow?.on() === true, sendTo: vscode.workspace.getConfiguration('overseer').get('home.sendTo', 'overseer') === 'agent' ? 'agent' : 'overseer' } }); return;
       }
       case 'composerAutoAccount': {
         await this.handlers.launcher.setAutoAccount(m.id, m.allowed); return;
@@ -444,6 +450,7 @@ class CommandCenter {
       case 'composerPathHints': post({ type: 'notice', scope: 'composer', kind: 'pathHints', input: m.input, hints: await this.handlers.launcher.pathHints(m.input) }); return;
       // The permission mode tasks start in (AC-328), the select in Overseer's chat.
       case 'taskMode': if (vscode.workspace.isTrusted) await this.handlers.launcher.client.request('permission.task_mode', { mode: String(m.mode || '') }); return;
+      case 'followOverseerAgents': await this.handlers.overseerAgentFollow?.set(m.on === true); return;
       case 'composerBranches': post({ type: 'notice', scope: 'composer', kind: 'branches', branches: await this.handlers.launcher.branches(m.repo) }); return;
       case 'composerModel': {
         const model = await vscode.window.showInputBox({ title: 'Model', prompt: 'Any model name this harness accepts. Leave empty for the default.', value: m.current || '' });

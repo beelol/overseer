@@ -163,6 +163,7 @@
       case 'changes': if (m.runId === selected) chat.changes(m.changes); break;
       case 'composerData': composer.data(m.data); break;
       case 'taskMode': composer.setTaskMode(m.mode); break;
+      case 'followOverseerAgents': composer.setFollowOverseerAgents(m.on); break;
       case 'overseer': home.session(m.session); break;
       case 'notices': home.notices(m.notices); break;
       case 'noticeStatus': home.noticeStatus(m.noticeId, m.message); break;
