@@ -20,9 +20,9 @@ const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
   const next = path.join(s.root, 'next-login');
   fs.mkdirSync(sys, { recursive: true });
   const desktopLogin = (who, harness) => { fs.writeFileSync(next, who); cp.execFileSync(cli, harness === 'claude' ? ['auth', 'login'] : ['login'], { env: { ...process.env, OVERSEER_TEST_SYSTEM_HOME: sys, FIXTURE_LOGIN_ACCOUNT_FILE: next } }); };
-  desktopLogin('desk1:pro', 'codex'); desktopLogin('deskclaude:max', 'claude');
+  desktopLogin('miranda:pro:miranda@shop.example', 'codex'); desktopLogin('samuel:max:samuel@work.example', 'claude');
   // This computer's sign-ins are named by their shortened email.
-  const DESK = 'des…@example.invalid';
+  const DESK = 'sam…@work.example', CHAT = 'mir…@shop.example';
   const claudeLogin = path.join(sys, '.claude/.fixture-login.json');
   try {
     const repo = makeRepo(path.join(s.root, 'remove-demo'), { dirty: false });
@@ -40,7 +40,6 @@ const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
     const af = await s.accountsView(30000);
     // An account row by name under its provider row.
     const rowProbe = (name, provider) => `(() => { let g = ''; for (const r of document.querySelectorAll('#accounts .atree-row')) { const l = (r.querySelector('.atree-label')?.textContent || '').trim(); if (r.classList.contains('atree-provider')) g = l; else if (r.classList.contains('atree-account') && l === ${JSON.stringify(name)} && g === ${JSON.stringify(provider)}) return r; } return null; })()`;
-    const providerRow = name => `[...document.querySelectorAll('#accounts .atree-row.atree-provider')].find(r => (r.querySelector('.atree-label')?.textContent || '').trim() === ${JSON.stringify(name)})`;
     const menuLabels = `[...document.querySelectorAll('.menu .menu-item .menu-label')].map(e => e.textContent.trim()).filter(Boolean)`;
     const removeItem = `document.getElementById('accounts-menu-overseer-removeAccount')`;
     await af.waitFor(`!!${rowProbe(DESK, 'Claude')}`, 30000, 'the Claude sign-in row');
@@ -61,7 +60,7 @@ const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
     await af.eval(`${removeItem}.click()`);
     const asked = await cdp.waitFor(`(() => { const d = document.querySelector('.monaco-dialog-box'); if (!d) return null; const b = [...d.querySelectorAll('.monaco-button')].find(b => b.textContent.trim() === 'Remove Account'); if (!b) return null; const r = b.getBoundingClientRect(); return { text: d.innerText, x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`, 20000, 'the remove dialog');
     check('Remove Account asks first, and says Overseer forgets the account while the sign-in in its app stays',
-      /Remove the account des…@example\.invalid\?/.test(asked.text) && /Overseer forgets everything it stored about this account/.test(asked.text)
+      /Remove the account sam…@work\.example\?/.test(asked.text) && /Overseer forgets everything it stored about this account/.test(asked.text)
         && /The sign-in in its own app on this computer stays as it is/.test(asked.text) && /add it back with Add Account/.test(asked.text) && !/credential folder is deleted/.test(asked.text), asked.text);
     await s.screenshot('dark-remove-dialog');
     await cdp.click(asked.x, asked.y);
@@ -73,7 +72,7 @@ const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
     const listed = s.ctl('account.list', {});
     const stateText = JSON.stringify(s.ctl('state', {}).profiles);
     check('the removed sign-in leaves the Accounts view, and no "hidden accounts" row takes its place',
-      !rowsAfter.includes(DESK) && rowsAfter.includes('Claude fixed') && !rowsAfter.some(l => /hidden/i.test(l)) && !!(await af.eval(`!!${rowProbe(DESK, 'ChatGPT')}`)), rowsAfter);
+      !rowsAfter.includes(DESK) && rowsAfter.includes('Claude fixed') && !rowsAfter.some(l => /hidden/i.test(l)) && !!(await af.eval(`!!${rowProbe(CHAT, 'ChatGPT')}`)), rowsAfter);
     check('the daemon no longer lists it or its email, and the desktop app\'s Claude login is untouched',
       !listed.accounts.some(a => a.id === 'system-claude') && !/system-claude/.test(stateText) && listed.providers.find(p => p.id === 'anthropic').computer_sign_in_removed === true
         && fs.readFileSync(claudeLogin, 'utf8') === loginBefore, { accounts: listed.accounts.map(a => a.id) });
@@ -88,10 +87,11 @@ const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
     await delay(500);
     const choices = (await cdp.quickInputState()).rows;
     await cdp.key('Escape'); await delay(500);
-    check('New Agent\'s account list leaves the removed sign-in out', choices.some(r => /Claude fixed/.test(r)) && !choices.some(r => /des…@example\.invalid/.test(r)), choices);
+    check('New Agent\'s account list leaves the removed sign-in out', choices.some(r => /Claude fixed/.test(r)) && !choices.some(r => /sam…@work\.example/.test(r)), choices);
 
     // Add Account for Claude offers this computer's sign-in; picking it brings the row back.
-    await af.eval(`${providerRow('Claude')}.querySelector('.atree-action[data-action="overseer.addProfile"]').click()`);
+    await af.eval(`[...document.querySelectorAll('#accounts .atree-row')].find(r => (r.querySelector('.atree-label')?.textContent || '').trim() === 'Add account').click()`);
+    await cdp.pick('Add account: provider', 'Anthropic');
     await cdp.waitQuickTitle('Add account: Anthropic / Claude');
     await delay(500);
     const offered = (await cdp.quickInputState()).rows;

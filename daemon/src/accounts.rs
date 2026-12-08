@@ -289,13 +289,13 @@ impl Daemon {
     /// its Codex servers' folders, its automatic-use setting and what the daemon remembers of its
     /// last reads.
     fn forget_account(self: &std::sync::Arc<Self>, profile: &Profile, codex_home: Option<&str>) -> Result<()> {
-        let words = crate::account_forget::identity_words(profile);
-        let pools = {
+        let (words, pools) = {
             let store = self.store.lock().unwrap();
+            let words = crate::account_forget::erasable_words(&store.conn, profile)?;
             let pools = crate::account_forget::pools(&store.conn, &profile.id)?;
             crate::account_forget::erasing(&store.conn, || crate::client_preferences::remove_account(&store, &profile.id))?;
             crate::account_forget::forget_learned(&store, &profile.id)?;
-            pools
+            (words, pools)
         };
         crate::limit_capture::forget_account(&pools, &words);
         if profile.harness == "codex" {

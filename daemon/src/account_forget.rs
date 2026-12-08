@@ -85,7 +85,7 @@ pub fn erasing<T>(conn: &Connection, removal: impl FnOnce() -> Result<T>) -> Res
 pub fn forget_stored(store: &Store, profile_id: &str) -> Result<()> {
     let conn = &store.conn;
     let Some(profile) = store.profile(profile_id)? else { return Ok(()) };
-    let words = identity_words(&profile);
+    let words = erasable_words(conn, &profile)?;
     let pools = pools(conn, profile_id)?;
 
     for (table, column) in BY_PROFILE {
@@ -135,6 +135,18 @@ pub fn identity_words(profile: &crate::store::Profile) -> Vec<String> {
     words.sort_by_key(|word| std::cmp::Reverse(word.len()));
     words.dedup();
     words
+}
+
+/// The names to take out of kept text: none while another account shows the same email, which
+/// is then still that account's.
+pub fn erasable_words(conn: &Connection, profile: &crate::store::Profile) -> Result<Vec<String>> {
+    let words = identity_words(profile);
+    let Some(email) = words.last() else { return Ok(words) };
+
+    let shared: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM account_shown WHERE email=?1 AND profile_id<>?2)",
+        params![email, profile.id], |row| row.get(0))?;
+    Ok(if shared { Vec::new() } else { words })
 }
 
 /// The usage pools that are this account's alone: its id, and its identity's when no other
@@ -251,9 +263,11 @@ pub(crate) fn drop_account(value: &mut Value, ids: &[String]) -> bool {
 }
 
 /// Replaces the account's names in every text column of every table that may be rewritten.
+/// The tables of the accounts themselves are left alone: what is left in them is other accounts'.
 pub fn replace_words(conn: &Connection, words: &[String]) -> Result<()> {
     let Some(email) = words.last() else { return Ok(()) };
-    for table in rewritable_tables(conn)? {
+    let accounts_own = |table: &String| table == "profiles" || BY_PROFILE.iter().any(|(name, _)| name == table);
+    for table in rewritable_tables(conn)?.into_iter().filter(|table| !accounts_own(table)) {
         let columns = text_columns(conn, &table)?;
         if columns.is_empty() {
             continue;
@@ -349,6 +363,25 @@ mod tests {
 
         restore_sign_in(&store.conn, "claude").unwrap();
         assert!(!sign_in_removed(&store.conn, "claude").unwrap());
+    }
+
+    /// Two accounts can show the same email (one address on two tools): the kept one keeps it.
+    #[test]
+    fn an_email_another_account_still_shows_is_left_alone() {
+        let store = store();
+        account(&store, "system-claude", true, "sam…@work.example");
+        account(&store, "system-codex", true, "sam…@work.example");
+        store.rename_profile("system-codex", "sam…@work.example").unwrap();
+        store.insert_event(1, None, None, "trouble", "daemon", "exact", &json!({"line": "Moved to sam…@work.example"})).unwrap();
+
+        forget_stored(&store, "system-claude").unwrap();
+        store.delete_profile("system-claude").unwrap();
+
+        let kept = store.profile("system-codex").unwrap().unwrap();
+        assert_eq!(kept.name, "sam…@work.example");
+        assert_eq!(kept.account.unwrap()["email"], "sam…@work.example");
+        let line: String = store.conn.query_row("SELECT json_extract(payload,'$.line') FROM events", [], |row| row.get(0)).unwrap();
+        assert_eq!(line, "Moved to sam…@work.example", "the email is still the other account's");
     }
 
     #[test]
