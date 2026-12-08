@@ -683,6 +683,8 @@ impl Daemon {
     fn ensure_system_profiles(&self) -> Result<()> {
         let store = self.store.lock().unwrap();
         let existing = store.profiles()?;
+        // A sign-in the owner removed stays removed until they add it back.
+        let removed = crate::account_forget::removed_sign_ins(&store.conn)?;
         for harness in ["codex", "claude", "opencode", "antigravity"] {
             // Every account has a label on disk: this computer's sign-in starts
             // as its provider's name and becomes its account's email once it is read. One saved
@@ -690,19 +692,18 @@ impl Daemon {
             if let Some(p) = existing.iter().find(|p| p.is_system && p.harness == harness && p.name.ends_with(" (existing login)")) {
                 store.rename_profile(&p.id, crate::accounts::provider_words(harness))?;
             }
-            if !existing.iter().any(|p| p.is_system && p.harness == harness) {
-                store.insert_profile(&Profile {
-                    id: format!("system-{harness}"),
-                    name: crate::accounts::provider_words(harness).into(),
-                    harness: harness.into(),
-                    home: None,
-                    is_system: true,
-                    created_ms: now(),
-                    account: None,
-                })?;
+            let known = existing.iter().any(|p| p.is_system && p.harness == harness);
+            if !known && !removed.iter().any(|r| r == harness) {
+                store.insert_profile(&crate::accounts::system_profile(harness))?;
             }
         }
         Ok(())
+    }
+
+    /// What the daemon remembers in memory of an account's reads goes with the account.
+    pub(crate) fn forget_account_reads(&self, id: &str) {
+        CODEX_ACCOUNT_READS.get_or_init(Default::default).lock().unwrap().remove(id);
+        self.profile_gates.lock().unwrap().remove(id);
     }
 
     pub fn create_profile(&self, name: &str, harness: &str) -> Result<Profile> {
@@ -845,7 +846,7 @@ impl Daemon {
     }
 
     pub fn profile(&self, id: &str) -> Result<Profile> {
-        self.store.lock().unwrap().profile(id)?.ok_or_else(|| anyhow!("unknown profile {id}"))
+        self.store.lock().unwrap().profile(id)?.ok_or_else(|| crate::account_groups::removed_refusal(id).into())
     }
 
     /// Command the UI runs in a terminal to sign in. Account login only; no API keys.
@@ -1360,7 +1361,7 @@ impl Daemon {
             // signed-in account of that harness there. Never a refused default login.
             None if harness != "generic" && chosen_groups.is_some() && p["role"] != "overseer" =>
                 Some(self.allowed_account(harness, chosen_groups.as_deref().unwrap_or_default(), overseer_accounts.as_deref())?),
-            None if harness != "generic" => Some(self.profile(&self.default_account(harness)?)?),
+            None if harness != "generic" => Some(self.default_account(harness)?),
             None => None,
         };
         if let Some(prof) = &profile {
@@ -2044,7 +2045,7 @@ impl Daemon {
         };
         let profile_id = match p["profile_id"].as_str() {
             Some(id) => id.to_string(),
-            None => self.default_account(harness)?,
+            None => self.default_account(harness)?.id,
         };
         let request = json!({"parent_run_id":parent_id,"harness":harness,"profile_id":profile_id,
             "model":model,"effort":effort,"prompt":prompt,"title":title,"required_tools":required_tools});
@@ -4247,8 +4248,8 @@ impl Daemon {
                 }
                 let event = store.insert_event(now(), task, rid, "usage", "harness", "exact", &redact_value(u))?;
                 if run.harness == "codex-app" {
-                    if let Some(limits) = event.payload.get("rate_limits") {
-                        let pool_id = run.profile_id.as_deref().unwrap_or("system-codex");
+                    // A reading belongs to the run's own account; a run with none records none.
+                    if let (Some(limits), Some(pool_id)) = (event.payload.get("rate_limits"), run.profile_id.as_deref()) {
                         let payload = json!({"rateLimits": limits});
                         // Supervisor line capture precedes daemon replay; a
                         // delayed batch must not refresh an older native meter.
@@ -4921,19 +4922,18 @@ impl Daemon {
         Ok(())
     }
 
-    /// The account a start that names none runs on: the Mac's default login, unless the owner hid
-    /// it; then the first usable account of that harness in any group, as a pick never chooses a
-    /// hidden account.
-    pub(crate) fn default_account(&self, harness: &str) -> Result<String> {
+    /// The account a start that names none runs on: this computer's sign-in, or, when the owner
+    /// removed it, the first usable account of that tool in any group.
+    pub(crate) fn default_account(&self, harness: &str) -> Result<Profile> {
         let default = format!("system-{}", profile_harness(harness));
-        let all: Vec<String> = {
+        let groups: Vec<String> = {
             let store = self.store.lock().unwrap();
-            if !crate::account_groups::account_hidden(&store.conn, &default)? {
-                return Ok(default);
+            if let Some(profile) = store.profile(&default)? {
+                return Ok(profile);
             }
             crate::account_groups::groups(&store.conn)?.into_iter().map(|g| g.id).collect()
         };
-        Ok(self.allowed_account(harness, &all, None)?.id)
+        self.allowed_account(harness, &groups, None)
     }
 
     /// An account of this harness that a task in these groups may start on (AC-321): the Mac's
@@ -5704,7 +5704,7 @@ impl Daemon {
         }
         let account_groups = crate::account_groups::listing(&store.conn)?;
         let account_group_settings = json!({"new_tasks": crate::account_groups::new_tasks(&store.conn)?, "new_tasks_asked": crate::account_groups::new_tasks_asked(&store.conn)?});
-        Ok(json!({"cursor": store.max_seq()?, "tasks": task_values, "account_groups": account_groups, "account_group_settings": account_group_settings, "task_mode": crate::overseer::modes::task_default(&store.conn), "runs": run_values, "workspaces": workspaces, "profiles": store.profiles()?, "hidden_accounts": crate::account_groups::hidden_accounts(&store.conn)?, "turns": turns, "oversight": oversight, "overseer": overseer, "landings": landings, "reviewed": reviewed, "client_preferences": client_preferences,
+        Ok(json!({"cursor": store.max_seq()?, "tasks": task_values, "account_groups": account_groups, "account_group_settings": account_group_settings, "task_mode": crate::overseer::modes::task_default(&store.conn), "runs": run_values, "workspaces": workspaces, "profiles": store.profiles()?, "turns": turns, "oversight": oversight, "overseer": overseer, "landings": landings, "reviewed": reviewed, "client_preferences": client_preferences,
             "daemon": {"pid": std::process::id(), "started_ms": self.started_ms, "version": env!("CARGO_PKG_VERSION"), "parser_version": adapters::PARSER_VERSION,
                 "swarm_storage": if self.swarm_storage_blocked.load(std::sync::atomic::Ordering::SeqCst) { "blocked" } else { "ready" }}}))
     }

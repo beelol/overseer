@@ -1876,9 +1876,7 @@ fn dispatch_inner(d: &Arc<Daemon>, method: &str, p: &Value) -> Result<Value> {
                 .collect();
             json!(list)
         }
-        // A hidden account leaves the list (the snapshot keeps it, for names, with `hidden_accounts`).
-        "profile.list" => { let store = d.store.lock().unwrap(); let hidden = crate::account_groups::hidden_accounts(&store.conn)?;
-            json!(store.profiles()?.into_iter().filter(|p| !hidden.contains(&p.id)).collect::<Vec<_>>()) }
+        "profile.list" => json!(d.store.lock().unwrap().profiles()?),
         // The local limit log, summed up (limit_capture.rs): `overseerd ctl limits.log`.
         "limits.log" => crate::limit_capture::summary(p),
         "client.preferences.get" => crate::client_preferences::read(&d.store.lock().unwrap())?,
@@ -3776,6 +3774,7 @@ fn dispatch_inner(d: &Arc<Daemon>, method: &str, p: &Value) -> Result<Value> {
         "workspace.changes" => d.workspace_changes(s(p, "workspace_id")?)?,
         "workspace.tree" => d.workspace_tree(s(p, "workspace_id")?, p["dir"].as_str().unwrap_or(""))?,
         "account.list" => d.account_list()?,
+        "account.create" if p["this_computer"] == true => d.account_restore_sign_in(s(p, "provider")?, p["group_id"].as_str())?,
         "account.create" => d.account_create_in(s(p, "provider")?, s(p, "name")?, p["group_id"].as_str())?,
         m if crate::account_groups::handles(m) => d.account_groups_dispatch(m, p)?,
         "account.remove" => d.account_remove(s(p, "id")?)?,

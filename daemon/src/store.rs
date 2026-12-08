@@ -708,6 +708,7 @@ impl Store {
         crate::gateway::devices::migrate(&self.conn)?;
         // Account groups (AC-308): Personal, and which account is in which group.
         crate::account_groups::migrate(&self.conn)?;
+        crate::account_forget::migrate(&self.conn)?;
         // Codex runs only on its app server: a run made for `codex exec` goes
         // on as the same agent there, resuming its thread by id (both keep Codex's own rollout).
         self.conn.execute("UPDATE runs SET harness='codex-app' WHERE harness='codex'", [])?;
@@ -2043,15 +2044,17 @@ impl Store {
         let was: Option<(Option<String>, Option<String>)> = self.conn.query_row(
             "SELECT email, plan FROM account_shown WHERE profile_id=?1", params![profile_id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
         let now = (email.map(str::to_string), plan.map(str::to_string));
-        self.conn.execute("INSERT INTO account_shown(profile_id, email, plan, observed_ms) VALUES(?1, ?2, ?3, ?4)
+        // Nothing is recorded for an account that was removed while its sign-in was being read.
+        let written = self.conn.execute("INSERT INTO account_shown(profile_id, email, plan, observed_ms)
+            SELECT ?1, ?2, ?3, ?4 WHERE EXISTS(SELECT 1 FROM profiles WHERE id=?1)
             ON CONFLICT(profile_id) DO UPDATE SET email=excluded.email, plan=excluded.plan, observed_ms=excluded.observed_ms",
             params![profile_id, email, plan, observed_ms])?;
-        Ok(was.as_ref() != Some(&now))
+        Ok(written > 0 && was.as_ref() != Some(&now))
     }
 
     pub fn delete_profile(&self, id: &str) -> Result<()> {
-        self.conn.execute("DELETE FROM account_shown WHERE profile_id=?1 AND profile_id IN (SELECT id FROM profiles WHERE is_system=0)", params![id])?;
-        self.conn.execute("DELETE FROM profiles WHERE id=?1 AND is_system=0", params![id])?;
+        self.conn.execute("DELETE FROM account_shown WHERE profile_id=?1", params![id])?;
+        self.conn.execute("DELETE FROM profiles WHERE id=?1", params![id])?;
         Ok(())
     }
 

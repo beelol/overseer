@@ -19,7 +19,7 @@ const vscode = {
 };
 const config = {};
 Module._load = function (name, ...args) { return name === 'vscode' ? vscode : originalLoad.call(this, name, ...args); };
-const { AccountsProvider, Model } = require('../../extension/src/views');
+const { AccountsProvider } = require('../../extension/src/views');
 const { TaskLauncher } = require('../../extension/src/task-launcher');
 Module._load = originalLoad;
 const Words = require('../../extension/media/account-groups-text.js');
@@ -188,35 +188,18 @@ assert.equal(Words.useLabel(use(['personal', 'g-empty']), accounts), 'Any accoun
 assert.equal(Words.newTasksQuestion().text, 'Should your tasks use all available groups?');
 assert.match(Words.moveConfirm(groups[1], groups[0], 'ChatGPT A').text, /ChatGPT A is in Work, which is off\. Moving it to Personal/);
 assert.equal(Words.moveConfirm(groups[0], groups[2], 'ChatGPT B'), undefined, 'no confirm out of a group that is on');
-// Hide Account: this computer's sign-in can't be removed, so its menu hides it; an added account
-// keeps Remove. A hidden account leaves the tree and every list, one "Show hidden accounts (N)"
-// row ends the tree, and lookups still name it (an agent running on it keeps its name).
+// Remove Account is on every account's menu, this computer's sign-in too, last after a separator;
+// no account is hidden, and a removed sign-in simply isn't in the tree.
 {
-  const menuOf = id => { const found = []; walk(tree.rows(), r => { if (r.id === id) found.push(r); }); return found[0].menu || []; };
-  const system = menuOf('profile:system-claude');
-  assert.ok(system.some(m => m.id === 'overseer.hideAccount' && m.label === 'Hide Account'), JSON.stringify(system));
-  assert.ok(!system.some(m => m.id === 'overseer.removeAccount' || m.id === 'overseer.signOut'), 'never removed or signed out');
-  const added = menuOf('profile:p-b');
-  assert.ok(added.some(m => m.id === 'overseer.removeAccount') && !added.some(m => m.id === 'overseer.hideAccount'));
-  assert.ok(!tree.getChildren().some(n => n.showHidden), 'no row while nothing is hidden');
-  const claude = accounts.find(a => a.id === 'system-claude');
-  const hiddenModel = { ...model, accounts: accounts.filter(a => a !== claude), hiddenAccounts: [claude] };
-  const hiddenTree = new AccountsProvider(hiddenModel, undefined);
-  const hiddenTop = hiddenTree.getChildren();
-  const last = hiddenTop[hiddenTop.length - 1];
-  assert.deepStrictEqual([last.item.label, last.item.command.command, last.item.iconPath.id], ['Show hidden accounts (1)', 'overseer.showHiddenAccounts', 'eye']);
-  assert.match(last.item.tooltip, /Hidden: sam…@work\.example\. Overseer doesn't use them until you show them again\./);
-  const labels = []; const all = n => n.forEach(x => { labels.push(x.item.label); all(hiddenTree.getChildren(x)); });
-  all(hiddenTop);
-  assert.ok(!labels.includes('sam…@work.example'), 'the hidden account is not in the tree');
-  const showRow = hiddenTree.rows().find(r => r.kind === 'show-hidden');
-  assert.deepStrictEqual([showRow.label, showRow.command, showRow.icon], ['Show hidden accounts (1)', 'overseer.showHiddenAccounts', 'eye']);
-  const state = new Model({ request: async () => ({}) });
-  const snapshot = { tasks: [], runs: [], workspaces: [], profiles: [{ id: 'system-claude', name: 'Claude' }, { id: 'p-b', name: 'ChatGPT B' }], hidden_accounts: ['system-claude'] };
-  state.all = snapshot; state.state = state.visible(snapshot);
-  assert.deepStrictEqual(state.state.profiles.map(p => p.id), ['p-b'], 'lists and pickers leave it out');
-  assert.equal(state.profile('system-claude')?.name, 'Claude', 'a lookup still names it');
-  const shown = { ...snapshot, hidden_accounts: [] };
-  assert.equal(state.visible(shown), shown, 'nothing hidden: the snapshot as it is');
+  const menuOf = (t, id) => { const found = []; walk(t.rows(), r => { if (r.id === id) found.push(r); }); return found[0].menu || []; };
+  for (const id of ['profile:system-claude', 'profile:system-codex', 'profile:p-b']) {
+    const menu = menuOf(tree, id);
+    assert.deepStrictEqual(menu.slice(-2), ['sep', { id: 'overseer.removeAccount', label: 'Remove Account…' }], id);
+    assert.ok(!menu.some(m => /hide/i.test(m.id || '')), 'nothing hides an account');
+  }
+  const without = new AccountsProvider({ ...model, accounts: accounts.filter(a => a.id !== 'system-claude') }, undefined);
+  const labels = []; walk(without.rows(), r => labels.push(r.label));
+  assert.ok(!labels.includes('sam…@work.example') && labels.includes('Add account'), 'removed: its row is gone, and Add account is there to add it back');
+  assert.ok(!labels.some(l => /hidden/i.test(l)), 'no "Show hidden accounts" row');
 }
-console.log('Account groups: short and full trees, one group, off accounts, hidden accounts, the Use label, the question and the move confirm PASS');
+console.log('Account groups: short and full trees, one group, off accounts, Remove Account on every account, the Use label, the question and the move confirm PASS');

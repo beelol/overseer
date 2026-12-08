@@ -1,4 +1,5 @@
 mod accounts;
+mod account_forget;
 mod account_groups;
 mod data_removal;
 mod run_data;

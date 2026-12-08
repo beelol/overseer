@@ -975,44 +975,74 @@ fn ac328_bypass_permissions_is_never_set() {
     assert!(launches.iter().flatten().all(|a| !a.contains("bypassPermissions") && a != "--dangerously-skip-permissions"), "{launches:?}");
 }
 
-/// Hide Account: the Mac's default login leaves every list and pick, an agent already on it goes
-/// on, its sign-in is untouched, and Show brings it back as it was.
+fn listed(d: &Daemon, id: &str) -> bool {
+    d.call("account.list", json!({}))["accounts"].as_array().unwrap().iter().any(|a| a["id"] == id)
+}
+
+fn sign_in_removed(d: &Daemon, provider: &str) -> Value {
+    let list = d.call("account.list", json!({}));
+    list["providers"].as_array().unwrap().iter().find(|p| p["id"] == provider).unwrap()["computer_sign_in_removed"].clone()
+}
+
+/// Remove Account on this computer's sign-in: refused while an agent runs on it, then it leaves
+/// every list, a restart does not add it back, a start that names no account goes on another one,
+/// every use of it is refused in plain words, and Add Account brings it back.
 #[test]
-fn a_hidden_account_leaves_lists_and_picks_while_its_agent_goes_on() {
-    let l = lab();
-    let d = &l.d;
+fn a_removed_computer_sign_in_stays_removed_until_it_is_added_back() {
+    let mut l = lab();
     let other = l.account("personal", "Claude A");
-    let created = l.start("system-claude", "busy: 3");
-    let run = run_id(&created["result"]);
-    d.wait_status(&run, |s| s == "running", 20);
-    let hidden = d.call("account.set_hidden", json!({"id": "system-claude", "hidden": true}));
-    assert_eq!(hidden["hidden_accounts"], json!(["system-claude"]), "{hidden}");
-    // The agent on it is not stopped: its turn finishes, and a message sent after the hide runs
-    // there too.
-    assert_eq!(d.call("run.queue", json!({"run_id": run, "text": "say again"}))["delivery"], "queued");
-    until("the message after the hide ran", 30, || d.events(&run).iter().filter(|e| e["kind"] == "turn_done").count() == 2);
-    assert_eq!(settled(d, &run)["status"], "completed");
-    assert!(!d.events(&run).iter().any(|e| e["kind"] == "account_switch"), "it was not moved");
-    let now = d.runs().into_iter().find(|r| r["id"] == run.as_str()).unwrap();
-    assert_eq!(now["profile_id"], "system-claude", "it stays on its account");
-    // Gone from the lists, listed apart, and in the state for names.
-    let list = d.call("account.list", json!({}));
-    assert!(!list["accounts"].as_array().unwrap().iter().any(|a| a["id"] == "system-claude"), "{list}");
-    assert_eq!(list["hidden_accounts"].as_array().unwrap().iter().map(|a| a["id"].clone()).collect::<Vec<_>>(), vec![json!("system-claude")]);
-    assert!(!d.call("profile.list", json!({})).as_array().unwrap().iter().any(|p| p["id"] == "system-claude"));
-    let state = d.call("state", json!({}));
-    assert_eq!(state["hidden_accounts"], json!(["system-claude"]));
-    assert!(state["profiles"].as_array().unwrap().iter().any(|p| p["id"] == "system-claude"), "names still resolve");
-    // A start that names no account goes on another one.
-    let picked = reply(d, "task.create", json!({"repo": l.repo, "harness": "claude", "prompt": "say hi", "title": "say hi"}));
+    let old = run_id(&l.start("system-claude", "busy: 3")["result"]);
+    l.d.wait_status(&old, |s| s == "running", 20);
+    let busy = l.d.try_call("account.remove", json!({"id": "system-claude"})).unwrap_err();
+    assert!(busy.contains("has active runs"), "{busy}");
+    assert_eq!(settled(&l.d, &old)["status"], "completed");
+
+    assert_eq!(l.d.call("account.remove", json!({"id": "system-claude"}))["removed"], "system-claude");
+    assert!(!listed(&l.d, "system-claude"));
+    assert_eq!(sign_in_removed(&l.d, "anthropic"), true);
+    assert_eq!(sign_in_removed(&l.d, "openai"), false);
+    for method in ["profile.list", "state"] {
+        let text = l.d.call(method, json!({})).to_string();
+        assert!(!text.contains("\"id\":\"system-claude\""), "{method} still lists it");
+    }
+    assert_eq!(l.d.runs().into_iter().find(|r| r["id"] == old.as_str()).unwrap()["profile_id"], "system-claude", "its run keeps its history");
+
+    l.d.shutdown();
+    l.d.spawn();
+    assert!(!listed(&l.d, "system-claude"), "a restart does not add it back");
+    assert!(listed(&l.d, "system-codex"), "the other sign-ins stay");
+
+    // A start that names no account goes on another account of the tool.
+    let picked = reply(&l.d, "task.create", json!({"repo": l.repo, "harness": "claude", "prompt": "say hi", "title": "say hi"}));
     let picked_run = run_id(&picked["result"]);
-    assert_eq!(d.runs().into_iter().find(|r| r["id"] == picked_run.as_str()).unwrap()["profile_id"], other.as_str(), "{picked}");
-    assert_eq!(d.wait_done(&picked_run, 30)["status"], "completed");
-    // Its sign-in was never touched; Show brings it back.
-    assert_eq!(d.call("profile.status", json!({"id": "system-claude"}))["logged_in"], true);
-    let shown = d.call("account.set_hidden", json!({"id": "system-claude", "hidden": false}));
-    assert_eq!(shown["hidden_accounts"], json!([]));
-    let list = d.call("account.list", json!({}));
-    assert!(list["accounts"].as_array().unwrap().iter().any(|a| a["id"] == "system-claude" && a["hidden"] == false), "{list}");
-    assert_eq!(list["hidden_accounts"], json!([]));
+    assert_eq!(l.d.runs().into_iter().find(|r| r["id"] == picked_run.as_str()).unwrap()["profile_id"], other.as_str(), "{picked}");
+    settled(&l.d, &picked_run);
+
+    // Naming it, or writing to its old agent, is refused in plain words.
+    let plain = "This computer's Claude sign-in was removed from Overseer. Add it again in Accounts, or choose another account.";
+    for refused in [l.start("system-claude", "say hi"), reply(&l.d, "run.queue", json!({"run_id": old, "text": "again"}))] {
+        assert_eq!(refused["error"]["code"], "account_unavailable", "{refused}");
+        assert_eq!(refused["error"]["message"], plain);
+    }
+    for read in ["profile.status", "account.usage"] {
+        assert_eq!(l.d.try_call(read, json!({"id": "system-claude"})).unwrap_err(), plain, "{read} reads nothing");
+    }
+
+    // With no other account that can be used, the start is refused the usual way.
+    l.d.call("account.set_enabled", json!({"id": other, "enabled": false}));
+    let none = reply(&l.d, "task.create", json!({"repo": l.repo, "harness": "claude", "prompt": "say hi", "title": "say hi"}));
+    assert_eq!(none["error"]["code"], "account_off", "{none}");
+    assert!(!none["error"]["message"].as_str().unwrap().contains("profile"), "{none}");
+    l.d.call("account.set_enabled", json!({"id": other, "enabled": true}));
+
+    // Add Account brings it back, once.
+    let back = l.d.call("account.create", json!({"provider": "anthropic", "this_computer": true}));
+    assert_eq!((back["account"]["id"].as_str(), back["group"].as_str()), (Some("system-claude"), Some("Personal")));
+    assert!(listed(&l.d, "system-claude"));
+    assert_eq!(sign_in_removed(&l.d, "anthropic"), false);
+    let twice = l.d.try_call("account.create", json!({"provider": "anthropic", "this_computer": true})).unwrap_err();
+    assert_eq!(twice, "This computer's Claude sign-in is already in Accounts");
+    l.d.call("run.queue", json!({"run_id": old, "text": "again"}));
+    until("its old agent goes on", 30, || turns(&l.d, &old) == 2);
+    settled(&l.d, &old);
 }

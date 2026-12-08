@@ -84,6 +84,39 @@ pub fn running_hosts() -> Vec<String> {
     keys
 }
 
+/// Removes what Overseer made for one Codex home (`None`: this computer's own): the folders of
+/// its stopped servers and its "settings off" folder of links.
+pub fn forget_home(codex_home: Option<&str>) {
+    let off = default_home(codex_home).map(|account| settings_off_dir(&crate::paths::data_dir(), &account));
+    let off_home = off.as_ref().map(|dir| dir.display().to_string());
+    let running = running_hosts();
+    let mut in_use = false;
+
+    for dir in std::fs::read_dir(hosts_root()).into_iter().flatten().flatten().map(|entry| entry.path()) {
+        let key = dir.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+        let spec: Option<HostSpec> = std::fs::read(dir.join("spec.json")).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok());
+        let Some(spec) = spec else { continue };
+        let home = spec.env.get("CODEX_HOME").map(String::as_str);
+        if home != codex_home && (home.is_none() || home != off_home.as_deref()) {
+            continue;
+        }
+        if running.contains(&key) {
+            in_use = true;
+            continue;
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    if let (Some(off), false) = (off, in_use) {
+        let _ = std::fs::remove_dir_all(off);
+    }
+}
+
+/// The Codex home an account's login is in: the one given, else this computer's own.
+fn default_home(codex_home: Option<&str>) -> Option<PathBuf> {
+    codex_home.filter(|home| !home.is_empty()).map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".codex")))
+}
+
 fn lock_file(dir: &Path) -> Result<std::fs::File> {
     let file = std::fs::OpenOptions::new().create(true).read(true).write(true).truncate(false)
         .open(dir.join("start.lock"))?;
@@ -431,6 +464,13 @@ pub fn attach_args_with(program: &str, codex_args: &[String], cwd: Option<&Path>
     args
 }
 
+/// Where an account's "settings off" Codex home is, made or not.
+fn settings_off_dir(data: &Path, account_home: &Path) -> PathBuf {
+    use sha2::Digest;
+    let key = format!("{:x}", sha2::Sha256::digest(account_home.display().to_string().as_bytes()));
+    data.join("codex-settings-off").join(&key[..16])
+}
+
 /// The Codex home a "settings off" server runs on. Codex reads its user layer from
 /// `$CODEX_HOME/config.toml` and `$CODEX_HOME/AGENTS.md`, and its app server has no switch that
 /// skips them (`codex app-server` builds `LoaderOverrides::default()`, cli/src/main.rs; only
@@ -440,9 +480,7 @@ pub fn attach_args_with(program: &str, codex_args: &[String], cwd: Option<&Path>
 /// `find_thread_path_by_id_str` falls back to look, rollout/src/list.rs, so threads resume either
 /// way and usage still reads them). Nothing of the account is copied.
 pub fn settings_off_home(data: &Path, account_home: &Path) -> Result<PathBuf> {
-    use sha2::Digest;
-    let key = format!("{:x}", sha2::Sha256::digest(account_home.display().to_string().as_bytes()));
-    let home = data.join("codex-settings-off").join(&key[..16]);
+    let home = settings_off_dir(data, account_home);
     std::fs::create_dir_all(&home)?;
     std::fs::create_dir_all(account_home.join("sessions"))?;
     for name in ["auth.json", "sessions"] {

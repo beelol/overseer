@@ -473,15 +473,10 @@ pub fn create(d: &Arc<Daemon>, p: &Value) -> Result<Value> {
     }
     let profile_id = p["profile_id"].as_str().map(str::to_string);
     if harness != "generic" {
-        let default_profile = format!(
-            "system-{}",
-            if harness == "codex-app" {
-                "codex"
-            } else {
-                harness
-            }
-        );
-        let profile = d.profile(profile_id.as_deref().unwrap_or(&default_profile))?;
+        let profile = match profile_id.as_deref() {
+            Some(id) => d.profile(id)?,
+            None => d.default_account(harness)?,
+        };
         if profile.harness
             != if harness == "codex-app" {
                 "codex"

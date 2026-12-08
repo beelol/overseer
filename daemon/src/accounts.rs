@@ -194,8 +194,7 @@ impl Daemon {
         let runs = store.runs()?;
         // Codex OSS needs a private CODEX_HOME internally, but it is the same
         // Continuity local-model choice as `local-ollama`, not another account.
-        let hidden = crate::account_groups::hidden_accounts(&store.conn)?;
-        let all: Vec<Value> = store.profiles()?.into_iter()
+        let list: Vec<Value> = store.profiles()?.into_iter()
             .filter(|p| p.id != crate::continuity::LOCAL_CODEX_PROFILE)
             .map(|p| {
             let used = runs.iter().filter(|r| r.profile_id.as_deref() == Some(&p.id)).map(|r| r.created_ms).max();
@@ -206,12 +205,11 @@ impl Daemon {
             json!({"group_id": status["group_id"], "group": status["group"], "enabled": status["enabled"],
                    "usable": status["usable"], "unusable_reason": status["unusable_reason"], "id": p.id, "name": p.name, "provider": provider_of(&p.harness), "harness_family": p.harness, "harnesses": harnesses,
                    "kind": if p.is_system { "follows-app" } else { "fixed" }, "follows": follows(&p), "last_used_ms": used, "active_runs": active,
-                   "removable": !p.is_system, "hidden": hidden.contains(&p.id), "account": p.account})
+                   "removable": true, "account": p.account})
         }).collect();
-        // A hidden account leaves the list; it is listed apart, for "Show hidden accounts".
-        let (hidden, list): (Vec<Value>, Vec<Value>) = all.into_iter().partition(|a| a["hidden"] == true);
         let groups = crate::account_groups::listing(&store.conn)?;
-        Ok(json!({"accounts": list, "hidden_accounts": hidden, "providers": providers(), "groups": groups}))
+        let removed = crate::account_forget::removed_sign_ins(&store.conn)?;
+        Ok(json!({"accounts": list, "providers": providers_with_removed(&removed), "groups": groups}))
     }
 
     /// Adds an account into a group (AC-309): the one it was added from, else Personal.
@@ -221,25 +219,58 @@ impl Daemon {
         if name.trim().is_empty() || name.trim().chars().count() > 40 {
             bail!("an account needs a short label (1 to 40 characters)");
         }
+        let group_id = self.group_for_new_account(group_id)?;
+        let profile = self.create_profile(name, harness)?;
+        let group = crate::account_groups::move_account(&self.store.lock().unwrap().conn, &profile.id, &group_id)?;
+        Ok(json!({"account": profile, "provider": provider, "group_id": group.id, "group": group.name}))
+    }
+
+    /// Adds this computer's own sign-in back after the owner removed it.
+    pub fn account_restore_sign_in(&self, provider: &str, group_id: Option<&str>) -> Result<Value> {
+        let harness = harness_for(provider).ok_or_else(|| anyhow!("{provider} has no account login Overseer can use (no API keys)"))?;
+        let group_id = self.group_for_new_account(group_id)?;
+        let profile = {
+            let store = self.store.lock().unwrap();
+            if !crate::account_forget::sign_in_removed(&store.conn, harness)? {
+                bail!("This computer's {} sign-in is already in Accounts", provider_words(harness));
+            }
+            let profile = system_profile(harness);
+            store.insert_profile(&profile)?;
+            crate::account_forget::restore_sign_in(&store.conn, harness)?;
+            profile
+        };
+        let group = crate::account_groups::move_account(&self.store.lock().unwrap().conn, &profile.id, &group_id)?;
+        self.emit(None, None, "profile", "daemon", "exact", json!({"profile": profile}))?;
+        Ok(json!({"account": profile, "provider": provider, "group_id": group.id, "group": group.name}))
+    }
+
+    fn group_for_new_account(&self, group_id: Option<&str>) -> Result<String> {
         let group_id = group_id.filter(|g| !g.is_empty()).unwrap_or(crate::account_groups::PERSONAL);
         if !crate::account_groups::groups(&self.store.lock().unwrap().conn)?.iter().any(|g| g.id == group_id) {
             bail!("no account group {group_id}");
         }
-        let profile = self.create_profile(name, harness)?;
-        let group = crate::account_groups::move_account(&self.store.lock().unwrap().conn, &profile.id, group_id)?;
-        Ok(json!({"account": profile, "provider": provider, "group_id": group.id, "group": group.name}))
+        Ok(group_id.to_string())
     }
 
-    /// Removes a fixed account: its record and its own credential folder only.
-    pub fn account_remove(&self, id: &str) -> Result<Value> {
+    /// Removes an account and everything Overseer stored about it. An added account's own
+    /// credential folder goes too; this computer's own sign-in is never touched.
+    pub fn account_remove(self: &std::sync::Arc<Self>, id: &str) -> Result<Value> {
         let profile = self.profile(id)?;
-        if profile.is_system {
-            bail!("{} follows the desktop app's login; Overseer never removes or signs out desktop logins", profile.name);
-        }
         let busy = self.store.lock().unwrap().runs()?.into_iter().any(|r| r.profile_id.as_deref() == Some(id) && ACTIVE.contains(&r.status.as_str()));
         if busy {
             bail!("{} has active runs; stop them before removing the account", profile.name);
         }
+        let codex_home = Self::profile_env(&profile).get("CODEX_HOME").cloned();
+        if !profile.is_system {
+            self.remove_account_folder(&profile)?;
+        }
+        self.forget_account(&profile, codex_home.as_deref())?;
+        self.emit(None, None, "profile", "user", "exact", json!({"profile_id": id, "action": "removed", "at": now()}))?;
+        Ok(json!({"removed": id}))
+    }
+
+    /// An added account's sign-in lives in its own folder under Overseer's profiles: it is deleted.
+    fn remove_account_folder(&self, profile: &Profile) -> Result<()> {
         let home = profile.home.clone().ok_or_else(|| anyhow!("account has no folder"))?;
         let home = std::path::PathBuf::from(home);
         let root = std::fs::canonicalize(paths::profiles_dir())?;
@@ -247,18 +278,56 @@ impl Daemon {
         if !canon.starts_with(&root) || canon == root {
             bail!("refusing to remove a folder outside Overseer's profiles directory");
         }
-        if let Some(account) = Self::antigravity_home(&profile) {
+        if let Some(account) = Self::antigravity_home(profile) {
             account.sign_out()?;
         }
         std::fs::remove_dir_all(&canon)?;
-        {
-            let store = self.store.lock().unwrap();
-            crate::client_preferences::remove_account(&store, id)?;
-            crate::account_groups::forget_account(&store.conn, id)?;
-        }
-        self.emit(None, None, "profile", "user", "exact", json!({"profile_id": id, "action": "removed", "at": now()}))?;
-        Ok(json!({"removed": id}))
+        Ok(())
     }
+
+    /// Everything Overseer keeps about the account: the store, the learning file, the limit log,
+    /// its Codex servers' folders, its automatic-use setting and what the daemon remembers of its
+    /// last reads.
+    fn forget_account(self: &std::sync::Arc<Self>, profile: &Profile, codex_home: Option<&str>) -> Result<()> {
+        let words = crate::account_forget::identity_words(profile);
+        let pools = {
+            let store = self.store.lock().unwrap();
+            let pools = crate::account_forget::pools(&store.conn, &profile.id)?;
+            crate::account_forget::erasing(&store.conn, || crate::client_preferences::remove_account(&store, &profile.id))?;
+            crate::account_forget::forget_learned(&store, &profile.id)?;
+            pools
+        };
+        crate::limit_capture::forget_account(&pools, &words);
+        if profile.harness == "codex" {
+            crate::codex_host::forget_home(codex_home);
+        }
+        self.forget_account_reads(&profile.id);
+        crate::continuity::forget_account(self, &profile.id)?;
+        Ok(())
+    }
+}
+
+/// This computer's own sign-in for one tool, as the daemon first adds it.
+pub fn system_profile(harness: &str) -> Profile {
+    Profile {
+        id: format!("system-{harness}"),
+        name: provider_words(harness).into(),
+        harness: harness.into(),
+        home: None,
+        is_system: true,
+        created_ms: now(),
+        account: None,
+    }
+}
+
+/// The providers, each saying whether its sign-in on this computer was removed and can be added back.
+fn providers_with_removed(removed: &[String]) -> Value {
+    let mut all = providers();
+    for provider in all.as_array_mut().into_iter().flatten() {
+        let harness = provider["id"].as_str().and_then(harness_for);
+        provider["computer_sign_in_removed"] = json!(harness.is_some_and(|h| removed.iter().any(|r| r == h)));
+    }
+    all
 }
 
 #[cfg(test)]

@@ -270,15 +270,6 @@ pub fn set(d: &Daemon, params: &Value) -> Result<Value> {
 /// Eligibility is compatible profile + current checked policy, not a live-auth claim.
 pub fn remove_account(store: &Store, id: &str) -> Result<()> {
     let transaction = store.conn.unchecked_transaction()?;
-    move_choices_off(store, id)?;
-    store.delete_profile(id)?;
-    transaction.commit()?;
-    Ok(())
-}
-
-/// The composer's chosen accounts move off an account that is going away or being hidden: to the
-/// first compatible account Overseer may still pick, else none.
-pub fn move_choices_off(store: &Store, id: &str) -> Result<()> {
     let mut value = read(store)?;
     for field in ["manual", "agent_manual"] {
     if value[field]["account"].as_str() == Some(id) {
@@ -287,8 +278,7 @@ pub fn move_choices_off(store: &Store, id: &str) -> Result<()> {
         let mut candidates: Vec<_> = store.profiles()?.into_iter().filter(|profile|
             profile.id != id && profile.id != crate::continuity::LOCAL_CODEX_PROFILE
             && profile.id != crate::opencode_bridge::LOCAL_PROFILE
-            && compatible(profile, &harness) && settings.allows_profile(&profile.id)
-            && !crate::account_groups::account_hidden(&store.conn, &profile.id).unwrap_or(true)).collect();
+            && compatible(profile, &harness) && settings.allows_profile(&profile.id)).collect();
         candidates.sort_by(|a, b| (!a.is_system, a.created_ms, &a.id).cmp(&(!b.is_system, b.created_ms, &b.id)));
         // Effort choices are per harness and model, not per account: they stay.
         let efforts = value[field].get("efforts").cloned();
@@ -300,6 +290,9 @@ pub fn move_choices_off(store: &Store, id: &str) -> Result<()> {
         store.conn.execute("INSERT INTO meta(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value", rusqlite::params![KEY, value.to_string()])?;
     }
     }
+    crate::account_forget::forget_stored(store, id)?;
+    store.delete_profile(id)?;
+    transaction.commit()?;
     Ok(())
 }
 
@@ -347,19 +340,6 @@ mod tests {
         profile(&store,crate::continuity::LOCAL_CODEX_PROFILE,"codex",false,0);
         choose(&store,json!({"account":"removed","harness":"codex","model":"account-specific-model"}));
         store
-    }
-    #[test]
-    fn hiding_the_chosen_account_moves_the_choice_to_one_still_shown_and_keeps_the_account() {
-        let store=fixture();
-        crate::account_groups::set_account_hidden(&store.conn,"system-codex",true).unwrap();
-        choose(&store,json!({"account":"system-codex","harness":"codex","model":"gpt-x"}));
-        move_choices_off(&store,"system-codex").unwrap();
-        assert_eq!(read(&store).unwrap()["manual"],json!({"account":"removed","harness":"codex","model":""}));
-        assert!(store.profile("system-codex").unwrap().is_some(),"hiding never removes the account");
-        // A hidden account is never the new choice either.
-        crate::account_groups::set_account_hidden(&store.conn,"a-first",true).unwrap();
-        move_choices_off(&store,"removed").unwrap();
-        assert_eq!(read(&store).unwrap()["manual"]["account"],"b-first");
     }
     #[test]
     fn removed_manual_account_prefers_checked_same_harness_system_default_and_clears_model() {

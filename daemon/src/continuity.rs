@@ -407,6 +407,15 @@ fn mutate_settings(d: &Arc<Daemon>, change: impl FnOnce(Settings) -> Result<Sett
     Ok(next)
 }
 
+/// A removed account leaves the list of accounts kept out of automatic use.
+pub fn forget_account(d: &Arc<Daemon>, id: &str) -> Result<()> {
+    mutate_settings(d, |mut current| {
+        current.excluded_profiles.retain(|excluded| excluded != id);
+        Ok(current)
+    })?;
+    Ok(())
+}
+
 pub fn status() -> Option<Status> {
     shared().ok().map(|s| s.status.clone())
 }

@@ -1772,17 +1772,20 @@ fn ac46_accounts_by_provider_fixed_vs_desktop_linked_and_isolated_resign_in_and_
     let (_, w2, _) = lab.fp(&work_id);
     assert_ne!(w2, w_fp);
     assert_eq!(lab.fp("system-codex").1, d2);
-    // Removal affects only that account; desktop logins cannot be removed or signed out.
+    // Removal affects only that account; desktop logins are never signed out.
     let claude_home = std::path::PathBuf::from(claude["home"].as_str().unwrap());
     d.call("account.remove", json!({"id": claude_id}));
     assert!(!claude_home.exists());
     assert_eq!(lab.fp(&work_id).1, w2);
     assert_eq!(lab.fp("system-codex").1, d2);
     assert!(lab.sys.join(".codex/auth.json").exists());
-    assert!(d.try_call("account.remove", json!({"id": "system-codex"})).unwrap_err().contains("never removes"));
     assert!(d.try_call("profile.logout", json!({"id": "system-codex"})).is_err());
+    // This computer's sign-in is removed from Overseer the same way; its own login file stays.
+    d.call("account.remove", json!({"id": "system-codex"}));
+    assert!(lab.sys.join(".codex/auth.json").exists());
+    assert_eq!(lab.fp(&work_id).1, w2);
     let ids: Vec<String> = d.call("account.list", json!({}))["accounts"].as_array().unwrap().iter().map(|a| a["id"].as_str().unwrap().to_string()).collect();
-    assert!(!ids.contains(&claude_id) && ids.contains(&work_id));
+    assert!(!ids.contains(&claude_id) && !ids.contains(&"system-codex".to_string()) && ids.contains(&work_id));
     // Credentials never enter the database or events.
     let db = std::fs::read(d.home.path().join("overseer.sqlite")).unwrap();
     assert!(!String::from_utf8_lossy(&db).contains("\"access_token\""));

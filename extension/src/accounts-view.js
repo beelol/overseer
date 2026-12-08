@@ -2,7 +2,7 @@
 // the same component an agent's switcher and the usage-limit card draw (media/account-tree.js),
 // from the rows AccountsProvider builds out of the shared tree. Every group and every account has
 // its own checkbox; each account keeps the native tree's menu (Sign In, Rename, Sign Out, Move to
-// Group, Turn Off or On, Remove, or Hide for this computer's sign-in), and accounts move between groups by drag. The commands are the
+// Group, Turn Off or On, Remove), and accounts move between groups by drag. The commands are the
 // same ones the native tree ran, with the same node as their argument.
 const vscode = require('vscode');
 const { page, localRoots } = require('./webview-html');
@@ -47,7 +47,7 @@ class AccountsView {
     }
     if (m.type === 'run') {
       const allowed = ['overseer.signIn', 'overseer.renameProfile', 'overseer.signOut', 'overseer.moveAccountToGroup', 'overseer.turnAccountOff', 'overseer.turnAccountOn',
-        'overseer.removeAccount', 'overseer.hideAccount', 'overseer.showHiddenAccounts', 'overseer.addProfile', 'overseer.renameAccountGroup', 'overseer.deleteAccountGroup', 'overseer.addAccountGroup'];
+        'overseer.removeAccount', 'overseer.addProfile', 'overseer.renameAccountGroup', 'overseer.deleteAccountGroup', 'overseer.addAccountGroup'];
       if (!allowed.includes(m.command)) throw new Error('Unsupported accounts command.');
       const arg = node ? (node.group && !node.inGroup ? { ...node, inGroup: m.command === 'overseer.addProfile' ? node.group : undefined } : node) : undefined;
       return vscode.commands.executeCommand(m.command, arg);

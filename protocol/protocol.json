@@ -220,7 +220,6 @@
       "runs": "Run[]",
       "workspaces": "Workspace[]",
       "profiles": "Profile[]",
-      "hidden_accounts": "string[]?",
       "turns": "record<Turn[]>",
       "oversight": "record<json>",
       "overseer": "json",
@@ -1652,7 +1651,6 @@
       "params": {},
       "result": {
         "accounts": "json[]",
-        "hidden_accounts": "json[]",
         "providers": "json[]",
         "groups": "AccountGroup[]"
       }
@@ -2016,12 +2014,13 @@
     },
     "account.create": {
       "class": "control",
-      "summary": "Add an account",
+      "summary": "Add an account, or add this computer's own sign-in back after it was removed",
       "phone": "available",
       "params": {
         "provider": "string",
-        "name": "string",
-        "group_id": "string?"
+        "name": "string?",
+        "group_id": "string?",
+        "this_computer": "boolean?"
       },
       "result": {
         "account": "Profile",
@@ -2032,7 +2031,7 @@
     },
     "account.remove": {
       "class": "control",
-      "summary": "Remove an account",
+      "summary": "Remove an account and everything Overseer stored about it; this computer's own sign-in is not touched",
       "phone": "available",
       "params": {
         "id": "string"
@@ -2149,20 +2148,6 @@
       },
       "result": {
         "groups": "AccountGroup[]"
-      }
-    },
-    "account.set_hidden": {
-      "class": "control",
-      "summary": "Hide an account from every list and picker, or show it again; its sign-in is not touched",
-      "phone": "available",
-      "params": {
-        "id": "string",
-        "hidden": "boolean"
-      },
-      "result": {
-        "profile_id": "string",
-        "hidden": "boolean",
-        "hidden_accounts": "string[]"
       }
     },
     "task.account_groups.set": {

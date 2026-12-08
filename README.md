@@ -203,12 +203,11 @@ design and acceptance criteria are in the [main RFC](docs/overseer-rfc.md).
 
 | Method | What it does | On a phone | Who |
 | --- | --- | --- | --- |
-| `account.create` | Add an account | Available | Full control |
+| `account.create` | Add an account, or add this computer's own sign-in back after it was removed | Available | Full control |
 | `account.list` | Accounts with sign-in state and plan | Available | Every phone |
 | `account.move` | Move an account to another group (a move out of a group that is off is confirmed first) | Available | Full control |
-| `account.remove` | Remove an account | Available | Full control |
+| `account.remove` | Remove an account and everything Overseer stored about it; this computer's own sign-in is not touched | Available | Full control |
 | `account.set_enabled` | Turn one account on or off | Available | Full control |
-| `account.set_hidden` | Hide an account from every list and picker, or show it again; its sign-in is not touched | Available | Full control |
 | `account.usage` | Usage and limits of one account | Available | Every phone |
 | `account_group.list` | Account groups, their accounts, and which are on | Available | Every phone |
 | `account_group.new_tasks.set` | Whether new tasks may use every group that is on, or only the one they start in | Available | Full control |

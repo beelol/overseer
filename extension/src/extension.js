@@ -4,7 +4,7 @@ const vscode = require('vscode');
 const path = require('path');
 const { execFile } = require('child_process');
 const { DaemonClient, resolveBinary } = require('./daemon-client');
-const { Model, AgentsProvider, AccountsProvider, ACTIVE, accountName } = require('./views');
+const { Model, AgentsProvider, AccountsProvider, ACTIVE, accountName, COMPUTER_SIGN_IN } = require('./views');
 const AccountGroups = require('./account-groups');
 const { AccountsView } = require('./accounts-view');
 const { AgentSearch, FILTER_LABELS } = require('./agent-search');
@@ -1228,14 +1228,23 @@ async function activate(context) {
     return (await vscode.window.showQuickPick(choices.map(p => ({ label: accountName(p), p })), { title }))?.p;
   }
 
+  // What removing an account does: this computer's own sign-in is never touched.
+  function removeAccountDetail(p) {
+    const forgotten = 'Overseer forgets everything it stored about this account. Runs keep their history.';
+    if (p.is_system) return `${forgotten} The sign-in in its own app on this computer stays as it is. You can add it back with Add Account.`;
+    return `Its own credential folder is deleted. ${forgotten} No other account, and no desktop-app login, is affected.`;
+  }
+
+  async function addComputerSignIn(provider, arg) {
+    const group = await AccountGroups.groupForNewAccount(model, arg);
+    if (!group) return;
+    await client.request('account.create', { provider: provider.id, this_computer: true, group_id: group });
+    await refreshAccounts();
+  }
+
   async function refreshAccounts() {
     await model.refresh();
-    try {
-      const list = await client.request('account.list');
-      model.accounts = list.accounts.map(a => ({ ...a, name: accountName(a) }));
-      model.hiddenAccounts = (list.hidden_accounts || []).map(a => ({ ...a, name: accountName(a) }));
-      model.providers = list.providers;
-    } catch (e) { say('account.list: ' + e.message); }
+    try { const list = await client.request('account.list'); model.accounts = list.accounts.map(a => ({ ...a, name: accountName(a) })); model.providers = list.providers; } catch (e) { say('account.list: ' + e.message); }
     await Promise.all(model.state.profiles.map(async p => {
       try {
         const before = model.profileStatus.get(p.id), now = await client.request('profile.status', { id: p.id });
@@ -1415,6 +1424,15 @@ async function activate(context) {
         provider = pick.p;
       }
       if (!provider.available || provider.id === 'devin') { vscode.window.showInformationMessage(`${provider.label} is not available: ${provider.why || 'no account login'}`); return; }
+      // A sign-in on this computer that was removed can be added back, beside a new account.
+      if (provider.computer_sign_in_removed) {
+        const which = await vscode.window.showQuickPick([
+          { label: COMPUTER_SIGN_IN, detail: 'The sign-in its app already has on this computer. Nothing new to sign in to.', own: true },
+          { label: 'Another account', detail: 'A new sign-in, kept in its own folder.' },
+        ], { title: `Add account: ${provider.label}` });
+        if (!which) return;
+        if (which.own) { await addComputerSignIn(provider, arg); return; }
+      }
       // A short label, its name everywhere (AC-309): the add can't finish without one.
       const name = await vscode.window.showInputBox({ title: `Label for the ${provider.label} account`, prompt: 'A short label, shown everywhere: for example ChatGPT Work', validateInput: v => !v.trim() ? 'A label is required' : v.trim().length > 24 ? 'At most 24 characters' : undefined });
       if (!name) return;
@@ -1428,34 +1446,10 @@ async function activate(context) {
       if (choice) await signIn(created.account.id);
     })),
     vscode.commands.registerCommand('overseer.removeAccount', guard(async arg => {
-      const p = await accountArg(arg, 'Remove which account?', p => !p.is_system); if (!p) return;
-      const ok = await vscode.window.showWarningMessage(`Remove the account ${p.name}?`, { modal: true, detail: 'Its own credential folder is deleted. Runs keep their history. No other account, and no desktop-app login, is affected.' }, 'Remove Account');
+      const p = await accountArg(arg, 'Remove which account?', () => true); if (!p) return;
+      const ok = await vscode.window.showWarningMessage(`Remove the account ${accountName(p)}?`, { modal: true, detail: removeAccountDetail(p) }, 'Remove Account');
       if (ok !== 'Remove Account') return;
       await client.request('account.remove', { id: p.id });
-      await refreshAccounts();
-    })),
-    // This computer's sign-in can't be removed (the desktop app owns it): the owner hides it.
-    // Hiding never signs it out and never stops an agent already running on it.
-    vscode.commands.registerCommand('overseer.hideAccount', guard(async arg => {
-      const p = await accountArg(arg, 'Hide which account?', p => p.is_system); if (!p) return;
-      const running = model.all.runs.filter(r => r.profile_id === p.id && ACTIVE.has(r.status)).length;
-      const detail = ['Overseer won\'t use this account until you show it again, from Show hidden accounts in Accounts.',
-        'Its sign-in in the desktop app stays as it is.',
-        running ? `The ${running === 1 ? 'agent' : `${running} agents`} running on it keep${running === 1 ? 's' : ''} going.` : ''].filter(Boolean).join(' ');
-      const ok = await vscode.window.showWarningMessage(`Hide the account ${accountName(p)}?`, { modal: true, detail }, 'Hide Account');
-      if (ok !== 'Hide Account') return;
-      await client.request('account.set_hidden', { id: p.id, hidden: true });
-      await refreshAccounts();
-    })),
-    vscode.commands.registerCommand('overseer.showHiddenAccounts', guard(async () => {
-      await refreshAccounts();
-      const hidden = model.hiddenAccounts || [];
-      if (!hidden.length) { vscode.window.showInformationMessage('No account is hidden.'); return; }
-      const all = hidden.length > 1 ? [{ label: 'All hidden accounts', ids: hidden.map(a => a.id) }] : [];
-      const picked = await vscode.window.showQuickPick([...all, ...hidden.map(a => ({ label: a.name, description: a.account?.email || '', ids: [a.id] }))],
-        { title: 'Show a hidden account again', placeHolder: 'Overseer can use it again once it is shown' });
-      if (!picked) return;
-      for (const id of picked.ids) await client.request('account.set_hidden', { id, hidden: false });
       await refreshAccounts();
     })),
     vscode.commands.registerCommand('overseer.signIn', guard(async arg => signIn(arg?.profile?.id || (await vscode.window.showQuickPick(model.state.profiles.map(p => ({ label: p.name, id: p.id }))))?.id))),

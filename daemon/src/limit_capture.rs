@@ -244,6 +244,44 @@ fn on() -> bool {
     crate::continuity::settings().limit_log
 }
 
+/// Forgets an account in the limit log: the limits it hit go, with their decisions, outcomes and
+/// kept replies, and other limits' lines lose what they said about it.
+pub fn forget_account(ids: &[String], words: &[String]) {
+    forget_account_in(&log_path(), &dir(), ids, words);
+}
+
+pub fn forget_account_in(path: &Path, replies: &Path, ids: &[String], words: &[String]) {
+    let mut follow = FOLLOW.lock().unwrap_or_else(|e| e.into_inner());
+    let its_limits: Vec<Value> = records(path).into_iter()
+        .filter(|r| r["kind"] == "limit" && r["profile"].as_str().is_some_and(|p| ids.iter().any(|id| id == p)))
+        .collect();
+    let gone: std::collections::HashSet<&str> = its_limits.iter().filter_map(|r| r["id"].as_str()).collect();
+
+    for reply in its_limits.iter().filter_map(|r| r["reply"].as_str()) {
+        let _ = std::fs::remove_file(replies.join(reply));
+    }
+    for file in [path.with_extension("1.jsonl"), path.to_path_buf()] {
+        let Ok(text) = std::fs::read_to_string(&file) else { continue };
+        let kept: Vec<String> = text.lines().filter_map(|line| without_account(line, &gone, ids, words)).collect();
+        let body = if kept.is_empty() { String::new() } else { kept.join("\n") + "\n" };
+        if let Err(e) = std::fs::write(&file, body) {
+            crate::log(&format!("limit log: could not rewrite {}: {e}", file.display()));
+        }
+    }
+    *follow = None;
+}
+
+/// One log line without the account, or `None` when the line is one of its limits.
+fn without_account(line: &str, gone: &std::collections::HashSet<&str>, ids: &[String], words: &[String]) -> Option<String> {
+    let Ok(mut record) = serde_json::from_str::<Value>(line) else { return Some(line.to_string()) };
+    if record["id"].as_str().is_some_and(|id| gone.contains(id)) {
+        return None;
+    }
+    crate::account_forget::drop_account(&mut record, ids);
+    let text = record.to_string();
+    Some(words.iter().fold(text, |text, word| text.replace(word, crate::account_forget::REMOVED_WORDS)))
+}
+
 fn append(path: &Path, record: &Value) {
     use std::io::Write;
     let write = || -> std::io::Result<()> {

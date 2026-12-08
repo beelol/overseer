@@ -103,7 +103,7 @@ pub const METHOD_CLASSES: &[(&str, &str)] = &[
     ("account_group.add", NEVER), ("account_group.rename", NEVER), ("account_group.delete", NEVER),
     ("account_group.set_enabled", NEVER), ("account_group.overseer_use.set", NEVER),
     ("account_group.new_tasks.set", NEVER), ("account_group.overseer_changes.set", NEVER),
-    ("account.move", NEVER), ("account.set_enabled", NEVER), ("account.set_hidden", NEVER), ("task.account_switch.set", NEVER),
+    ("account.move", NEVER), ("account.set_enabled", NEVER), ("task.account_switch.set", NEVER),
     ("task.account_groups.set", NEVER), ("workspace.cleanup", NEVER), ("audio.set", NEVER), ("audio.preview", NEVER),
     ("audio.pack.select", NEVER), ("audio.pack.preview", NEVER),
     // Voice packs (AC-327): the owner's own choice, on the Mac; never from the conversation.
