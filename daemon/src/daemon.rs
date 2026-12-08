@@ -699,7 +699,7 @@ impl Daemon {
 
     /// What the daemon remembers in memory of an account's reads goes with the account.
     pub(crate) fn forget_account_reads(&self, id: &str) {
-        CODEX_ACCOUNT_READS.get_or_init(Default::default).lock().unwrap().remove(id);
+        crate::harness::forget_account(id);
         self.profile_gates.lock().unwrap().remove(id);
     }
 

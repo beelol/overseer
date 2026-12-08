@@ -167,6 +167,12 @@ pub(crate) fn forget_sign_in(profile_id: &str) {
     CLAUDE_SIGN_IN_READS.get_or_init(Default::default).lock().unwrap().remove(profile_id);
 }
 
+/// Drops every cached read of an account that was removed.
+pub(crate) fn forget_account(profile_id: &str) {
+    forget_sign_in(profile_id);
+    CODEX_ACCOUNT_READS.get_or_init(Default::default).lock().unwrap().remove(profile_id);
+}
+
 /// Digest of the names, sizes and change times of Claude Code's sign-in files (never their contents).
 fn claude_sign_in_files(env: &BTreeMap<String, String>) -> u64 {
     use std::hash::{Hash, Hasher};
