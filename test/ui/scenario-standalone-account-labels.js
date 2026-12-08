@@ -81,10 +81,6 @@ const { Session, makeRepo, latestVsix, delay, until, repoRoot } = require('./har
     // ---------- The "Use" menu draws the same row (it shows once there is more than Personal).
     const work = s.ctl('account_group.add', { name: 'Work' });
     s.ctl('account.move', { id: team.id, group_id: work.group.id });
-    // The second group asks its one question (the groups scenarios check it); answered, it covers nothing.
-    await home.waitFor(`!!document.getElementById('groups-question')`, 15000).catch(() => {});
-    await home.eval(`document.getElementById('groups-question-ok')?.click()`);
-    await home.waitFor(`!document.getElementById('groups-question')`, 10000).catch(() => {});
     await home.waitFor(`document.getElementById('composer-use') && !document.getElementById('composer-use').hidden`, 15000).catch(() => {});
     if (await home.eval(`!!document.getElementById('composer-use') && !document.getElementById('composer-use').hidden`)) {
       await home.eval(`document.getElementById('composer-use').click()`);

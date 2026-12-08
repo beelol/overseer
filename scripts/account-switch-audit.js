@@ -14,8 +14,8 @@
 //   2. adds two accounts that use production's existing account folders (live) or fake ones
 //      (--dry-run): ChatGPT A (p-f262c1bc4958) in Personal, ChatGPT B (p-52fb6421edd2) in Work;
 //      new tasks Auto;
-//   3. turn 1: task 1, Personal only; turn 2: task 2, Work only; then task 1 allowed in both groups,
-//      ChatGPT A turned off, turn 3 sent to task 1;
+//   3. turn 1: task 1, on Personal's account; turn 2: task 2, on Work's; then ChatGPT A turned
+//      off and turn 3 sent to task 1 (a task may use every account that is on);
 //   4. during each turn prints the CODEX_HOME folder id of every Codex process Overseer starts, and
 //      after it the Codex session files written in each account folder (file name and the one line
 //      with "Audit turn N"; nothing else from them) and Overseer's record of the run;
@@ -230,12 +230,11 @@ async function addAccounts() {
   const work = (await call('account_group.add', { name: 'Work' })).group.id;
   await call('account.move', { id: A.id, group_id: 'personal' });
   await call('account.move', { id: B.id, group_id: work });
-  await call('account_group.new_tasks.set', { value: 'start_group' });
   const mode = await call('permission.task_mode', { mode: 'auto' });
   await quietOverseer();
   const groups = await call('account_group.list', {});
   for (const g of groups.groups) say(`  group ${g.name} (${g.id}): ${g.accounts.filter(a => !SYSTEM.includes(a)).map(nameOf).join(', ') || 'no accounts'}${g.enabled ? '' : ' (off)'}`);
-  say(`  new tasks use: ${groups.new_tasks}; permission mode for tasks: ${mode.label}`);
+  say(`  permission mode for tasks: ${mode.label}`);
   return work;
 }
 const nameOf = id => id === A.id ? `${A.name} (${A.id})` : id === B.id ? `${B.name} (${B.id})` : id;
@@ -428,7 +427,7 @@ async function main() {
     await sleep(5000);
   }
   await startInstance();
-  const work = await addAccounts();
+  await addAccounts();
   const repo = path.join(DIR, 'audit-repo');
   fs.mkdirSync(repo, { recursive: true });
   run('git', ['init', '-q', '-b', 'main', repo], { quiet: true });
@@ -439,25 +438,23 @@ async function main() {
   await pause();
 
   const results = [];
-  heading(`Turn 1: task 1, allowed only in Personal (${A.name}); prompt "Audit turn 1: reply with exactly OK."`);
+  heading(`Turn 1: task 1, on Personal (${A.name}); prompt "Audit turn 1: reply with exactly OK."`);
   let task1, run1;
   results.push(await turn(1, async prompt => {
-    const r = await call('task.create', { repo, harness: 'codex', prompt, title: 'Audit task 1 (Personal)', model: MODEL, effort: EFFORT, profile_id: A.id, allowed_groups: ['personal'], permission_mode: 'auto' });
+    const r = await call('task.create', { repo, harness: 'codex', prompt, title: 'Audit task 1 (Personal)', model: MODEL, effort: EFFORT, profile_id: A.id, permission_mode: 'auto' });
     task1 = r.task.id; run1 = r.run.id;
     return { taskId: task1, runId: run1 };
   }));
   await pause();
 
-  heading(`Turn 2: task 2, allowed only in Work (${B.name}); prompt "Audit turn 2: reply with exactly OK."`);
+  heading(`Turn 2: task 2, on Work (${B.name}); prompt "Audit turn 2: reply with exactly OK."`);
   results.push(await turn(2, async prompt => {
-    const r = await call('task.create', { repo, harness: 'codex', prompt, title: 'Audit task 2 (Work)', model: MODEL, effort: EFFORT, profile_id: B.id, allowed_groups: [work], permission_mode: 'auto' });
+    const r = await call('task.create', { repo, harness: 'codex', prompt, title: 'Audit task 2 (Work)', model: MODEL, effort: EFFORT, profile_id: B.id, permission_mode: 'auto' });
     return { taskId: r.task.id, runId: r.run.id };
   }));
   await pause();
 
-  heading(`Before turn 3: task 1 allowed in Personal and Work; ${A.name} turned off`);
-  const allowed = await call('task.account_groups.set', { task_id: task1, groups: ['personal', work] });
-  say(`  task 1 may use: ${allowed.groups.join(', ')}`);
+  heading(`Before turn 3: ${A.name} turned off`);
   await call('account.set_enabled', { id: A.id, enabled: false });
   say(`  ${A.name} (${A.id}) is off`);
   showRun(run1);

@@ -1,5 +1,5 @@
 # The usage-limit card on the phone (AC-313, AC-320): Retry and one "Continue on <next account>",
-# whose chevron opens the task's allowed set in the Accounts screen's own tree, a checkbox on each
+# whose chevron opens every account in the Accounts screen's own tree, a checkbox on each
 # group and account and no on or off words.
 appId: ${APP}
 ---

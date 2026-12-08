@@ -16,7 +16,7 @@
     // Auto's account and budget records, the run's own housekeeping, Swarm and review records,
     // goals (the goal card), and daemon-wide events (devices, gateway, pairing, settings).
     'auto_account_timeout', 'auto_account_unknown', 'auto_execution_budget_exhausted', 'handoff_created', 'turn_replaced', 'quota',
-    'managed_child_created', 'managed_child_interrupt_failed', 'managed_child_result_available', 'account_switch_policy', 'account_groups',
+    'managed_child_created', 'managed_child_interrupt_failed', 'managed_child_result_available', 'account_groups',
     'goal_check', 'goal_cleared', 'goal_set', 'goal_state', 'review_mark', 'review_reject', 'review_seen', 'task_archived', 'task_mode',
     'swarm_attention', 'swarm_audit_source_changed', 'swarm_completed', 'swarm_route_decision', 'swarm_tool_call', 'client_preferences', 'daemon_started',
     'device_paired', 'device_revoked', 'device_scope', 'gateway_address_request', 'gateway_sessions', 'gateway_state', 'mlx_install', 'mlx_server',

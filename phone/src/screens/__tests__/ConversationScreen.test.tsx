@@ -655,16 +655,16 @@ describe('the usage-limit card', () => {
     expect(router.pushed.pop()).toEqual(routes.agent('run-next'));
   });
   // No account the agent may use is available: ONE card, as on the Mac, that says
-  // so and when the limit resets, with four choices in order, the wait chosen once it is set.
+  // so and when the limit resets, with three choices in order, the wait chosen once it is set.
   const none = {
     grouped: true, next: null, why: 'No other account this agent may use is on.',
-    groups: [{ id: 'work', name: 'Work', enabled: true, allowed: true }, { id: 'personal', name: 'Personal', enabled: true, allowed: false }, { id: 'old', name: 'Old', enabled: false, allowed: false }],
+    groups: [{ id: 'work', name: 'Work', enabled: true }, { id: 'personal', name: 'Personal', enabled: true }, { id: 'old', name: 'Old', enabled: false }],
     accounts: [
       { id: 'w-claude', name: 'Claude Work', words: 'Work · Claude Work', provider: 'anthropic', harness: 'claude', group_id: 'work', enabled: true, installed: true, signed_in: false, current: true },
-      { id: 'p-home', name: 'Claude Home', provider: 'anthropic', harness: 'claude', group_id: 'personal', enabled: true, installed: true, signed_in: true, outside: true },
+      { id: 'p-home', name: 'Claude Home', provider: 'anthropic', harness: 'claude', group_id: 'personal', enabled: true, installed: true, signed_in: true },
     ],
   };
-  test('with no allowed account available is one card with the four choices', async () => {
+  test('with no allowed account available is one card with the three choices', async () => {
     const { app, run } = await open('showcase');
     app.connection.answers['run.handoff'] = () => ({ successor: { id: 'run-local' } });
     const resets = Date.now() + 3_600_000;
@@ -678,12 +678,12 @@ describe('the usage-limit card', () => {
     expect(screen.queryAllByTestId(/\.limit\.retry$/)).toHaveLength(0);
     expect(screen.queryAllByTestId(/\.limit\.continue$/)).toHaveLength(0);
     const choice = (key: string) => screen.getAllByTestId(new RegExp(`\\.limit\\.choice\\.${key}$`)).pop();
-    expect(['wait', 'now', 'group', 'local'].map((k) => choice(k)?.props.accessibilityLabel)).toEqual([
+    expect(['wait', 'now', 'local'].map((k) => choice(k)?.props.accessibilityLabel)).toEqual([
       expect.stringMatching(/^Wait for the reset, Retry at /),
-      'Run it now on another account, 1 signed-in account; picking one allows it for this agent',
-      'Allow another group, Personal, Old',
+      'Run it now on another account, 1 signed-in account',
       'Use a local model, On this computer, with Ollama',
     ]);
+    expect(screen.queryAllByTestId(/\.limit\.choice\.group$/)).toHaveLength(0);
     expect(wordsOf(screen.getAllByTestId(/\.limit\.reset$/).pop() as never)).toMatch(/^Resets at .+ \(in (59m|1h)\)$/);
     // Waiting: Overseer retries at the reset.
     await act(async () => { const c = choice('wait'); if (c) fireEvent.press(c); });
@@ -691,19 +691,13 @@ describe('the usage-limit card', () => {
     await arrive(app, makeEvent('limit_retry', { state: 'scheduled', at_ms: resets }, { run_id: run }));
     expect(choice('wait')?.props.accessibilityState).toMatchObject({ selected: true });
     expect(choice('wait')?.props.accessibilityLabel).toMatch(/^Wait for the reset, Overseer retries at /);
-    // Run it now: every signed-in account, one outside the agent's groups allowed as it is picked.
+    // Run it now: every signed-in account, another group's too, picked as it is.
     await act(async () => { const c = choice('now'); if (c) fireEvent.press(c); });
     const row = (id: string) => screen.getAllByTestId(new RegExp(`\\.limit\\.accounts\\.${id}$`)).pop();
     expect(row('w-claude')?.props.accessibilityState).toMatchObject({ disabled: true });
-    expect(row('p-home')?.props.accessibilityLabel).toBe('Claude Home, not allowed yet');
+    expect(row('p-home')?.props.accessibilityLabel).toBe('Claude Home');
     await act(async () => { const r = row('p-home'); if (r) fireEvent.press(r); });
-    expect(app.connection.calls('run.limit_action').pop()).toEqual({ run_id: run, action: 'continue', profile: 'p-home', harness: 'claude', allow: true });
-    // Allow another group: the groups it may not use yet; one that is off can't be picked.
-    await act(async () => { const c = choice('group'); if (c) fireEvent.press(c); });
-    const group = (id: string) => screen.getAllByTestId(new RegExp(`\\.limit\\.groups\\.${id}$`)).pop();
-    expect(group('old')?.props.accessibilityState).toMatchObject({ disabled: true });
-    await act(async () => { const g = group('personal'); if (g) fireEvent.press(g); });
-    expect(app.connection.calls('run.limit_action').pop()).toEqual({ run_id: run, action: 'allow_group', group: 'personal' });
+    expect(app.connection.calls('run.limit_action').pop()).toEqual({ run_id: run, action: 'continue', profile: 'p-home', harness: 'claude' });
     // A local model: Continuity's move, which opens the agent that took over.
     await act(async () => { const c = choice('local'); if (c) fireEvent.press(c); });
     expect(app.connection.calls('run.handoff').pop()).toEqual({ run_id: run, to: 'local' });

@@ -47,6 +47,8 @@ const { openHarnessSession } = require('./harness-sessions');
 
 let client;
 let centerRef;
+// How often an account's own status is read while its sign-in is open.
+const SIGN_IN_POLL_MS = 3000;
 
 function gitRoot(dir) {
   return new Promise(resolve => execFile('git', ['rev-parse', '--show-toplevel'], { cwd: dir }, (err, out) => resolve(err ? undefined : out.trim())));
@@ -1018,13 +1020,27 @@ async function activate(context) {
     }
     const terminal = vscode.window.createTerminal({ name: `Sign in: ${cmd.profile.name}`, shellPath: cmd.program, shellArgs: cmd.args, env: cmd.env });
     terminal.show();
+    // Its row says "Signing in…" at once, and shows the account as soon as its own status does.
+    model.signingIn.add(profileId);
+    accounts.refresh();
+    let reading = false;
+    const watch = setInterval(async () => {
+      if (reading) return;
+      reading = true;
+      const signedIn = await refreshAccountStatus(profileId);
+      reading = false;
+      if (signedIn) stopWatching();
+    }, SIGN_IN_POLL_MS);
+    const stopWatching = () => { clearInterval(watch); model.signingIn.delete(profileId); accounts.refresh(); };
     const done = vscode.window.onDidCloseTerminal(async t => {
       if (t !== terminal) return;
       done.dispose();
       launcher.modelDiscovery.cache.delete(profileId); // the models are the signed-in account's
+      await refreshAccountStatus(profileId);
+      stopWatching();
       await refreshAccounts();
     });
-    context.subscriptions.push(done);
+    context.subscriptions.push(done, { dispose: () => clearInterval(watch) });
   }
 
   async function signInAntigravity(cmd) {
@@ -1242,19 +1258,28 @@ async function activate(context) {
     await refreshAccounts();
   }
 
+  /** One account's own sign-in status, shown on its row as soon as it is read. Whether it is signed in. */
+  async function refreshAccountStatus(profileId) {
+    try {
+      const before = model.profileStatus.get(profileId), now = await client.request('profile.status', { id: profileId });
+      // Models read while the account was signed out (none) are read again once it is signed in.
+      if (now.logged_in === true && before && before.logged_in !== true) launcher.modelDiscovery.cache.delete(profileId);
+      model.profileStatus.set(profileId, now);
+      accounts.refresh();
+      return now.logged_in === true;
+    } catch (e) { say(e.message); return false; }
+  }
+
   async function refreshAccounts() {
     await model.refresh();
     try { const list = await client.request('account.list'); model.accounts = list.accounts.map(a => ({ ...a, name: accountName(a) })); model.providers = list.providers; } catch (e) { say('account.list: ' + e.message); }
-    await Promise.all(model.state.profiles.map(async p => {
-      try {
-        const before = model.profileStatus.get(p.id), now = await client.request('profile.status', { id: p.id });
-        // Models read while the account was signed out (none) are read again once it is signed in.
-        if (now.logged_in === true && before && before.logged_in !== true) launcher.modelDiscovery.cache.delete(p.id);
-        model.profileStatus.set(p.id, now);
-      } catch (e) { say(e.message); }
-      await accountUsage.refresh(p, { active: model.state.runs.some(r => r.profile_id === p.id && ACTIVE.has(r.status)) });
-    }));
+    // The list shows at once; each account's row follows its own status, not the slowest one's.
     accounts.refresh();
+    await Promise.all(model.state.profiles.map(async p => {
+      await refreshAccountStatus(p.id);
+      await accountUsage.refresh(p, { active: model.state.runs.some(r => r.profile_id === p.id && ACTIVE.has(r.status)) });
+      accounts.refresh();
+    }));
     model.emitter.fire();
     launcher.discoverNewCatalogs(() => model.emitter.fire()); // an added account's model names reach open views
   }

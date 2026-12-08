@@ -31,10 +31,6 @@ export function SettingsScreen() {
   const [failed, setFailed] = useState<string | null>(null);
 
   const watch = (scope ?? gateway?.scope) === 'watch';
-  // The owner's account-group settings (AC-322, AC-326), the same as the Mac's, once there is
-  // more than one group.
-  const groupCount = useSessionValue((s) => s.state.accountGroups.length);
-  const groupSettings = useSessionValue((s) => s.state.accountGroupSettings);
   const [treeStyle, setTreeStyle] = useTreeStyle();
 
   const forget = useCallback(() => {
@@ -97,19 +93,6 @@ export function SettingsScreen() {
         </Section>
 
         <MacAddress />
-
-        {groupCount > 1 ? (
-          <Section title="Account groups">
-            <SwitchRow
-              testID="settings.groups.newTasks"
-              label="Tasks use all available groups"
-              detail={groupSettings.newTasks === 'all_on' ? 'Every group that is on starts checked for a new task' : 'A new task uses only the group it starts in'}
-              value={groupSettings.newTasks === 'all_on'}
-              disabled={watch}
-              onChange={(on) => void session.request('account_group.new_tasks.set', { value: on ? 'all_on' : 'start_group' }).catch(() => undefined)}
-            />
-          </Section>
-        ) : null}
 
         <Section title="Accounts">
           <SwitchRow

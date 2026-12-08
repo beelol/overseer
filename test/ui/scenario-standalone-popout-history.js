@@ -78,7 +78,6 @@ const { nativeLists } = require('../standalone/startup-support');
     fs.writeFileSync(path.join(dir, 'recorded-account.json'), JSON.stringify({ recording: 'personal-claude' }));
     for (const id of ['system-claude', 'system-codex']) s.ctl('account.set_enabled', { id, enabled: false });
     s.ctl('agent.cadence', { cadence: 'off', by: 'owner' });
-    s.ctl('account_group.new_tasks.set', { value: 'start_group' });
     s.ctl('client.preferences.set', { manual: { account: made.id, harness: 'claude', model: '' } });
     const session = () => s.ctl('overseer.session');
     const settled = () => until(session, x => x.run_id && !['queued', 'starting', 'running', 'waiting_for_connection'].includes(x.run_status), 60000, 300);

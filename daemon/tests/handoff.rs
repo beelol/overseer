@@ -2218,16 +2218,15 @@ fn ac315_a_task_the_owner_started_never_moves_to_another_account_by_itself() {
     assert!(l.starts("claude").is_empty() && l.asked_of_opencode().is_empty(), "another account was started");
     let state = l.d.call("state", json!({}));
     let task = state["tasks"].as_array().unwrap().iter().find(|t| t["id"] == c["task"]["id"]).unwrap();
-    assert!(task["account_switch"].get("allowed").is_none(), "no per-task switch permission any more");
+    assert!(task.get("account_switch").is_none(), "no per-task switch permission or set: {task}");
 }
 
-/// With switching allowed, Overseer moves the task only onto accounts whose groups are on and
-/// that the task is allowed (AC-322): a group turned off mid-turn is not a way out either.
+/// Overseer moves a task only onto accounts that are on, in groups that are on (AC-312): a group
+/// that is off is not a way out.
 #[test]
-fn ac322_a_switch_goes_only_to_an_enabled_allowed_account() {
+fn ac322_a_switch_goes_only_to_an_account_that_is_on() {
     let l = lab_in(vec![ollama::qwen3_coder_30b(), ollama::qwen3_coder_30b_64k(), ollama::qwen25_coder_14b()], &[("OVERSEER_TEST_STALL_MS", "500")]);
-    // The task is allowed Own (its account) and Work; Claude is in Work, which is off, and the
-    // local model stays in Personal, which the task is not allowed.
+    // The task's account is in Own; Claude is in Work, which is off.
     let own = l.d.call("account_group.add", json!({"name": "Own"}))["group"]["id"].as_str().unwrap().to_string();
     let work = l.d.call("account_group.add", json!({"name": "Work"}))["group"]["id"].as_str().unwrap().to_string();
     l.d.call("account.move", json!({"id": "system-codex", "group_id": own}));
@@ -2235,8 +2234,7 @@ fn ac322_a_switch_goes_only_to_an_enabled_allowed_account() {
     l.d.call("account_group.set_enabled", json!({"id": work, "enabled": false}));
     l.degraded(OPENAI_DOWN, "OpenAI unreachable");
     l.behave("network", "ok");
-    let c = l.d.call("task.create", json!({"repo": l.repo, "harness": "codex", "prompt": "write moved.txt hello; say done", "title": "moved",
-        "allowed_groups": [own, work]}));
+    let c = l.d.call("task.create", json!({"repo": l.repo, "harness": "codex", "prompt": "write moved.txt hello; say done", "title": "moved"}));
     let run = run_id(&c);
     l.until(&run, "the turn failed on the network", |r| !["queued", "starting", "running"].contains(&r["status"].as_str().unwrap_or("")));
     std::thread::sleep(Duration::from_secs(3));
@@ -2263,15 +2261,15 @@ fn ac322_a_switch_goes_only_to_an_enabled_allowed_account() {
     assert!(targets["online"].as_array().unwrap().iter().any(|t| t["profile_id"] == "system-claude"), "{targets}");
 }
 
-/// AC-325: with Continuity on and the network down, a task whose groups include the local models'
-/// group (Personal) goes local without the switch permission and comes back when the connection
-/// does; a task whose groups don't include it waits and says why.
+/// AC-325: with Continuity on and the network down, a task goes local while the local models'
+/// group (Personal) is on and comes back when the connection does; with that group off it waits
+/// and says why.
 #[test]
-fn ac325_offline_goes_local_only_inside_the_tasks_groups() {
+fn ac325_offline_goes_local_only_while_the_local_models_group_is_on() {
     let l = lab();
     l.offline();
     l.behave("network", "ok");
-    // Started in Personal, where the local models are; no switch permission.
+    // The local models are in Personal, which is on.
     let c = l.d.call("task.create", json!({"repo": l.repo, "harness": "codex", "prompt": "write local.txt made offline; say done", "title": "personal"}));
     let first = run_id(&c);
     let local = l.successor(&first);
@@ -2285,10 +2283,11 @@ fn ac325_offline_goes_local_only_inside_the_tasks_groups() {
     let back = l.successor(&local);
     assert_eq!(l.status(&back, "completed")["harness"], "codex-app", "it came back");
 
-    // A task started in Work (the default login moved there) may use Work only: offline, it
+    // Personal off, the task's own account in Work (the default login moved there): offline, it
     // waits with the reason, and no local model is asked.
     let work = l.d.call("account_group.add", json!({"name": "Work"}))["group"]["id"].as_str().unwrap().to_string();
     l.d.call("account.move", json!({"id": "system-codex", "group_id": work}));
+    l.d.call("account_group.set_enabled", json!({"id": "personal", "enabled": false}));
     l.offline();
     l.behave("network", "ok");
     let asked = l.asked_of_opencode().len();
@@ -2308,23 +2307,22 @@ fn ac325_offline_goes_local_only_inside_the_tasks_groups() {
     assert_eq!(l.asked_of_opencode().len(), asked, "no local model was asked");
 }
 
-/// AC-326: failover moves a task only inside its allowed set. With OpenAI down, a task allowed
-/// only its own group goes to the Claude Code account there, never to the default Claude login,
-/// which is on but in a group the task may not use.
+/// Failover moves a task only onto accounts that are on. With OpenAI down, a task goes to the
+/// Claude Code account in its group, never to the default Claude login, whose group is off.
 #[test]
-fn ac326_failover_stays_inside_the_allowed_set() {
+fn failover_goes_only_to_accounts_whose_group_is_on() {
     let l = lab();
     let own = l.d.call("account_group.add", json!({"name": "Own"}))["group"]["id"].as_str().unwrap().to_string();
     let other = l.d.call("account_group.add", json!({"name": "Other"}))["group"]["id"].as_str().unwrap().to_string();
     l.d.call("account.move", json!({"id": "system-codex", "group_id": own}));
     l.d.call("account.move", json!({"id": "system-claude", "group_id": other}));
     let inside = l.d.call("account.create", json!({"provider": "anthropic", "name": "Claude Own", "group_id": own}))["account"]["id"].as_str().unwrap().to_string();
+    l.d.call("account_group.set_enabled", json!({"id": other, "enabled": false}));
     l.degraded(OPENAI_DOWN, "OpenAI unreachable");
     l.behave("network", "ok");
-    let c = l.d.call("task.create", json!({"repo": l.repo, "harness": "codex", "prompt": "write failover.txt inside; say done", "title": "inside",
-        "allowed_groups": [own]}));
+    let c = l.d.call("task.create", json!({"repo": l.repo, "harness": "codex", "prompt": "write failover.txt inside; say done", "title": "inside"}));
     let first = run_id(&c);
-    // Offered, not taken: the offer is the Claude account inside the set.
+    // Offered, not taken: the offer is the Claude account that is on.
     l.status(&first, "waiting_for_connection");
     let offers = l.offers(&first);
     assert!(offers.iter().all(|o| o["account"] != "claude (existing login)") && offers[0]["to"] == "anthropic", "{offers:?}");
@@ -2332,7 +2330,7 @@ fn ac326_failover_stays_inside_the_allowed_set() {
     let done = l.status(&next, "completed");
     assert_eq!((done["harness"].as_str(), done["profile_id"].as_str()), (Some("claude"), Some(inside.as_str())), "{done}");
     let targets = l.d.call("run.targets", json!({"run_id": next}));
-    assert!(targets["online"].as_array().unwrap().iter().all(|t| t["profile_id"] != "system-claude"), "outside the set: {targets}");
+    assert!(targets["online"].as_array().unwrap().iter().all(|t| t["profile_id"] != "system-claude"), "its group is off: {targets}");
 }
 
 /// AC-315: an owner-started task whose account reaches its usage limit never moves to another agent
@@ -2454,9 +2452,9 @@ fn a_task_moves_to_and_from_gemini_within_its_accounts_and_mode() {
 }
 
 /// AC-341 inside account groups (AC-308): a Gemini account sits in a group like any other, and a
-/// task may move to it only when the task's allowed groups hold that group.
+/// task may move to it only while that group is on.
 #[test]
-fn a_gemini_account_in_a_group_is_a_target_only_inside_the_tasks_groups() {
+fn a_gemini_account_in_a_group_is_a_target_only_while_its_group_is_on() {
     let gemini = repo_root().join("fixtures/gemini-acp/fake-gemini.js");
     let l = lab_in(vec![ollama::qwen3_coder_30b(), ollama::qwen3_coder_30b_64k()], &[("OVERSEER_GEMINI_PATH", gemini.to_str().unwrap())]);
     l.online();
@@ -2472,25 +2470,27 @@ fn a_gemini_account_in_a_group_is_a_target_only_inside_the_tasks_groups() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("settings.json"), r#"{"security":{"auth":{"selectedType":"oauth-personal"}}}"#).unwrap();
     std::fs::write(dir.join("oauth_creds.json"), "{}").unwrap();
-    let finished = |groups: Vec<&str>, prompt: &str| {
+    let finished = |prompt: &str| {
         let c = l.d.call("task.create", json!({"repo": l.repo, "harness": "claude", "prompt": prompt, "title": prompt,
-            "permission_mode": "manual", "allowed_groups": groups}));
+            "permission_mode": "manual"}));
         assert_eq!(c["launch_error"], Value::Null, "{c}");
         let run = run_id(&c);
         l.status(&run, "completed");
         run
     };
 
-    // Allowed only Own: the Gemini account in Work is never offered, and a move to it is refused.
-    let run = finished(vec![own.as_str()], "say own");
+    // Work off: the Gemini account in it is never offered, and a move to it is refused.
+    l.d.call("account_group.set_enabled", json!({"id": work, "enabled": false}));
+    let run = finished("say own");
     let targets = l.d.call("run.targets", json!({"run_id": run}))["online"].clone();
-    assert!(!targets.as_array().unwrap().iter().any(|t| t["to"] == "google"), "outside the set: {targets}");
+    assert!(!targets.as_array().unwrap().iter().any(|t| t["to"] == "google"), "its group is off: {targets}");
     assert!(l.d.try_call("run.handoff", json!({"run_id": run, "to": "google"})).unwrap_err().contains("cannot take the work now"));
 
-    // Allowed Own and Work: it is offered with the same mode, and the move lands on it.
-    let run = finished(vec![own.as_str(), work.as_str()], "say both");
+    // Work on: it is offered with the same mode, and the move lands on it.
+    l.d.call("account_group.set_enabled", json!({"id": work, "enabled": true}));
+    let run = finished("say both");
     let targets = l.d.call("run.targets", json!({"run_id": run}))["online"].clone();
-    let to_gemini = targets.as_array().unwrap().iter().find(|t| t["to"] == "google").cloned().unwrap_or_else(|| panic!("inside the set: {targets}"));
+    let to_gemini = targets.as_array().unwrap().iter().find(|t| t["to"] == "google").cloned().unwrap_or_else(|| panic!("its group is on: {targets}"));
     assert_eq!((to_gemini["account"].as_str(), to_gemini["mode"].as_str()), (Some("Gemini W"), Some("manual")));
     let moved = l.d.call("run.handoff", json!({"run_id": run, "to": "google"}));
     let on_gemini = moved["successor"]["id"].as_str().unwrap().to_string();

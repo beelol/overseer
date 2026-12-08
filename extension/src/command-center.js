@@ -288,11 +288,6 @@ class CommandCenter {
         await this.model.refresh(); await this.pushOverseer(); return;
       }
       // The groups checked under Overseer's composer (AC-321), kept by the daemon.
-      // The answer to "Should your tasks use all available groups?" (AC-326), asked once.
-      case 'newTasksAnswer': {
-        await this.client.request('account_group.new_tasks.set', { value: m.value === 'all_on' ? 'all_on' : 'start_group' });
-        await this.model.refresh(); return;
-      }
       case 'overseerUseGroups': {
         await this.client.request('account_group.overseer_use.set', { groups: (m.groups || []).map(String), ...(Array.isArray(m.accounts) ? { accounts: m.accounts.map(String) } : {}) });
         await this.model.refresh(); return;
@@ -576,7 +571,7 @@ class CommandCenter {
     const overseerAccount = shown ? { id: shown.id, harness: shown.harness, harnesses: shown.harnesses, label: shown.label || accountLabel(shown), short: shown.short || accountShort(shown), signedIn: shown.signedIn !== false } : undefined;
     const overseerModel = this.overseerModel(shown, ovRun, choices);
     const overseerEffort = this.overseerEffort(ovRun);
-    const state = { loaded: this.model.loaded !== false, tasks, runs: this.gridOnly ? runs.map(run => ({ ...run, last_activity_ms: Math.max(Number(run.updated_ms || run.ended_ms || run.created_ms || 0), Number(this.activity[run.id]?.at || 0)) })) : runs, workspaces, profiles, overseerAccount, overseerModel, overseerEffort, overseerSelectedAccount: selected?.id, overseerAccounts: choices, accountGroups: this.model.state.account_groups || [], accountGroupSettings: this.model.state.account_group_settings || {}, oversight: this.model.state.oversight || {}, overseer: this.model.state.overseer || {}, landings: this.model.state.landings || {}, accounts: choices, attention: this.handlers.attention(), rollup: this.handlers.rollup?.(), pinned: this.handlers.pinned(), sharedManual: this.model.clientPreferences?.agentManual,
+    const state = { loaded: this.model.loaded !== false, tasks, runs: this.gridOnly ? runs.map(run => ({ ...run, last_activity_ms: Math.max(Number(run.updated_ms || run.ended_ms || run.created_ms || 0), Number(this.activity[run.id]?.at || 0)) })) : runs, workspaces, profiles, overseerAccount, overseerModel, overseerEffort, overseerSelectedAccount: selected?.id, overseerAccounts: choices, accountGroups: this.model.state.account_groups || [], oversight: this.model.state.oversight || {}, overseer: this.model.state.overseer || {}, landings: this.model.state.landings || {}, accounts: choices, attention: this.handlers.attention(), rollup: this.handlers.rollup?.(), pinned: this.handlers.pinned(), sharedManual: this.model.clientPreferences?.agentManual,
       archived: this.handlers.archived() };
     await this.panel.webview.postMessage({ type: 'state', state, selected: this.handlers.selected() });
     if (this.chatRun) { const msg = runMessage(this.model, this.chatRun, this.handlers.steering); if (msg) { this.chatFeed.refreshDescendants(); this.panel.webview.postMessage({ type: 'run', channel: 'chat', ...msg }); } }

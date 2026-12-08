@@ -62,6 +62,7 @@
       else if (message.type === 'slashCommands') chat.slashCommands(message);
       else if (message.type === 'chatModel') chat.chatModel(message);
       else if (message.type === 'runMode') chat.runMode(message);
+      else if (message.type === 'accountSwitch') chat.accountSwitch(message);
       else if (message.type === 'proposalStatus') chat.proposalStatus(message.id, message.text);
       focusRequest();
     };

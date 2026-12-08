@@ -2692,11 +2692,11 @@ fn dispatch_inner(d: &Arc<Daemon>, method: &str, p: &Value) -> Result<Value> {
                 (None, None) => return Err(anyhow!(
                     "the first automatic dispatch from a manual agent requires an explicit reviewed account list")),
             };
-            // A worker Auto starts for this agent stays in the agent's groups, on usable accounts
-            // (AC-312, AC-322): chosen up front, so Auto never picks what the check would refuse.
+            // A worker Auto starts for this agent stays on accounts that are on (AC-312): chosen
+            // up front, so Auto never picks what the check would refuse.
             let allowed_profiles: BTreeSet<String> = {
                 let store = d.store.lock().unwrap();
-                allowed_profiles.into_iter().filter(|id| crate::account_groups::usable_for_task(&store.conn, &parent.task_id, id)).collect()
+                allowed_profiles.into_iter().filter(|id| crate::account_groups::usable_in(&store.conn, id, None)).collect()
             };
             let requirements = json!({"work_unit_id":work_unit_id,"parent_run_id":parent.id,
                 "profile_id":profile_id,"prompt":prompt,"title":title,"min_tier":min_tier,
@@ -3348,7 +3348,7 @@ fn dispatch_inner(d: &Arc<Daemon>, method: &str, p: &Value) -> Result<Value> {
             }
             // While the task's account group is off, the owner's message fails the task with
             // "Not allowed to use this account" (AC-314) once its running turn is over, unless another
-            // account in its allowed set that is on takes it.
+            // account that is on takes it.
             let current = d.run(run_id)?;
             if let Some(pid) = current.profile_id.as_deref() {
                 if let Err(e) = d.require_run_account_usable(run_id, pid) {

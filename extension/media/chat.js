@@ -134,14 +134,15 @@
       // the account's own name; this computer's sign-in says so in the tooltip.
       const items = [];
       // The account it runs on, its group as a prefix once there is more than Personal (AC-318):
-      // "Work · ChatGPT A". A click opens the task's account menu: the accounts it may move to and
-      // whether Overseer may switch it (AC-315, AC-322).
+      // "Work · ChatGPT A". A click opens the agent's account picker (AC-315).
       const menu = msg.accountMenu;
       const acct = el(menu ? 'button' : 'span', 'meta-item meta-account'); acct.dataset.account = msg.profile || '';
       if (menu) { acct.type = 'button'; acct.id = this.elementId('meta-account'); acct.setAttribute('aria-haspopup', 'menu'); acct.setAttribute('aria-expanded', 'false'); acct.addEventListener('click', () => this.accountMenu(acct)); }
       const shownName = msg.profile || ui.HARNESS[run.harness] || run.harness;
       acct.append(ui.harnessMark(run.harness), el('span', 'ellipsis', menu && menu.group ? `${menu.group} · ${shownName}` : shownName));
       acct.title = `${ui.HARNESS[run.harness] || run.harness}${run.harness_version ? ' ' + run.harness_version : ''}${msg.profile ? '\nAccount: ' + (menu && menu.group ? `${menu.group} · ` : '') + msg.profile : ''}${msg.profileTip ? ` (${msg.profileTip.replace(/^./, c => c.toLowerCase())})` : ''}${menu && menu.startedOn ? '\n' + menu.startedOn : ''}`;
+      // Its open picker follows what changed: a switch, a sign-in, the account it runs on.
+      window.OverseerAccountTree?.taskMenuUpdate(menu, { owner: this, run: run.id, anchor: acct });
       items.push(acct);
       if (run.model) { const m = el('span', 'meta-item', run.model); m.title = 'Model'; items.push(m); }
       if (msg.workspace) {
@@ -203,9 +204,9 @@
       this.opts.onState && this.opts.onState();
     }
 
-    /** The task's account menu (AC-315, AC-322): its harness's accounts, those it can't use dimmed
-     *  with why, and the groups and accounts it may use. Choosing an account moves the task there
-     *  for its next turn; that is the owner's own choice. */
+    /** The agent's account picker (AC-315): one list, the Accounts tree; an account that can't be
+     *  picked says why. Choosing an account moves the agent there for its next turn; that is the
+     *  owner's own choice. */
     accountMenu(anchor) {
       const menu = this.msg && this.msg.accountMenu; if (!menu) return;
       // The one accounts tree (account-tree.js), as the Accounts side bar draws it.
@@ -213,8 +214,13 @@
       window.OverseerAccountTree.taskMenu(anchor, menu, a => {
         if (a.action === 'switch') this.post({ type: 'switchAccount', profileId: a.profile });
         else if (a.action === 'enable') this.post({ type: 'accountEnabled', kind: a.kind, id: a.id, enabled: a.enabled });
-        else if (a.action === 'groups') this.post({ type: 'taskGroups', groups: a.groups, ...(a.accounts ? { accounts: a.accounts } : {}) });
-      }, { style, idPrefix: this.elementId('account') });
+      }, { style, idPrefix: this.elementId('account'), owner: this, run: this.runId });
+    }
+
+    /** How the owner's switch ended: the open picker closes, or says why it was refused. */
+    accountSwitch(msg) {
+      const tree = window.OverseerAccountTree;
+      if (tree.taskMenuOpen(this, msg.runId || this.runId)) tree.taskMenuResult(msg);
     }
 
     renderGoal() {

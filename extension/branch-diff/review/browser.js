@@ -1339,17 +1339,15 @@ function renderAgentAccount(label, menu) {
   const modeText = menu && menu.mode ? menu.mode : '';
   if (modeEl) { if (modeEl.textContent !== modeText) modeEl.textContent = modeText; modeEl.hidden = !modeText; modeEl.title = modeText ? `Permission mode: ${modeText}, the same on every harness` : ''; }
 }
-// The task's groups-and-accounts dropdown (AC-326): its allowed groups, its accounts, and "Overseer
-// may switch accounts" (AC-322). The daemon keeps the choice; this only asks.
 let agentMenu = null;
-// The task's switcher (AC-315, AC-322, AC-326): the one accounts tree, as the Accounts side bar
-// draws it (account-tree.js): "Switch to" its allowed set, and "This agent may use".
+// The agent's account picker (AC-315): one list, the accounts tree as the Accounts side bar draws
+// it (account-tree.js). The daemon makes the switch; this only asks.
 function closeAgentMenu() { window.OverseerAccountTree?.close(); }
 function openAgentMenu() {
   const m = agentMenu; if (!m || !window.OverseerAccountTree) return;
   const button = document.getElementById('agent-groups');
   const style = document.body.dataset.accountsTree === 'full' ? 'full' : 'short';
-  window.OverseerAccountTree.taskMenu(button, m, a => vscode.postMessage({ type: 'accountMenu', ...a }), { style, idPrefix: 'agent-menu' });
+  window.OverseerAccountTree.taskMenu(button, m, a => vscode.postMessage({ type: 'accountMenu', ...a }), { style, idPrefix: 'agent-menu', owner: 'agent-view', run: activityRun });
 }
 document.getElementById('agent-groups')?.addEventListener('click', e => { e.stopPropagation(); openAgentMenu(); });
 function applyOverseer(o) {
@@ -1362,6 +1360,8 @@ function applyOverseer(o) {
   }
   if (!o) return;
   renderAgentAccount(o.account, o.accountMenu);
+  // Its open picker follows what changed: a switch, a sign-in, the account it runs on.
+  window.OverseerAccountTree?.taskMenuUpdate(o.accountMenu, { owner: 'agent-view', run: activityRun });
   if (Array.isArray(o.idleWrites)) {
     const next = new Set(o.idleWrites.filter(p => typeof p === 'string'));
     const changed = next.size !== idleWrites.size || [...next].some(p => !idleWrites.has(p));
@@ -1865,6 +1865,7 @@ window.addEventListener('message', event => {
   if (editing.receive(value)) return;
   if (value.type === 'snapshot') { applyOverseer(value.overseer); applySnapshot(value); }
   else if (value.type === 'overseer') applyOverseer(value.overseer);
+  else if (value.type === 'accountSwitch') window.OverseerAccountTree?.taskMenuResult(value);
   else if (value.type === 'reveal') applyReveal(value);
   else if (value.type === 'followTrail') { followTrail.queued = Number(value.queued) || 0; renderFollowTrail(); }
   else if (value.type === 'followFile') applyFollowFile(value).catch(error => showFollowProblem('This file could not be shown: ' + (error.message || error)));

@@ -24,8 +24,7 @@
       "created_ms": "number",
       "archived_ms": "number?",
       "started_on": "StartedOn?",
-      "account": "json?",
-      "account_switch": "json?"
+      "account": "json?"
     },
     "StartedOn": {
       "group_id": "string?",
@@ -215,7 +214,6 @@
       "cursor": "number",
       "tasks": "Task[]",
       "account_groups": "AccountGroup[]?",
-      "account_group_settings": "json?",
       "task_mode": "string?",
       "runs": "Run[]",
       "workspaces": "Workspace[]",
@@ -796,9 +794,7 @@
     "account_groups": {
       "action": "string",
       "detail": "json",
-      "groups": "AccountGroup[]",
-      "new_tasks": "string?",
-      "new_tasks_asked": "boolean?"
+      "groups": "AccountGroup[]"
     },
     "account_group_off": {
       "notice": "string",
@@ -816,10 +812,6 @@
       "why": "string",
       "started_on": "string?",
       "line": "string"
-    },
-    "account_switch_policy": {
-      "groups": "string[]?",
-      "accounts": "string[]?"
     },
     "client_preferences": {
       "changed": "boolean"
@@ -1714,7 +1706,6 @@
         "images": "json[]?",
         "worktree_setup": "string?",
         "worktree_setup_timeout_ms": "number?",
-        "allowed_groups": "string[]?",
         "started_by": "'overseer'?"
       },
       "result": {
@@ -2047,8 +2038,6 @@
       "params": {},
       "result": {
         "groups": "AccountGroup[]",
-        "new_tasks": "'start_group'|'all_on'",
-        "new_tasks_asked": "boolean",
         "overseer_use": "string[]"
       }
     },
@@ -2148,33 +2137,6 @@
       },
       "result": {
         "groups": "AccountGroup[]"
-      }
-    },
-    "task.account_groups.set": {
-      "class": "control",
-      "summary": "Set the groups and accounts one task may use",
-      "phone": "available",
-      "params": {
-        "task_id": "string",
-        "groups": "string[]",
-        "accounts": "string[]?"
-      },
-      "result": {
-        "task_id": "string",
-        "groups": "string[]",
-        "accounts": "string[]?"
-      }
-    },
-    "account_group.new_tasks.set": {
-      "class": "control",
-      "summary": "Whether new tasks may use every group that is on, or only the one they start in",
-      "phone": "available",
-      "params": {
-        "value": "'start_group'|'all_on'"
-      },
-      "result": {
-        "groups": "AccountGroup[]",
-        "new_tasks": "string"
       }
     },
     "daemon.deploy.prepare": {

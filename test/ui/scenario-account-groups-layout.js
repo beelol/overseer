@@ -1,11 +1,11 @@
 // The account groups layout in the standalone app (AC-310, AC-318, AC-321, AC-326), with SYNTHETIC
 // accounts (fixtures/fake-harness/account-cli.js; no real login is read or changed). Before a second
 // group: the tree and the task label read as they did before groups, and no "Use" chip. Creating the
-// second group asks once, "Should your tasks use all available groups?". Then: the side bar's
+// second group asks nothing. Then: the side bar's
 // "Accounts" header; the tree, short (only providers with accounts in a group, one "Add account"
 // row per group) and full (every provider under every group); an account turned off; the task
 // label's group prefix; Overseer's "Use" chip closed in each label state and open; the Agent view's
-// account line with the task's groups-and-accounts dropdown open. One theme per run:
+// account line with the agent's account picker open, one list. One theme per run:
 // OVERSEER_LAYOUT_THEME is "Overseer Dark" (default) or "Overseer Light". OVERSEER_LAYOUT_SHOTS, when
 // set, also gets each screenshot under a plain name. Hidden fixture windows only.
 const fs = require('fs'), path = require('path'), cp = require('child_process');
@@ -87,23 +87,19 @@ const { ACCOUNT_ROWS } = require('./harness');
     check('with only Personal there is no "Use" chip', await home.eval(`!document.getElementById('composer-use') || document.getElementById('composer-use').hidden`));
     keep(await s.screenshot('chips-one-group', await frameClip(home, '.composer-choices', 10)), '02-chips-one-group');
 
-    // ---------- 2. The second group asks once.
+    // ---------- 2. The second group asks nothing: a task may use every account that is on.
     await cdp.host.begin('overseer.addAccountGroup', []).catch(() => {});
     await cdp.input('Add group', 'Work');
-    // Asked in Overseer's chat: two choices with what each means, Yes chosen, and OK.
     home = await s.editorView(`document.body.dataset.gridOnly === '' && !!document.getElementById('home')`, 60000);
-    const asked = await home.waitFor(`(() => { const q = document.getElementById('groups-question'); return q ? { title: q.querySelector('.groups-question-title').textContent, options: [...q.querySelectorAll('.groups-question-option')].map(o => ({ label: o.querySelector('.groups-question-label').textContent, hint: o.querySelector('.groups-question-hint').textContent, checked: o.querySelector('input').checked })), ok: q.querySelector('#groups-question-ok')?.textContent } : null; })()`, 20000, 'the question');
-    check('creating the second group asks "Should your tasks use all available groups?" with Yes (chosen) and No, each explained, and OK', asked.title === 'Should your tasks use all available groups?' && asked.options.map(o => o.label).join() === 'Yes,No' && asked.options[0].checked && asked.options.every(o => o.hint) && asked.ok === 'OK', asked);
-    keep(await s.screenshot('question', await frameClip(home, '.groups-question', 16)), '03-question-second-group');
-    await home.eval(`document.getElementById('groups-question-ok').click()`);
-    await until(() => s.ctl('account_group.list', {}), l => l.new_tasks_asked === true, 15000, 200);
-    check('the answer is kept: new tasks may use every group that is on', s.ctl('account_group.list', {}).new_tasks === 'all_on');
-    check('the question is asked once', await home.eval(`!document.getElementById('groups-question')`));
+    await until(() => s.ctl('account_group.list', {}).groups.find(g => g.name === 'Work'), g => !!g, 20000, 200);
+    await delay(1500);
+    const listed = s.ctl('account_group.list', {});
+    check('creating the second group asks nothing, and no setting for new tasks is kept', await home.eval(`!document.getElementById('groups-question')`) && !('new_tasks' in listed) && !('new_tasks_asked' in listed), Object.keys(listed));
     const work = s.ctl('account_group.list', {}).groups.find(g => g.name === 'Work').id;
-    // Yes's effect on the "Use" chip: every group that is on is checked, so it reads "Any account".
-    const useAfterYes = await until(() => home.eval(`(() => { const c = document.getElementById('composer-use'); return c && !c.hidden ? c.querySelector('.chip-label').textContent : null; })()`), t => t === 'Any account', 20000, 250).catch(() => null);
+    // The "Use" chip had every group checked, so the new group is checked too: "Any account".
+    const useAfterAdd = await until(() => home.eval(`(() => { const c = document.getElementById('composer-use'); return c && !c.hidden ? c.querySelector('.chip-label').textContent : null; })()`), t => t === 'Any account', 20000, 250).catch(() => null);
     const usedGroups = s.ctl('account_group.overseer_use', {}).groups;
-    check('Yes checks every group that is on in "Use", which reads "Any account"', useAfterYes === 'Any account' && usedGroups.includes('personal') && usedGroups.includes(work), { useAfterYes, usedGroups });
+    check('the new group is checked in "Use", which reads "Any account"', useAfterAdd === 'Any account' && usedGroups.includes('personal') && usedGroups.includes(work), { useAfterAdd, usedGroups });
 
     // Accounts in Work (one signed in), one more in Personal turned off.
     const a = s.ctl('account.create', { provider: 'openai', name: 'ChatGPT A', group_id: work }).account;
@@ -152,14 +148,14 @@ const { ACCOUNT_ROWS } = require('./harness');
       ['two-accounts', { groups: [], accounts: [a.id, cw.id] }, '2 accounts'],
       ['none', { groups: [], accounts: [] }, 'No account'],
     ];
-    // A third group, made the same way: the question is not asked again.
+    // A third group, made the same way.
     await cdp.host.begin('overseer.addAccountGroup', []).catch(() => {});
     await cdp.input('Add group', 'Client A');
     const client = (await until(() => s.ctl('account_group.list', {}).groups.find(g => g.name === 'Client A'), g => !!g, 15000, 200)).id;
     await delay(2500);
-    check('the third group asks nothing: the question is asked once', await home.eval(`!document.getElementById('groups-question')`) && s.ctl('account_group.list', {}).new_tasks === 'all_on');
-    // With Yes, a new group is checked in "Use" too (AC-321's rule), so it still reads "Any account".
-    check('with Yes, the third group is checked in "Use" too', s.ctl('account_group.overseer_use', {}).groups.includes(client), s.ctl('account_group.overseer_use', {}).groups);
+    check('the third group asks nothing either', await home.eval(`!document.getElementById('groups-question')`));
+    // With every group checked, a new group is checked in "Use" too (AC-321's rule), so it still reads "Any account".
+    check('the third group is checked in "Use" too', s.ctl('account_group.overseer_use', {}).groups.includes(client), s.ctl('account_group.overseer_use', {}).groups);
     states.splice(2, 0, ['two-groups', { groups: [work, client], accounts: [] }, '2 groups']);
     states[0][1].groups.push(client);
     for (const [name, pick, label] of states) {
@@ -182,7 +178,7 @@ const { ACCOUNT_ROWS } = require('./harness');
     await home.eval(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); document.querySelector('.menu') && document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))`);
 
     // ---------- 5. The Agent view's account line: where the task started, with the icon that opens
-    // the task's groups and accounts.
+    // the agent's account picker.
     await s.selectRun(second.run.id);
     const view = await s.agentView(second.run.id);
     const line = await until(() => view.eval(`(() => { const acct = document.getElementById('agent-account'), icon = document.getElementById('agent-groups'); return acct ? { account: acct.textContent, title: acct.title, icon: !!icon && !icon.hidden } : null; })()`), h => h && /Work · Claude Work/.test(h.account) && h.icon, 20000, 250).catch(() => null);
@@ -196,7 +192,9 @@ const { ACCOUNT_ROWS } = require('./harness');
     await view.eval(`document.getElementById('agent-groups').click()`);
     await view.waitFor(`!!document.querySelector('.atree-popup')`, 10000); await delay(300);
     const taskMenu = await view.eval(`[...document.querySelectorAll('.atree-popup .menu-head, .atree-popup .atree-row, .atree-popup .menu-item')].map(b => b.classList.contains('menu-head') ? '# ' + b.textContent : b.classList.contains('atree-row') ? '  '.repeat(Number(b.getAttribute('aria-level'))) + (b.querySelector('.atree-check') ? (b.querySelector('.atree-check').getAttribute('aria-checked') === 'true' ? '[x] ' : '[ ] ') : '') + b.querySelector('.atree-label').textContent : b.querySelector('.menu-label').textContent)`);
-    check('the task\'s switcher is the one accounts tree: "Switch to" and "This agent may use" (a checkbox per group and account), and no "Overseer may switch accounts"', taskMenu.includes('# Switch to') && taskMenu.includes('# This agent may use') && taskMenu.some(t => /^\s+\[[x ]\] Work$/.test(t)) && !taskMenu.some(t => /may switch accounts/i.test(t)), taskMenu);
+    const lists = await view.eval(`document.querySelectorAll('.atree-popup .atree').length`);
+    check('the agent\'s account picker is one list, the accounts tree under "Switch to" (a checkbox per group and account), with no "This agent may use" and no "Overseer may switch accounts"',
+      lists === 1 && taskMenu.filter(t => t.startsWith('# ')).join() === '# Switch to' && taskMenu.some(t => /^\s+\[[x ]\] Work$/.test(t)) && taskMenu.some(t => /^\s+\[[x ]\] Personal$/.test(t)) && !taskMenu.some(t => /may use|may switch accounts/i.test(t)), { lists, taskMenu });
     keep(await s.screenshot('agent-account-menu', await frameClip(view, '#agent-head, .atree-popup', 0)), '09-agent-account-menu');
     await view.eval(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
   } catch (error) { result.error = error.message; s.note('ERROR ' + error.stack); try { await s.screenshot('failure'); } catch {} }

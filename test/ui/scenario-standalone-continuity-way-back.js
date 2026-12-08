@@ -70,7 +70,6 @@ const writeWhole = (file, text) => { const tmp = `${file}.${process.pid}.tmp`; f
     await s.waitOnline();
     const h = await s.editorView(`document.body.dataset.gridOnly === '' && !!document.getElementById('home')`, 60000);
     await h.waitFor('window.__overseer.state().loaded === true', 30000);
-    s.ctl('account_group.new_tasks.set', { value: 'all_on' });
     s.ctl('settings.set', { values: { enabled: true } });
     s.ctl('account.set_enabled', { id: 'system-codex', enabled: false });
     const work = s.ctl('account_group.add', { name: 'Work' }).group.id;

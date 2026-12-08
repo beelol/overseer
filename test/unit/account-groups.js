@@ -184,8 +184,9 @@ assert.equal(Words.useLabel(use(['personal', 'g-empty']), accounts), 'Any accoun
   assert.equal(out.description, Words.NOT_SIGNED_IN, 'the limit card says a signed-out account is "Not signed in"');
   assert.doesNotMatch(JSON.stringify(card.rows), /signed out/, 'never "signed out"');
 }
-// The second group's question, in the owner's words, and the move confirm.
-assert.equal(Words.newTasksQuestion().text, 'Should your tasks use all available groups?');
+// A second group asks nothing: a task may use every account that is on. The move confirm.
+assert.equal(Words.newTasksQuestion, undefined);
+assert.equal(Words.newTasksChoices, undefined);
 assert.match(Words.moveConfirm(groups[1], groups[0], 'ChatGPT A').text, /ChatGPT A is in Work, which is off\. Moving it to Personal/);
 assert.equal(Words.moveConfirm(groups[0], groups[2], 'ChatGPT B'), undefined, 'no confirm out of a group that is on');
 // Remove Account is on every account's menu, this computer's sign-in too, last after a separator;

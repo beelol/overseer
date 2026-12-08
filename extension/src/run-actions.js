@@ -4,6 +4,7 @@ const vscode = require('vscode');
 
 const CONTROL = ['followUp', 'interrupt', 'retryTurn', 'permission', 'nativeAnswer', 'nativeOpenExternal', 'mergeBack', 'signIn', 'openPullRequest', 'cleanup', 'steer', 'cancelMerge', 'publishToGitHub', 'setGoal', 'goalAnswer', 'goalClear', 'limitAction', 'setupAction', 'rewind', 'fork'];
 const drafts = require('./drafts');
+const GroupWords = require('../media/account-groups-text.js');
 
 const firstLine = (text, max) => { const line = String(text || '').split('\n').find(l => l.trim()) || ''; return line.length > max ? line.slice(0, max - 1) + '…' : line; };
 
@@ -84,6 +85,20 @@ class Steering {
   }
 }
 
+/**
+ * The owner's move of an agent to another account, from its account picker: `{ ok, successor }`,
+ * or `{ ok: false, refused }` with why in plain words, for the picker to show.
+ */
+async function switchAccount(client, runId, profileId) {
+  const params = { run_id: runId, action: 'continue', by: 'owner', profile: String(profileId || '') };
+  try {
+    const result = await client.request('run.limit_action', params);
+    return { ok: true, successor: result?.successor };
+  } catch (error) {
+    return { ok: false, refused: GroupWords.switchRefusal(error) };
+  }
+}
+
 /** Handles one chat message for runId. reply(msg) answers the webview. Returns true if handled. */
 async function handleRunMessage({ client, model, steering }, runId, message, reply) {
   if (!message || typeof message !== 'object') return false;
@@ -138,19 +153,15 @@ async function handleRunMessage({ client, model, steering }, runId, message, rep
       return true;
     }
     case 'interrupt': await client.request('run.interrupt', { run_id: runId }); return true;
-    // The task's account menu (AC-315, AC-322, AC-326): the owner's own move to another account,
-    // the groups and accounts it may use, and whether Overseer may switch it.
+    // The agent's account picker (AC-315): the owner's own move to another account. The picker
+    // hears how it ended; a move to a successor opens it, as the limit card's does.
     case 'switchAccount': {
-      const run = model.run(runId);
-      await client.request('run.limit_action', { run_id: runId, action: 'continue', by: 'owner', profile: String(message.profileId || '') });
-      model.scheduleRefresh(); return !!run;
-    }
-    case 'taskGroups': {
-      const run = model.run(runId); if (!run) return true;
-      const params = { task_id: run.task_id, groups: (message.groups || []).map(String) };
-      if (Array.isArray(message.accounts)) params.accounts = message.accounts.map(String);
-      await client.request('task.account_groups.set', params);
-      await model.refresh?.(); return true;
+      const result = await switchAccount(client, runId, message.profileId);
+      reply({ type: 'accountSwitch', runId, ok: result.ok, refused: result.refused });
+      model.scheduleRefresh();
+      const moved = result.successor;
+      if (moved && moved !== runId) await vscode.commands.executeCommand('overseer.selectRun', moved);
+      return true;
     }
     // A group's or an account's own checkbox in the one accounts tree (the switcher, the limit
     // card's select): the same switch as the Accounts side bar's.
@@ -174,16 +185,14 @@ async function handleRunMessage({ client, model, steering }, runId, message, rep
     }
     case 'limitAction': {
       const action = String(message.action || '');
-      if (!['retry_now', 'retry_at', 'cancel_retry', 'continue', 'allow_group'].includes(action)) throw new Error('Unknown limit action.');
+      if (!['retry_now', 'retry_at', 'cancel_retry', 'continue'].includes(action)) throw new Error('Unknown limit action.');
       const params = { run_id: runId, action, by: 'owner' };
       if (action === 'retry_at') params.at_ms = Number(message.at_ms);
-      // An account outside the task's groups, picked on the card, is allowed for it too.
-      if (action === 'continue') { params.profile = String(message.profile || ''); if (message.harness) params.harness = String(message.harness); if (message.allow === true) params.allow = true; }
-      if (action === 'allow_group') params.group = String(message.group || '');
+      if (action === 'continue') { params.profile = String(message.profile || ''); if (message.harness) params.harness = String(message.harness); }
       const result = await client.request('run.limit_action', params);
       model.scheduleRefresh();
       // A switch keeps the task's thread (the same run); only a move to a successor opens it.
-      const moved = result?.successor || result?.moved?.successor;
+      const moved = result?.successor;
       if (moved && moved !== runId) await vscode.commands.executeCommand('overseer.selectRun', moved);
       return true;
     }
@@ -359,4 +368,4 @@ function changesFetcher(client) {
   };
 }
 
-module.exports = { handleRunMessage, changesFetcher, Steering, rewindWords };
+module.exports = { handleRunMessage, switchAccount, changesFetcher, Steering, rewindWords };

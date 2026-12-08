@@ -6,11 +6,11 @@
 // cites each line). No real login, harness or model is used: zero paid turns.
 // For each agent, three accounts: Work A and Work B in Work, Personal P in Personal. A's turn ends
 // on its usage limit, and:
-//   (a) Continuity on, any account allowed: the next turn goes on another account of the same
+//   (a) Continuity on, every account on: the next turn goes on another account of the same
 //       agent, on the same run, and the chat says where it went; no limit card;
-//   (b) the task limited to Work: it goes on Work B, never Personal P (available);
-//   (c) limited to Work with Work B off: nothing allowed is available, so the limit card shows, with the
-//       harness's reset, and the task waits on A;
+//   (b) Personal P off: it goes on Work B, never P;
+//   (c) every other account off: nothing is available, so the limit card shows, with the
+//       harness's reset and three choices, and the task waits on A;
 //   (d) Continuity off: the limit card, and the task waits on A.
 // Only A answers with its limit (its `mode` file), so every start the harness logs after the
 // follow-up is A's when nothing else may run (Continuity's own retries on A included).
@@ -51,7 +51,7 @@ const { Session, makeRepo, latestVsix, until, repoRoot } = require('./harness');
     const h = await s.editorView(`document.body.dataset.gridOnly === '' && !!document.getElementById('home')`, 60000);
     await h.waitFor('window.__overseer.state().loaded === true', 30000);
     const work = s.ctl('account_group.add', { name: 'Work' }).group.id;
-    s.ctl('account_group.new_tasks.set', { value: 'all_on' });
+    const made = [];
     for (const id of ['system-claude', 'system-codex']) s.ctl('account.set_enabled', { id, enabled: false });
 
     for (const agent of ['claude', 'codex']) {
@@ -61,6 +61,7 @@ const { Session, makeRepo, latestVsix, until, repoRoot } = require('./harness');
         const a = s.ctl('account.create', { provider, name, group_id: group }).account;
         const home = path.join(a.home, folder); fs.mkdirSync(home, { recursive: true });
         fs.writeFileSync(path.join(home, 'recorded-account.json'), JSON.stringify({ recording: rec }));
+        made.push(a.id);
         return { ...a, folder: home };
       };
       const A = make(`${word} A`, work, recording.work), B = make(`${word} B`, work, recording.work), P = make(`${word} P`, 'personal', recording.personal);
@@ -106,7 +107,7 @@ const { Session, makeRepo, latestVsix, until, repoRoot } = require('./harness');
       // from which account and why are its tooltip.
       const switchLine = `(() => { const c = document.querySelector('.sys.account-switch.switch-card'); return c && c.querySelector('.switch-title')?.textContent === 'Continuity' ? (c.title || '').split('\\n')[0] : null; })()`;
 
-      // ---------- (a) Continuity on, any account allowed.
+      // ---------- (a) Continuity on, every account on.
       s.ctl('settings.set', { values: { enabled: true } });
       let t = await started(`${word} any account`);
       let before = starts().length;
@@ -122,53 +123,48 @@ const { Session, makeRepo, latestVsix, until, repoRoot } = require('./harness');
         !!line && /^Switched this agent to (Work|Personal) · .* \(was Work · .* A\): its account reached its usage limit$/.test(line) && cards === 0, { line, cards });
       await pictures(`${agent}-a-moved`, chat);
 
-      // ---------- (b) limited to Work: Work B, never Personal P.
+      // ---------- (b) Personal P off: Work B, never P.
       t = await started(`${word} work only`);
-      s.ctl('task.account_groups.set', { task_id: t.task, groups: [work], accounts: null });
+      s.ctl('account.set_enabled', { id: P.id, enabled: false });
       before = starts().length;
       s.ctl('run.follow_up', { run_id: t.run, prompt: 'Reply OK again' });
       went = await until(() => runOf(t.run), r => r && r.profile_id !== A.id && r.status === 'completed', 60000, 200).catch(() => null);
       after = starts().slice(before);
-      check(`${agent} (b): limited to Work, it goes on Work B, never Personal P though P is available`,
+      check(`${agent} (b): with Personal P off, it goes on Work B, never P`,
         !!went && went.profile_id === B.id && !after.some(x => x.account === recording.personal) && taskRuns(t.task).length === 1, went && { to: name(went.profile_id), starts: after });
       chat = await chatOf(t.run);
       line = await until(() => chat.eval(switchLine), x => !!x, 20000, 200).catch(() => null);
       check(`${agent} (b): the chat line names Work B`, !!line && line.startsWith(`Switched this agent to Work · ${B.name} (was Work · ${A.name})`), line);
       await pictures(`${agent}-b-work-only`, chat);
 
-      // ---------- (c) limited to Work, Work B off: the limit card, and it waits on A.
+      // ---------- (c) every other account off: the limit card, and it waits on A.
       t = await started(`${word} nothing available`);
-      // Its own accounts only (the other agent's Work accounts, made for the Claude Code half, are
-      // left out too): with B off, nothing it may use is available.
-      s.ctl('task.account_groups.set', { task_id: t.task, groups: [work], accounts: [A.id, B.id] });
-      s.ctl('account.set_enabled', { id: B.id, enabled: false });
+      // An agent may use every account that is on, so every other account made here is off (the
+      // other agent's too, made for the Claude Code half).
+      const others = made.filter(id => id !== A.id);
+      for (const id of others) s.ctl('account.set_enabled', { id, enabled: false });
       before = starts().length;
       s.ctl('run.follow_up', { run_id: t.run, prompt: 'Reply OK again' });
       let waited = await until(() => runOf(t.run), r => r && ['waiting_for_connection', 'failed'].includes(r.status), 60000, 200).catch(() => null);
       after = starts().slice(before);
       chat = await chatOf(t.run);
       let c = await until(() => chat.eval(card), x => !!x && !!x.reset, 20000, 200).catch(() => null);
-      check(`${agent} (c): nothing allowed is available: the limit card shows with the reset, and the task waits on A`,
+      check(`${agent} (c): nothing is available: the limit card shows with the reset, and the task waits on A`,
         !!waited && waited.profile_id === A.id && after.length >= 1 && after.every(x => x.mode === 'limit') && !!c && /Resets/.test(c.reset) && taskRuns(t.task).length === 1, { status: waited && waited.status, card: c, starts: after });
       // ONE card: it says no allowed account is available, when the limit resets, and
-      // its four choices, waiting for the reset chosen; never a "Waiting for account allowance" card.
+      // its three choices, waiting for the reset chosen; never a "Waiting for account allowance" card.
       const one = `(() => { const cards = [...document.querySelectorAll('.error-block, .cont-card')].filter(e => e.offsetParent !== null);
         const c = document.querySelector('.limit-card.limit-none-free');
         return { cards: cards.length, waitCards: document.querySelectorAll('.cont-card').length, title: c?.querySelector('.error-head')?.textContent || null,
           choices: c ? [...c.querySelectorAll('.limit-choice')].map(b => ({ label: b.querySelector('.limit-choice-label').textContent, hint: b.querySelector('.limit-choice-hint').textContent, chosen: b.getAttribute('aria-pressed') === 'true', disabled: b.disabled })) : [],
           plain: [...document.querySelectorAll('button')].filter(b => b.offsetParent !== null).map(b => b.textContent.trim()).filter(t => /^(Allowed accounts|Local models|Retry now|Stop)$/.test(t)) }; })()`;
-      const shape = await until(() => chat.eval(one), x => x.title && x.choices.length === 4, 20000, 200).catch(() => chat.eval(one));
-      check(`${agent} (c): one card, "No allowed account is available", wait (chosen), run now, allow a group, local model; no waiting card or its four plain buttons`,
+      const shape = await until(() => chat.eval(one), x => x.title && x.choices.length === 3, 20000, 200).catch(() => chat.eval(one));
+      check(`${agent} (c): one card, "No allowed account is available", wait (chosen), run now, local model, and no "Allow another group"; no waiting card or its four plain buttons`,
         shape.cards === 1 && shape.waitCards === 0 && shape.title === 'No allowed account is available' && shape.plain.length === 0
-          && shape.choices.map(x => x.label).join('|') === 'Wait for the reset|Run it now on another account|Allow another group|Use a local model' && shape.choices[0].chosen
-          && /^Overseer retries at /.test(shape.choices[0].hint) && !shape.choices[1].disabled && !shape.choices[2].disabled, shape);
+          && shape.choices.map(x => x.label).join('|') === 'Wait for the reset|Run it now on another account|Use a local model' && shape.choices[0].chosen
+          && /^Overseer retries at /.test(shape.choices[0].hint) && shape.choices[1].disabled && shape.choices[1].hint === 'No other account is signed in' && !shape.choices[2].disabled, shape);
       await pictures(`${agent}-c-card`, chat);
-      // Its select: the one accounts tree, Personal's account (outside the task's groups) offered too.
-      await chat.eval(`document.querySelector('.limit-none-free .limit-choice[data-choice="now"]').click()`);
-      const offered = await until(() => chat.eval(`[...document.querySelectorAll('.atree-popup .atree-row')].map(r => ({ label: r.querySelector('.atree-label').textContent, why: r.querySelector('.atree-desc')?.textContent || '', pick: r.classList.contains('pickable') }))`), x => x.length > 0, 10000, 200).catch(() => []);
-      check(`${agent} (c): "Run it now" opens the accounts tree with ${P.name} (Personal, outside the task's groups) pickable`, offered.some(r => r.label === P.name && r.pick && /not allowed yet/.test(r.why)), offered);
-      await pictures(`${agent}-c-select`, chat);
-      await chat.eval(`window.OverseerAccountTree.close()`);
+      for (const id of others) s.ctl('account.set_enabled', { id, enabled: true });
       for (const r of taskRuns(t.task)) { try { s.ctl('run.interrupt', { run_id: r.id }); } catch {} }
       await until(() => runOf(t.run), r => r && !['waiting_for_connection', 'queued', 'starting', 'running'].includes(r.status), 30000, 200);
 

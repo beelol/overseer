@@ -1,7 +1,6 @@
-# The one usage-limit card when no account the agent may use is available (AC-313),
-# as on the Mac: "No allowed account is available", when the limit resets, and four choices, waiting
-# for the reset first; "Run it now on another account" opens the Accounts screen's own tree with
-# the accounts outside the agent's groups too.
+# The one usage-limit card when no other account is on (AC-313), as on the Mac: "No allowed
+# account is available", when the limit resets, and three choices, waiting for the reset first.
+# No choice widens a per-agent set: there is none.
 appId: ${APP}
 ---
 - launchApp:
@@ -23,7 +22,7 @@ appId: ${APP}
     id: ".*\\.limit\\.choice\\.wait"
 - assertVisible:
     id: ".*\\.limit\\.choice\\.now"
-- assertVisible:
+- assertNotVisible:
     id: ".*\\.limit\\.choice\\.group"
 - assertVisible: "Use a local model, On this computer, with Ollama"
 - assertNotVisible:
@@ -32,17 +31,3 @@ appId: ${APP}
 - waitForAnimationToEnd:
     timeout: 3000
 - takeScreenshot: phone-limit-none-free-${THEME}
-- tapOn:
-    id: ".*\\.limit\\.choice\\.now"
-- extendedWaitUntil:
-    visible:
-      id: ".*\\.limit\\.accounts\\.${OUTSIDE}"
-    timeout: 10000
-- assertVisible: ".*, not allowed yet"
-- assertNotVisible:
-    text: "Off"
-- waitForAnimationToEnd:
-    timeout: 3000
-- takeScreenshot: phone-limit-none-free-select-${THEME}
-- tapOn:
-    id: ".*\\.limit\\.accounts\\.close"

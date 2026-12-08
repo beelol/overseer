@@ -185,6 +185,7 @@
       case 'slashCommands': if (m.scope === 'composer') composer.slashCommands(m); else chat.slashCommands(m); break;
       case 'chatModel': chat.chatModel(m); break;
       case 'runMode': chat.runMode(m); break;
+      case 'accountSwitch': chat.accountSwitch(m); break;
       case 'measure': post({ type: 'measured', id: m.id, w: window.innerWidth, h: window.innerHeight }); break;
       case 'dashboard': document.body.dataset.dashboard = m.on ? '1' : ''; break;
       case 'focus': if (m.target === 'composer') { setMode('composer'); composer.focus?.(); } else if (m.target === 'chat') { if (m.restoreOnly) { replyRestore = selected; requestAnimationFrame(restoreReplyFocus); } else { replyRestore = undefined; chat.prompt.focus(); } } else if (m.target === 'native') chat.conversation?.nativeRequests?.focus(m.requestKey); break;

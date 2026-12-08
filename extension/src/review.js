@@ -7,6 +7,7 @@ const { execFile } = require('child_process');
 const { ReviewManager } = require('../branch-diff/review/panel');
 const { diffLines, splitLines } = require('./line-diff');
 const { RunFeed, accountMenuFor } = require('./run-feed');
+const { switchAccount } = require('./run-actions');
 const { accountLabel } = require('./views');
 const { fileIndex } = require('./file-index');
 const { narrow } = require('./shared/file-match');
@@ -148,14 +149,13 @@ class Review {
       // A group's or an account's own checkbox in the switcher: the Accounts side bar's switch.
       if (m.kind === 'group') await this.client.request('account_group.set_enabled', { id: String(m.id || ''), enabled: !!m.enabled });
       else await this.client.request('account.set_enabled', { id: String(m.id || ''), enabled: !!m.enabled });
-    } else if (m.action === 'groups') await this.client.request('task.account_groups.set', { task_id: run.task_id, groups: (m.groups || []).map(String), ...(Array.isArray(m.accounts) ? { accounts: m.accounts.map(String) } : {}) });
-    else if (m.action === 'switch') {
-      // The owner's switch from the task's menu (AC-315): the next turn runs on that account, and
-      // the view follows the task there.
-      const moved = await this.client.request('run.limit_action', { run_id: runId, action: 'continue', by: 'owner', profile: String(m.profile || '') });
+    } else if (m.action === 'switch') {
+      // The owner's switch from the agent's picker (AC-315): the next turn runs on that account,
+      // the view follows the task there, and the picker hears how it ended.
+      const moved = await switchAccount(this.client, runId, m.profile);
       await this.model.refresh?.();
-      if (moved?.successor) await vscode.commands.executeCommand('overseer.selectRun', moved.successor).then(undefined, () => {});
-      return;
+      if (moved.successor) await vscode.commands.executeCommand('overseer.selectRun', moved.successor).then(undefined, () => {});
+      return { runId, ok: moved.ok, refused: moved.refused };
     }
     await this.model.refresh?.();
   }

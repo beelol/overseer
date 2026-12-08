@@ -27,6 +27,7 @@
     else if (m.type === 'slashCommands') chat.slashCommands(m);
     else if (m.type === 'chatModel') chat.chatModel(m);
     else if (m.type === 'runMode') chat.runMode(m);
+    else if (m.type === 'accountSwitch') chat.accountSwitch(m);
     else if (m.type === 'proposalStatus') chat.proposalStatus(m.id, m.text);
   });
   vscode.postMessage({ type: 'ready' });
