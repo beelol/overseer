@@ -2293,7 +2293,7 @@ fn dispatch_inner(d: &Arc<Daemon>, method: &str, p: &Value) -> Result<Value> {
                 if !matches!(field.as_str(), "repo" | "work_unit_id" | "allowed_profiles" | "min_tier"
                     | "required_tools" | "context_needed" | "requires_approvals" | "sandbox"
                     | "pinned_route" | "preferred_harness" | "task_class" | "execution_budget_ms"
-                    | "prompt" | "title" | "workspace_mode" | "target_ref" | "approval_policy") {
+                    | "prompt" | "title" | "workspace_mode" | "target_ref" | "approval_policy" | "permission_mode") {
                     return Err(anyhow!("unsupported automatic root launch field: {field}"));
                 }
             }
@@ -2331,14 +2331,18 @@ fn dispatch_inner(d: &Arc<Daemon>, method: &str, p: &Value) -> Result<Value> {
             };
             let repo = crate::git::toplevel(std::path::Path::new(s(p, "repo")?))?;
             let mut preview_request = p.clone();
-            for field in ["prompt", "title", "workspace_mode", "target_ref", "approval_policy"] {
+            for field in ["prompt", "title", "workspace_mode", "target_ref", "approval_policy", "permission_mode"] {
                 preview_request.as_object_mut().unwrap().remove(field);
             }
             preview_request["repo"] = json!(repo);
-            let request_hash = format!("{:x}", Sha256::digest(serde_json::to_vec(&json!({
+            // The mode the agent is kept in (read-only among them), as its harness takes it.
+            let permission_mode = p["permission_mode"].as_str().filter(|m| !m.is_empty());
+            let mut hashed = json!({
                 "repo":repo,"preview":preview_request,"prompt":prompt,"title":title,
                 "workspace_mode":mode,"target_ref":target_ref,"approval_policy":approval
-            }))?));
+            });
+            if let Some(named) = permission_mode { hashed["permission_mode"] = json!(named); }
+            let request_hash = format!("{:x}", Sha256::digest(serde_json::to_vec(&hashed)?));
             let gate = d.work_unit_gate(work_unit_id);
             let _guard = gate.lock().unwrap();
             if d.store.lock().unwrap().auto_root_intent(work_unit_id)?.is_some() {
@@ -2419,7 +2423,7 @@ fn dispatch_inner(d: &Arc<Daemon>, method: &str, p: &Value) -> Result<Value> {
             let auto_routing = route.harness == "codex-app";
             let sandbox = if work.min_sandbox == crate::auto_select::Sandbox::ReadOnly {
                 "read-only" } else { "workspace-write" };
-            let launch = json!({"generic":{"approval":approval,"sandbox":sandbox,
+            let mut launch = json!({"generic":{"approval":approval,"sandbox":sandbox,
                 "auto_selected":true,"expected_account_generation":generation,
                 "required_tools":work.required_tools,"execution_budget_ms":work.execution_budget_ms,
                 "auto_local_endpoint":if route.harness == "opencode" {
@@ -2428,6 +2432,9 @@ fn dispatch_inner(d: &Arc<Daemon>, method: &str, p: &Value) -> Result<Value> {
                 "auto_allowed_profiles":if auto_routing { Some(work.allowed_profiles.iter()
                     .cloned().collect::<Vec<_>>()) } else { None },
                 "auto_parent_budget_ms":crate::daemon::DEFAULT_AUTO_PARENT_BUDGET_MS}});
+            if let Some(named) = permission_mode {
+                crate::overseer::modes::keep_in_auto_launch(&route.harness, named, &mut launch["generic"])?;
+            }
             let admitted = match d.store.lock().unwrap().insert_auto_root_selected(work_unit_id,
                 &request_hash, &route.id, &route.pool_id, generation,
                 &workspace, &task, &run, &launch, &preview["trace"]) {

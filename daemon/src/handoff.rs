@@ -2198,6 +2198,7 @@ fn handoff_checked(
         let opts = TurnOpts {
             mode: mode.filter(|_| target.harness != "opencode" && !app_thread),
             handoff: true,
+            overseer_cause: d.overseer_moved_cause(&predecessor.id),
             ..Default::default()
         };
         if target.to == "local" && target.harness == "codex-app" {
@@ -2521,6 +2522,7 @@ fn retry(d: &Arc<Daemon>, run: &Run, wait: &Wait) -> Result<()> {
     d.emit(Some(&run.task_id), Some(&run.id), "retry", "daemon", "exact", json!({"attempt": wait.attempts + 1, "sending": true, "after_ms": now() - wait.started_ms, "turn": turn.id}))?;
     let opts = TurnOpts {
         retry_of: Some(turn.id.clone()),
+        overseer_cause: d.overseer_retry_cause(&run.id, &turn.id),
         ..Default::default()
     };
     // The harness's own resume continues the session when one was reported; otherwise the turn starts it.

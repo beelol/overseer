@@ -273,6 +273,8 @@ pub struct TurnOpts {
     pub(crate) goal: Option<crate::overseer::goals::Intent>,
     /// Daemon-owned continuation that delivers one settled Auto child result.
     pub(crate) auto_result_delivery: bool,
+    /// Overseer's chat: what led to this turn, recorded as its origin before it launches.
+    pub(crate) overseer_cause: Option<String>,
 }
 
 impl TurnOpts {
@@ -297,7 +299,7 @@ impl TurnOpts {
             }
         }
         Ok(Self { model: text("model"), effort: text("effort"), mode: text("permission_mode"), images,
-            retry_of: None, handoff: false, goal: None, auto_result_delivery: false, clear_model: false, clear_effort: false })
+            retry_of: None, handoff: false, goal: None, auto_result_delivery: false, clear_model: false, clear_effort: false, overseer_cause: None })
     }
 }
 
@@ -2902,6 +2904,7 @@ impl Daemon {
             // Overseer's own run takes its tools only from this turn's native launch; this build
             // saves no launch arguments for it, so any an older Overseer saved are not read. A
             // harness that can't show the model its tools refuses here (tool_offer), never runs.
+            if let Some(cause) = &opts.overseer_cause { self.record_carried_origin(run_id, &turn.id, cause)?; }
             let (native_args, native_env) = self.native_overseer_launch(&run.harness, run_id, &turn.id, run.process_generation + 1)?;
             extra_args = native_args;
             for (key, value) in native_env {
@@ -3405,7 +3408,7 @@ impl Daemon {
         self.emit(Some(&run.task_id), Some(run_id), "turn_retry", "user", "exact", json!({"turn": turn.id, "by": "owner"}))?;
         // Retry is the owner's word that it should run: a Stop's pause no longer holds its queue.
         self.store.lock().unwrap().conn.execute("UPDATE queue_states SET paused=0 WHERE run_id=?1", [run_id])?;
-        let opts = TurnOpts { retry_of: Some(turn.id.clone()), ..Default::default() };
+        let opts = TurnOpts { retry_of: Some(turn.id.clone()), overseer_cause: self.overseer_retry_cause(run_id, &turn.id), ..Default::default() };
         self.start_turn(run_id, &turn.prompt, run.native_id.is_some(), &opts)?;
         Ok(json!({"run_id": run_id, "turn": turn.id, "retried": true}))
     }
