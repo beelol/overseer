@@ -24,8 +24,7 @@ const { Session, makeRepo, latestVsix, delay, repoRoot, until } = require('./har
   const modeFile = path.join(s.root, 'claude-mode');
   const micUsers = path.join(s.root, 'mic-users');
   const THEMES = [['Overseer', 'overseer'], ['Overseer Dark', 'dark'], ['Overseer Light', 'light']];
-  // "Follow Overseer's agents" on: the Agent view shows the agent a request starts (AC-226).
-  const base = { 'overseer.followNewRuns': false, 'overseer.chat.followOverseerAgents': true };
+  const base = { 'overseer.followNewRuns': false };
   try {
     const repo = makeRepo(path.join(s.root, 'site-repo'), { dirty: false });
     s.settings({ 'workbench.colorTheme': 'Overseer', ...base });
@@ -173,6 +172,9 @@ const { Session, makeRepo, latestVsix, delay, repoRoot, until } = require('./har
     check('an agent finishing clears its Needs-you row within a second', endedAt > 0 && goneAt > 0 && goneAt - endedAt <= 1000, { status: runOf(writer)?.status, withWriter, after: await needsCount(), ms: goneAt - endedAt });
 
     // ---------- A request's stages, typed (AC-228), and the view sliding aside (AC-226).
+    // "Follow Overseer's agents" on: the Agent view shows the agent a request starts.
+    s.settings({ 'workbench.colorTheme': 'Overseer', ...base, 'overseer.chat.followOverseerAgents': true });
+    await delay(1500);
     await cdp.command('Overseer: Talk to Overseer'); await delay(800);
     await view.eval(`(() => { window.__stages = []; const note = () => { const last = [...document.querySelectorAll('#home-conv .home-msg.from-owner')].filter(m => /draft the page/.test(m.querySelector('.home-text')?.textContent || '')).pop(); const st = last && last.querySelector('.req-stage'); if (!st || st.hidden) return; const cur = st.dataset.stage + '|' + st.textContent; const prev = window.__stages[window.__stages.length - 1]; if (!prev || prev.key !== cur) window.__stages.push({ key: cur, stage: st.dataset.stage, text: st.textContent, progress: document.getElementById('home-progress').textContent, t: Date.now() }); }; new MutationObserver(note).observe(document.getElementById('home-conv'), { subtree: true, childList: true, attributes: true, characterData: true }); setInterval(note, 100); })()`);
     let known = ids();

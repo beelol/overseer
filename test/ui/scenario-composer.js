@@ -94,7 +94,7 @@ const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
     await dash.waitFor(`document.body.dataset.mode === 'composer'`, 5000);
     await pickAgent(SIGN_IN, /Codex/);
     const x = await start('Say hello from Codex', 'codex');
-    check('Codex agent started keyboard-only', x.run && x.shown, { run: x.run?.id, shown: x.shown });
+    check('Codex agent started keyboard-only', x.run && x.shown, { run: x.run?.id, shown: x.shown, note: x.note, chip: x.chip });
     // One-shot programs remain in the full form, outside the compact harness picker.
     await cdp.command('Overseer: New Agent'); await delay(800);
     await dash.waitFor(`document.body.dataset.mode === 'composer'`, 5000);

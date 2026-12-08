@@ -580,13 +580,13 @@ async function activate(context) {
   }
 
   /** The finished work: the review when the agent changed files, else its chat. */
-  async function showWork(runId, { focus = true, automatic = false } = {}) {
+  async function showWork(runId, { automatic = false } = {}) {
     const run = model.run(runId);
     if (!run) return;
     let files = 0;
     try { files = (await client.request('workspace.changes', { workspace_id: run.workspace_id })).files || 0; } catch { /* removed worktree */ }
-    if (files) { selectedRun = runId; head.select(runId).catch(() => {}); await arrangement.openReview(runId); if (focus) await head.focus(runId); }
-    else await selectRun(runId, { focusHead: focus, automatic });
+    if (files) { selectedRun = runId; head.select(runId).catch(() => {}); await arrangement.openReview(runId); await head.focus(runId); }
+    else await selectRun(runId, { automatic });
   }
 
   // Overseer moves the owner around VS Code (AC-226): Look actions the daemon carried out and asks
@@ -598,10 +598,10 @@ async function activate(context) {
     const p = event.payload || {}, runId = event.run_id;
     if (!runId || !ownerIsHere()) return;
     say(`overseer: ${p.action} ${runId}`);
-    // The owner asked Overseer to show it: the Agent view shows it, the keyboard stays in Overseer chat.
-    if (p.action === 'focus') { await selectRun(runId, { focusHead: false, automatic: true }); return; }
-    if (p.action === 'open_review') { selectedRun = runId; await arrangement.openReview(runId); return; }
-    if (p.action === 'show_work') { await showWork(runId, { focus: false, automatic: true }); return; }
+    // The owner asked Overseer to show it. A newer click of the owner's still wins.
+    if (p.action === 'focus') { await selectRun(runId, { automatic: true }); return; }
+    if (p.action === 'open_review') { selectedRun = runId; await arrangement.openReview(runId); await head.focus(runId); return; }
+    if (p.action === 'show_work') { await showWork(runId, { automatic: true }); return; }
     if (p.action === 'open_file' && p.path) {
       if (await standaloneSlots.show(p.path, { from: 'diffs' }).catch(() => false)) return;
       // A path outside every agent's worktree: the File window.

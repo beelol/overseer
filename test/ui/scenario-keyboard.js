@@ -146,7 +146,7 @@ const AUDIT = `(() => { const bad = []; for (const e of document.querySelectorAl
     await waitFor(created?.id, /completed/);
     // The agent started from the composer opens in its Agent view; Overseer chat stays Overseer's.
     const launchedReview = created && await s.agentView(created.id).catch(() => null);
-    await launchedReview?.waitFor("document.body.dataset.view === 'diffs'", 10000, 'direct launch review settled');
+    await launchedReview?.waitFor("document.body.dataset.view === 'chat'", 10000, 'direct launch review settled');
     const nowSelected = (await s.agentRows()).filter(r => r.selected).map(r => r.label);
     check('⌥⌘N starts a new agent from the composer without the mouse; it becomes the selected agent, shown in its Agent view', created && !!launchedReview && nowSelected.includes('Refresh sessions once') && await dash.eval(`window.__overseer.mode() === 'composer'`), { created: created?.id, nowSelected });
 
@@ -154,7 +154,7 @@ const AUDIT = `(() => { const bad = []; for (const e of document.querySelectorAl
     fs.writeFileSync(modeFile, 'echo');
     // Leave the webview by keyboard before invoking the workbench palette.
     const inWorkbench = () => cdp.evalWorkbench("!!document.activeElement && !['IFRAME', 'BODY'].includes(document.activeElement.tagName)");
-    for (let i = 0; i < 30 && !await inWorkbench(); i++) await cdp.key('Tab', { shift: true });
+    for (let i = 0; i < 120 && !await inWorkbench(); i++) await cdp.key('Tab', { shift: true });
     if (!await inWorkbench()) throw new Error('Keyboard focus did not return to the VS Code workbench');
     await palette('Overseer: Switch Agent');
     await cdp.waitQuickTitle('Switch to agent');

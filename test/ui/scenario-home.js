@@ -55,8 +55,8 @@ const { initialSettings, runSettings } = require('./settings-qualification');
     const home = await s.editorView(`!!document.querySelector('#task') && !!document.querySelector('#target')`);
     // Standalone audit (builtin-mods shot 01): the composer's chips were empty boxes until the
     // host's choices arrived (accounts and model catalogues can take seconds). Every visible chip
-    // has an icon and words, both on the real composer and on a fresh one with no data yet.
-    const emptyChips = `(root => [...root.querySelectorAll('.composer-choices .chip')].filter(c => c.checkVisibility()).filter(c => !c.querySelector('.chip-label')?.textContent.trim() || !c.firstElementChild).map(c => c.dataset.chip || c.className))`;
+    // has an icon and words (an icon-only toggle has its name), both on the real composer and on a fresh one with no data yet.
+    const emptyChips = `(root => [...root.querySelectorAll('.composer-choices .chip')].filter(c => c.checkVisibility()).filter(c => !c.firstElementChild || !(c.querySelector('.chip-label')?.textContent.trim() || (c.hasAttribute('aria-pressed') && c.getAttribute('aria-label')))).map(c => c.dataset.chip || c.className))`;
     const chips = await home.eval(`(() => {
       const live = ${emptyChips}(document);
       const box = document.createElement('div'); box.style.cssText = 'position:fixed;left:0;top:0;width:100%;opacity:0;pointer-events:none';

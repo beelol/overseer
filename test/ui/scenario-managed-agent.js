@@ -2,7 +2,7 @@
 const cp = require('child_process');
 const fs = require('fs');
 const path = require('path');
-const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
+const { Session, makeRepo, latestVsix, delay, repoRoot, until } = require('./harness');
 
 (async () => {
   const s = new Session('managed-agent');

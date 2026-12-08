@@ -266,10 +266,11 @@ async function overseerStartLeavesTheViewAlone() {
   await send({ seq: 7, kind: 'overseer_action', run_id: 'draft', payload: { action: 'open_review' } });
   await send({ seq: 8, kind: 'overseer_action', run_id: 'draft', payload: { action: 'show_work' } });
   assert.deepStrictEqual(calls, [
-    ['selectRun', 'draft', { focusHead: false, automatic: true }],
+    ['selectRun', 'draft', { automatic: true }],
     ['openReview', 'draft'],
-    ['showWork', 'draft', { focus: false, automatic: true }],
-  ], 'what the owner asked Overseer to show is shown, and the keyboard stays in Overseer chat');
+    ['head.focus', 'draft'],
+    ['showWork', 'draft', { automatic: true }],
+  ], 'what the owner asked Overseer to show is shown and focused, as before');
 }
 
 (async () => {
