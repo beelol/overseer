@@ -120,7 +120,7 @@ pub fn codex_app_mode(approval: &str, sandbox: &str) -> &'static str {
 }
 
 fn repo_root(path: &str) -> String {
-    crate::git::toplevel(std::path::Path::new(path)).map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|_| path.trim_end_matches('/').to_string())
+    crate::git::main_repo(std::path::Path::new(path)).map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|_| path.trim_end_matches('/').to_string())
 }
 
 impl Daemon {

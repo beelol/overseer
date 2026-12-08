@@ -25,7 +25,7 @@ use crate::daemon::{Daemon, ACTIVE};
 use crate::git;
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 const MARKERS: [&str; 3] = ["<<<<<<< ", "=======", ">>>>>>> "];
@@ -156,6 +156,19 @@ impl Daemon {
         git::head_branch(repo)
     }
 
+    /// Where a merge back lands: the task's root, or the owner's own checkout that has the target checked out.
+    fn merge_source(&self, root: &Path, target: &str) -> Result<PathBuf> {
+        let Some(holder) = git::checkout_of_branch(root, target) else { return Ok(root.to_path_buf()) };
+        let holder = std::fs::canonicalize(&holder).unwrap_or(holder);
+        if std::fs::canonicalize(root).is_ok_and(|root| root == holder) {
+            return Ok(root.to_path_buf());
+        }
+
+        let agents = self.store.lock().unwrap().workspace_by_path(&holder.display().to_string())?;
+        let an_agents_worktree = agents.iter().any(|ws| ws.kind == "worktree");
+        Ok(if an_agents_worktree { root.to_path_buf() } else { holder })
+    }
+
     pub fn merge_plan(&self, workspace_id: &str) -> Result<Value> {
         let ws = self.workspace(workspace_id)?;
         let refuse = |reason: String| Ok(json!({"ok": false, "reason": reason, "workspace": ws}));
@@ -182,7 +195,10 @@ impl Daemon {
         let Some(target) = self.merge_target(repo, task.target_ref.as_deref()) else {
             return refuse("No target branch: the task has no local start branch and the repository has no default branch.".into());
         };
-        let source = git::status(repo)?;
+        let source_root = self.merge_source(repo, &target)?;
+        let source_root = source_root.as_path();
+        let source_name = source_root.display();
+        let source = git::status(source_root)?;
         let wt = git::status(path)?;
         let state = if merging(path) {
             if wt.conflicted.is_empty() { "resolved" } else { "resolving" }
@@ -200,13 +216,13 @@ impl Daemon {
         let source_dirty: Vec<String> = source.staged.iter().chain(source.unstaged.iter()).map(|c| c.path.clone()).chain(source.conflicted.iter().cloned()).collect();
         let mut blockers = Vec::new();
         if source.branch.as_deref() != Some(target.as_str()) {
-            blockers.push(format!("The source checkout {} is on {} — switch it to {target} to merge back.", task.repo_root, source.branch.clone().unwrap_or_else(|| "a detached HEAD".into())));
+            blockers.push(format!("The source checkout {} is on {} — switch it to {target} to merge back.", source_name, source.branch.clone().unwrap_or_else(|| "a detached HEAD".into())));
         }
         if !source_dirty.is_empty() {
-            blockers.push(format!("The source checkout {} has uncommitted changes ({}). Overseer never disturbs them; commit or stash them first.", task.repo_root, source_dirty.iter().take(5).cloned().collect::<Vec<_>>().join(", ")));
+            blockers.push(format!("The source checkout {} has uncommitted changes ({}). Overseer never disturbs them; commit or stash them first.", source_name, source_dirty.iter().take(5).cloned().collect::<Vec<_>>().join(", ")));
         }
-        if merging(repo) {
-            blockers.push(format!("A merge is already in progress in {}.", task.repo_root));
+        if merging(source_root) {
+            blockers.push(format!("A merge is already in progress in {}.", source_name));
         }
         let uncommitted: Vec<String> = wt.staged.iter().chain(wt.unstaged.iter()).map(|c| c.path.clone()).chain(wt.untracked.iter().cloned()).collect();
         // What lands on the target: the branch's committed work and the worktree's uncommitted
@@ -224,9 +240,9 @@ impl Daemon {
             landing(&store.conn, &ws.id)
         };
         Ok(json!({
-            "ok": true, "state": state, "workspace": ws, "run_id": root.map(|r| r.id), "repo": task.repo_root, "branch": branch, "target": target,
+            "ok": true, "state": state, "workspace": ws, "run_id": root.map(|r| r.id), "repo": task.repo_root, "source": source_root, "branch": branch, "target": target,
             "worktree_uncommitted": uncommitted, "untracked": wt.untracked, "files": files, "conflicts": wt.conflicted, "source_branch": source.branch, "source_dirty": source_dirty,
-            "blockers": blockers, "can_complete": state == "ready" && blockers_empty(&source_dirty, &source.branch, &target) && !merging(repo),
+            "blockers": blockers, "can_complete": state == "ready" && blockers_empty(&source_dirty, &source.branch, &target) && !merging(source_root),
             "remote": remote_info(path), "landing": landed, "strategy": self.merge_strategy(&task.repo_root), "rebasing": rebasing(path),
             "can_ask": root_harness.as_deref().is_some_and(|h| h != "generic"),
         }))
@@ -379,7 +395,7 @@ impl Daemon {
         }
         let strategy = asked.map(str::to_string).unwrap_or_else(|| self.merge_strategy(&repo));
         let msg = message_or(message, || self.merge_message(workspace_id, None).ok().and_then(|m| m["message"].as_str().map(str::to_string)), &format!("Merge {branch} into {target}"));
-        let source = Path::new(&repo);
+        let source = Path::new(plan["source"].as_str().unwrap_or_default());
         let before = git::head(source);
         match strategy.as_str() {
             // One commit on the target with the owner's message; the branch keeps its history.

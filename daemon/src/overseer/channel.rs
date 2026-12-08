@@ -821,7 +821,7 @@ impl Daemon {
                 .collect(),
             _ => {
                 let repo = match repo.filter(|r| !r.is_empty()) {
-                    Some(r) => crate::git::toplevel(std::path::Path::new(r))
+                    Some(r) => crate::git::main_repo(std::path::Path::new(r))
                         .map(|p| p.display().to_string())
                         .unwrap_or_else(|_| r.to_string()),
                     None => {

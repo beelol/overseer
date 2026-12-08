@@ -7,14 +7,15 @@
 // 1. An agent of Overseer's own in the repository: one project, named after the repository.
 // 2. Open the worktree's session (the command's picker, then Local): it is filed under the
 //    repository and keeps working in its worktree.
-// 3. The Hierarchy shows one project with both agents, and no project for the worktree.
+// 3. An agent started in the worktree itself is filed under the repository too.
+// 4. The Hierarchy shows one project with the three agents, and no project for the worktree.
 const fs = require('fs');
 const path = require('path');
 const { Session, makeRepo, latestVsix, git, until, repoRoot } = require('./harness');
 
 const SESSION = '5b0c41a2-8f53-4d7e-9a61-0a1b2c3d4e21';
 const WORKTREE = 'quiet-harbor-1a2b3c';
-const OWN = 'Add a health check', OPENED = 'Tidy the importer';
+const OWN = 'Add a health check', OPENED = 'Tidy the importer', STARTED = 'Sort the imports';
 const projectDir = cwd => cwd.replace(/[^a-zA-Z0-9]/g, '-');
 
 /** A Claude Code 2.x session file with one prompt and its reply. */
@@ -75,12 +76,18 @@ function claudeSession(cwd, id, title, prompt) {
     check('2. the opened session is filed under the repository and keeps its worktree as its folder', task && ws && task.repo_root === repo && ws.repo_root === repo && fs.realpathSync(ws.path) === worktree && ws.kind === 'current' && ws.branch === 'quiet-harbor',
       { task: task && task.repo_root, workspace: ws && { path: ws.path, repo_root: ws.repo_root, kind: ws.kind, branch: ws.branch } });
 
-    // ---- 3. The Hierarchy: one project, both agents, no project for the worktree.
-    rows = await until(() => s.agentRows(), v => v.some(r => r.level === 2 && r.label === OPENED), 30000, 250).catch(() => s.agentRows());
+    // ---- 3. An agent started in the worktree itself.
+    const started = s.ctl('task.create', { repo: worktree, harness: 'generic', workspace_mode: 'worktree', program: '/bin/sh', args: ['-c', 'echo ok >> a.txt'], prompt: '', title: STARTED });
+    await until(() => s.ctl('state').runs.find(r => r.id === started.run.id)?.status, status => status === 'completed', 60000, 250);
+    const filed = s.ctl('state').tasks.find(t => t.id === started.task.id);
+    check('3. an agent started in the worktree is filed under the repository', filed && filed.repo_root === repo, filed && filed.repo_root);
+
+    // ---- 4. The Hierarchy: one project, the three agents, no project for the worktree.
+    rows = await until(() => s.agentRows(), v => [OPENED, STARTED].every(title => v.some(r => r.level === 2 && r.label === title)), 30000, 250).catch(() => s.agentRows());
     await s.screenshot('hierarchy');
     const agents = under(rows, 'shop-api');
-    check('3. the Hierarchy shows one project, shop-api, with both agents', JSON.stringify(projects(rows)) === JSON.stringify(['shop-api']) && agents.includes(OWN) && agents.includes(OPENED), rows);
-    check('3. no project is named after the worktree\'s folder', !rows.some(r => r.label === WORKTREE), rows.map(r => r.label));
+    check('4. the Hierarchy shows one project, shop-api, with the three agents', JSON.stringify(projects(rows)) === JSON.stringify(['shop-api']) && [OWN, OPENED, STARTED].every(title => agents.includes(title)), rows);
+    check('4. no project is named after the worktree\'s folder', !rows.some(r => r.label === WORKTREE), rows.map(r => r.label));
   } catch (error) {
     s.note('ERROR ' + (error.stack || error.message)); result.error = error.message;
     try { await s.screenshot('error'); } catch {}

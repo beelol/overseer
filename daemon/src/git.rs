@@ -601,6 +601,16 @@ pub fn worktree_list(repo: &Path) -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
+/// The checkout of this repository that has `branch` checked out.
+pub fn checkout_of_branch(repo: &Path, branch: &str) -> Option<PathBuf> {
+    let listing = git(repo, &["worktree", "list", "--porcelain"]).ok()?;
+    let wanted = format!("branch refs/heads/{branch}");
+
+    let entry = listing.split("\n\n").find(|entry| entry.lines().any(|line| line == wanted))?;
+    let path = entry.lines().find_map(|line| line.strip_prefix("worktree "))?;
+    Some(PathBuf::from(path))
+}
+
 /// Which non-ignored files differ between two trees, without rename detection: `(status, path)`
 /// with A (only in `to`), D (only in `from`), M or T. A rename is a D and an A.
 pub fn tree_changes(workspace: &Path, from: &str, to: &str) -> Result<Vec<(char, String)>> {

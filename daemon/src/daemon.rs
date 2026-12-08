@@ -1223,8 +1223,11 @@ impl Daemon {
         };
         let title = p["title"].as_str().map(str::to_string).unwrap_or_else(|| prompt.chars().take(60).collect());
         let mode = p["workspace_mode"].as_str().unwrap_or("worktree");
-        let repo = git::toplevel(Path::new(repo_in)).context("repository not found")?;
+        let (repo, repository) = git::checkout_and_repo(Path::new(repo_in)).context("repository not found")?;
         let common = git::common_dir(&repo)?;
+        // Filed under its repository; a watcher's copy of its subject stays its own folder.
+        let filed_under = if p["role"] == "watcher" { repo.clone() } else { repository };
+        let filed_under = filed_under.display().to_string();
         // An agent the owner (or Overseer for them) starts gets its worktree the way the Claude
         // and Codex apps make one: `.worktreeinclude` files copied in, the repository's setup
         // command run before its first turn. Swarm members, Overseer's own runs, watchers and
@@ -1500,7 +1503,7 @@ impl Daemon {
                 let ws = Workspace {
                     id: format!("w-{}", short_id()),
                     path: path.display().to_string(),
-                    repo_root: repo.display().to_string(),
+                    repo_root: filed_under.clone(),
                     common_dir: common.display().to_string(),
                     kind: "worktree".into(),
                     branch: Some(branch.clone()),
@@ -1536,7 +1539,7 @@ impl Daemon {
                 let ws = Workspace {
                     id: format!("w-{}", short_id()),
                     path,
-                    repo_root: repo.display().to_string(),
+                    repo_root: filed_under.clone(),
                     common_dir: common.display().to_string(),
                     kind: "current".into(),
                     branch: status.branch.clone(),
@@ -1558,7 +1561,7 @@ impl Daemon {
             id: format!("t-{}", short_id()),
             title: title.clone(),
             prompt: prompt.clone(),
-            repo_root: repo.display().to_string(),
+            repo_root: filed_under,
             target_ref: target_ref.clone(),
             workspace_id: ws.id.clone(),
             start_snapshot: None,

@@ -101,9 +101,6 @@ struct Found {
 /// Tasks of watchers: a watcher's copy of its subject is filed as its own folder.
 const WATCHER_TASKS: &str = "SELECT r.task_id FROM runs r JOIN run_roles w ON w.run_id=r.id WHERE w.role='watcher'";
 
-/// A task whose merge back happens in its root: its target branch (?3) is checked out there.
-const MERGES_INTO_ROOT: &str = "?3<>'' AND target_ref=?3 AND workspace_id IN (SELECT id FROM workspaces WHERE kind='worktree')";
-
 /// The repository of a stored root that is still a checkout's top folder.
 fn stored_root_repository(root: &str) -> Option<String> {
     let folder = Path::new(root);
@@ -135,8 +132,7 @@ impl Daemon {
         Ok(())
     }
 
-    /// At start: rows filed under a linked worktree move to its repository. A watcher's copy and a
-    /// task that merges back into its worktree's own branch keep their root.
+    /// At start: rows filed under a linked worktree move to its repository. A watcher's copy keeps its root.
     pub(crate) fn file_worktrees_under_repositories(&self) -> Result<usize> {
         let added = self.added_repos();
         let mut roots: Vec<String> = added.iter().map(|(path, _)| path.clone()).collect();
@@ -168,10 +164,9 @@ impl Daemon {
         {
             let store = self.store.lock().unwrap();
             let tx = rusqlite::Transaction::new_unchecked(&store.conn, rusqlite::TransactionBehavior::Immediate)?;
-            let tasks = format!("UPDATE tasks SET repo_root=?2 WHERE repo_root=?1 AND id NOT IN ({WATCHER_TASKS}) AND NOT ({MERGES_INTO_ROOT})");
+            let tasks = format!("UPDATE tasks SET repo_root=?2 WHERE repo_root=?1 AND id NOT IN ({WATCHER_TASKS})");
             for (root, repo) in &moved {
-                let checked_out = git::head_branch(Path::new(root)).unwrap_or_default();
-                tx.execute(&tasks, [root, repo, &checked_out])?;
+                tx.execute(&tasks, [root, repo])?;
                 tx.execute("UPDATE workspaces SET repo_root=?2 WHERE repo_root=?1", [root, repo])?;
             }
             tx.commit()?;

@@ -230,8 +230,8 @@ fn a_linked_worktree_is_added_and_found_as_its_repository_once() {
 }
 
 /// Rows written before worktrees were filed under their repository are corrected when the daemon
-/// starts, once: a second start changes nothing. A root that is gone, a watcher's copy and a task
-/// that merges back into the branch its worktree has checked out are left as they are.
+/// starts, once: a second start changes nothing. A root that is gone and a watcher's copy are left
+/// as they are.
 #[test]
 fn start_files_rows_of_a_linked_worktree_under_its_repository_once() {
     let mut f = fixture(true);
@@ -278,7 +278,7 @@ fn start_files_rows_of_a_linked_worktree_under_its_repository_once() {
         assert_eq!(roots(&f.d, &imported), (engine.clone(), engine.clone()), "{start} start: the worktree's rows are the repository's");
         assert_eq!(roots(&f.d, &stale), (gone.clone(), gone.clone()), "{start} start: a root that is gone is left alone");
         assert_eq!(roots(&f.d, &watcher), (worktree.clone(), engine.clone()), "{start} start: a watcher's copy stays its task's own folder");
-        assert_eq!(roots(&f.d, &merges_there), (worktree.clone(), engine.clone()), "{start} start: its merge back happens in the worktree");
+        assert_eq!(roots(&f.d, &merges_there), (engine.clone(), engine.clone()), "{start} start: a task that merges into the worktree's branch is the repository's too");
         assert_eq!(added_paths(&f.d), [engine.clone(), widgets.clone()], "{start} start: the added worktree is its repository, listed once");
         f.d.shutdown();
     }

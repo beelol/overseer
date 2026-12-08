@@ -189,7 +189,7 @@ impl Daemon {
         if path.is_empty() {
             return Ok(false);
         }
-        let Ok(root) = crate::git::toplevel(std::path::Path::new(path)) else { return Ok(false) };
+        let Ok(root) = crate::git::main_repo(std::path::Path::new(path)) else { return Ok(false) };
         let root = root.to_string_lossy().to_string();
         Ok(self.store.lock().unwrap().tasks()?.iter().any(|t| t.repo_root == root))
     }

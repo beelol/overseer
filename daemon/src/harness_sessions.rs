@@ -873,7 +873,7 @@ impl Daemon {
             let parent = std::fs::canonicalize(&parent)?;
             let (planned_path, planned_branch) = git::plan_worktree_add(&repo, &parent, &title)?;
             let (path, branch) = git::worktree_add_planned(&repo, &planned_path, &planned_branch, &start)?;
-            let _ = crate::worktree_setup::copy_included(&repo, &path);
+            let _ = crate::worktree_setup::copy_included(&checkout, &path);
             (Workspace { id: format!("w-{}", short()), path: path.display().to_string(), repo_root: repo.display().to_string(),
                 common_dir: common.display().to_string(), kind: "worktree".into(), branch: Some(branch.clone()), owner_run_id: None,
                 initial_dirty: json!({"clean": true}), created_ms: now(), removed_ms: None },
