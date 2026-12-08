@@ -265,10 +265,8 @@ pub fn project_worktrees_dir(repo: &Path, common_dir: &str) -> std::io::Result<P
 /// The project's name: the folder holding its `.git` (so a start from inside a worktree still
 /// names the project), else the repository folder's own name.
 pub fn project_name(repo: &Path, common_dir: &str) -> String {
-    let common = Path::new(common_dir);
-    let main = if common.file_name().is_some_and(|n| n == ".git") { common.parent() } else { None };
-    main.or(Some(repo))
-        .and_then(|p| p.file_name())
+    crate::git::main_checkout(repo, Path::new(common_dir))
+        .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .filter(|n| !n.is_empty() && n != "." && n != "..")
         .unwrap_or_else(|| "repo".into())

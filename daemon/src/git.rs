@@ -178,6 +178,29 @@ pub fn common_dir(path: &Path) -> Result<PathBuf> {
     Ok(std::fs::canonicalize(dir)?)
 }
 
+/// The main checkout of a repository: where its `.git` folder is, else the checkout itself.
+pub fn main_checkout(toplevel: &Path, common_dir: &Path) -> PathBuf {
+    let holds_git_folder = common_dir.file_name().is_some_and(|name| name == ".git");
+    let main = if holds_git_folder { common_dir.parent() } else { None };
+    main.unwrap_or(toplevel).to_path_buf()
+}
+
+/// A folder's own checkout and its repository's main checkout, in one Git call.
+pub fn checkout_and_repo(path: &Path) -> Result<(PathBuf, PathBuf)> {
+    let answer = git(path, &["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"])?;
+    let (top, common) = answer.split_once('\n').ok_or_else(|| anyhow!("git rev-parse answered without a common directory"))?;
+
+    let top = std::fs::canonicalize(top)?;
+    let common = std::fs::canonicalize(common)?;
+    let repo = main_checkout(&top, &common);
+    Ok((top, repo))
+}
+
+/// The repository a folder belongs to: a linked worktree's main checkout, never the worktree.
+pub fn main_repo(path: &Path) -> Result<PathBuf> {
+    Ok(checkout_and_repo(path)?.1)
+}
+
 pub fn rev_parse(path: &Path, rev: &str) -> Option<String> {
     if rev.starts_with('-') {
         return None;
@@ -653,6 +676,22 @@ mod worktree_lock_tests {
         git(&repo, &["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
             "-c", "commit.gpgsign=false", "commit", "-qm", "fixture"]).unwrap();
         repo
+    }
+
+    #[test]
+    fn a_linked_worktree_belongs_to_its_main_checkout() {
+        let root = tempfile::tempdir().unwrap();
+        let repo = std::fs::canonicalize(repository(root.path(), "shop-api")).unwrap();
+        let worktree = repo.join(".claude/worktrees/quiet-harbor");
+        git(&repo, &["worktree", "add", "-q", "-b", "quiet-harbor", worktree.to_str().unwrap()]).unwrap();
+        std::fs::create_dir_all(worktree.join("src")).unwrap();
+
+        assert_eq!(main_repo(&repo).unwrap(), repo);
+        assert_eq!(main_repo(&worktree.join("src")).unwrap(), repo);
+        assert_eq!(checkout_and_repo(&worktree.join("src")).unwrap(), (worktree.clone(), repo.clone()));
+        // A Git folder kept elsewhere names no main checkout: the checkout stands for itself.
+        assert_eq!(main_checkout(&worktree, &root.path().join("shop-api.git")), worktree);
+        assert!(main_repo(root.path()).is_err(), "not in a repository");
     }
 
     #[test]

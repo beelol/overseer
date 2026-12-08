@@ -185,3 +185,101 @@ fn add_repo_adds_the_checkout_to_overseers_projects_as_the_composer_does() {
     let (text, error) = chat_tool(&f.d, "add_repo", json!({"path": "relative/folder"}));
     assert!(error && text.contains("is not a full path"), "{text}");
 }
+
+/// A linked worktree of `repo` at `at`, on a branch of its own.
+fn linked_worktree(repo: &Path, at: &Path, branch: &str) -> PathBuf {
+    std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+    git(repo, &["worktree", "add", "-q", "-b", branch, at.to_str().unwrap()]);
+    std::fs::canonicalize(at).unwrap()
+}
+
+fn added_paths(d: &Daemon) -> Vec<String> {
+    d.call("repo.added", json!({}))["repos"].as_array().unwrap().iter().map(|r| r["path"].as_str().unwrap().to_string()).collect()
+}
+
+/// The project is the repository: a linked worktree is added and found as its repository, once.
+#[test]
+fn a_linked_worktree_is_added_and_found_as_its_repository_once() {
+    let f = fixture(true);
+    let engine = f.engine.display().to_string();
+    // Another tool's worktree, in a folder named like the repository.
+    let worktree = linked_worktree(&f.engine, &f.system.join(".codex/worktrees/7f3a/agent-engine"), "side-work");
+    std::fs::create_dir_all(worktree.join("src")).unwrap();
+
+    let chip = f.d.call("repo.add", json!({"path": worktree.join("src")}));
+    assert_eq!((chip["path"].as_str(), chip["name"].as_str(), chip["branch"].as_str()), (Some(engine.as_str()), Some("agent-engine"), Some("main")), "{chip}");
+    f.d.call("repo.add", json!({"path": f.engine}));
+    assert_eq!(added_paths(&f.d), [engine.clone()], "the worktree and the checkout are one project");
+
+    // Found through Spotlight (both folders are named like it): one line, the repository's.
+    f.spotlight_finds(&[&worktree, &f.engine]);
+    let (text, error) = chat_tool(&f.d, "find_repos", json!({"query": "agent-engine"}));
+    assert!(!error, "{text}");
+    assert_eq!(text.lines().filter(|l| l.starts_with('/')).collect::<Vec<_>>(), [line_of(&text, &f.engine).unwrap()], "{text}");
+    assert!(line_of(&text, &f.engine).unwrap().contains("· branch main ·"), "the repository's own checkout, not the worktree's branch: {text}");
+    assert!(!text.contains("Left out"), "{text}");
+
+    // Found through a past session's folder in a worktree only: still the repository.
+    let side = linked_worktree(&f.widgets, &f.widgets.join(".claude/worktrees/calm-river-2b3c4d"), "calm-river");
+    let session = f.system.join(".codex/sessions/2026/11/13").join("rollout-2026-11-13T09-00-00-0199b2c4-1a2b-7c3d-8e4f-5a6b7c8d9e12.jsonl");
+    std::fs::create_dir_all(session.parent().unwrap()).unwrap();
+    std::fs::write(&session, format!("{}\n", json!({"timestamp": "2026-11-13T09:00:00.000Z", "type": "session_meta", "payload": {"id": "0199b2c4-1a2b-7c3d-8e4f-5a6b7c8d9e12", "timestamp": "2026-11-13T09:00:00.000Z", "cwd": side.display().to_string(), "originator": "codex_cli_rs", "cli_version": "0.162.1", "source": "cli", "instructions": null}}))).unwrap();
+    f.spotlight_finds(&[]);
+    let (text, _) = chat_tool(&f.d, "find_repos", json!({"remote": "acme/widgets"}));
+    assert_eq!(text.lines().filter(|l| l.starts_with('/')).collect::<Vec<_>>(), [line_of(&text, &f.widgets).unwrap()], "{text}");
+}
+
+/// Rows written before worktrees were filed under their repository are corrected when the daemon
+/// starts, once: a second start changes nothing. A root that is gone, a watcher's copy and a task
+/// that merges back into the branch its worktree has checked out are left as they are.
+#[test]
+fn start_files_rows_of_a_linked_worktree_under_its_repository_once() {
+    let mut f = fixture(true);
+    let engine = f.engine.display().to_string();
+    let worktree = linked_worktree(&f.engine, &f.engine.join(".claude/worktrees/quiet-harbor-1a2b3c"), "quiet-harbor").display().to_string();
+    let gone = f.system.join("code/removed-project").display().to_string();
+    let task_of = |created: &Value| created["task"]["id"].as_str().unwrap().to_string();
+    let [imported, stale, watcher] = [0, 1, 2].map(|_| {
+        let created = f.d.generic(&f.engine, "current", "true", &[]);
+        f.d.wait_done(&run_id(&created), 30);
+        created
+    });
+    let merges_there = f.d.generic(&f.engine, "worktree", "true", &[]);
+    f.d.wait_done(&run_id(&merges_there), 30);
+    f.d.call("repo.add", json!({"path": f.widgets}));
+    f.d.shutdown();
+
+    // As an import of a worktree session used to write them.
+    let widgets = f.widgets.display().to_string();
+    {
+        let db = rusqlite::Connection::open(f.d.home.path().join("overseer.sqlite")).unwrap();
+        let file_under = |created: &Value, root: &str| {
+            db.execute("UPDATE tasks SET repo_root=?2 WHERE id=?1", [task_of(created).as_str(), root]).unwrap();
+            db.execute("UPDATE workspaces SET repo_root=?2 WHERE id=?1", [created["workspace"]["id"].as_str().unwrap(), root]).unwrap();
+        };
+        file_under(&imported, &worktree);
+        file_under(&stale, &gone);
+        file_under(&watcher, &worktree);
+        file_under(&merges_there, &worktree);
+        db.execute("UPDATE tasks SET target_ref='quiet-harbor' WHERE id=?1", [task_of(&merges_there)]).unwrap();
+        db.execute("INSERT INTO run_roles(run_id, role) VALUES(?1, 'watcher')", [run_id(&watcher)]).unwrap();
+        let added = json!([{"path": worktree, "added_ms": 3}, {"path": widgets, "added_ms": 2}, {"path": engine, "added_ms": 1}]);
+        db.execute("UPDATE meta SET value=?1 WHERE key='repos.added'", [added.to_string()]).unwrap();
+    }
+
+    let roots = |d: &Daemon, created: &Value| {
+        let state = d.call("state", json!({"include_hidden": true}));
+        let task = state["tasks"].as_array().unwrap().iter().find(|t| t["id"] == created["task"]["id"]).unwrap()["repo_root"].as_str().unwrap().to_string();
+        let workspace = state["workspaces"].as_array().unwrap().iter().find(|w| w["id"] == created["workspace"]["id"]).unwrap()["repo_root"].as_str().unwrap().to_string();
+        (task, workspace)
+    };
+    for start in ["first", "second"] {
+        f.d.spawn();
+        assert_eq!(roots(&f.d, &imported), (engine.clone(), engine.clone()), "{start} start: the worktree's rows are the repository's");
+        assert_eq!(roots(&f.d, &stale), (gone.clone(), gone.clone()), "{start} start: a root that is gone is left alone");
+        assert_eq!(roots(&f.d, &watcher), (worktree.clone(), engine.clone()), "{start} start: a watcher's copy stays its task's own folder");
+        assert_eq!(roots(&f.d, &merges_there), (worktree.clone(), engine.clone()), "{start} start: its merge back happens in the worktree");
+        assert_eq!(added_paths(&f.d), [engine.clone(), widgets.clone()], "{start} start: the added worktree is its repository, listed once");
+        f.d.shutdown();
+    }
+}

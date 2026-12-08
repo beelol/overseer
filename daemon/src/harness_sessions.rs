@@ -837,8 +837,9 @@ impl Daemon {
         if !cwd.is_dir() {
             bail!("the session's folder {} is no longer there", session.cwd);
         }
-        let repo = git::toplevel(&cwd).map_err(|_| anyhow!("{} is not in a Git repository; Overseer agents work in one", session.cwd))?;
-        let common = git::common_dir(&repo)?;
+        // The session's own checkout, and the repository it is filed under.
+        let (checkout, repo) = git::checkout_and_repo(&cwd).map_err(|_| anyhow!("{} is not in a Git repository; Overseer agents work in one", session.cwd))?;
+        let common = git::common_dir(&checkout)?;
         let history = if fam == "claude" { claude_history(&session.file)? } else { codex_history(&session.file)? };
         let name = harness_name(fam);
         let title = p["title"].as_str().filter(|t| !t.trim().is_empty()).map(|t| first_line(t, 60))
@@ -848,15 +849,15 @@ impl Daemon {
         // Where it continues: your checkout (the session's own folder), or a new worktree.
         let (ws, fork_commit, provenance) = if mode == "current" {
             let path = cwd.display().to_string();
-            let root = repo.display().to_string();
+            let root = checkout.display().to_string();
             for at in [&path, &root] {
                 if let Some(run) = self.active_writer(at)? {
                     bail!("this checkout already has an agent working in it ({}); open the session when it has finished, or in a new worktree", run.title);
                 }
             }
-            let status = git::status(&repo)?;
-            let (fork, prov) = match (git::default_branch(&repo), git::head(&repo)) {
-                (Some(base), Some(h)) => match git::merge_base(&repo, &base, &h) {
+            let status = git::status(&checkout)?;
+            let (fork, prov) = match (git::default_branch(&checkout), git::head(&checkout)) {
+                (Some(base), Some(h)) => match git::merge_base(&checkout, &base, &h) {
                     Some(mb) => (Some(mb.clone()), format!("detected candidate: merge-base of {base} and HEAD ({mb}); not recorded when the branch was created")),
                     None => (None, format!("unknown: {base} shares no history with HEAD")),
                 },
@@ -866,7 +867,7 @@ impl Daemon {
                 kind: "current".into(), branch: status.branch.clone(), owner_run_id: None, initial_dirty: serde_json::to_value(&status)?,
                 created_ms: now(), removed_ms: None }, fork, prov)
         } else {
-            let start = git::rev_parse(&repo, "HEAD").ok_or_else(|| anyhow!("the repository has no commit to branch from"))?;
+            let start = git::rev_parse(&checkout, "HEAD").ok_or_else(|| anyhow!("the repository has no commit to branch from"))?;
             let parent = paths::project_worktrees_dir(&repo, &common.display().to_string())?;
             std::fs::create_dir_all(&parent)?;
             let parent = std::fs::canonicalize(&parent)?;
