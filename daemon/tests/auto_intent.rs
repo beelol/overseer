@@ -14,6 +14,33 @@ fn decisions(d: &Daemon) -> i64 {
         .query_row("SELECT COUNT(*) FROM events WHERE kind='auto_decision'", [], |row| row.get(0)).unwrap()
 }
 
+/// An Auto start in a linked worktree is filed under the repository, and its new worktree still
+/// starts from the given folder's commit.
+#[test]
+fn an_auto_start_in_a_linked_worktree_is_filed_under_its_repository() {
+    let r = tmp();
+    let checkout = std::fs::canonicalize(repo(&r.path().join("shop-api"))).unwrap();
+    let worktree = checkout.join(".claude/worktrees/quiet-harbor-1a2b3c");
+    git(&checkout, &["worktree", "add", "-q", "-b", "quiet-harbor", worktree.to_str().unwrap()]);
+    git(&worktree, &["commit", "-q", "--allow-empty", "-m", "harbor work"]);
+    let d = Daemon::start(&[("OVERSEER_CODEX_PATH", fixture("fake-harness/codex-app-fixture.js").as_str()),
+        ("OVERSEER_HARNESS_ENV_PASSTHROUGH", "FIXTURE_MODE"), ("FIXTURE_MODE", "managed-models")]);
+    d.call("auto.mode.set", json!({"enabled":true}));
+
+    let root = d.call("auto.start", json!({"work_unit_id":"root-1","repo":worktree,
+        "workspace_mode":"worktree","prompt":"seed context","title":"root",
+        "allowed_profiles":["system-codex"],"min_tier":"general","required_tools":[],
+        "sandbox":"workspace_write"}));
+    let run = run_id(&root);
+    assert_eq!(d.wait_done(&run, 15)["status"], "completed", "{root}");
+
+    let state = d.call("state", json!({}));
+    let task = &state["tasks"][0];
+    let workspace = &state["workspaces"][0];
+    assert_eq!((task["repo_root"].as_str(), workspace["repo_root"].as_str()), (checkout.to_str(), checkout.to_str()), "{task} {workspace}");
+    assert_eq!(task["fork_commit"].as_str(), Some(git(&worktree, &["rev-parse", "HEAD"]).as_str()), "{task}");
+}
+
 /// A Gate S redirect of an Auto-selected root keeps its route: the new
 /// direction runs as the same run, on the same account, model and effort,
 /// with no new routing decision. A separately admitted new unit is still

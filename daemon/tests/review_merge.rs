@@ -381,6 +381,65 @@ fn g6_squash_merge_and_rebase_land_as_asked_and_are_remembered_per_repository() 
     assert!(d.try_call("workspace.merge_complete", json!({"workspace_id": ws_id(&next), "strategy": "octopus"})).unwrap_err().contains("squash, merge or rebase"));
 }
 
+/// An agent started in a linked worktree is filed under the repository, never the worktree, and
+/// works where it did before: a new worktree (from the folder's own commit when the repository has
+/// no remote), or the folder itself for Local. Started from the worktree's own branch, its work merges back into that worktree.
+#[test]
+fn an_agent_started_in_a_linked_worktree_is_filed_under_its_repository() {
+    let r = tmp();
+    let repo = std::fs::canonicalize(repo(&r.path().join("shop-api"))).unwrap();
+    let worktree = repo.join(".claude/worktrees/quiet-harbor-1a2b3c");
+    git(&repo, &["worktree", "add", "-q", "-b", "quiet-harbor", worktree.to_str().unwrap()]);
+    commit(&worktree, "harbor.txt", "harbor\n", "add the harbor");
+    let main = git(&repo, &["rev-parse", "main"]);
+    let harbor = git(&repo, &["rev-parse", "quiet-harbor"]);
+    let d = Daemon::start(&[]);
+
+    let start = |mode: &str, target: Option<&str>, script: &str| {
+        let created = d.call("task.create", json!({"repo": worktree.join("src"), "harness": "generic", "workspace_mode": mode, "target_ref": target,
+            "program": "/bin/sh", "args": ["-c", script], "prompt": "", "title": format!("{mode} {target:?}")}));
+        d.wait_done(&run_id(&created), 20);
+        created
+    };
+    let stored = |created: &Value| {
+        let state = d.call("state", json!({}));
+        let task = state["tasks"].as_array().unwrap().iter().find(|t| t["id"] == created["task"]["id"]).unwrap().clone();
+        let workspace = state["workspaces"].as_array().unwrap().iter().find(|w| w["id"] == created["workspace"]["id"]).unwrap().clone();
+        (task, workspace)
+    };
+    let under_the_repository = |created: &Value| {
+        let (task, workspace) = stored(created);
+        assert_eq!((task["repo_root"].as_str(), workspace["repo_root"].as_str()), (repo.to_str(), repo.to_str()), "{task} {workspace}");
+        workspace
+    };
+    std::fs::create_dir_all(worktree.join("src")).unwrap();
+
+    let fresh = under_the_repository(&start("worktree", None, "true"));
+    let fresh_path = Path::new(fresh["path"].as_str().unwrap());
+    assert!(fresh_path != worktree && fresh["kind"] == "worktree", "{fresh}");
+    assert_eq!(git(fresh_path, &["rev-parse", "HEAD"]), harbor, "with no remote, a new worktree starts from the folder's own commit, as before");
+
+    let local = under_the_repository(&start("current", None, "true"));
+    assert_eq!((local["path"].as_str(), local["kind"].as_str(), local["branch"].as_str()), (worktree.to_str(), Some("current"), Some("quiet-harbor")), "Local runs in the folder itself");
+
+    let stacked = start("worktree", Some("quiet-harbor"), "printf 'pier\\n' > pier.txt");
+    let stacked_ws = under_the_repository(&stacked);
+    assert_eq!(git(Path::new(stacked_ws["path"].as_str().unwrap()), &["rev-parse", "HEAD"]), harbor, "started from the branch it was given");
+    let id = ws_id(&stacked);
+    let plan = d.call("workspace.merge_plan", json!({"workspace_id": id}));
+    assert_eq!((plan["ok"].as_bool(), plan["target"].as_str(), plan["source"].as_str(), plan["blockers"].as_array().map(Vec::len)),
+        (Some(true), Some("quiet-harbor"), worktree.to_str(), Some(0)), "the merge lands where the branch is checked out: {plan}");
+    assert_eq!(d.call("workspace.merge_prepare", json!({"workspace_id": id}))["state"], "ready");
+    assert_eq!(d.call("workspace.merge_complete", json!({"workspace_id": id}))["merged"], true);
+    assert!(worktree.join("pier.txt").exists() && !repo.join("pier.txt").exists());
+    assert_eq!(git(&repo, &["rev-parse", "main"]), main, "the repository's own checkout is untouched");
+
+    // A branch checked out in another agent's worktree is still not merged into.
+    let onto_agent = start("worktree", fresh["branch"].as_str(), "printf 'x\\n' > x.txt");
+    let plan = d.call("workspace.merge_plan", json!({"workspace_id": ws_id(&onto_agent)}));
+    assert_eq!((plan["source"].as_str(), plan["blockers"].as_array().map(Vec::len)), (repo.to_str(), Some(1)), "{plan}");
+}
+
 fn repo_in(dir: &Path) -> std::path::PathBuf {
     repo(dir)
 }

@@ -66,6 +66,26 @@ Module._load = load;
   assert.notStrictEqual(agents.signature(), before, 'an added repository redraws the list');
   assert.deepStrictEqual(top(), ['site', 'notes', 'agent-engine']);
 
+  // The project is the repository and the agent is the worktree: a session opened from a linked
+  // worktree is filed under its repository, beside Overseer's own agent there. Its worktree's
+  // folder names no project, and the added repository is not listed a second time.
+  const shop = '/r/shop-api', linked = shop + '/.claude/worktrees/quiet-harbor-1a2b3c';
+  const filed = {
+    tasks: [{ id: 'own', title: 'Add a health check', repo_root: shop, workspace_id: 'w-own', created_ms: now - 30 * min },
+      { id: 'opened', title: 'Tidy the importer', repo_root: shop, workspace_id: 'w-opened', created_ms: now - 20 * min }],
+    runs: [{ id: 'own', task_id: 'own', harness: 'generic', status: 'completed', created_ms: now - 30 * min, ended_ms: now - 25 * min, workspace_id: 'w-own', title: 'Add a health check' },
+      { id: 'opened', task_id: 'opened', harness: 'claude', status: 'completed', created_ms: now - 20 * min, ended_ms: now - 20 * min, workspace_id: 'w-opened', title: 'Tidy the importer' }],
+    workspaces: [{ id: 'w-own', path: '/data/worktrees/shop-api/add-a-health-check', repo_root: shop, kind: 'worktree' }, { id: 'w-opened', path: linked, repo_root: shop, kind: 'current' }],
+    profiles: [], turns: {},
+  };
+  const shopModel = new views.Model({ request: async method => method === 'repo.added' ? { repos: [{ path: shop, name: 'shop-api', added_ms: now }] } : filed });
+  await shopModel.refresh();
+  const shopAgents = new views.AgentsProvider(shopModel, undefined, undefined, { attention: () => [], toReview: () => [], reviewed: () => new Map() });
+  const projects = shopAgents.rows().filter(n => n.repo);
+  assert.deepStrictEqual(projects.map(n => [n.item.label, n.item.id]), [['shop-api', 'repo:' + shop]], 'one project, named after the repository folder');
+  assert.deepStrictEqual(shopAgents.rows(projects[0]).map(n => n.item.label), ['Tidy the importer', 'Add a health check'], 'both agents are under it');
+  assert.strictEqual(shopAgents.nodeFor('opened').parent.repo, shop, 'the opened session is revealed under the repository');
+
   // A daemon that cannot answer repo.added keeps the last list and still shows the agents.
   const older = new views.Model({ request: async method => { if (method === 'repo.added') throw new Error('unknown method'); return state; } });
   await older.refresh();

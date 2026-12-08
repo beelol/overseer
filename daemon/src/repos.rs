@@ -5,7 +5,8 @@
 //! Finding uses standard tools only: Spotlight (`mdfind`) for folders whose name matches, the
 //! folders Overseer already knows (added repositories, its tasks' and workspaces' repositories) and
 //! the folders of past Claude Code and Codex sessions. Each candidate is confirmed with Git (`git
-//! rev-parse --show-toplevel`), and its `origin`, branch and last commit are read from Git. A match
+//! rev-parse --show-toplevel`), and its `origin`, branch and last commit are read from Git. A linked
+//! worktree stands for its repository (`git::main_repo`): a worktree is never a project. A match
 //! is a plain substring of the folder name or the `origin` URL, any case. It only reads.
 
 use crate::daemon::{now, Daemon};
@@ -97,6 +98,20 @@ struct Found {
     last_commit: Option<(i64, String)>,
 }
 
+/// Tasks of watchers: a watcher's copy of its subject is filed as its own folder.
+const WATCHER_TASKS: &str = "SELECT r.task_id FROM runs r JOIN run_roles w ON w.run_id=r.id WHERE w.role='watcher'";
+
+/// The repository of a stored root that is still a checkout's top folder.
+fn stored_root_repository(root: &str) -> Option<String> {
+    let folder = Path::new(root);
+    if !folder.is_absolute() || !folder.is_dir() {
+        return None;
+    }
+    let (checkout, repo) = git::checkout_and_repo(folder).ok()?;
+    let is_top = std::fs::canonicalize(folder).ok()? == checkout;
+    is_top.then(|| repo.display().to_string())
+}
+
 fn under(path: &Path, dir: &Path) -> bool {
     let dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
     path.starts_with(&dir)
@@ -109,6 +124,63 @@ impl Daemon {
         stored.and_then(|t| serde_json::from_str::<Vec<Value>>(&t).ok()).unwrap_or_default().iter()
             .filter_map(|v| Some((v["path"].as_str()?.to_string(), v["added_ms"].as_i64().unwrap_or(0))))
             .collect()
+    }
+
+    fn save_added_repos(&self, list: &[(String, i64)]) -> Result<()> {
+        let stored: Vec<Value> = list.iter().map(|(p, at)| json!({"path": p, "added_ms": at})).collect();
+        self.store.lock().unwrap().meta_set(ADDED_KEY, &serde_json::to_string(&stored)?)?;
+        Ok(())
+    }
+
+    /// At start: rows filed under a linked worktree move to its repository. A watcher's copy keeps its root.
+    pub(crate) fn file_worktrees_under_repositories(&self) -> Result<usize> {
+        let added = self.added_repos();
+        let mut roots: Vec<String> = added.iter().map(|(path, _)| path.clone()).collect();
+        {
+            let store = self.store.lock().unwrap();
+            let sql = format!("SELECT repo_root FROM tasks WHERE id NOT IN ({WATCHER_TASKS}) UNION SELECT repo_root FROM workspaces");
+            let mut query = store.conn.prepare(&sql)?;
+            let stored = query.query_map([], |row| row.get::<_, String>(0))?;
+            for root in stored {
+                let root = root?;
+                if !roots.contains(&root) {
+                    roots.push(root);
+                }
+            }
+        }
+
+        // One Git call for each root, outside the store's lock.
+        let mut moved: Vec<(String, String)> = Vec::new();
+        for root in roots {
+            match stored_root_repository(&root) {
+                Some(repo) if repo != root => moved.push((root, repo)),
+                _ => {}
+            }
+        }
+        if moved.is_empty() {
+            return Ok(0);
+        }
+
+        {
+            let store = self.store.lock().unwrap();
+            let tx = rusqlite::Transaction::new_unchecked(&store.conn, rusqlite::TransactionBehavior::Immediate)?;
+            let tasks = format!("UPDATE tasks SET repo_root=?2 WHERE repo_root=?1 AND id NOT IN ({WATCHER_TASKS})");
+            for (root, repo) in &moved {
+                tx.execute(&tasks, [root, repo])?;
+                tx.execute("UPDATE workspaces SET repo_root=?2 WHERE repo_root=?1", [root, repo])?;
+            }
+            tx.commit()?;
+        }
+
+        let mut kept: Vec<(String, i64)> = Vec::new();
+        for (path, at) in added {
+            let repo = moved.iter().find(|(root, _)| *root == path).map(|(_, repo)| repo.clone()).unwrap_or(path);
+            if !kept.iter().any(|(known, _)| *known == repo) {
+                kept.push((repo, at));
+            }
+        }
+        self.save_added_repos(&kept)?;
+        Ok(moved.len())
     }
 
     /// `repo.added`: the repositories added to Overseer's projects that are still there.
@@ -143,7 +215,7 @@ impl Daemon {
         if !full.is_dir() {
             bail!("No folder at {}.", full.display());
         }
-        let root = git::toplevel(&full).map_err(|_| anyhow!("{} is not in a Git repository.", full.display()))?;
+        let root = git::main_repo(&full).map_err(|_| anyhow!("{} is not in a Git repository.", full.display()))?;
         if crate::overseer::session::is_overseer_scratch(&root) {
             bail!("{}", crate::overseer::session::SCRATCH_REFUSED);
         }
@@ -152,8 +224,7 @@ impl Daemon {
         list.retain(|(p, _)| *p != root_s);
         list.insert(0, (root_s.clone(), now()));
         list.truncate(ADDED_CAP);
-        let stored: Vec<Value> = list.iter().map(|(p, at)| json!({"path": p, "added_ms": at})).collect();
-        self.store.lock().unwrap().meta_set(ADDED_KEY, &serde_json::to_string(&stored)?)?;
+        self.save_added_repos(&list)?;
         Ok(json!({"path": root_s, "name": root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(), "branch": git::head_branch(&root)}))
     }
 
@@ -237,16 +308,19 @@ impl Daemon {
             if !folder.is_absolute() || !folder.is_dir() {
                 continue;
             }
-            let Ok(root) = git::toplevel(&folder) else { continue };
-            if must_be_top && std::fs::canonicalize(&folder).ok().as_deref() != Some(root.as_path()) {
+            let Ok((checkout, repo)) = git::checkout_and_repo(&folder) else { continue };
+            if must_be_top && std::fs::canonicalize(&folder).ok().as_deref() != Some(checkout.as_path()) {
                 continue;
             }
+            let overseers_own = data.iter().any(|d| under(&checkout, d)) || overseer_worktrees.iter().any(|w| *w == checkout) || crate::overseer::session::is_overseer_scratch(&checkout);
+            // Anyone else's linked worktree is listed as its repository.
+            let root = if overseers_own { checkout } else { repo };
             if seen.contains(&root) {
                 continue;
             }
             seen.push(root.clone());
             let named: Vec<String> = root.components().map(|c| c.as_os_str().to_string_lossy().to_string()).collect();
-            let why = if data.iter().any(|d| under(&root, d)) || overseer_worktrees.iter().any(|w| *w == root) || crate::overseer::session::is_overseer_scratch(&root) {
+            let why = if overseers_own {
                 Some(LeftOut::Overseer)
             } else if named.iter().any(|c| COPIES.contains(&c.as_str())) {
                 Some(LeftOut::Copy)

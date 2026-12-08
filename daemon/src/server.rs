@@ -2377,6 +2377,7 @@ fn dispatch_inner(d: &Arc<Daemon>, method: &str, p: &Value) -> Result<Value> {
                 return Err(anyhow!("selected automatic root account generation is unavailable"));
             }
             let common = crate::git::common_dir(&repo)?;
+            let repository = crate::git::main_repo(&repo)?;
             let start_name = target_ref.as_deref().unwrap_or("HEAD");
             let start_sha = crate::git::rev_parse(&repo, start_name)
                 .ok_or_else(|| anyhow!("automatic root starting ref is unavailable"))?;
@@ -2390,7 +2391,7 @@ fn dispatch_inner(d: &Arc<Daemon>, method: &str, p: &Value) -> Result<Value> {
             };
             let stamp = crate::daemon::now();
             let workspace = Workspace { id:format!("w-{}", uuid::Uuid::new_v4().simple()),
-                path:path.display().to_string(), repo_root:repo.display().to_string(),
+                path:path.display().to_string(), repo_root:repository.display().to_string(),
                 common_dir:common.display().to_string(), kind:mode.into(), branch,
                 owner_run_id:None, initial_dirty, created_ms:stamp, removed_ms:None };
             let task = Task { id:format!("t-{}", uuid::Uuid::new_v4().simple()),

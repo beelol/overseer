@@ -279,6 +279,53 @@ fn g5_opening_a_codex_session_resumes_its_thread_on_the_app_server() {
     assert!(f.d.try_call("harness.session.open", json!({"harness": "claude", "profile_id": "system-claude", "session_id": "5b0c41a2-0000-0000-0000-000000000000"})).is_err());
 }
 
+const CLAUDE_IN_WORKTREE: &str = "5b0c41a2-8f53-4d7e-9a61-0a1b2c3d4e04";
+const CODEX_IN_WORKTREE: &str = "0199b2c4-1a2b-7c3d-8e4f-5a6b7c8d9e02";
+
+/// The project is the repository and the agent is the worktree: a session that ran in a linked
+/// worktree (as Claude Code's `--worktree` makes one) opens under the repository, and still
+/// continues in its own folder.
+#[test]
+fn a_session_from_a_linked_worktree_opens_under_its_repository() {
+    let f = fixture();
+    let repo = f.repo.display().to_string();
+    let worktree = f.repo.join(".claude/worktrees/quiet-harbor-1a2b3c");
+    git(&f.repo, &["worktree", "add", "-q", "-b", "quiet-harbor", worktree.to_str().unwrap()]);
+    std::fs::write(worktree.join("notes.txt"), "from the worktree\n").unwrap();
+    git(&worktree, &["add", "notes.txt"]);
+    git(&worktree, &["commit", "-q", "-m", "worktree work"]);
+    let worktree_head = git(&worktree, &["rev-parse", "HEAD"]);
+    let projects = f.system.join(".claude/projects");
+    write(&projects.join(claude_dir(&worktree)).join(format!("{CLAUDE_IN_WORKTREE}.jsonl")), &claude_session(&worktree, CLAUDE_IN_WORKTREE, "15", &["tidy the importer"]));
+    write(&f.system.join(".codex/sessions/2026/11/16").join(format!("rollout-2026-11-16T09-00-00-{CODEX_IN_WORKTREE}.jsonl")), &codex_session(&worktree, CODEX_IN_WORKTREE, "what changed here?"));
+
+    // Local: filed under the repository, working in the session's own folder and branch.
+    let opened = f.d.call("harness.session.open", json!({"harness": "claude", "profile_id": "system-claude", "session_id": CLAUDE_IN_WORKTREE}));
+    assert_eq!(opened["task"]["repo_root"], repo, "the project is the repository: {opened:#}");
+    assert_eq!(opened["workspace"]["repo_root"], repo);
+    assert_eq!(opened["workspace"]["path"], worktree.display().to_string(), "the agent stays in its worktree");
+    assert_eq!((opened["workspace"]["kind"].as_str(), opened["workspace"]["branch"].as_str()), (Some("current"), Some("quiet-harbor")));
+    let run = opened["run"]["id"].as_str().unwrap().to_string();
+    f.say(&run, "and the tests?");
+    let resumed = trace(&f.dir.path().join("fixture-sessions/trace.jsonl")).pop().unwrap();
+    assert_eq!(resumed["cwd"], worktree.display().to_string(), "Claude Code resumes where its session is");
+    assert_eq!(resumed["remembered"], json!(["tidy the importer"]), "{resumed:#}");
+
+    // An agent of Overseer's own in the repository shares that one project.
+    let own = f.d.generic(&f.repo, "worktree", "true", &[]);
+    f.d.wait_done(&run_id(&own), 30);
+    let state = f.d.call("state", json!({}));
+    let roots: std::collections::BTreeSet<&str> = state["tasks"].as_array().unwrap().iter().map(|t| t["repo_root"].as_str().unwrap()).collect();
+    assert_eq!(roots.into_iter().collect::<Vec<_>>(), [repo.as_str()], "one project for the repository");
+
+    // In a new worktree: made for the repository's project, from where the session's folder is.
+    let wt = f.d.call("harness.session.open", json!({"harness": "codex", "profile_id": "system-codex", "session_id": CODEX_IN_WORKTREE, "workspace_mode": "worktree"}));
+    assert_eq!((wt["task"]["repo_root"].as_str(), wt["workspace"]["repo_root"].as_str()), (Some(repo.as_str()), Some(repo.as_str())), "{wt:#}");
+    let made = PathBuf::from(wt["workspace"]["path"].as_str().unwrap());
+    assert_eq!(made.parent().and_then(|p| p.file_name()).and_then(|n| n.to_str()), Some("repo"), "under the repository's worktrees folder: {}", made.display());
+    assert_eq!(git(&made, &["rev-parse", "HEAD"]), worktree_head, "it starts from the session's own commit");
+}
+
 /// Overseer chat's tools: one call to a tool
 /// with Overseer's own token, as its harness makes it.
 fn chat_tool(d: &Daemon, name: &str, arguments: Value) -> (String, bool) {
