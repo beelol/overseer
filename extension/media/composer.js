@@ -26,7 +26,7 @@
   }
 
 
-  function create(host, { post, onStarted, agents = () => [], draft = '', onDraft = () => {}, targetState, onTarget = () => {} }) {
+  function create(host, { post, agents = () => [], draft = '', onDraft = () => {}, targetState, onTarget = () => {} }) {
     // AC-236: home talks to Overseer first. `remembered` is the owner's choice (overseer.home.sendTo);
     // New Agent and "Start as an agent" send one task straight to a new agent without changing it.
     let data, form = {}, starting = false, requested = false, remembered = 'overseer', target = 'overseer', explicit = false;
@@ -739,13 +739,7 @@
       notice(m) {
         // The field was cleared when the task was sent; anything typed since stays (AC-259).
         if (m.kind === 'started') {
-          const currentStart = starting && sent?.phase === 'sending';
-          // A direct start may finish after the owner has entered a native picker,
-          // another editor, or a different control. Only its still-owned input can
-          // hand keyboard focus to the new reply, and only for this pending start.
-          const focusReply = currentStart && document.hasFocus() && box.contains(document.activeElement);
           starting = false; program.value = ''; target = remembered; explicit = false; showSent('started');
-          if (currentStart) onStarted(m.runId, { focusReply });
           return;
         }
         if (m.kind === 'repo') { if (data) data.repos = [m.repo, ...data.repos.filter(r => r.path !== m.repo.path)]; chooseRepo(m.repo.path); if (picker) closeRepoPicker({ focus: 'task' }); save(); return; }

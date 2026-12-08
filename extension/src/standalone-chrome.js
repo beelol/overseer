@@ -39,6 +39,12 @@ const FOLDERS = ['workbench.action.newWindow', 'workbench.action.files.openFolde
 const CLOSE_IN_FILES = ['workbench.action.closeOtherEditors', 'workbench.action.closeEditorsInGroup', 'workbench.action.closeEditorsToTheLeft',
   'workbench.action.closeEditorsToTheRight', 'workbench.action.closeUnmodifiedEditors', 'workbench.action.closeActivePinnedEditor',
   'workbench.action.revertAndCloseActiveEditor', 'workbench.action.closeEditorInAllGroups', 'workbench.action.closeEditorsInOtherGroups'];
+// Editor history: only in the File window. In the main window it brought back the empty anchor or a closed view.
+const HISTORY = ['workbench.action.navigateBack', 'workbench.action.navigateForward', 'workbench.action.navigateLast', 'workbench.action.navigateToLastEditLocation',
+  'workbench.action.navigateBackInNavigationLocations', 'workbench.action.navigateForwardInNavigationLocations', 'workbench.action.navigatePreviousInNavigationLocations',
+  'workbench.action.navigateBackInEditLocations', 'workbench.action.navigateForwardInEditLocations', 'workbench.action.navigatePreviousInEditLocations',
+  'workbench.action.reopenClosedEditor', 'workbench.action.openPreviousRecentlyUsedEditor', 'workbench.action.openNextRecentlyUsedEditor',
+  'workbench.action.quickOpenPreviousRecentlyUsedEditor', 'workbench.action.quickOpenLeastRecentlyUsedEditor'];
 // The Extensions view: Overseer's Extensions list instead, each extension's page a tab of the File window.
 const EXTENSIONS = ['workbench.view.extensions', 'workbench.extensions.action.showInstalledExtensions', 'workbench.extensions.search'];
 const FOLDERS_REASON = 'Overseer opens no folders or extra windows: start an agent on a repository, or open a file with ⌘O.';
@@ -76,7 +82,7 @@ class StandaloneChrome {
     for (const id of NEW_TERMINAL) this.take(id, () => this.terminal({ fresh: true }));
     for (const id of EXTENSIONS) this.take(id, () => vscode.commands.executeCommand('overseer.extensions'));
     for (const id of FOLDERS) this.take(id, () => { vscode.window.setStatusBarMessage(FOLDERS_REASON, 6000); });
-    for (const id of CLOSE_IN_FILES) this.take(id, (...args) => this.files?.holds(vscode.window.tabGroups.activeTabGroup) ? this.run(id, ...args) : undefined);
+    for (const id of [...CLOSE_IN_FILES, ...HISTORY]) this.take(id, (...args) => this.files?.holds(vscode.window.tabGroups.activeTabGroup) ? this.run(id, ...args) : undefined);
     // ⌘T is Find File. Code OSS's own search for symbols would open what it finds in a plain editor.
     this.take('workbench.action.showAllSymbols', () => vscode.commands.executeCommand('overseer.findFile'));
     // ⌘W closes an ordinary editor (an Agent's file), never one of the three pieces or its slot.
@@ -124,4 +130,4 @@ class StandaloneChrome {
   dispose() { this.disposed = true; for (const registration of this.registrations.values()) registration.dispose(); this.registrations.clear(); }
 }
 
-module.exports = { StandaloneChrome, VIEWS, PANELS, LAYOUT, PAGES, TERMINAL, NEW_TERMINAL, FOLDERS, EXTENSIONS, CLOSE_IN_FILES };
+module.exports = { StandaloneChrome, VIEWS, PANELS, LAYOUT, PAGES, TERMINAL, NEW_TERMINAL, FOLDERS, EXTENSIONS, CLOSE_IN_FILES, HISTORY };

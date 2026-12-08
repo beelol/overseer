@@ -10,12 +10,11 @@
   if (!gridOnly) post({ type: 'primaryInitializing' });
   let state = { tasks: [], runs: [], workspaces: [], profiles: [], accounts: [], attention: [], pinned: [], archived: [] };
   let stateLoaded = false;
-  let primaryChatRunId = saved.primaryChatRunId;
-  let selected = primaryChatRunId || saved.selected;
-  let mode = gridOnly ? 'grid' : primaryChatRunId && saved.mode === 'chat' ? 'chat' : 'composer';
-  // Managed-agent work opens in the separate center page; only explicit direct launches own chat.
+  let selected = saved.selected;
+  // Overseer chat is always Overseer's: an Agent's chat is in that Agent's own view.
+  let mode = gridOnly ? 'grid' : 'composer';
   let aside = false;
-  const persist = () => { const current = chat && chat.state(); vscode.setState({ ...(vscode.getState() || {}), selected, mode, primaryChatRunId, chat: current?.runId ? current : (vscode.getState() || {}).chat }); };
+  const persist = () => { const current = chat && chat.state(); vscode.setState({ ...(vscode.getState() || {}), selected, mode, primaryChatRunId: undefined, chat: current?.runId ? current : (vscode.getState() || {}).chat }); };
 
   // ---------- Layout ----------
   // Gate K: the agents list lives in VS Code's side bar; this view is the chat, composer or grid.
@@ -42,12 +41,9 @@
   }
 
 
-  function selectRun(runId, { focusChat, fromHost } = {}) {
-    if (!runId) return;
-    if (!fromHost) { post({ type: 'select', runId }); return; }
-    primaryChatRunId = runId; selected = runId; chat.reset(runId); setMode('chat', { quiet: true });
-    persist();
-    if (focusChat) chat.prompt.focus();
+  /** The owner picked an Agent here: the host shows it in its own Agent view. */
+  function selectRun(runId) {
+    if (runId) post({ type: 'select', runId });
   }
 
   // Native layout changes can complete their command before keyboard focus returns.
@@ -69,10 +65,9 @@
   function setMode(m, opts = {}) {
     if (!gridOnly && m === 'grid') { post({ type: 'command', command: 'overseer.toggleGrid', ...(opts.quiet ? { args: { open: true, restore: true } } : {}) }); return; }
     if (gridOnly) m = 'grid';
-    if (m === 'chat' && !primaryChatRunId) m = 'composer';
+    if (m === 'chat') m = 'composer';
     mode = m;
     if (m !== 'chat') replyRestore = undefined;
-    if (m === 'composer') primaryChatRunId = undefined;
     if (aside && m !== 'chat') setAside(false, { quiet: true });
     chatHost.hidden = m !== 'chat'; composerHost.hidden = !(m === 'composer' || (aside && m === 'chat')); gridHost.hidden = m !== 'grid';
     document.body.dataset.mode = m;
@@ -92,7 +87,7 @@
   // ---------- New-agent composer (AC-59) and home's conversation with Overseer (AC-182) ----------
   const agents = () => state.runs.filter(r => !r.parent_run_id).sort((a, b) => (ACTIVE_STATUS.has(b.status) - ACTIVE_STATUS.has(a.status)) || (b.created_ms - a.created_ms)).map(r => ({ id: r.id, title: r.title, status: r.status, harness: r.harness }));
   const ACTIVE_STATUS = new Set(['queued', 'starting', 'running', 'waiting_for_user', 'waiting_for_connection', 'waiting_for_memory']);
-  const composer = window.OverseerComposer.create(composerHost, { post, agents, draft: saved.composerDraft, targetState: saved.composerTarget, onTarget: target => vscode.setState({ ...(vscode.getState() || {}), composerTarget: target }), onDraft: draft => vscode.setState({ ...(vscode.getState() || {}), composerDraft: draft }), onStarted: (runId, { focusReply = false } = {}) => { if (!(vscode.getState() || {}).stayHome) selectRun(runId, { fromHost: true, focusChat: focusReply && mode === 'composer' && document.hasFocus() }); } });
+  const composer = window.OverseerComposer.create(composerHost, { post, agents, draft: saved.composerDraft, targetState: saved.composerTarget, onTarget: target => vscode.setState({ ...(vscode.getState() || {}), composerTarget: target }), onDraft: draft => vscode.setState({ ...(vscode.getState() || {}), composerDraft: draft }) });
   const layers = (() => { try { return JSON.parse(document.body.dataset.layers || 'null'); } catch { return null; } })();
   const home = window.OverseerHome.create(composerHost, { post: m => { if (m.type === 'aside' && !m.on) setAside(false); post(m); }, startWith: text => composer.startWith(text), getState: () => state, layers });
 
@@ -143,13 +138,12 @@
     const m = e.data;
     switch (m.type) {
       case 'state':
-        state = m.state; stateLoaded = state.loaded !== false; if (m.selected && m.selected !== selected && mode !== 'composer' && !primaryChatRunId) selected = m.selected;
+        state = m.state; stateLoaded = state.loaded !== false; if (m.selected && m.selected !== selected && mode !== 'composer') selected = m.selected;
         grid.onState(state); composer.onState(state); home.state();
         // The exact instant home first became ready, for startup measurement (STANDALONE-AC-10).
         if (document.body.dataset.ready !== '1') { try { performance.mark('overseer/homeReady'); } catch { /* timing only */ } }
         document.body.dataset.ready = '1';
         break;
-      case 'selected': if (m.runId && (m.runId !== selected || mode !== 'chat')) selectRun(m.runId, { fromHost: m.primaryChat === true }); break;
       case 'mode': setMode(m.mode, m); break;
       case 'agentSurfaceResources': grid.resource?.(m.value); break;
       case 'agentSurfaceHTML': case 'agentSurfaceData': case 'agentSurfaceError': grid.surface?.(m); break;
@@ -194,14 +188,13 @@
   // Keyboard: ⌘. stops, Escape leaves the grid; arrows handled per region.
   document.addEventListener('keydown', e => {
     // Escape while tracking returns to the grid alone (AC-105); otherwise it leaves the grid.
-    if (e.key === 'Escape' && mode === 'grid' && !e.target.closest('input, textarea')) { if (grid.tracked()) post({ type: 'untrack' }); else if (gridOnly) post({ type: 'command', command: 'overseer.openCenter' }); else setMode(primaryChatRunId ? 'chat' : 'composer'); e.preventDefault(); }
+    if (e.key === 'Escape' && mode === 'grid' && !e.target.closest('input, textarea')) { if (grid.tracked()) post({ type: 'untrack' }); else if (gridOnly) post({ type: 'command', command: 'overseer.openCenter' }); else setMode('composer'); e.preventDefault(); }
   });
 
   // Read-only view of the dashboard's state for UI tests.
   window.__overseer = { state: () => state, mode: () => mode, selected: () => selected, home: () => home.current, aside: () => aside, gridResources: () => grid.resources?.() };
-  setMode(mode === 'chat' && !selected ? 'composer' : mode, { quiet: true });
-  if (!gridOnly && primaryChatRunId) post({ type: 'select', runId: primaryChatRunId, restore: true, primaryChat: true });
-  post({ type: 'ready', ...(!gridOnly ? { primaryState: { mode, primaryChatRunId: primaryChatRunId || null } } : {}) });
+  setMode(mode, { quiet: true });
+  post({ type: 'ready', ...(!gridOnly ? { primaryState: { mode, primaryChatRunId: null } } : {}) });
   // AC-305: the real window width (outerWidth is the window's, not this frame's), so the host can
   // hide the side bar when the window cannot hold it beside two editor groups.
   if (!gridOnly) {

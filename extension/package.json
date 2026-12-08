@@ -397,6 +397,7 @@
     "configurationDefaults": {
       "chat.titleBar.signIn.enabled": false,
       "workbench.editor.useModal": "off",
+      "workbench.editor.mouseBackForwardToNavigate": false,
       "terminal.integrated.defaultLocation": "editor",
       "[overseer-inspection]": {
         "editor.lineNumbers": "off", "editor.minimap.enabled": false, "editor.renderLineHighlight": "none", "editor.folding": false,
@@ -450,7 +451,6 @@
         "overseer.worktree.setupTimeoutSeconds": { "type": "integer", "default": 600, "minimum": 1, "maximum": 7200, "scope": "resource", "markdownDescription": "How long **Worktree: Setup** may run before it is stopped and the agent waits for you." },
         "overseer.followNewRuns": { "type": "boolean", "default": true, "markdownDescription": "Turn Follow on for agents you start from this window. Opening an agent that already exists never turns Follow on." },
         "overseer.home.sendTo": { "type": "string", "enum": ["overseer", "agent"], "enumDescriptions": ["Overseer reads it and starts, steers or answers.", "Start an agent directly with the task (repository, agent, model and workspace choices)."], "default": "overseer", "scope": "application", "markdownDescription": "Where home's box sends what you type. Home's **Send to** choice changes it and remembers it." },
-        "overseer.showStartedAgent": { "type": "boolean", "default": true, "markdownDescription": "**Show the agent I start.** When something you ask Overseer (typed or spoken) starts a single agent, the conversation slides aside, with the mark on the right, and shows that agent working beside it. Off: the conversation stays as it is." },
         "overseer.notifications.needsYou": { "type": "boolean", "default": true, "markdownDescription": "A Mac notification when an agent needs your permission or has a question, while Overseer is not in front or is closed. Clicking it opens that agent." },
         "overseer.notifications.finished": { "type": "boolean", "default": true, "markdownDescription": "A Mac notification when an agent finishes, while Overseer is not in front or is closed. Clicking it opens that agent." },
         "overseer.notifications.failed": { "type": "boolean", "default": true, "markdownDescription": "A Mac notification when an agent stops with an error, while Overseer is not in front or is closed. Clicking it opens that agent." }

@@ -4,6 +4,7 @@
 // 3. The bottom panel and the secondary side bar keys close them, never open them.
 // 4. Folders and VSCodium's own windows open nothing; the status bar says why.
 // 5. Closing several editors at once acts only in the File window, never on a piece.
+// 6. Go Back, Go Forward and Reopen Closed Editor act only in the File window: a piece never changes.
 // Run: node test/unit/standalone-chrome.js
 'use strict';
 const assert = require('assert'), Module = require('module');
@@ -23,7 +24,7 @@ const vscode = {
 };
 const load = Module._load;
 Module._load = function (name, ...args) { return name === 'vscode' ? vscode : load.call(this, name, ...args); };
-const { StandaloneChrome, PAGES, PANELS, FOLDERS, CLOSE_IN_FILES, LAYOUT } = require('../../extension/src/standalone-chrome');
+const { StandaloneChrome, PAGES, PANELS, FOLDERS, CLOSE_IN_FILES, LAYOUT, HISTORY } = require('../../extension/src/standalone-chrome');
 Module._load = load;
 
 (async () => {
@@ -79,6 +80,20 @@ Module._load = load;
   await press('workbench.action.closeOtherEditors');
   assert.deepStrictEqual(executed.map(c => c.slice(0, 2)), [['workbench.action.closeOtherEditors', 'real']], 'in the File window, its other tabs close');
 
+  // 6. Editor history.
+  for (const id of ['workbench.action.navigateBack', 'workbench.action.navigateForward', 'workbench.action.navigateLast', 'workbench.action.reopenClosedEditor', 'workbench.action.openPreviousRecentlyUsedEditor']) {
+    assert.ok(HISTORY.includes(id), `${id} is editor history`);
+  }
+  executed.length = 0;
+  activeGroup = { tabs: [] };
+  for (const id of HISTORY) await press(id);
+  assert.strictEqual(executed.length, 0, 'in the main window Go Back brings back no empty slot and no closed view');
+  activeGroup = fileGroup;
+  await press('workbench.action.navigateBack');
+  assert.deepStrictEqual(executed.map(c => c.slice(0, 2)), [['workbench.action.navigateBack', 'real']], 'in the File window, Go Back goes back through its files');
+  const manifest = require('../../extension/package.json');
+  assert.strictEqual(manifest.contributes.configurationDefaults['workbench.editor.mouseBackForwardToNavigate'], false, 'the mouse\'s back and forward buttons do not navigate editors either');
+
   chrome.dispose();
-  console.log('VSCodium pages, the terminal, panels, folders and closing several editors in the standalone app: PASS');
+  console.log('VSCodium pages, the terminal, panels, folders, closing several editors and editor history in the standalone app: PASS');
 })().catch(error => { console.error(error); process.exitCode = 1; });

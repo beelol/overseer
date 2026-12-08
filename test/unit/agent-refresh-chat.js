@@ -9,7 +9,7 @@ const { PresentationCache } = require('../../extension/branch-diff/review/presen
 (async () => {
   const asked = [], channels = [], activity = [];
   const manager = Object.create(ReviewManager.prototype);
-  Object.assign(manager, { context: { extensionUri: '/fixture' }, panels: new Map(), presentations: new PresentationCache(), editing: { receive: () => false },
+  Object.assign(manager, { context: { extensionUri: '/fixture' }, panels: new Map(), shells: new Map(), presentations: new PresentationCache(), editing: { receive: () => false },
     host: { chat: (runId, post) => { const channel = { runId, receive: async message => { asked.push([runId, message.type]); if (message.type === 'ready') post({ type: 'history', root: runId, events: [] }); }, dispose() {} }; channels.push(channel); return channel; } } });
   manager.startActivity = (session, force) => activity.push([session.overseer.runId, force]);
   const session = { overseer: { runId: 'r1', runTitle: 'Site header' }, repo: { rootUri: { toString: () => '/fixture/r1' } }, mode: 'workingTree', invalidate() {}, ready: async () => ({ files: [] }) };

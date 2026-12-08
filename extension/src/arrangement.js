@@ -35,9 +35,6 @@ class Arrangement {
     review.onClosed = runId => this.onReviewClosed(runId);
   }
 
-  directPrimary() {
-    return typeof this.center.primaryChatIntent === 'string' || (this.center.primaryChatIntent !== false && this.center.mode === 'chat' && !!this.center.chatRun);
-  }
   defaultActive() { return this.defaultWorkspace; }
   primaryTab(tab) { return this.center.isPrimaryTab ? this.center.isPrimaryTab(tab) : /overseer\.center$/.test(tab?.input?.viewType || ''); }
 
@@ -54,10 +51,37 @@ class Arrangement {
     return this.changed.get(run.id);
   }
 
-  /** Selects work in the inspection pane; direct launch changes chat content, not its right-hand placement. */
-  async show(runId, { follow, force, direct = false } = {}) {
+  /**
+   * Shows the Agent in the Agent view. Resolves when it is on screen, with `loaded` for when its
+   * files are read. An Agent that cannot be shown gets a plain page in its place.
+   */
+  async show(runId, options) {
     const run = this.model.run(runId);
-    if (!run) return;
+    if (!run) return this.gone(runId);
+    try { return await this.place(run, options); }
+    catch (error) { return this.cannotShow(run, error); }
+  }
+
+  /** The Agent is no longer in Overseer: its slot says so. */
+  async gone(runId) {
+    this.log(`arrangement: ${runId} is not in Overseer any more`);
+    return this.cannotShow({ id: runId, title: 'Agent', gone: true }, undefined, 'This agent is no longer in Overseer.');
+  }
+
+  /** The Agent's slot says in plain words that it could not be shown; the reason goes to the log. */
+  async cannotShow(run, error, reason = 'This agent could not be shown. Click it again to try once more.') {
+    if (error) this.log(`arrangement: ${run.id} could not be shown: ${error.stack || error.message}`);
+    // Outside the Overseer layout there is no slot to say it in.
+    if (!this.empty || !this.defaultActive() || this.detachedAgentView?.()) { if (error) throw error; return undefined; }
+
+    const column = this.empty.panel?.viewColumn || this.review.manager.viewFor?.(this.runId)?.viewColumn || (await this.workspaceLayout()).inspection;
+    await this.empty.open(column, run, reason);
+    await this.closeReviews();
+    this.current = 'split'; this.persist();
+    return undefined;
+  }
+
+  async place(run, { follow, force } = {}) {
     // Standalone: a popped-out Agent Chat shows the selected Agent's chat (whatever its files).
     this.followChat?.(run.id);
     // Standalone windows retain this exact actor independently of global tree selection.
@@ -77,7 +101,7 @@ class Arrangement {
       if (reviewable) await this.followAgentView(run.id, { follow });
       this.current = 'split'; this.persist(); return;
     }
-    if (!reviewable && (this.defaultActive() || !direct)) {
+    if (!reviewable) {
       const columns = await this.workspaceLayout();
       if (this.empty) await this.empty.open(columns.inspection, run, this.review.unavailable?.(run, ws) || 'Files are not available for this Agent.');
       await this.closeReviews(); // Never leave the previous Agent presented as this selection.
@@ -85,11 +109,10 @@ class Arrangement {
     }
     // The review is in its own window: that window follows the agent now shown (AC-251).
     if (this.popped) { await this.chatOnly(); if (reviewable) await this.popTo(run.id, { follow }); return; }
-    // Direct launch owns chat content, never the placement of the primary pane.
-    const split = reviewable && ((this.defaultActive() && (!direct || this.preference === 'auto')) || force || (this.preference === 'auto' && await this.changes(run) > 0));
-    this.directLaunch = direct;
-    try { if (split) await this.split(run.id, { follow }); else await this.chatOnly(); }
-    finally { this.directLaunch = false; }
+    const split = this.defaultActive() || force || (this.preference === 'auto' && await this.changes(run) > 0);
+    if (split) return this.split(run.id, { follow });
+    await this.chatOnly();
+    return undefined;
   }
 
   /** The main window's editor groups (a review popped out into its own window is not one of them). */
@@ -211,7 +234,7 @@ class Arrangement {
   /** Whether the main window's Agent view shows an Agent (its review, or the page of an Agent without files). */
   agentShown() {
     if (!this.runId) return false;
-    return !!this.review.manager.panelFor(this.runId) || this.empty?.actor?.id === this.runId;
+    return !!this.review.manager.viewFor(this.runId) || this.empty?.actor?.id === this.runId;
   }
 
   /**
@@ -248,7 +271,7 @@ class Arrangement {
 
   /** Standalone: closes the main window's Agent view; Overseer chat takes its width. */
   async closeAgentView() {
-    const panel = this.runId && !this.detachedRun?.(this.runId) ? this.review.manager.panelFor(this.runId)?.panel : undefined;
+    const panel = this.runId && !this.detachedRun?.(this.runId) ? this.review.manager.viewFor(this.runId) : undefined;
     if (panel) { panel.dispose(); return; } // onReviewClosed gives the width back (chatOnly).
     this.runId = undefined;
     await this.dropAgentView();
@@ -265,7 +288,7 @@ class Arrangement {
         this.current = 'split'; this.persist(); return;
       }
       const columns = await this.workspaceLayout({ preserveFocus: false });
-      if (!this.detachedAgentView?.() && (!this.runId || !this.review.manager.panelFor(this.runId))) await this.showEmptyInspection(columns);
+      if (!this.detachedAgentView?.() && (!this.runId || !this.review.manager.viewFor(this.runId))) await this.showEmptyInspection(columns);
       this.current = 'split'; this.persist(); return;
     }
     if (this.detachedCenter?.()) {
@@ -294,19 +317,19 @@ class Arrangement {
     if (this.defaultActive() && !this.popped) {
       if (!this.detachedCenter?.() && this.beside()) {
         if (this.empty?.panel) {
-          await this.review.open(runId, { viewColumn: this.empty.panel.viewColumn, preserveFocus: true, follow });
+          const view = await this.review.present(runId, { viewColumn: this.empty.panel.viewColumn, preserveFocus: true, follow });
           this.empty.dispose(); await this.closeReviews(runId);
-          this.current = 'split'; this.runId = runId; this.persist(); return;
+          this.current = 'split'; this.runId = runId; this.persist(); return this.loading(runId, view);
         }
         await this.splitBeside(runId, { follow }); return;
       }
       const columns = await this.workspaceLayout();
-      await this.review.open(runId, { viewColumn: this.detachedRun?.(runId) ? this.review.manager.panelFor(runId)?.panel.viewColumn : columns.inspection, preserveFocus: true, follow });
+      const view = await this.review.present(runId, { viewColumn: this.detachedRun?.(runId) ? this.review.manager.panelFor(runId)?.panel.viewColumn : columns.inspection, preserveFocus: true, follow });
       this.empty?.dispose();
       await this.closeReviews(runId);
       this.current = 'split'; this.runId = runId; this.persist();
       if (typingPanel && this.center.panel === typingPanel && typingPanel.active) this.center.focus?.('chat', { restoreOnly: true });
-      return;
+      return this.loading(runId, view);
     }
     if (this.detachedCenter?.()) {
       await this.review.open(runId, { viewColumn: this.review.manager.panelFor(runId)?.panel.viewColumn || vscode.ViewColumn.One, follow });
@@ -336,6 +359,12 @@ class Arrangement {
     // Final sizing can blur a reply after its owned move. The renderer still
     // checks native keyboard ownership and any newer owner selection.
     if (typingPanel && this.center.panel === typingPanel && typingPanel.active) this.center.focus?.('chat', { restoreOnly: true });
+  }
+
+  /** The view is on screen; its files are still being read. A failure is said in the view, and logged here. */
+  loading(runId, view) {
+    const loaded = view.loaded.catch(error => { this.log(`arrangement: ${runId} did not load: ${error.stack || error.message}`); });
+    return { loaded };
   }
 
   /** AC-244: the review and the chat side by side, right of the owner's groups; their groups stay. */
@@ -449,11 +478,11 @@ class Arrangement {
     if (this.defaultActive()) {
       // The grid opens as the independent inspection pane, without replacing the conversation.
       // Standalone: the grid's own middle slot, or its own window when it is popped out.
-      if (this.placeGrid) { await this.placeGrid(); this.center.setMode(this.directPrimary() ? 'chat' : 'composer'); return; }
+      if (this.placeGrid) { await this.placeGrid(); this.center.setMode('composer'); return; }
       const columns = await this.workspaceLayout();
       await this.grid.open({ column: this.grid.panel?.viewColumn || columns.inspection });
       this.grid.setMode('grid');
-      this.center.setMode(this.directPrimary() ? 'chat' : 'composer');
+      this.center.setMode('composer');
       return;
     }
     if (this.current === 'grid') return;
@@ -498,9 +527,10 @@ class Arrangement {
   }
 
   async closeReviews(keepRunId) {
-    await this.review.manager.restoreNativeTab?.();
+    await this.review.manager.restoreNativeTab?.().catch(error => this.log('arrangement: ' + error.message));
     this.quiet++;
     try {
+      this.review.manager.closeShells?.(keepRunId);
       for (const [session, panel] of [...this.review.manager.panels]) {
         if (session.overseer?.runId === keepRunId) continue;
         if (this.detachedRun?.(session.overseer?.runId)) continue;
@@ -534,7 +564,7 @@ class Arrangement {
     // columns can put the primary and its empty inspection into the same surviving group.
     if (this.defaultActive()) {
       const primary = this.center.panel, groups = this.mainGroups();
-      const live = [...this.review.manager.panels.values()];
+      const live = [...this.review.manager.panels.values(), ...[...this.review.manager.shells.values()].map(entry => entry.panel)];
       const closingTabs = groups.flatMap(group => group.tabs).filter(tab => tab.input?.viewType?.endsWith('overseer.review') &&
         !live.some(panel => panel.title === tab.label && panel.viewColumn === tab.group.viewColumn));
       const closeEmpty = vscode.workspace.getConfiguration('workbench.editor').get('closeEmptyGroups', true);

@@ -87,7 +87,7 @@ class NewTaskPanel {
       if (!runId) return;
       this.panel?.webview.postMessage({ type: 'started' });
       this.panel?.dispose();
-      await this.selectRun(runId, { follow: vscode.workspace.getConfiguration('overseer').get('followNewRuns', true), keepConversation: false });
+      await this.selectRun(runId, { follow: vscode.workspace.getConfiguration('overseer').get('followNewRuns', true) });
     }
   }
 }

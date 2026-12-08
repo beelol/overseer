@@ -35,8 +35,7 @@ class OverseerWindow {
     const groups = this.arrangement.mainGroups?.() || vscode.window.tabGroups.all;
     const primary = groups.find(group => group.tabs.some(tab => this.center.isPrimaryTab ? this.center.isPrimaryTab(tab) : /overseer\.center$/.test(tab.input?.viewType || '')));
     const restored = groups.some(group => group.tabs.some(tab => isOurs(tab) && (!this.center.primaryEditor?.registered || !/overseer\.center$/.test(tab.input?.viewType || '') || this.center.isPrimaryTab(tab))));
-    // Lazy primary deserialization carries explicit direct intent; inspect that before arranging
-    // a one-pane window. A valid split or detached layout keeps its restored views.
+    // A valid split or detached layout keeps its restored views.
     if (restored && (groups.length > 1 || !primary || this.arrangement.detachedCenter?.())) {
       this.log('overseer window: retained restored views and owner split sizes');
       // Standalone: a restored empty Agent view does not come back (AC-66); an Agent's does.
@@ -56,15 +55,15 @@ class OverseerWindow {
     const id = this.handlers.focusedAgent();
     // The selection is arranged without taking the keyboard: the focus below comes last and only
     // when the owner has not moved on (R13); the head's own focus would close an open quick input.
-    if (id && (reset || !this.arrangement.review.manager.panelFor(id))) await (this.handlers.selectNow || this.handlers.select)(id, { force: true, keepConversation: true, focusHead: false });
+    if (id && (reset || !this.arrangement.review.manager.panelFor(id))) await (this.handlers.selectNow || this.handlers.select)(id, { focusHead: false });
     else if (!id) await this.arrangement.showEmptyInspection(columns);
-    if (!this.arrangement.directPrimary()) this.center.setMode('composer', { explicit });
+    this.center.setMode('composer', { explicit });
     this.center.setDashboard?.(true);
     if (unless) {
       if (await Promise.resolve(unless()).catch(() => false)) { this.log?.('Open Overseer View: the owner moved on; their focus is kept'); return; }
       this.log?.('Open Overseer View: focus to Overseer');
     }
-    await this.center.focus(this.arrangement.directPrimary() ? 'chat' : 'composer', { automatic: !explicit });
+    await this.center.focus('composer', { automatic: !explicit });
   }
 
   /** The focused agent's review in the middle and Overseer's conversation on the right. */

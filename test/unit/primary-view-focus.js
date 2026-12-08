@@ -44,15 +44,14 @@ const {CommandCenter}=require('../../extension/src/command-center');Module._load
  center.primaryEditor=undefined;delete center.reveal;
  // Exercise the actual composer-start handler, including a delayed layout.
  vscode.workspace={getConfiguration:()=>({get:(_name,fallback)=>fallback})};
- let finishSelection;const selection=new Promise(resolve=>finishSelection=resolve);
- center.handlers={launcher:{start:async()=> 'direct'},select:async()=>selection};
+ let finishSelection;const selection=new Promise(resolve=>finishSelection=resolve),started=[];
+ center.handlers={launcher:{start:async()=> 'direct'},select:async(id,options)=>{started.push([id,options]);return selection;}};
  focusEvents.length=0;
  const launch=center.receive({type:'start',form:{}});
  await new Promise(resolve=>setImmediate(resolve));
- assert(!focusEvents.some(e=>e[1]?.type==='focus'),'focus cannot race the layout');
  finishSelection();await launch;
- assert(focusEvents.some(e=>e[0]==='post'&&e[1].type==='focus'&&e[1].target==='chat'),
-   'a successful direct launch transfers keyboard input to its reply after selection');
+ assert.deepEqual(started,[['direct',{follow:true}]],'an agent the owner starts opens in its own Agent view');
+ assert(!focusEvents.some(e=>e[1]?.type==='focus'||e[1]?.type==='selected'),'Overseer chat is not turned into the new agent\'s chat, and asks for no focus of its own');
  focusEvents.length=0;center.handlers.launcher.start=async()=>undefined;
  await center.receive({type:'start',form:{}});
  assert(!focusEvents.some(e=>e[1]?.type==='focus'),'a refused launch does not move keyboard focus');

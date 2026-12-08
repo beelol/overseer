@@ -32,6 +32,10 @@ function gitShow(root, spec) {
   return new Promise((resolve, reject) => execFile('git', ['show', spec], { cwd: root, maxBuffer: 64 * 1024 * 1024, encoding: 'buffer' }, (err, out) => err ? reject(err) : resolve(out)));
 }
 
+const WORKTREE_NOT_READY = 'The agent\'s worktree is not ready yet. Try again in a moment.';
+/** What an Agent view says when it could not open: our own sentence as it is, anything else in general words. */
+const plainProblem = error => error?.plain || 'This agent\'s files could not be read. Click the agent again to try once more.';
+
 // The comparisons the review's header offers in one click (AC-263), in the header's order.
 const QUICK_COMPARISONS = ['task_start', 'latest_run', 'entire_worktree'];
 
@@ -217,11 +221,11 @@ class Review {
     return api;
   }
 
-  async waitForWorkspace(workspacePath, timeout = 15000) {
+  async waitForWorkspace(workspacePath, timeout = 15000, stop = () => false) {
     const exists = () => fs.stat(workspacePath).then(stat => stat.isDirectory(), () => false);
     for (const end = Date.now() + timeout; ;) {
       if (await exists()) return true;
-      if (Date.now() >= end) return false;
+      if (Date.now() >= end || stop()) return false;
       await new Promise(resolve => setTimeout(resolve, 100));
     }
   }
@@ -394,29 +398,83 @@ class Review {
    * Opens the agent's review (AC-233, AC-264): in Follow (the file the agent is in, live, with All
    * files) or Diffs only (what changed, with Changed), as the agent was last switched.
    */
-  async open(runId, { preserveFocus = false, follow, viewColumn, panel, presentation } = {}) {
+  async open(runId, options) {
+    const view = await this.present(runId, options);
+    return view.loaded;
+  }
+
+  /**
+   * The Agent's view on screen at once: one already open comes forward, a new one shows the Agent's
+   * title while its files are read. `loaded` settles when they are; it rejects when they could not
+   * be, and the view then says why.
+   */
+  async present(runId, { preserveFocus = false, follow, viewColumn, panel, presentation } = {}) {
     const run = this.model.run(runId);
     if (!run) throw new Error('Unknown run.');
     const ws = this.model.workspace(run.workspace_id);
     const why = this.unavailable(run, ws);
     if (why) throw new Error(why);
-    // An Auto root's worktree is created by the daemon's launch worker after auto.start returns,
-    // so a direct start can select it a moment before its folder exists. Wait (bounded) for it
-    // rather than failing the selection on a missing path.
-    if (!(await this.waitForWorkspace(ws.path, ['queued', 'starting', 'running', 'waiting_for_user'].includes(run.status) ? 15000 : 0))) throw new Error('The agent\'s worktree is not ready yet. Try again in a moment.');
-    const ready = this.prepared?.runId === runId && this.prepared.path === ws.path && Date.now() - this.prepared.at < 60000 ? this.prepared.lookup.catch(() => null) : null;
-    this.prepared = undefined;
-    const [repo, comparison] = (ready && await ready) || [await this.repoFor(ws.path, ws.kind === 'worktree' ? ws.repo_root : undefined), await this.currentComparison(runId)];
+    const column = viewColumn || this.reviewColumn?.();
+
+    const shown = panel ? undefined : this.manager.panelFor(runId)?.panel;
+    if (shown) shown.reveal(column, preserveFocus);
+    const opening = panel || shown ? undefined : await this.manager.shell(runId, run.title, { viewColumn: column, preserveFocus });
+    if (opening?.loading) return { panel: opening.panel, loaded: opening.loading };
+
+    const loaded = this.load(run, ws, { opening, shown, preserveFocus, follow, column, panel, presentation });
+    if (opening) {
+      opening.loading = loaded;
+      loaded.catch(() => { opening.loading = undefined; });
+    }
+    return { panel: panel || shown || opening.panel, loaded };
+  }
+
+  /** Reads the Agent's files and fills its view. Undefined when its opening view closed meanwhile. */
+  async load(run, ws, { opening, shown, preserveFocus, follow, column, panel, presentation }) {
+    const runId = run.id;
+    const closed = () => !!opening && this.manager.shells.get(runId) !== opening;
+
+    let target;
+    try { target = await this.target(run, ws, opening); }
+    catch (error) {
+      if (!closed()) this.manager.shellPage(opening, plainProblem(error));
+      throw error;
+    }
+    if (!target || closed()) return undefined;
+
     if (follow !== undefined) { this.follow.set(runId, follow ? 'following' : 'off'); this.persistFollow(); }
     if (String(run.capabilities?.file_activity || '').startsWith('unknown')) this.followNotes.set(runId, 'Filesystem evidence only: this harness does not report its edits, so Follow cannot attribute or jump to them. The file list still refreshes live.');
-    const target = { repo, workspaceId: ws.id, runId, runTitle: run.title, harness: run.harness, workspaceKind: ws.kind, comparison, scope: this.scopes.get(runId) || 'all' };
     if (panel?.disposed) return;
     if (panel) {
       const session = this.manager.sessionFor(target);
       if (presentation?.runId === runId && typeof presentation.path === 'string') session.followShown = { runId, path: presentation.path, source: presentation.source === 'user' ? 'user' : 'agent', inferred: presentation.source !== 'user' && presentation.inferred !== false };
       return this.manager.attach(session, panel);
     }
-    return this.manager.open(target, { preserveFocus, viewColumn: viewColumn || this.reviewColumn?.() });
+    if (opening) return this.manager.attach(this.manager.sessionFor(target), opening.panel);
+    return this.manager.open(target, { reveal: false, preserveFocus, viewColumn: column });
+  }
+
+  /** What the Agent view shows: its repository and its comparison, read side by side. */
+  async target(run, ws, opening) {
+    const runId = run.id;
+    const closed = () => !!opening && this.manager.shells.get(runId) !== opening;
+    // An Auto root's worktree is created by the daemon's launch worker after auto.start returns,
+    // so a direct start can select it a moment before its folder exists. Wait (bounded) for it
+    // rather than failing the selection on a missing path.
+    const wait = ['queued', 'starting', 'running', 'waiting_for_user'].includes(run.status) ? 15000 : 0;
+    if (!(await this.waitForWorkspace(ws.path, wait, closed))) {
+      if (closed()) return undefined;
+      throw Object.assign(new Error(WORKTREE_NOT_READY), { plain: WORKTREE_NOT_READY });
+    }
+
+    const ready = this.prepared?.runId === runId && this.prepared.path === ws.path && Date.now() - this.prepared.at < 60000 ? this.prepared.lookup.catch(() => null) : null;
+    this.prepared = undefined;
+    const lookup = async () => (ready && await ready) || Promise.all([this.repoFor(ws.path, ws.kind === 'worktree' ? ws.repo_root : undefined), this.currentComparison(runId)]);
+    const found = await Promise.race([lookup(), ...(opening ? [opening.closed.then(() => undefined)] : [])]);
+    if (!found) return undefined;
+
+    const [repo, comparison] = found;
+    return { repo, workspaceId: ws.id, runId, runTitle: run.title, harness: run.harness, workspaceKind: ws.kind, comparison, scope: this.scopes.get(runId) || 'all' };
   }
 
   /** Opens the run's review at the first changed hunk of `rel` (a file edit clicked in the conversation). */
