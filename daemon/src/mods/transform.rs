@@ -19,7 +19,7 @@ const MIN_RAW: usize = 160;
 /// with the installed binary and a synthetic Messages API (AC-272, `daemon/tests/mods_transform_claude.rs`):
 /// the replacement, not the raw body, is the tool result in the next request, and the command runs
 /// once. Claude Code documents the field for every tool since 2.1.121; a new pin is qualified again.
-pub const CLAUDE_QUALIFIED: &[&str] = &["2.1.311"];
+pub const CLAUDE_QUALIFIED: &[&str] = &["2.1.311", "2.1.332"];
 
 fn claude_qualified(version: Option<&str>) -> bool {
     version.and_then(|v| v.split_whitespace().next()).is_some_and(|v| CLAUDE_QUALIFIED.contains(&v))

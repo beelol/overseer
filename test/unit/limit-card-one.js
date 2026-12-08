@@ -10,7 +10,7 @@ const path = require('node:path');
 const { JSDOM } = require(process.env.OVERSEER_JSDOM_PATH || '../../phone/node_modules/jsdom');
 
 const media = name => fs.readFileSync(path.join(__dirname, '../../extension/media', name), 'utf8');
-// Codex 0.165.0-alpha.1.2's own words for a Pro plan's usage limit (fixtures/recorded-accounts/README.md).
+// Codex 0.174.0's (and 0.165.0-alpha.1.2's) own words for a Pro plan's usage limit (fixtures/recorded-accounts/README.md).
 const CODEX = 'You’ve hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again at 3:05 PM.';
 const dom = new JSDOM('<main id="host"></main>', { runScripts: 'outside-only' });
 try {
