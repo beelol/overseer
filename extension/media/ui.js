@@ -83,10 +83,12 @@
   };
   ui.duration = ms => { if (!ms && ms !== 0) return ''; const s = Math.round(ms / 1000); return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`; };
 
+  /** The windows of a usage reading still in effect: what the harness reported, less those whose reset has passed. */
+  ui.usageNow = u => (u && u.reported ? (u.windows || []) : []).filter(w => Number.isFinite(w.used) && w.used >= 0 && w.used <= 1 && (!w.resets_at_ms || w.resets_at_ms > Date.now()));
   /** Recorded usage consumed; suppress windows whose reset has already passed. */
   ui.usageText = u => {
     if (!u || !u.reported || !u.windows?.length) return '';
-    const current = u.windows.filter(w => Number.isFinite(w.used) && w.used >= 0 && w.used <= 1 && (!w.resets_at_ms || w.resets_at_ms > Date.now()));
+    const current = ui.usageNow(u);
     const at = u.observed_ms ? new Date(u.observed_ms).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
     const reported = at ? ` · as of ${at}` : '';
     return (current.length ? current.map(w => `${w.label} ${Math.round(w.used * 100)}% used`).join(' · ') : 'Usage outdated') + reported;
@@ -97,7 +99,35 @@
     const at = ms => (ms ? new Date(ms).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : '');
     return ['Usage (' + (u.source || 'reported') + ')', ...u.windows.map(w => `${w.label}: ${Math.round(w.used * 100)}% used${w.resets_at_ms ? ', resets ' + at(w.resets_at_ms) : ''}`), u.observed_ms ? `As of ${at(u.observed_ms)}` : ''].filter(Boolean).join('\n');
   };
-  ui.nearLimit = (u, at = 0.9) => (u && u.reported ? (u.windows || []).filter(w => w.used >= at).sort((a, b) => b.used - a.used)[0] : undefined);
+  /** The share of a window at which an account is near its limit: the composer warns, and its usage chip takes the waiting colour. */
+  ui.NEAR_LIMIT = 0.9;
+  ui.nearLimit = (u, at = ui.NEAR_LIMIT) => (u && u.reported ? (u.windows || []).filter(w => w.used >= at).sort((a, b) => b.used - a.used)[0] : undefined);
+
+  /**
+   * An account's usage limits on their own short line (owner's choice: chips under its name): one
+   * outlined chip per window its harness reports, by the window's name and the share used, a window
+   * near its limit in the waiting colour. Only what the harness reported: a reading with none says
+   * "Usage not reported", and one whose windows have all reset says "Usage outdated".
+   */
+  ui.usageChips = u => {
+    const line = ui.el('span', 'usage-chips');
+    const now = ui.usageNow(u);
+    for (const w of now) {
+      const share = Math.round(w.used * 100);
+      const chip = ui.el('span', 'usage-tag', `${w.label} ${share}%`);
+      chip.title = `${w.label}: ${share}% used`;
+      if (w.used >= ui.NEAR_LIMIT) chip.dataset.near = '';
+      line.append(chip);
+    }
+    if (!now.length) line.append(ui.el('span', 'usage-note', ui.usageWords(u)));
+    return line;
+  };
+  /** The same usage in words, for a screen reader. */
+  ui.usageWords = u => {
+    const now = ui.usageNow(u);
+    if (now.length) return now.map(w => `${w.label} ${Math.round(w.used * 100)}% used`).join(', ');
+    return u && u.reported && (u.windows || []).length ? 'Usage outdated' : 'Usage not reported';
+  };
 
   /** Popup menu anchored to an element. items: {label, icon?, logo?, hint?, checked?, danger?, disabled?, run()} | 'sep' | {head}. */
   let openMenu;

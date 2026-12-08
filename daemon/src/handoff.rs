@@ -216,6 +216,10 @@ pub fn park(
     last_error: Option<&(String, String)>,
     dir: &Path,
 ) -> Result<bool> {
+    if last_error.is_some_and(|(class, _)| class == "auth") {
+        // Typed auth failure: read the sign-in again next time.
+        crate::harness::forget_sign_in(run.profile_id.as_deref().unwrap_or(&format!("system-{}", crate::daemon::profile_harness(&run.harness))));
+    }
     let comparison_arm = d.store.lock().unwrap().conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM runs WHERE id=?1 AND json_extract(launch,'$.generic.mod_experiment.experiment_id') IS NOT NULL)",
         [&run.id], |row| row.get::<_, bool>(0))?;
@@ -903,7 +907,7 @@ fn auto_recovery_target(d: &Arc<Daemon>, run: &Run, wait: &Wait) -> Result<Optio
             Ok(target) => (Some(target), Some(json!({"selected":true}))),
             Err(error) => (
                 None,
-                Some(json!({"selected":false,"reason":error.to_string()})),
+                Some(json!({"selected":false,"reason":crate::server::shown_error(&error)})),
             ),
         }
     } else if route["harness"] == "opencode" {
@@ -911,7 +915,7 @@ fn auto_recovery_target(d: &Arc<Daemon>, run: &Run, wait: &Wait) -> Result<Optio
             Ok(target) => (Some(target), None),
             Err(error) => (
                 None,
-                Some(json!({"selected":false,"reason":error.to_string()})),
+                Some(json!({"selected":false,"reason":crate::server::shown_error(&error)})),
             ),
         }
     } else {

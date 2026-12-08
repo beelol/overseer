@@ -103,6 +103,34 @@ try {
     'Add group',
   ], 'the side bar: every group and account with its checkbox, no "on"/"off" words');
   assert.ok(side.querySelector('.atree-row[data-row="profile:p-b"]').draggable, 'an account drags to another group');
+  // Usage limits (AC-62): a short second line of chips under the name, only the windows the harness
+  // reported (the readings as account.usage gives them from the recorded fixtures: Claude Code's
+  // rate_limit_event in fixtures/recorded-accounts/personal-claude/claude/turn-1.jsonl line 3, Codex's
+  // account/rateLimits/updated in fixtures/recorded-accounts/personal-chatgpt/codex/limit.app-server.jsonl line 1).
+  const later = Date.now() + 3600000, gone = Date.now() - 1000;
+  model.accountUsage = new Map([
+    ['system-claude', { reported: true, source: 'Claude rate_limit_event', windows: [{ label: '5 hours', used: 0.02, resets_at_ms: later }, { label: 'week', used: 0.06, resets_at_ms: later }] }],
+    ['p-c', { reported: true, source: 'Codex app server', windows: [{ label: '5 hours', used: 1, resets_at_ms: later }, { label: 'week', used: 0.41, resets_at_ms: later }] }],
+    ['p-o', { reported: true, source: 'Codex app server', windows: [{ label: '5 hours', used: 0.5, resets_at_ms: gone }] }],
+    ['p-b', { reported: true, windows: [{ label: 'week', used: 0.3, resets_at_ms: later }] }],
+  ]);
+  model.accounts = [...accounts, { id: 'p-c', name: 'ChatGPT C', provider: 'openai', kind: 'fixed', harnesses: ['codex'] }, { id: 'p-o', name: 'ChatGPT O', provider: 'openai', kind: 'fixed', harnesses: ['codex'] },
+    { id: 'p-g', name: 'Gemini G', provider: 'google', kind: 'fixed', harnesses: ['antigravity'] }];
+  model.providers = [...model.providers, { id: 'openai', label: 'OpenAI / ChatGPT', available: true }, { id: 'google', label: 'Google / Antigravity', available: true }];
+  groups[0].accounts.push('p-c', 'p-o', 'p-g');
+  for (const a of model.accounts) model.profileStatus.set(a.id, { installed: true, logged_in: true, identity: { plan: 'max' } });
+  const used = doc.createElement('div'); doc.body.append(used);
+  window.OverseerAccountTree.render(used, new AccountsProvider(model, undefined).rows(), { label: 'Accounts', onCheck: () => {}, onMenu: () => {} });
+  const rowOf = id => used.querySelector(`.atree-row[data-row="profile:${id}"]`);
+  const chips = id => [...(rowOf(id)?.querySelectorAll('.usage-chips > *') || [])].map(c => `${c.textContent}${c.hasAttribute('data-near') ? ' (near)' : ''}`);
+  assert.deepEqual(chips('system-claude'), ['5 hours 2%', 'week 6%'], 'Claude Code: the windows its rate_limit_event reported');
+  assert.deepEqual(chips('p-c'), ['5 hours 100% (near)', 'week 41%'], 'Codex: its windows, the one at its limit in the waiting colour');
+  assert.deepEqual(chips('p-o'), ['Usage outdated'], 'a reading whose windows have all reset is not shown as current');
+  assert.deepEqual(chips('p-g'), ['Usage not reported'], 'a harness that reports nothing says so');
+  assert.deepEqual(chips('p-b'), [], 'an account that is off is never read, so it shows no usage');
+  assert.ok(rowOf('system-claude').querySelector('.atree-main > .atree-line > .plan-tag') && rowOf('system-claude').querySelector('.atree-main > .atree-line > .account-email'), 'the first line keeps the label, plan chip and email');
+  assert.match(rowOf('p-c').getAttribute('aria-label'), /5 hours 100% used, week 41% used/);
+  assert.ok(!/ · |free/i.test(rowOf('p-c').textContent + rowOf('p-g').textContent), 'no separator dots, no "free"');
   console.log('the one accounts tree: the switcher, This agent may use, and the side bar draw the same component PASS');
 } finally {
   dom.window.close();

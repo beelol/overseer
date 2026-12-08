@@ -89,10 +89,10 @@ const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
     check('starting on an account near its limit warns (95% of 5 hours, reset time) and offers another compatible account; the warning does not block',
       /95% of its 5 hours limit/.test(warn.text) && /resets/.test(warn.text) && warn.fix === 'Use Claude Second' && !warn.startDisabled && /Claude Second/.test(switched) && agentMenu.some(a => /5 hours 95%/.test(a)), { warn, switched, agentMenu });
 
-    // Accounts view: the near-limit account says so; others show nothing extra.
+    // Accounts view: each account's usage chips under its name; the near-limit window in the waiting colour.
     await s.openOverseerView();
-    const rows = await (await s.accountsView(20000)).eval(`[...document.querySelectorAll('#accounts .atree-row')].filter(r => r.offsetParent).map(r => (r.querySelector('.atree-label')?.textContent || '').trim() + ' | ' + (r.querySelector('.atree-desc')?.textContent || '').trim())`);
-    check('the Accounts view marks an account near its limit', rows.some(r => r.startsWith(claudeName + ' |') && /95% of 5 hours/.test(r)), rows);
+    const rows = await (await s.accountsView(20000)).eval(`[...document.querySelectorAll('#accounts .atree-row')].filter(r => r.offsetParent).map(r => (r.querySelector('.atree-label')?.textContent || '').trim() + ' | ' + [...r.querySelectorAll('.usage-chips > *')].map(c => c.textContent + (c.hasAttribute('data-near') ? ' (near)' : '')).join(', '))`);
+    check('the Accounts view marks an account near its limit', rows.some(r => r.startsWith(claudeName + ' |') && /5 hours 95% \(near\)/.test(r)), rows);
   } catch (error) {
     s.note('ERROR ' + (error.stack || error.message)); result.error = error.message;
     try { await s.screenshot('error'); } catch {}

@@ -1115,7 +1115,7 @@ class AccountsProvider {
       const c = it.contextValue || '';
       if (n.group) row.check = { checked: !!n.group.enabled, label: `${n.group.name}: turn ${n.group.enabled ? 'off' : 'on'}` };
       if (n.account) row.check = { checked: n.account.enabled !== false, label: `${n.account.name}: turn ${n.account.enabled !== false ? 'off' : 'on'}` };
-      if (n.account) { row.plan = n.plan || ''; row.email = n.email || ''; }
+      if (n.account) { row.plan = n.plan || ''; row.email = n.email || ''; if (n.usage) row.usage = n.usage; }
       if (it.command) row.command = it.command.command;
       const actions = [], menu = [];
       if (n.account) {
@@ -1176,9 +1176,9 @@ class AccountsProvider {
         if (row.off) { item.description = own ? '' : GroupWords.accountDescription(item.description, row); item.iconPath = new vscode.ThemeIcon('server', new vscode.ThemeColor('disabledForeground')); }
         return { item, profile: p, account: a, inGroup };
       }
+      // Its usage limits as its harness reported them (AC-62) go under its name as chips (account-tree.js).
       const usage = this.model.accountUsage?.get(a.id);
-      const near = usage?.reported ? (usage.windows || []).filter(w => w.used >= 0.8).sort((x, y) => y.used - x.used)[0] : undefined;
-      item.description = `${detail}${near ? ` · ${Math.round(near.used * 100)}% of ${near.label}` : ''}`;
+      item.description = detail;
       item.iconPath = st?.logged_in ? new vscode.ThemeIcon('account') : new vscode.ThemeIcon('circle-slash');
       item.accessibilityInformation = { label: `${a.name}, ${st?.logged_in ? 'signed in' : 'not signed in'}${detail && st?.logged_in ? ', ' + detail : ''}${a.kind === 'follows-app' ? `, ${COMPUTER_SIGN_IN.toLowerCase()}` : ''}` };
       item.tooltip = new vscode.MarkdownString(`**${a.name}** — ${node.provider.label}${(p.account || a.account)?.email ? `\n\n${(p.account || a.account).label}` : ''}\n\n${a.kind === 'follows-app' ? `${COMPUTER_SIGN_IN}: it follows ${a.follows}. It changes when that app switches accounts; Overseer never signs it out.` : `Fixed account with its own credential folder: \`${p.home || ''}\`. The desktop app switching accounts does not change it.`}\n\nUsable by: ${(a.harnesses || []).map(h => HARNESS_NAME[h] || h).join(', ')}${a.last_used_ms ? `\n\nLast used ${new Date(a.last_used_ms).toLocaleString()}` : ''}\n\n${usage?.reported ? `Usage (${usage.source}): ${(usage.windows || []).map(w => `${w.label} ${Math.round(w.used * 100)}%${w.resets_at_ms ? `, resets ${new Date(w.resets_at_ms).toLocaleString()}` : ''}`).join('; ')}` : 'Usage: not reported by this harness yet'}`);
@@ -1191,7 +1191,9 @@ class AccountsProvider {
       if (row.off) { item.description = own ? '' : GroupWords.accountDescription(item.description, row); item.iconPath = new vscode.ThemeIcon('circle-slash', new vscode.ThemeColor('disabledForeground')); item.tooltip.appendMarkdown(`\n\n${row.off === 'off' ? 'Turned off' : row.off}: it can't be used now.`); }
       if (waits) { item.description = `${item.description} · pick its group`; item.iconPath = new vscode.ThemeIcon('warning', new vscode.ThemeColor('list.warningForeground')); item.tooltip.appendMarkdown(`\n\n${waits}`); }
       else if ((a.duplicates || []).length) item.tooltip.appendMarkdown('\n\nThe same account is also listed as ' + a.duplicates.map(id => accounts.find(x => x.id === id)?.name || id).join(', ') + '.');
-      return { item, profile: p, account: a, inGroup, ...this.planAndEmail(p, a, st) };
+      // A signed-in account that is on shows its usage, or that its harness reported none; one that is off is never read.
+      const shown = st?.logged_in && !row.off ? { usage: usage?.reported ? usage : { reported: false } } : {};
+      return { item, profile: p, account: a, inGroup, ...this.planAndEmail(p, a, st), ...shown };
     }
   }
 

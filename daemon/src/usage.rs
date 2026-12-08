@@ -1,6 +1,9 @@
 //! Usage and rate limits per account (AC-62), only as the harness reports them:
-//! - Codex writes `token_count` events with `rate_limits` (5-hour and weekly windows) into the
-//!   account's own session logs (`$CODEX_HOME/sessions/**/rollout-*.jsonl`); the newest one counts.
+//! - Codex's app server reports the account's rate limits (`account/rateLimits/read`, and
+//!   `account/rateLimits/updated` during its turns), which `auto_quota` keeps as allowance
+//!   readings; the newest one counts. Before the app server has reported any, the `token_count`
+//!   `rate_limits` Codex writes into the account's own session logs
+//!   (`$CODEX_HOME/sessions/**/rollout-*.jsonl`) stand in.
 //! - Claude streams `rate_limit_event`s, which the adapter records as usage events on the run;
 //!   the newest one from a run on the account counts.
 //! Anything else is "not reported"; nothing is estimated or invented.
@@ -67,6 +70,24 @@ pub fn codex_limits(codex_home: &Path) -> Option<Value> {
         "limited": rl["rate_limit_reached_type"].is_string()}))
 }
 
+/// The newest allowance reading Codex's app server gave for the account (`auto_quota`: its
+/// `account/rateLimits/read` answer or `account/rateLimits/updated` notification), as the usage the
+/// screens show. A window whose reset time has passed by `now_ms` no longer limits the account.
+pub fn codex_app_limits(snapshot: &crate::auto_quota::QuotaSnapshot, now_ms: i64) -> Value {
+    let windows: Vec<Value> = snapshot.windows.iter()
+        .filter(|w| w.used_percent.is_finite() && (0.0..=100.0).contains(&w.used_percent))
+        .map(|w| json!({"label": w.duration_mins.map(window_label).unwrap_or_else(|| w.window.clone()),
+            "used": w.used_percent / 100.0, "resets_at_ms": w.reset_ms, "model": w.model}))
+        .collect();
+    let in_effect = |w: &&Value| w["resets_at_ms"].as_i64().map_or(true, |reset| reset > now_ms);
+    let all_reset = !windows.is_empty() && !windows.iter().any(|w| in_effect(&w));
+    let limited = (snapshot.ordinary_usage_allowed == Some(false) && !all_reset)
+        || windows.iter().filter(in_effect).any(|w| w["used"].as_f64().is_some_and(|used| used >= 1.0));
+    json!({"reported": !windows.is_empty(), "source": "Codex app server",
+        "plan": snapshot.windows.iter().find_map(|w| w.plan_type.clone()),
+        "windows": windows, "observed_ms": snapshot.observed_ms, "limited": limited})
+}
+
 /// Normalizes a Claude `rate_limit_info` (as recorded by the adapter).
 pub fn claude_limits(info: &Value, observed_ms: i64) -> Value {
     let mut windows = Vec::new();
@@ -91,8 +112,10 @@ impl Daemon {
         let env = Self::profile_env(&profile);
         let usage = match profile.harness.as_str() {
             "codex" => {
+                let reading = self.store.lock().unwrap().latest_auto_quota(id)?;
+                let app = reading.map(|o| codex_app_limits(&o.snapshot, crate::daemon::now())).filter(|u| u["reported"] == true);
                 let home = env.get("CODEX_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".codex")));
-                home.and_then(|h| codex_limits(&h))
+                app.or_else(|| home.and_then(|h| codex_limits(&h)))
             }
             "claude" => {
                 let store = self.store.lock().unwrap();
@@ -128,6 +151,31 @@ mod tests {
         assert_eq!(u["windows"][1]["resets_at_ms"], 1790972190000i64);
         assert!(!u.to_string().contains("secret"), "only limits are read");
         std::fs::remove_dir_all(&dir).ok();
+    }
+    /// The app server's own reading, as `auto_quota` keeps it from `account/rateLimits/read`
+    /// (the answer's shape in fixtures/harness-errors/codex-app-server/usage_meter.jsonl line 2).
+    #[test]
+    fn codex_app_server_limits_are_what_it_reports() {
+        let raw = json!({"ordinaryUsageAllowed": true, "rateLimits": {"limitId": "codex", "limitName": null, "normalModelSlug": null,
+            "primary": {"usedPercent": 12, "windowDurationMins": 300, "resetsAt": 1764200000},
+            "secondary": {"usedPercent": 41, "windowDurationMins": 10080, "resetsAt": 1764600000},
+            "credits": {"hasCredits": false, "unlimited": false, "balance": null}, "individualLimit": null, "spendControlReached": null,
+            "planType": "pro", "rateLimitReachedType": null}, "rateLimitsByLimitId": null, "accountId": "redacted"});
+        let snapshot = crate::auto_quota::parse_codex_rate_limits(&raw, "p-1", 1_000).unwrap();
+        let u = codex_app_limits(&snapshot, 1_000);
+        assert_eq!((&u["reported"], &u["source"], &u["plan"], &u["observed_ms"], &u["limited"]),
+            (&json!(true), &json!("Codex app server"), &json!("pro"), &json!(1_000), &json!(false)), "{u}");
+        let windows = u["windows"].as_array().unwrap();
+        assert!(windows.iter().any(|w| w["label"] == "5 hours" && (w["used"].as_f64().unwrap() - 0.12).abs() < 1e-9 && w["resets_at_ms"] == 1764200000000i64), "{u}");
+        assert!(windows.iter().any(|w| w["label"] == "week" && (w["used"].as_f64().unwrap() - 0.41).abs() < 1e-9), "{u}");
+        // At its limit until the window resets; after the reset the reading no longer limits.
+        let full = crate::auto_quota::parse_codex_rate_limits(&json!({"rateLimits": {"limitId": "codex",
+            "primary": {"usedPercent": 100, "windowDurationMins": 300, "resetsAt": 2_000}, "secondary": null}}), "p-1", 1_000).unwrap();
+        assert_eq!(codex_app_limits(&full, 1_999_000)["limited"], json!(true));
+        assert_eq!(codex_app_limits(&full, 2_000_000)["limited"], json!(false));
+        // A reading without windows reports nothing.
+        let none = crate::auto_quota::parse_codex_rate_limits(&json!({"ordinaryUsageAllowed": true, "rateLimits": null}), "p-1", 1_000).unwrap();
+        assert_eq!(codex_app_limits(&none, 1_000)["reported"], json!(false));
     }
     #[test]
     fn claude_rate_limit_info_is_normalized() {

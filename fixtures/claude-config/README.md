@@ -7,3 +7,6 @@ The ids, email, names and dates are replaced; the enumerated values (`billingTyp
 `organizationType`, `organizationRole`, `organizationRateLimitTier`) and `planDisplayName` are as
 Claude Code wrote them for an account on its Ultra plan, whose `claude auth status --json` says
 `"subscriptionType": "max"`. Overseer reads only `planDisplayName` from it.
+
+`auth-status-signed-out-2.1.332.json`: `claude auth status --json` from Claude Code 2.1.332 with an
+expired login (exit 1, home path replaced).
