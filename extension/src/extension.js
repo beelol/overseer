@@ -501,7 +501,7 @@ async function activate(context) {
   client.on('event', event => {
     if (!STREAM_ONLY.has(event.kind)) model.scheduleRefresh();
     // A switch, a move or a setting changes what each account says (AC-313, AC-324).
-    if (event.kind === 'profile' || event.kind === 'usage' || event.kind === 'account_groups' || (event.kind === 'harness_install' && (event.payload?.installed || event.payload?.failed))) accountsSoon();
+    if (event.kind === 'profile' || event.kind === 'usage' || event.kind === 'account_groups' || (event.kind === 'harness_install' && !event.run_id)) accountsSoon();
   });
 
   const requireTrust = () => {
@@ -1711,8 +1711,13 @@ async function activate(context) {
 
   // Mac notifications outside VS Code (AC-240): this window's focus and the chosen kinds.
   new Notices(context, client, { say });
-  // A pinned agent tool that could not be installed: one alert with a Retry (AC-346).
-  new (require('./harness-alerts').HarnessAlerts)(client, { say });
+  // A tool that could not be installed says so on its Accounts row; Try again there asks once more.
+  context.subscriptions.push(vscode.commands.registerCommand('overseer.retryToolInstall', async node => {
+    const harness = node?.profile?.harness;
+    if (!harness) return;
+    try { await require('./harness-alerts').retry(client, harness); } catch (error) { say('harness.install: ' + error.message); }
+    accountsSoon();
+  }));
 
   // Phone access (Gate N): its own status bar item, the Devices view and pairing.
   const phoneAccess = new PhoneAccess(context, client, { say, guard, requireTrust, standalone: sharedStandalone, looking: { model, center, outputs, review, selected: () => selectedRun } });

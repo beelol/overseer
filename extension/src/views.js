@@ -7,6 +7,7 @@ const Rollup = require('../media/rollup.js');
 const Plain = require('../media/plain-words.js');
 const Goal = require('../media/goal-text.js');
 const GroupWords = require('../media/account-groups-text.js');
+const ToolInstall = require('./harness-alerts');
 const OneThread = require('./shared/one-thread');
 
 const STATUS_ICON = {
@@ -1119,6 +1120,7 @@ class AccountsProvider {
       if (it.command) row.command = it.command.command;
       const actions = [], menu = [];
       if (n.account) {
+        if (n.retryInstall) actions.push({ id: 'overseer.retryToolInstall', icon: 'refresh', label: ToolInstall.TRY_AGAIN });
         if (/^profile-.*-signedout-on$/.test(c)) actions.push({ id: 'overseer.signIn', icon: 'sign-in', label: 'Sign In' });
         if (/^profile-/.test(c)) menu.push({ id: 'overseer.signIn', label: 'Sign In…' });
         if (/^profile-/.test(c)) menu.push({ id: 'overseer.renameProfile', label: 'Rename Account…' });
@@ -1160,8 +1162,10 @@ class AccountsProvider {
       const own = a.enabled === false, waits = a.needs_group;
       const onOff = own ? '-off' : '-on';
       let detail = 'status not checked';
+      // Its tool is being installed, or could not be (Try again on the row).
+      const install = ToolInstall.row(st, Plain.harness(st?.install?.tool || p.harness));
       if (st) {
-        if (!st.installed) detail = st.installing ? 'installing' : 'not installed'; // the Agent menu's words for it too (B9)
+        if (!st.installed) detail = install ? install.text : 'not installed'; // the Agent menu's words for it too (B9)
         // The plan and the email say which account it is (AC-235): they are the row's own chip and
         // gray email, so the words here are only what they can't say.
         else detail = ''; // signed out or not yet read: its email's place says Not signed in
@@ -1184,6 +1188,7 @@ class AccountsProvider {
       item.tooltip = new vscode.MarkdownString(`**${a.name}** — ${node.provider.label}${(p.account || a.account)?.email ? `\n\n${(p.account || a.account).label}` : ''}\n\n${a.kind === 'follows-app' ? `${COMPUTER_SIGN_IN}: it follows ${a.follows}. It changes when that app switches accounts; Overseer never signs it out.` : `Fixed account with its own credential folder: \`${p.home || ''}\`. The desktop app switching accounts does not change it.`}\n\nUsable by: ${(a.harnesses || []).map(h => HARNESS_NAME[h] || h).join(', ')}${a.last_used_ms ? `\n\nLast used ${new Date(a.last_used_ms).toLocaleString()}` : ''}\n\n${usage?.reported ? `Usage (${usage.source}): ${(usage.windows || []).map(w => `${w.label} ${Math.round(w.used * 100)}%${w.resets_at_ms ? `, resets ${new Date(w.resets_at_ms).toLocaleString()}` : ''}`).join('; ')}` : 'Usage: not reported by this harness yet'}`);
       // The sign-in state picks the menu: Sign In for a signed-out account, Sign Out only for a signed-in one.
       item.contextValue = `${a.kind === 'follows-app' ? 'profile-system' : 'profile-isolated'}-${st?.logged_in ? 'signedin' : 'signedout'}${onOff}`;
+      if (install) item.tooltip.appendMarkdown(`\n\n${install.tip}`);
       // An account that is off, or whose group is off, can't be used (AC-313, AC-324): it says so,
       // and its logo dims. Off means no background reads either, so its status is not shown.
       // Off, or in a group that is off (AC-313, AC-324): its own checkbox, or its group's, says so,
@@ -1193,7 +1198,7 @@ class AccountsProvider {
       else if ((a.duplicates || []).length) item.tooltip.appendMarkdown('\n\nThe same account is also listed as ' + a.duplicates.map(id => accounts.find(x => x.id === id)?.name || id).join(', ') + '.');
       // A signed-in account that is on shows its usage, or that its harness reported none; one that is off is never read.
       const shown = st?.logged_in && !row.off ? { usage: usage?.reported ? usage : { reported: false } } : {};
-      return { item, profile: p, account: a, inGroup, ...this.planAndEmail(p, a, st), ...shown };
+      return { item, profile: p, account: a, inGroup, ...this.planAndEmail(p, a, st), ...shown, ...(install?.retry && !row.off ? { retryInstall: true } : {}) };
     }
   }
 

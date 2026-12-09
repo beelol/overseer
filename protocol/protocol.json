@@ -262,11 +262,16 @@
       "name": "string?",
       "version": "string?",
       "reports": "string?",
-      "state": "'installed'|'installing'|'failed'|'missing'|'unpinned'",
+      "state": "'installed'|'overridden'|'installing'|'failed'|'missing'|'unpinned'",
+      "reason": "'not_found'|'network'|'checksum_mismatch'|'wrong_version'|'downloads_off'|'other'?",
       "program": "string?",
       "error": "string?",
-      "attempts_failed": "number?",
       "source": "json?"
+    },
+    "ToolInstall": {
+      "tool": "string",
+      "state": "'installing'|'failed'",
+      "reason": "'not_found'|'network'|'checksum_mismatch'|'wrong_version'|'downloads_off'|'other'?"
     },
     "Comparison": {
       "mode": "string",
@@ -1207,7 +1212,7 @@
     },
     "harness.install": {
       "class": "mac_only",
-      "summary": "Retry installing a pinned agent tool after its bounded attempts failed",
+      "summary": "Try installing a pinned agent tool again after its install failed",
       "phone": "mac_only",
       "reason": "It downloads and installs a program on the Mac",
       "params": "json",
@@ -1230,6 +1235,8 @@
       "result": {
         "profile_id": "string",
         "installed": "boolean",
+        "installing": "boolean?",
+        "install": "ToolInstall?",
         "logged_in": "boolean",
         "program": "string?",
         "version": "string?",

@@ -362,11 +362,12 @@
     }
     // A pinned tool (harness-pins.json) installs and repairs itself in the background, and an agent
     // started before it is there waits for it ("Installing Codex…" in its own view). So the picker
-    // always offers it and names the version it runs; nothing about the install shows here. A
-    // failed install is one notification with a Retry (harness-alerts.js).
+    // offers it and names the version it runs. One that could not be installed (`unavailable`, from
+    // harness-alerts.js) cannot be picked, and says why; Try again is on its Accounts row.
     const pinnedTool = hx => !!(hx && hx.pin && hx.pin.state !== 'unpinned');
     function pinWords(hx) {
       if (!hx) return '';
+      if (hx.unavailable) return hx.unavailable.hint;
       if (pinnedTool(hx)) return hx.pin.version;
       return hx.installed ? '' : 'not installed';
     }
@@ -388,6 +389,7 @@
       }
       const hx = harness();
       if (!hx) return { text: 'Choose an agent.' };
+      if (hx.unavailable) return { text: hx.unavailable.why };
       if (!hx.installed && !pinnedTool(hx)) return { text: `${ui.HARNESS[hx.harness] || hx.harness} is not installed.`, fix: 'How to install', url: hx.install_url };
       if (form.harness !== 'generic') {
         const a = account();
@@ -556,7 +558,7 @@
             run: () => { form.routing = 'auto'; form.preferredHarness = value; save(); } })), 'sep'];
       // A harness that is not installed cannot run: none of its choices can be picked (B9), in the
       // Accounts view's words ("not installed"), never "offline".
-      const missing = hx => hx.installed || pinnedTool(hx) ? null : { disabled: true, hint: 'not installed', why: pinWhy(hx) };
+      const missing = hx => hx.unavailable ? { disabled: true, ...hx.unavailable } : hx.installed || pinnedTool(hx) ? null : { disabled: true, hint: 'not installed', why: pinWhy(hx) };
       // Each harness's group in this menu. A harness with none here (Gemini, set aside by the owner) is left out, as the Accounts view leaves it out, never filed under Codex.
       const GROUPS = { codex: 'Codex', 'codex-app': 'Codex', claude: 'Claude Code', opencode: 'OpenCode', 'opencode-serve': 'OpenCode', antigravity: 'Antigravity', generic: 'Program' };
       for (const hx of data.harnesses) {
@@ -724,7 +726,7 @@
         if (form.repo && !d.repos.some(r => r.path === form.repo)) chooseRepo(d.repos[0]?.path);
         // No remembered agent: prefer an installed harness with a signed-in account.
         if (!d.harnesses.some(h => h.harness === form.harness && (h.installed || pinnedTool(h)))) {
-          const usable = d.harnesses.filter(h => (h.installed || pinnedTool(h)) && h.harness !== 'generic' && h.harness !== 'codex-app');
+          const usable = d.harnesses.filter(h => (h.installed || pinnedTool(h)) && !h.unavailable && h.harness !== 'generic' && h.harness !== 'codex-app');
           form.harness = (usable.find(h => d.accounts.some(a => a.signedIn && (a.harnesses || []).includes(h.harness))) || usable[0] || {}).harness;
         }
         const compatible = d.accounts.filter(a => (a.harnesses || []).includes(form.harness));

@@ -1016,9 +1016,13 @@ impl Daemon {
         if let Some(last) = deferred_status()? { return early(last); }
         let env = Self::profile_env(&profile);
         let Some(program) = adapters::resolve_program(&profile.harness) else {
-            // A pinned tool on its way (harness_pins): installing, not "not installed".
-            if crate::harness_pins::pinned(&profile.harness).is_some() {
-                return early(json!({"profile_id": id, "installed": false, "installing": true, "logged_in": false, "detail": "installing"}));
+            // A pinned tool (harness_pins) is installing or could not be installed, never "not installed".
+            if let Some(tool) = crate::harness_pins::pinned(&profile.harness) {
+                let pin = crate::harness_pins::status(tool);
+                let failed = pin["state"] == "failed";
+                let install = json!({"tool": tool, "state": if failed { "failed" } else { "installing" }, "reason": pin["reason"]});
+                return early(json!({"profile_id": id, "installed": false, "installing": !failed, "install": install, "logged_in": false,
+                    "detail": if failed { "could not be installed" } else { "installing" }}));
             }
             return early(json!({"profile_id": id, "installed": false, "logged_in": false, "detail": format!("{} not installed", profile.harness)}));
         };
@@ -1129,6 +1133,8 @@ impl Daemon {
         if !["codex-app", "claude", "opencode", "opencode-serve", "gemini", "antigravity", "generic"].contains(&harness) {
             bail!("unknown harness {harness}");
         }
+        // A tool whose install failed starts nothing until the owner's Try again.
+        crate::harness_pins::refuse_failed(harness)?;
         // Gemini has no desktop login Overseer follows: a Gemini task names one of its own accounts.
         if harness == crate::gemini_bridge::HARNESS && p["profile_id"].as_str().is_none_or(str::is_empty) {
             bail!("choose a Gemini account: Gemini runs only on an account added in Overseer (Accounts, Add account, Google / Gemini)");
@@ -1779,7 +1785,7 @@ impl Daemon {
             if let Ok(run) = daemon.run(&id) {
                 let _ = daemon.emit(Some(&run.task_id), Some(&id), "harness_install", "daemon", "exact",
                     json!({"phase": if waited.is_ok() { "installed" } else { "failed" }, "tool": tool,
-                        "text": if waited.is_ok() { format!("Installed {name}") } else { format!("{name} needs installing") }}));
+                        "text": if waited.is_ok() { format!("Installed {name}") } else { format!("{name} could not be installed") }}));
                 if run.status != "queued" {
                     return; // stopped meanwhile
                 }

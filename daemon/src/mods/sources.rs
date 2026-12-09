@@ -5,6 +5,7 @@
 //! and records them in the mod's lock (`.sources.lock`), whose pins and file digests make the
 //! fingerprint: it changes exactly when a byte the mod uses changes, or a source's pin does.
 use super::{error, github, hooks, manifest::Manifest};
+use crate::server::ProtoError;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -519,6 +520,12 @@ pub fn post_json(url: &str, body: &serde_json::Value) -> Result<serde_json::Valu
     serde_json::from_slice(&bytes).map_err(|_| error("source_unavailable", format!("{url} answered something other than JSON")))
 }
 
+/// A download's failure under `prefix`, keeping its HTTP status.
+pub fn unavailable(prefix: &str, e: anyhow::Error) -> anyhow::Error {
+    let data = e.downcast_ref::<ProtoError>().map(|p| p.data.clone()).unwrap_or_default();
+    ProtoError::new("source_unavailable", format!("{prefix}: {e}")).with_data(data).into()
+}
+
 /// Downloads a URL with no credentials, following at most five redirects, each to HTTPS.
 pub fn download(url: &str) -> Result<Vec<u8>> {
     let agent = ureq::AgentBuilder::new().redirects(0).timeout_connect(std::time::Duration::from_secs(10))
@@ -531,7 +538,8 @@ pub fn download(url: &str) -> Result<Vec<u8>> {
         let response = match agent.get(&current).call() {
             Ok(r) => r,
             Err(ureq::Error::Status(code, r)) if (300..400).contains(&code) => r,
-            Err(ureq::Error::Status(code, _)) => return Err(error("source_unavailable", format!("{url} answered {code}"))),
+            Err(ureq::Error::Status(code, _)) => return Err(ProtoError::new("source_unavailable", format!("{url} answered {code}"))
+                .with_data(serde_json::json!({"http_status": code})).into()),
             Err(e) => return Err(error("source_unavailable", format!("{url} could not be reached: {}", e.kind()))),
         };
         if (300..400).contains(&response.status()) {

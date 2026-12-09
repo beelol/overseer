@@ -853,7 +853,7 @@ pub(crate) fn pnpm_install(p: &PnpmProject, pnpm: &super::pnpm::Installed, mark:
         let bytes = match kept {
             Some(b) => b,
             None => {
-                let bytes = sources::download(&url).map_err(|e| error("source_unavailable", format!("build: {e}")))?;
+                let bytes = sources::download(&url).map_err(|e| sources::unavailable("build", e))?;
                 if !npm::integrity_matches(&p.integrity, &bytes)? {
                     return Err(error("mod_changed", format!("build: {url} does not match its integrity in the lockfile; refused")));
                 }
