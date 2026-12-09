@@ -28,9 +28,26 @@ function start(vscode,config){
   }
   return rows;
  };
+ // Counts for test/perf/agent-events.js: Overseer's daemon requests by method (its own client,
+ // counted from the first call on) and the extension host's live timers. Nothing of the caller runs.
+ const requests={};let counted=false;
+ const countRequests=()=>{
+  if(counted)return true;
+  const overseer=vscode.extensions.all.find(extension=>extension.id==='beelol.overseer'&&extension.extensionPath);
+  if(!overseer)return false;
+  const {DaemonClient}=require(path.join(overseer.extensionPath,'src','daemon-client.js'));
+  const request=DaemonClient.prototype.request;
+  DaemonClient.prototype.request=function(method,...rest){requests[method]=(requests[method]||0)+1;return request.call(this,method,...rest);};
+  return counted=true;
+ };
  const dispatch=async message=>{
   if(message.auth!==config.auth)throw Error('Host probe authorization refused');
   if(message.method==='ping')return{ready:true};
+  if(message.method==='counts'){
+   const counting=countRequests(),seen={...requests};
+   if(message.reset)for(const method of Object.keys(requests))delete requests[method];
+   return{counting,requests:seen,timers:process.getActiveResourcesInfo().filter(name=>name==='Timeout').length};
+  }
   if(message.method==='begin'){
    if(typeof message.command!=='string'||!COMMAND.test(message.command)||!Array.isArray(message.args))throw Error('Unsupported host probe command');
    const ticket=String(++next),job={state:'pending'};jobs.set(ticket,job);

@@ -440,9 +440,10 @@
 
     // ---------- Overseer's reply as it is written: the three dots until
     // the first words come, then the words in a reply bubble with the normal rendering, redrawn at
-    // most about 20 times a second. The finished message takes its place in the same redraw, so
-    // the reply is never shown twice or not at all; words of a turn that failed are taken away.
-    const partials = new Map(); // block -> { e, state, text, drawn, timer, ended }
+    // most once a frame and about 20 times a second, only the blocks that changed. The finished
+    // message takes its place in the same redraw, so the reply is never shown twice or not at all;
+    // words of a turn that failed are taken away.
+    const partials = new Map(); // block -> { e, state, text, drawn, timer, frame, ended }
     const PARTIAL_MS = 50;
     let streamedTimer;
     function partialBubble(block) {
@@ -452,19 +453,31 @@
       r.append(who, el('div', 'home-text md'));
       return r;
     }
+    function cancelDraw(b) {
+      clearTimeout(b.timer); b.timer = undefined;
+      if (b.frame) cancelAnimationFrame(b.frame);
+      b.frame = undefined;
+    }
     function drawPartial(b) {
-      clearTimeout(b.timer); b.timer = undefined; b.drawn = Date.now();
+      cancelDraw(b); b.drawn = Date.now();
       if (!b.e.isConnected || b.shown === b.text) return;
       const near = list.scrollHeight - list.scrollTop - list.clientHeight < 80;
       const text = b.e.querySelector('.home-text');
-      if (window.OverseerMarkdown) window.OverseerMarkdown.render(text, window.OverseerPlain ? window.OverseerPlain.states(b.text) : b.text, { post });
+      if (window.OverseerMarkdown) window.OverseerMarkdown.renderGrowing(text, window.OverseerPlain ? window.OverseerPlain.states(b.text) : b.text, { post });
       else text.textContent = b.text;
       b.shown = b.text;
       if (near) list.scrollTop = list.scrollHeight;
     }
+    /** Draws the latest words in the next frame, never sooner than PARTIAL_MS after the last draw. */
+    function drawSoon(b) {
+      if (b.timer || b.frame) return;
+      const inFrame = () => { b.timer = undefined; b.frame = requestAnimationFrame(() => { b.frame = undefined; drawPartial(b); }); };
+      const wait = PARTIAL_MS - (Date.now() - b.drawn);
+      if (wait > 0) b.timer = setTimeout(inFrame, wait); else inFrame();
+    }
     function dropPartial(block) {
       const b = partials.get(block); if (!b) return;
-      clearTimeout(b.timer); clearTimeout(b.expire); if (b.e) b.e.remove(); b.ended = true; b.e = null;
+      cancelDraw(b); clearTimeout(b.expire); if (b.e) b.e.remove(); b.ended = true; b.e = null;
       setTimeout(() => { if (partials.get(block) === b) partials.delete(block); }, 60000);
     }
     // The finished reply came: its bubble goes in the same redraw, and the dots stay away a moment
@@ -493,8 +506,8 @@
           list.classList.remove('home-streamed');
         }
         b.text = String(p.text || '');
-        const wait = PARTIAL_MS - (Date.now() - b.drawn);
-        if (wait <= 0) drawPartial(b); else if (!b.timer) b.timer = setTimeout(() => drawPartial(b), wait);
+        // The bubble comes with its first words; later words wait for their frame.
+        if (!b.drawn) drawPartial(b); else drawSoon(b);
         return;
       }
       if (!b || !b.e) return;

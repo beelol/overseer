@@ -35,7 +35,7 @@ class CommandCenter {
     if (!this.gridOnly) this.primaryEditor = new PrimaryEditor(this);
     this.mode = this.gridOnly ? 'grid' : 'chat';
     this.activity = {}; // root run id -> { text, at }: what each agent is doing now (AC-228)
-    model.onDidChange(() => this.push());
+    model.onDidChange(() => this.push({ changed: true }));
     this.client.on('event', event => {
       this.noteActivity(event);
       if (event.kind === 'task_mode' && event.payload?.mode) this.taskMode = String(event.payload.mode);
@@ -567,7 +567,8 @@ class CommandCenter {
     if (changes) this.panel?.webview.postMessage({ type: 'changes', runId: run.id, changes });
   }
 
-  async push() {
+  /** `changed`: after a model change, each message goes only when it differs from the last one sent. */
+  async push({ changed = false } = {}) {
     if (!this.panel) return;
     // Ordinary sidebar lists hide Swarm members; the grid watches those actual agents too.
     const source = this.gridOnly && this.model.all ? { ...this.model.all,
@@ -585,9 +586,19 @@ class CommandCenter {
     const overseerEffort = this.overseerEffort(ovRun);
     const state = { loaded: this.model.loaded !== false, tasks, runs: this.gridOnly ? runs.map(run => ({ ...run, last_activity_ms: Math.max(Number(run.updated_ms || run.ended_ms || run.created_ms || 0), Number(this.activity[run.id]?.at || 0)) })) : runs, workspaces, profiles, overseerAccount, overseerModel, overseerEffort, overseerSelectedAccount: selected?.id, overseerAccounts: choices, accountGroups: this.model.state.account_groups || [], oversight: this.model.state.oversight || {}, overseer: this.model.state.overseer || {}, landings: this.model.state.landings || {}, accounts: choices, attention: this.handlers.attention(), rollup: this.handlers.rollup?.(), pinned: this.handlers.pinned(), sharedManual: this.model.clientPreferences?.agentManual,
       archived: this.handlers.archived() };
-    await this.panel.webview.postMessage({ type: 'state', state, selected: this.handlers.selected() });
-    if (this.chatRun) { const msg = runMessage(this.model, this.chatRun, this.handlers.steering); if (msg) { this.chatFeed.refreshDescendants(); this.panel.webview.postMessage({ type: 'run', channel: 'chat', ...msg }); } }
-    for (const id of this.gridFeed?.roots.keys() || []) { const msg = runMessage(this.model, id, this.handlers.steering); if (msg) this.panel.webview.postMessage({ type: 'run', channel: 'grid', ...msg }); }
+    const before = this.sent?.panel === this.panel ? this.sent : { messages: new Map() };
+    const sent = { panel: this.panel, messages: new Map() };
+    this.sent = sent;
+    const differs = (key, message) => {
+      const text = JSON.stringify(message);
+      sent.messages.set(key, text);
+      return !changed || before.messages.get(key) !== text;
+    };
+
+    const stateMessage = { type: 'state', state, selected: this.handlers.selected() };
+    if (differs('state', stateMessage)) await this.panel.webview.postMessage(stateMessage);
+    if (this.chatRun) { const msg = runMessage(this.model, this.chatRun, this.handlers.steering); if (msg) { this.chatFeed.refreshDescendants(); if (differs('chat:' + this.chatRun, msg)) this.panel.webview.postMessage({ type: 'run', channel: 'chat', ...msg }); } }
+    for (const id of this.gridFeed?.roots.keys() || []) { const msg = runMessage(this.model, id, this.handlers.steering); if (msg && differs('grid:' + id, msg)) this.panel.webview.postMessage({ type: 'run', channel: 'grid', ...msg }); }
   }
 
   /** The owner picked Overseer's account (AC-107). With the daemon's shared store, that store is the
