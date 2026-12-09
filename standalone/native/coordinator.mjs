@@ -264,7 +264,7 @@ function remember(win) {
   saved[key] = next;
   persist();
 }
-function bind(win, role, owner, title) {
+function bind(win, role, owner, title, size) {
   const key = roleKey(owner, role), old = owners.get(key);
   if (old && old !== win.id && windows().some(w => w.id === old)) throw new Error('That view already has a native window.');
   const first = old !== win.id;
@@ -282,6 +282,11 @@ function bind(win, role, owner, title) {
     win.setBounds(geometry.restore(record, displays, primary()), false);
     if (record.maximized) win.maximize();
     if (record.fullScreen) win.setFullScreen(true);
+  } else if (first && role.startsWith('tool:') && geometry.firstSize(size)) {
+    // A tool window that names its first size (the sign-in window) opens at it, over its main window.
+    const main = knownWorkspaceMain(owner);
+    const around = main ? main.getBounds() : primary().workArea;
+    win.setBounds(geometry.centered(geometry.firstSize(size), around, screen.getDisplayMatching(around).workArea), false);
   }
   win.overseerRestored = true; remember(win); if (win.isFocused()) rememberFocus(win);
 }
@@ -490,14 +495,14 @@ async function dispatch(m) {
       if (!win && m.role.startsWith('tool:') && knownWorkspaceMain(owner)) {
         const want = String(m.title || '').slice(0, 300), main = knownWorkspaceMain(owner);
         const found = want ? scopedWindows(owner).filter(w => w.id !== main.id && !roles.has(w.id) && String(w.getTitle()).startsWith(want)) : [];
-        if (found.length === 1) { bind(found[0], m.role, owner, m.title); return { detached: true, present: true, id: found[0].id }; }
+        if (found.length === 1) { bind(found[0], m.role, owner, m.title, m.size); return { detached: true, present: true, id: found[0].id }; }
       }
       if (!win) return { detached: false, present: false };
       const main = await registerWorkspaceMain(owner, win);
       if (win.id === main.id) return { detached: false, present: true, id: win.id };
       if (roles.has(win.id) && roles.get(win.id) !== m.role) return { detached: false };
       if (roles.has(win.id) && win.overseerOwner && win.overseerOwner !== owner) throw new Error('That window belongs to another Overseer window. Arrange it from that window.');
-      bind(win, m.role, owner, m.title); return { detached: true, present: true, id: win.id, ...(win.overseerDisplayMissing ? { displayMissing: true } : {}) };
+      bind(win, m.role, owner, m.title, m.size); return { detached: true, present: true, id: win.id, ...(win.overseerDisplayMissing ? { displayMissing: true } : {}) };
     }
     case 'quickInput': {
       // R13: a quick input open in this workspace's focused window, which a late focus would close.

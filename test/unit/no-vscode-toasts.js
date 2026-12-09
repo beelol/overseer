@@ -33,15 +33,14 @@ function calls() {
 // An error toast: none. A failed tool install is said on its Accounts row (AC-346).
 const ERRORS = {};
 
-// A warning: only a modal confirmation before something is lost or changed for good, the one
-// question of the palette's New agent steps ("… is not signed in": Sign In, Launch anyway), and
-// the sign-in flow's own result, which is being rebuilt.
+// A warning: only a modal confirmation before something is lost or changed for good, and the one
+// question of the palette's New agent steps ("… is not signed in": Sign In, Launch anyway).
 const WARNINGS = {
   'extension/src/account-groups.js showWarningMessage modal': 1,
   'extension/src/accounts-view.js showWarningMessage modal': 1,
   'extension/src/auto-usage.js showWarningMessage modal': 1,
   'extension/src/continuity.js showWarningMessage modal': 1,
-  'extension/src/extension.js showWarningMessage': 2,
+  'extension/src/extension.js showWarningMessage': 1,
   'extension/src/extension.js showWarningMessage modal': 8,
   'extension/src/mods.js showWarningMessage modal': 1,
   'extension/src/phone-access.js showWarningMessage modal': 2,
@@ -57,7 +56,7 @@ const WARNINGS = {
 const REST = {
   'extension/src/continuity.js showInformationMessage': 1,
   'extension/src/continuity.js showInformationMessage modal': 2,
-  'extension/src/extension.js showInformationMessage': 5,
+  'extension/src/extension.js showInformationMessage': 2,
   'extension/src/extension.js showInformationMessage modal': 1,
   'extension/src/phone-access.js showInformationMessage': 1,
   'extension/src/phone-access.js showInformationMessage modal': 3,

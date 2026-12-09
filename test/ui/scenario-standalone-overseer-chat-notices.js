@@ -97,10 +97,12 @@ const { Session, makeRepo, latestVsix, until, delay, repoRoot } = require('./har
       const text = await home.eval(`document.querySelector('#home-conv').innerText`);
       check("nothing of the harness's own words is on screen", !RAW.test(text), text.slice(-800));
       await crop(home, owner, '.home-own-notice[data-kind="cannot_answer"]', 'after-signed-out-dark');
-      // Sign in opens that account's own sign-in (the Accounts view's flow, a terminal of its own).
+      // Sign in opens that account's own sign-in window (the Accounts view's flow).
       await home.eval(`[...document.querySelectorAll('.home-own-notice[data-kind="cannot_answer"] [data-notice-action^="sign_in:"]')].pop()?.click()`);
-      const terminal = await until(() => cdp.evalWorkbench(`[...document.querySelectorAll('[aria-label], .tabs-container .label-name, .terminal-tab')].some(e => /Sign in: Personal Claude/.test(e.getAttribute('aria-label') || e.textContent || ''))`), x => x === true, 20000, 300).catch(() => false);
-      check("Sign in opens Personal Claude's own sign-in", terminal === true, terminal);
+      const signIn = await cdp.webview(`/^sign-in-/.test(document.body.dataset.tool || '') && !!document.getElementById('sign-in-title')?.textContent`, 20000).catch(() => null);
+      const signInTitle = signIn && await signIn.eval(`document.getElementById('sign-in-title').textContent`);
+      check("Sign in opens Personal Claude's own sign-in", signInTitle === 'Sign in to Personal Claude · Claude Code', signInTitle);
+      await signIn?.eval(`[...document.querySelectorAll('#sign-in-actions button')].find(b => b.textContent === 'Close')?.click()`).catch(() => {});
       await cdp.command('Terminal: Kill All Terminals').catch(() => {});
     }
 

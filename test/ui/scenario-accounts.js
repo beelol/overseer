@@ -96,12 +96,13 @@ const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
     await cdp.pick('Add account', 'OpenAI');
     await cdp.input('Label for the OpenAI', 'Work ChatGPT');
     await toastButton('/Created Work ChatGPT/', 'Sign In');
-    await cdp.waitQuickTitle('Sign in Work ChatGPT');
-    const methods = (await cdp.quickInputState()).rows;
-    await cdp.type('device code'); await delay(300); await cdp.key('Enter');
+    // Its sign-in window asks how to sign in.
+    const signInChoice = () => cdp.webview(`/^sign-in-/.test(document.body.dataset.tool || '') && document.body.dataset.state === 'choose'`, 20000);
+    const choose = async how => (await signInChoice()).eval(`[...document.querySelectorAll('#sign-in-actions button')].find(b => ${how}.test(b.textContent)).click()`);
+    const methods = await (await signInChoice()).eval(`[...document.querySelectorAll('#sign-in-actions button')].map(b => b.textContent)`);
+    await choose('/device code/');
     const work1 = await waitAccount('Work ChatGPT', SIGNED_IN);
-    const term1 = await cdp.evalWorkbench(`[...document.querySelectorAll('.xterm-rows, .terminal-wrapper')].map(e => e.innerText).join('\\n')`);
-    check('OpenAI account added and signed in via the device-code flow (browser flow also offered)', methods.some(m => /browser/.test(m)) && methods.some(m => /device code/.test(m)) && /^Team · wor…@example\.invalid/.test(work1 || ''), { methods, work1, terminal: term1.slice(0, 200) });
+    check('OpenAI account added and signed in via the device-code flow (browser flow also offered)', methods.some(m => /browser/.test(m)) && methods.some(m => /device code/.test(m)) && /^Team · wor…@example\.invalid/.test(work1 || ''), { methods, work1 });
     // Anthropic account through the UI.
     fs.writeFileSync(next, 'claudia:max');
     await cdp.command('Overseer: Add Account');
@@ -150,7 +151,7 @@ const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
     fs.writeFileSync(next, 'work-again:plus');
     await cdp.command('Overseer: Sign In');
     await cdp.pick('', 'Work ChatGPT');
-    await cdp.pick('Sign in Work ChatGPT', 'browser');
+    await choose('/browser/');
     const resigned = await waitAccount('Work ChatGPT', SIGNED_IN);
     check('sign-out and re-sign-in affect only that account', /Not signed in/.test(signedOut || '') && othersAfterOut[0] === claude1 && othersAfterOut[1] === desk2 && /^Plus · wor…@example\.invalid/.test(resigned || '') && resigned !== work1 &&
       (await accountRow('Claude fixed')) === claude1 && (await accountRow(DESK, 'ChatGPT')) === desk2, { signedOut, resigned, othersAfterOut });

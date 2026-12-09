@@ -63,7 +63,7 @@ const pieceTitle = (role, model) => role === VIEW ? 'Agent view' : role === 'gri
 const viewTypeFor = role => role === 'overseer' ? 'overseer.center' : role === 'grid' ? 'overseer.grid' : role === CHAT ? 'overseer.agentChat' : 'overseer.review';
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 // Tool windows' pages (each a window of its own, never a slot), as the workbench restores them.
-const TOOL_VIEW_TYPES = ['overseer.pairing', 'overseer.mods', 'overseer.voicePack', 'overseer.compatibility'];
+const TOOL_VIEW_TYPES = ['overseer.pairing', 'overseer.mods', 'overseer.voicePack', 'overseer.compatibility', 'overseer.signIn'];
 
 class StandaloneWindows {
   constructor({ context, center, grid, review, model, arrangement, log, viewChanges, chrome, outputs }) {
@@ -144,9 +144,10 @@ class StandaloneWindows {
   /** A tool window (Mods, Pair a Phone, Extension compatibility, Settings): always its own native
    * window with the system window buttons, never a slot of the main window. Closing it is the way
    * out; the main window's three pieces never move. Opening it again focuses the open window.
-   * create(viewColumn) makes the tool's webview in the new window's editor group and returns it. */
-  openTool(tool, title, create) { return this.enqueue(() => this.toolWindow(tool, title, create), { propagate: true }); }
-  async toolWindow(tool, title, create) {
+   * create(viewColumn) makes the tool's webview in the new window's editor group and returns it.
+   * `size` is the window's first size; the owner's own size and place are remembered after that. */
+  openTool(tool, title, create, { size } = {}) { return this.enqueue(() => this.toolWindow(tool, title, create, size), { propagate: true }); }
+  async toolWindow(tool, title, create, size) {
     if (!/^[a-z-]+$/.test(tool)) throw new Error('Unknown Overseer tool window.');
     this.tools ||= new Map();
     const role = `tool:${tool}`, open = this.tools.get(tool);
@@ -169,10 +170,11 @@ class StandaloneWindows {
     this.tools.set(tool, panel);
     panel.onDidDispose(() => { if (this.tools.get(tool) === panel) this.tools.delete(tool); this.request('forget', { role }).catch(() => {}); this.toolClosed?.(tool); });
     // The coordinator names the window, restores its saved display and size, and remembers changes.
-    let bound = await this.request('bind', { role, title }).catch(error => ({ error }));
+    const binding = size ? { role, title, size } : { role, title };
+    let bound = await this.request('bind', binding).catch(error => ({ error }));
     for (let i = 0; i < 32 && !bound.detached; i++) {
       await new Promise(resolve => setTimeout(resolve, 250));
-      bound = await this.request('bind', { role, title }).catch(error => ({ error }));
+      bound = await this.request('bind', binding).catch(error => ({ error }));
     }
     if (!bound.detached) this.log(`standalone windows: ${title} opened in its own window, which the coordinator has not confirmed yet${bound.error ? ': ' + bound.error.message : ''}`);
     return panel;
@@ -190,8 +192,11 @@ class StandaloneWindows {
   /** Whether this editor group is a tool window's own (never one of the main window's slots). */
   toolGroup(group) {
     for (const panel of (this.tools || new Map()).values()) { try { if (panel.viewColumn === group.viewColumn) return true; } catch {} }
+    if (this.ownGroups?.has(group)) return true;
     return !!this.files?.holds(group);
   }
+  /** A second editor group of a tool window (the sign-in window's prompt): that window's own, never a slot. */
+  ownGroup(group) { (this.ownGroups ||= new WeakSet()).add(group); }
   /** Code OSS's Settings, asked for by an Overseer control: a tab of the File window, never a slot. */
   openSettingsWindow(query) {
     return this.files.openPage('workbench.action.openSettings', query === undefined ? [] : [query]);
