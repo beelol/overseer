@@ -18,7 +18,7 @@ const { holdFocus } = require('./focus-hold');
 const { AgentHead } = require('./agent-head');
 const { NewTaskPanel } = require('./new-task');
 const { PullRequests } = require('./pull-request');
-const AntigravitySignIn = require('./antigravity-sign-in');
+const { SignInWindows } = require('./sign-in-window');
 const { Landing } = require('./landing');
 const { MergeDialog } = require('./merge-dialog');
 const { TaskLauncher, worktreeSetup } = require('./task-launcher');
@@ -48,8 +48,6 @@ const { openHarnessSession } = require('./harness-sessions');
 
 let client;
 let centerRef;
-// How often an account's own status is read while its sign-in is open.
-const SIGN_IN_POLL_MS = 3000;
 
 function gitRoot(dir) {
   return new Promise(resolve => execFile('git', ['rev-parse', '--show-toplevel'], { cwd: dir }, (err, out) => resolve(err ? undefined : out.trim())));
@@ -1001,73 +999,13 @@ async function activate(context) {
     await selectRun(created.run.id, { follow: vscode.workspace.getConfiguration('overseer').get('followNewRuns', true) });
   }
 
+  // Each account's sign-in is a window of its own (sign-in-window.js); the main window's pieces stay as they are.
+  let signInWindows;
   async function signIn(profileId) {
     requireTrust();
-    const profile = model.profile(profileId);
-    let device = false;
-    if (profile?.harness === 'codex') {
-      const how = await vscode.window.showQuickPick([
-        { label: '$(globe) Sign in with ChatGPT in the browser', detail: 'Opens the ChatGPT sign-in page on this Mac.', device: false },
-        { label: '$(device-mobile) Sign in with a device code', detail: 'Shows a code to enter on another browser or device (needs device-code sign-in enabled in ChatGPT security settings).', device: true },
-      ], { title: `Sign in ${profile.name}` });
-      if (!how) return;
-      device = how.device;
-    }
-    const cmd = await client.request('profile.login_command', { id: profileId, device });
-    // OpenCode runs local models only: it has no sign-in.
-    if (cmd.sign_in === false) { vscode.window.showInformationMessage(cmd.why || 'This agent needs no sign-in.'); return; }
-    // Signed in already, a new sign-in would replace this account's.
-    if (profile?.harness === 'antigravity') {
-      const now = await client.request('profile.status', { id: profileId });
-      if (now.logged_in === true && !now.deferred) {
-        await refreshAccounts();
-        const choice = await vscode.window.showInformationMessage(`${cmd.profile.name} is already signed in.`, 'Switch Account');
-        if (choice !== 'Switch Account') return;
-      }
-      await signInAntigravity(cmd);
-      return;
-    }
-    const terminal = vscode.window.createTerminal({ name: `Sign in: ${cmd.profile.name}`, shellPath: cmd.program, shellArgs: cmd.args, env: cmd.env });
-    terminal.show();
-    // Its row says "Signing in…" at once, and shows the account as soon as its own status does.
-    model.signingIn.add(profileId);
-    accounts.refresh();
-    let reading = false;
-    const watch = setInterval(async () => {
-      if (reading) return;
-      reading = true;
-      const signedIn = await refreshAccountStatus(profileId);
-      reading = false;
-      if (signedIn) stopWatching();
-    }, SIGN_IN_POLL_MS);
-    const stopWatching = () => { clearInterval(watch); model.signingIn.delete(profileId); accounts.refresh(); };
-    const done = vscode.window.onDidCloseTerminal(async t => {
-      if (t !== terminal) return;
-      done.dispose();
-      launcher.modelDiscovery.cache.delete(profileId); // the models are the signed-in account's
-      await refreshAccountStatus(profileId);
-      stopWatching();
-      await refreshAccounts();
-    });
-    context.subscriptions.push(done, { dispose: () => clearInterval(watch) });
-  }
-
-  async function signInAntigravity(cmd) {
-    const name = cmd.profile.name;
-    const askCode = async ended => {
-      const gone = new vscode.CancellationTokenSource(); // agy stopped waiting: so does the box
-      ended.then(() => gone.cancel());
-      return vscode.window.showInputBox({ title: `Sign in ${name}`, prompt: 'Sign in on the Google page that opened, then paste the code it shows.',
-        placeHolder: 'Code from Google', password: true, ignoreFocusOut: true }, gone.token);
-    };
-
-    const outcome = await AntigravitySignIn.signIn(cmd, { askCode });
-    if (outcome === 'cancelled') return;
-
-    launcher.modelDiscovery.cache.delete(cmd.profile.id); // the models are the signed-in account's
-    await refreshAccounts();
-    if (outcome === 'signed-in') vscode.window.showInformationMessage(`Signed in to ${name}.`);
-    else vscode.window.showWarningMessage(`${name} was not signed in. Sign in again for a new code.`);
+    signInWindows ||= new SignInWindows({ context, client, model, windows: standaloneWindows, accounts, log: say, refreshAccounts,
+      refreshStatus: refreshAccountStatus, forgetModels: id => launcher.modelDiscovery.cache.delete(id) });
+    await signInWindows.open(profileId);
   }
 
   /**

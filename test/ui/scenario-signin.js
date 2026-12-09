@@ -26,7 +26,7 @@ const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
     // The Accounts side bar is the one accounts tree, a webview view.
     const af = await s.accountsView(30000);
     const accountRow = name => af.eval(`(() => { const r = [...document.querySelectorAll('#accounts .atree-row.atree-account')].find(r => (r.querySelector('.atree-label')?.textContent || '').trim() === ${JSON.stringify(name)}); return r ? (r.querySelector('.atree-desc')?.textContent || '') : null; })()`);
-    // Adding an account and closing its sign-in terminal both refresh Accounts themselves. Observe
+    // Adding an account and its sign-in window closing both refresh Accounts themselves. Observe
     // that real flow instead of opening a command palette over the full form on every poll.
     const refreshUntil = async (name, re) => { let last; for (let i = 0; i < 20; i++) { last = await accountRow(name); if (re.test(last || '')) return last; await delay(1000); } return last; };
 

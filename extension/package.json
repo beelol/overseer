@@ -397,6 +397,7 @@
       "workbench.editor.useModal": "off",
       "workbench.editor.mouseBackForwardToNavigate": false,
       "terminal.integrated.defaultLocation": "editor",
+      "terminal.integrated.showExitAlert": false,
       "[overseer-inspection]": {
         "editor.lineNumbers": "off", "editor.minimap.enabled": false, "editor.renderLineHighlight": "none", "editor.folding": false,
         "editor.glyphMargin": false, "editor.wordWrap": "on", "editor.guides.indentation": false, "editor.stickyScroll.enabled": false,
