@@ -739,7 +739,7 @@ export const scenarios = [
   {
     name: 'account-groups-layout',
     criteria: ['AC-320', 'AC-321', 'AC-324', 'AC-326'],
-    says: 'the layout previews: the grouped Accounts screen with each account\'s switch and Move, Overseer\'s "Use" chip and its sheet, an agent\'s groups-and-accounts sheet, dark and light',
+    says: 'the layout previews: the grouped Accounts screen with each account\'s switch and Move, Overseer\'s "Use" chip and its sheet, an agent\'s header, dark and light',
     async run(c) {
       const work = (c.lab.call('account_group.list').groups.find((g) => g.name === 'Work') || c.lab.call('account_group.add', { name: 'Work' }).group).id;
       c.lab.call('account_group.set_enabled', { id: work, enabled: true });
@@ -759,7 +759,7 @@ export const scenarios = [
   {
     name: 'account-groups-limit',
     criteria: ['AC-313', 'AC-320'],
-    says: 'an agent that reached its usage limit with Continuity off shows Retry and one "Continue on Work · <next>", the account the daemon picks inside its allowed set; its chevron opens that set in the Accounts screen\'s own tree, a checkbox on each group and account and no on or off words, dark and light',
+    says: 'an agent that reached its usage limit with Continuity off shows Retry and one "Continue on Work · <next>", the account the daemon picks among those that are on; its chevron opens every account in the Accounts screen\'s own tree, a checkbox on each group and account and no on or off words, dark and light',
     async run(c) {
       const work = (c.lab.call('account_group.list').groups.find((g) => g.name === 'Work') || c.lab.call('account_group.add', { name: 'Work' }).group).id;
       c.lab.call('account_group.set_enabled', { id: work, enabled: true });
@@ -773,7 +773,9 @@ export const scenarios = [
       const next = make('Work Claude B');
       const off = make('Work Claude C');
       c.lab.call('account.set_enabled', { id: off, enabled: false });
-      c.lab.call('account_group.new_tasks.set', { value: 'start_group' });
+      // Every other account is off for this scenario, so the next account is Work Claude B.
+      const others = c.lab.call('account.list').accounts.filter((a) => ![account, next, off].includes(a.id) && a.enabled !== false).map((a) => a.id);
+      for (const id of others) c.lab.call('account.set_enabled', { id, enabled: false });
       c.lab.call('settings.set', { values: { enabled: false } });
       c.lab.mode('ratelimit-reset');
       const title = 'Bill the work hours';
@@ -792,6 +794,7 @@ export const scenarios = [
       const runs = c.lab.call('state').runs.filter((r) => r.task_id === made.task.id);
       expect(runs.length === 1 && runs[0].profile_id === account, `the card moved the agent: ${JSON.stringify(runs.map((r) => r.profile_id))}`);
       c.lab.call('settings.set', { values: { enabled: true } });
+      for (const id of others) c.lab.call('account.set_enabled', { id, enabled: true });
       // The accounts made here are removed, so later scenarios see the lab as before.
       for (const id of [next, off]) { try { c.lab.call('account.remove', { id }); } catch { /* kept: the next scenario only reads Work Claude */ } }
     },
@@ -799,7 +802,7 @@ export const scenarios = [
   {
     name: 'limit-none-free',
     criteria: ['AC-313', 'AC-318'],
-    says: 'with no account the agent may use available, the phone shows the Mac\'s one limit card: "No allowed account is available", when it resets, and four choices (wait, run it now on another account with the accounts outside its groups too, allow another group, a local model); running it now on an account outside its groups moves it there in the same thread, shown as Continuity\'s card; dark and light',
+    says: 'with no other account on, the phone shows the Mac\'s one limit card: "No allowed account is available", when it resets, and three choices (wait, run it now on another account, a local model); once another account is on, running it there moves it in the same thread, shown as Continuity\'s card; dark and light',
     async run(c) {
       const work = (c.lab.call('account_group.list').groups.find((g) => g.name === 'Work') || c.lab.call('account_group.add', { name: 'Work' }).group).id;
       c.lab.call('account_group.set_enabled', { id: work, enabled: true });
@@ -810,29 +813,28 @@ export const scenarios = [
         return id;
       };
       const account = make('Work Solo Claude', work);
-      const outside = make('Home Spare Claude', 'personal');
-      // The agent may use Work only, where its own account is the only one. Outside its groups only
-      // Home Spare Claude can be picked: every other account is off for this scenario, so the
-      // select's picture shows one choice and a stray tap as the sheet opens picks nothing.
-      const others = c.lab.call('account.list').accounts.filter((a) => a.id !== account && a.id !== outside && a.enabled !== false).map((a) => a.id);
-      for (const id of others) c.lab.call('account.set_enabled', { id, enabled: false });
-      c.lab.call('account_group.new_tasks.set', { value: 'start_group' });
+      const spare = make('Home Spare Claude', 'personal');
+      // An agent may use every account that is on: every other account is off for this scenario,
+      // Home Spare Claude too until it is picked.
+      const others = c.lab.call('account.list').accounts.filter((a) => a.id !== account && a.id !== spare && a.enabled !== false).map((a) => a.id);
+      for (const id of [...others, spare]) c.lab.call('account.set_enabled', { id, enabled: false });
       c.lab.call('settings.set', { values: { enabled: false } });
       c.lab.mode('ratelimit-reset');
       const title = 'Sort the solo receipts';
       const made = c.lab.call('task.create', { repo: c.lab.info().repo, harness: 'claude', profile_id: account, prompt: 'sort the receipts', title });
       const choices = await c.until('the limit card\'s choices', () => events(c, made.run.id).find((e) => e.kind === 'trouble' && e.payload.kind === 'limit')?.payload.choices);
       c.lab.mode('echo');
-      expect(choices.next === null, `no allowed account is available: ${JSON.stringify(choices.next)}`);
-      expect(choices.accounts.some((a) => a.id === outside && a.outside), `the outside account is offered: ${JSON.stringify(choices.accounts)}`);
+      expect(choices.next === null, `no other account is on: ${JSON.stringify(choices.next)}`);
+      expect(choices.accounts.some((a) => a.id === spare && a.enabled === false && !('outside' in a)), `the spare account is listed, off: ${JSON.stringify(choices.accounts)}`);
       try {
         for (const theme of ['dark', 'light']) {
           c.dev.appearance(theme);
           await c.sleep(1200);
-          await c.flow('limit-none-free', { TASK: title, OUTSIDE: outside, THEME: theme });
+          await c.flow('limit-none-free', { TASK: title, THEME: theme });
         }
-        // Run it now on the account outside its groups: allowed as it is picked, same thread.
-        c.lab.call('run.limit_action', { run_id: made.run.id, action: 'continue', profile: outside, harness: 'claude', allow: true });
+        // The spare account turned on and picked, in another group: same thread.
+        c.lab.call('account.set_enabled', { id: spare, enabled: true });
+        c.lab.call('run.limit_action', { run_id: made.run.id, action: 'continue', profile: spare, harness: 'claude' });
         const moved = await c.until('the switch card\'s event', () => events(c, made.run.id).find((e) => e.kind === 'account_switch')?.payload);
         const to = [moved.to.group, moved.to.account].filter(Boolean).join(' · ');
         for (const theme of ['dark', 'light']) {
@@ -841,34 +843,31 @@ export const scenarios = [
           await c.flow('limit-switch-card', { TASK: title, ACCOUNT: to.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), THEME: theme });
         }
         const runs = c.lab.call('state').runs.filter((r) => r.task_id === made.task.id);
-        expect(runs.length === 1 && runs[0].profile_id === outside, `one thread, on the picked account: ${JSON.stringify(runs.map((r) => [r.id, r.profile_id]))}`);
+        expect(runs.length === 1 && runs[0].profile_id === spare, `one thread, on the picked account: ${JSON.stringify(runs.map((r) => [r.id, r.profile_id]))}`);
       } finally {
         c.dev.appearance('dark');
         c.lab.call('settings.set', { values: { enabled: true } });
         for (const id of others) c.lab.call('account.set_enabled', { id, enabled: true });
-        for (const id of [account, outside]) { try { c.lab.call('account.remove', { id }); } catch { /* kept */ } }
+        for (const id of [account, spare]) { try { c.lab.call('account.remove', { id }); } catch { /* kept */ } }
       }
     },
   },
   {
     name: 'account-groups-flows',
-    criteria: ['AC-318', 'AC-321', 'AC-326'],
-    says: 'an agent on a Work account says "Work · …" in its header; its groups-and-accounts sheet ticks Personal into the task\'s allowed set; Overseer\'s "Use" chip keeps its choice across an app restart',
+    criteria: ['AC-318', 'AC-321'],
+    says: 'an agent on a Work account says "Work · …" in its header, and its More menu has no accounts sheet of its own; Overseer\'s "Use" chip keeps its choice across an app restart',
     async run(c) {
       const work = (c.lab.call('account_group.list').groups.find((g) => g.name === 'Work') || c.lab.call('account_group.add', { name: 'Work' }).group).id;
       c.lab.call('account_group.set_enabled', { id: work, enabled: true });
-      c.lab.call('account_group.new_tasks.set', { value: 'start_group' });
       const account = c.lab.call('account.list').accounts.find((a) => a.name === 'Work Claude')?.id
         || c.lab.call('account.create', { provider: 'anthropic', name: 'Work Claude', group_id: work }).account.id;
       c.lab.call('account.set_enabled', { id: account, enabled: true });
       c.lab.call('account.move', { id: account, group_id: work });
       c.lab.call('account_group.overseer_use.set', { groups: ['personal'], accounts: [] });
       const title = 'Weigh the work parcels';
-      const made = c.lab.call('task.create', { repo: c.lab.info().repo, harness: 'claude', profile_id: account, prompt: 'weigh the parcels', title });
+      c.lab.call('task.create', { repo: c.lab.info().repo, harness: 'claude', profile_id: account, prompt: 'weigh the parcels', title });
       const short = c.lab.call('state').profiles.find((p) => p.id === account)?.account?.short || 'Work Claude';
       await c.flow('account-groups-flows', { WORK: work, TASK: title, ACCOUNT: short.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') });
-      const groups = await c.until('the phone\'s tick on the Mac', () => { const t = c.lab.call('state').tasks.find((x) => x.id === made.task.id); return t?.account_switch?.groups?.includes('personal') ? t.account_switch.groups : null; });
-      expect(groups.includes(work), `the task's starting group stayed in its set: ${JSON.stringify(groups)}`);
       const use = c.lab.call('account_group.overseer_use').groups;
       expect(use.includes(work) && use.includes('personal'), `the phone's Use choice on the Mac: ${JSON.stringify(use)}`);
     },

@@ -168,7 +168,7 @@ export interface ErrorRow extends RowBase {
   readonly limit?: LimitOffer | null;
 }
 
-/** One account of a task's allowed set, as the daemon lists it for the limit card. */
+/** One account, as the daemon lists it for the limit card. */
 export interface LimitAccount {
   readonly id: string;
   readonly name: string;
@@ -183,47 +183,41 @@ export interface LimitAccount {
   readonly current: boolean;
   /** The one "Continue on" picks. */
   readonly next: boolean;
-  /** Outside the agent's allowed set: picking it on the card allows it. */
-  readonly outside: boolean;
 }
 
 /**
  * The one limit card when no account the agent may use is available, as the Mac
  * draws it (conversation.js renderNoneFree): it says so and when the limit resets, and offers,
  * in this order, waiting for the reset (the default: Overseer retries then), running it now on
- * another signed-in account (every one, those outside the agent's groups too), allowing another
- * group, or a local model.
+ * another signed-in account, or a local model.
  */
 export interface NoneFree {
   /** The account that reached its limit, as the daemon names it. */
   readonly current: string;
-  /** Signed-in accounts it could run on now, outside its groups too. */
+  /** Signed-in accounts it could run on now. */
   readonly free: number;
-  /** Every group with an account, for the select (account-groups-text.js limitChoices, wide). */
+  /** Every group with an account, for the select (account-groups-text.js limitChoices). */
   readonly groups: ReadonlyArray<{ readonly id: string; readonly name: string; readonly enabled: boolean }>;
   readonly grouped: boolean;
-  /** Every account, those outside the agent's set marked. */
   readonly accounts: ReadonlyArray<LimitAccount>;
-  /** The groups the agent may not use yet, for "Allow another group". */
-  readonly more: ReadonlyArray<{ readonly id: string; readonly name: string; readonly enabled: boolean }>;
 }
 
 /**
  * The limit card's two controls: retry when it resets (or now), and one
- * "Continue on <next>", the account Continuity's own path picks in the task's allowed set, whose
- * sheet is that set as the Accounts screen draws it. `why` stands in for the button when nothing
- * in the set is on.
+ * "Continue on <next>", the account Continuity's own path picks among those that are on, whose
+ * sheet is every account as the Accounts screen draws it. `why` stands in for the button when
+ * nothing else is on.
  */
 export interface LimitOffer {
   readonly run: string;
   readonly resetsAt: number | null;
   readonly next: { readonly profile: string; readonly harness: string; readonly label: string } | null;
   readonly why: string | null;
-  /** The task's groups (shown once there is more than Personal). */
+  /** Every group (shown once there is more than Personal). */
   readonly groups: ReadonlyArray<{ readonly id: string; readonly name: string; readonly enabled: boolean }>;
   readonly grouped: boolean;
   readonly accounts: ReadonlyArray<LimitAccount>;
-  /** No account the agent may use is available: the card's four choices. */
+  /** No account the agent may use is available: the card's three choices. */
   readonly noneFree: NoneFree | null;
   /** When Overseer sends the turn again on the same account: a retry set for the reset. */
   readonly retryAt: number | null;
@@ -232,10 +226,10 @@ export interface LimitOffer {
 function limitAccount(a: unknown): LimitAccount {
   const r = record(a);
   return { id: String(r['id'] || ''), name: String(r['name'] || ''), harness: String(r['harness'] || ''), provider: String(r['provider'] || ''), groupId: String(r['group_id'] || 'personal'),
-    enabled: r['enabled'] !== false, installed: r['installed'] !== false, signedIn: r['signed_in'] === true, current: r['current'] === true, next: r['next'] === true, outside: r['outside'] === true };
+    enabled: r['enabled'] !== false, installed: r['installed'] !== false, signedIn: r['signed_in'] === true, current: r['current'] === true, next: r['next'] === true };
 }
 
-/** With no allowed account available: every account and group (account-groups-text.js limitChoices, wide). */
+/** With no account available: every account and group (account-groups-text.js limitChoices). */
 function noneFree(c: Readonly<Record<string, unknown>>): NoneFree {
   const raw = c['accounts'] as unknown[];
   const accounts = raw.map(limitAccount);
@@ -249,7 +243,6 @@ function noneFree(c: Readonly<Record<string, unknown>>): NoneFree {
     groups: all.filter((g) => accounts.some((a) => a.groupId === g['id'])).map(group),
     grouped: all.length > 1,
     accounts,
-    more: all.filter((g) => g['allowed'] === false).map(group),
   };
 }
 
@@ -268,11 +261,9 @@ export function limitOffer(run: string, choices: unknown, resetsAt: unknown, ret
     noneFree: n ? null : noneFree(c),
     next: n ? { profile: String(n['profile'] || ''), harness: String(n['harness'] || ''), label: grouped && n['group'] ? `${String(n['group'])} · ${words}` : words } : null,
     why: n ? null : typeof c['why'] === 'string' ? c['why'] : null,
-    // The agent's allowed set only, as before: the daemon also lists the accounts and groups
-    // outside it (`outside`, `allowed: false`) for the Mac's card with no allowed account available.
-    groups: (Array.isArray(c['groups']) ? c['groups'] : []).filter((g) => record(g)['allowed'] !== false).map((g) => { const r = record(g); return { id: String(r['id'] || ''), name: String(r['name'] || ''), enabled: r['enabled'] !== false }; }),
+    groups: (Array.isArray(c['groups']) ? c['groups'] : []).map((g) => { const r = record(g); return { id: String(r['id'] || ''), name: String(r['name'] || ''), enabled: r['enabled'] !== false }; }),
     grouped,
-    accounts: (c['accounts'] as unknown[]).filter((a) => record(a)['outside'] !== true).map(limitAccount),
+    accounts: (c['accounts'] as unknown[]).map(limitAccount),
   };
 }
 

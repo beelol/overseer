@@ -21,7 +21,6 @@ export interface Task {
   archived_ms?: number | null;
   started_on?: StartedOn | null;
   account?: unknown | null;
-  account_switch?: unknown | null;
 }
 
 export interface StartedOn {
@@ -229,7 +228,6 @@ export interface State {
   cursor: number;
   tasks: Array<Task>;
   account_groups?: Array<AccountGroup> | null;
-  account_group_settings?: unknown | null;
   task_mode?: string | null;
   runs: Array<Run>;
   workspaces: Array<Workspace>;
@@ -884,8 +882,6 @@ export interface EventPayloads {
     action: string;
     detail: unknown;
     groups: Array<AccountGroup>;
-    new_tasks?: string | null;
-    new_tasks_asked?: boolean | null;
   };
   account_group_off: {
     notice: string;
@@ -903,10 +899,6 @@ export interface EventPayloads {
     why: string;
     started_on?: string | null;
     line: string;
-  };
-  account_switch_policy: {
-    groups?: Array<string> | null;
-    accounts?: Array<string> | null;
   };
   client_preferences: {
     changed: boolean;
@@ -1577,7 +1569,6 @@ export interface Methods {
     images?: Array<unknown> | null;
     worktree_setup?: string | null;
     worktree_setup_timeout_ms?: number | null;
-    allowed_groups?: Array<string> | null;
     started_by?: 'overseer' | null;
   }; result: {
     task: Task;
@@ -1777,8 +1768,6 @@ export interface Methods {
   /** Account groups, their accounts, and which are on. */
   "account_group.list": { class: 'read'; params: Record<string, never>; result: {
     groups: Array<AccountGroup>;
-    new_tasks: 'start_group' | 'all_on';
-    new_tasks_asked: boolean;
     overseer_use: Array<string>;
   } };
   /** Add an account group. The Mac only: Groups are added, renamed, deleted and filled on the Mac; the phone switches them on and off. */
@@ -1835,23 +1824,6 @@ export interface Methods {
     enabled: boolean;
   }; result: {
     groups: Array<AccountGroup>;
-  } };
-  /** Set the groups and accounts one task may use. */
-  "task.account_groups.set": { class: 'control'; params: {
-    task_id: string;
-    groups: Array<string>;
-    accounts?: Array<string> | null;
-  }; result: {
-    task_id: string;
-    groups: Array<string>;
-    accounts?: Array<string> | null;
-  } };
-  /** Whether new tasks may use every group that is on, or only the one they start in. */
-  "account_group.new_tasks.set": { class: 'control'; params: {
-    value: 'start_group' | 'all_on';
-  }; result: {
-    groups: Array<AccountGroup>;
-    new_tasks: string;
   } };
   /** Lease an idle daemon and close new work admissions. The Mac only: Requires the persistent local installer connection. */
   "daemon.deploy.prepare": { class: 'mac_only'; params: Record<string, never>; result: unknown };
@@ -2672,8 +2644,6 @@ export const METHOD_CLASS = {
   "account_group.overseer_use.set": 'control',
   "account.move": 'control',
   "account.set_enabled": 'control',
-  "task.account_groups.set": 'control',
-  "account_group.new_tasks.set": 'control',
   "daemon.deploy.prepare": 'mac_only',
   "daemon.deploy.commit": 'mac_only',
   "daemon.deploy.cancel": 'mac_only',

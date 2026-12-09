@@ -14,19 +14,6 @@ import type { PMap, PVec } from './persistent.ts';
 import { isActive, isAttention, isMark, isRun, isTurn, number, record, text } from './types.ts';
 import type { AccountGroup, DaemonEvent, Mark, Profile, Run, RunStatus, State, Task, Turn, Workspace } from './types.ts';
 
-/** The owner's account-group settings, as the daemon keeps them. */
-export interface AccountGroupSettings {
-  readonly newTasks: 'start_group' | 'all_on';
-  readonly newTasksAsked: boolean;
-}
-const NO_SETTINGS: AccountGroupSettings = { newTasks: 'start_group', newTasksAsked: false };
-function readSettings(value: unknown, prior: AccountGroupSettings = NO_SETTINGS): AccountGroupSettings {
-  const v = record(value);
-  return {
-    newTasks: v['new_tasks'] === 'all_on' ? 'all_on' : v['new_tasks'] === 'start_group' ? 'start_group' : prior.newTasks,
-    newTasksAsked: typeof v['new_tasks_asked'] === 'boolean' ? v['new_tasks_asked'] : prior.newTasksAsked,
-  };
-}
 
 /** Records by id, and their ids in the daemon's order. */
 export interface Table<T> {
@@ -45,7 +32,6 @@ export interface PhoneState {
   /** The account groups (AC-308, AC-320): Personal first, each on or off, with its accounts. */
   readonly accountGroups: ReadonlyArray<AccountGroup>;
   /** "New tasks can use" and "Let Overseer change my tasks' accounts" (AC-322, AC-326). */
-  readonly accountGroupSettings: AccountGroupSettings;
   /**
    * Overseer's one permission mode (AC-328), as the daemon keeps it: the mode the Mac's select and
    * the phone's show. Loaded with the state on every connection and changed by its `task_mode`
@@ -114,7 +100,7 @@ export function rows<T>(t: Table<T>): ReadonlyArray<T> {
 }
 
 export const EMPTY: PhoneState = {
-  cursor: 0, daemon: null, tasks: table<Task>([]), runs: table<Run>([]), workspaces: table<Workspace>([]), profiles: table<Profile>([]), accountGroups: [], accountGroupSettings: NO_SETTINGS, taskMode: 'auto',
+  cursor: 0, daemon: null, tasks: table<Task>([]), runs: table<Run>([]), workspaces: table<Workspace>([]), profiles: table<Profile>([]), accountGroups: [], taskMode: 'auto',
   overseer: {}, turns: pmap(), kids: pmap(), marks: pmap(), stopping: pmap(),
 };
 
@@ -125,7 +111,7 @@ export function load(state: State): PhoneState {
   let kids = pmap<ReadonlyArray<string>>();
   for (const run of state.runs) if (run.parent_run_id) kids = mapSet(kids, run.parent_run_id, [...(mapGet(kids, run.parent_run_id) || []), run.id]);
   return {
-    cursor: state.cursor, daemon: state.daemon ?? null, tasks: table(state.tasks), runs: table(state.runs), workspaces: table(state.workspaces), profiles: table(state.profiles), accountGroups: (state.account_groups ?? []).filter(isGroup), accountGroupSettings: readSettings(state.account_group_settings), taskMode: typeof state.task_mode === 'string' && state.task_mode ? state.task_mode : 'auto', overseer: state.overseer,
+    cursor: state.cursor, daemon: state.daemon ?? null, tasks: table(state.tasks), runs: table(state.runs), workspaces: table(state.workspaces), profiles: table(state.profiles), accountGroups: (state.account_groups ?? []).filter(isGroup), taskMode: typeof state.task_mode === 'string' && state.task_mode ? state.task_mode : 'auto', overseer: state.overseer,
     turns, kids, marks: pmap(), stopping: pmap(),
   };
 }
@@ -431,21 +417,9 @@ function change(state: PhoneState, event: DaemonEvent): PhoneState {
     }
     // A switch, a move, a rename, an add or a delete, on the Mac or the phone (AC-320): the
     // daemon sends every group as it is now.
-    // One task's allowed groups and accounts (AC-322, AC-326):
-    // changed on the Mac or the phone, its sheet shows the saved choice.
-    case 'account_switch_policy': {
-      const taskId = event.task_id ?? undefined;
-      const was = taskId ? mapGet(state.tasks.byId, taskId) : undefined;
-      if (!was) return state;
-      const before = record((was as unknown as Record<string, unknown>)['account_switch']);
-      const next = { ...before,
-        ...(Array.isArray(p['groups']) ? { groups: p['groups'].filter((g): g is string => typeof g === 'string') } : {}),
-        ...('accounts' in p ? { accounts: Array.isArray(p['accounts']) ? p['accounts'].filter((a): a is string => typeof a === 'string') : null } : {}) };
-      return { ...state, tasks: insert(state.tasks, { ...was, account_switch: next } as unknown as Task, byCreated) };
-    }
     case 'account_groups': {
       const groups = p['groups'];
-      return Array.isArray(groups) ? { ...state, accountGroups: groups.filter(isGroup), accountGroupSettings: readSettings(p, state.accountGroupSettings) } : state;
+      return Array.isArray(groups) ? { ...state, accountGroups: groups.filter(isGroup) } : state;
     }
     // Overseer's one permission mode, changed on the Mac or the phone (AC-328).
     case 'task_mode': {

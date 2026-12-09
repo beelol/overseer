@@ -1241,30 +1241,24 @@ impl Daemon {
         } else { None };
         let mut include_report = None;
         let mut start_note: Option<String> = None;
-        // Who starts it decides the groups it may use, kept with it for good (AC-321, AC-322):
-        // Overseer's starts take the groups checked under its composer ("Use:") now; a watcher,
-        // the watched task's; one the owner starts, its starting account's group unless the
-        // owner ticks more (AC-1 of the plan review). Overseer's own run follows "Use:" per turn.
-        let by_overseer = p["started_by"] == "overseer" || matches!(p["role"].as_str(), Some("watcher"));
-        let explicit_groups: Option<Vec<String>> = match p.get("allowed_groups").filter(|v| !v.is_null()) {
-            Some(v) => Some(serde_json::from_value(v.clone()).map_err(|_| anyhow!("allowed_groups must be a list of group ids"))?),
-            None => None,
-        };
-        let watched_groups = match p["watch_subject_task"].as_str() {
-            Some(t) if p["role"] == "watcher" => Some(crate::account_groups::switch_groups(&self.store.lock().unwrap().conn, t)?),
-            _ => None,
-        };
-        let (overseer_groups, overseer_accounts) = if by_overseer && explicit_groups.is_none() && watched_groups.is_none() {
+        // Where it may begin (AC-321): Overseer's starts, in the groups checked under its composer
+        // ("Use:"); a watcher, in any group. The switches decide the rest, then and afterwards.
+        let by_overseer = p["started_by"] == "overseer";
+        let watcher_groups = if p["role"] == "watcher" {
+            let groups = crate::account_groups::groups(&self.store.lock().unwrap().conn)?;
+            Some(groups.into_iter().map(|g| g.id).collect::<Vec<String>>())
+        } else { None };
+        let (overseer_groups, overseer_accounts) = if by_overseer && watcher_groups.is_none() {
             let (g, a) = crate::account_groups::overseer_allowed(&self.store.lock().unwrap().conn)?;
             (Some(g), a)
         } else { (None, None) };
-        let chosen_groups = explicit_groups.clone().or(watched_groups).or(overseer_groups);
+        let chosen_groups = watcher_groups.or(overseer_groups);
         let profile = match p["profile_id"].as_str().filter(|id| !id.is_empty()) {
             // Local runs use Overseer's own OpenCode profile, never the user's own configuration; it is made on first use.
             Some(crate::opencode_bridge::LOCAL_PROFILE) | None if harness == "opencode-serve" => Some(crate::opencode_bridge::local_profile(self)?),
             Some(id) => Some(self.profile(id)?),
             // A task Overseer starts without naming an account takes one it may use (AC-321):
-            // the Mac's default login when it is in the allowed groups, else the first usable,
+            // the Mac's default login when it is in "Use:", else the first usable,
             // signed-in account of that harness there. Never a refused default login.
             None if harness != "generic" && chosen_groups.is_some() && p["role"] != "overseer" =>
                 Some(self.allowed_account(harness, chosen_groups.as_deref().unwrap_or_default(), overseer_accounts.as_deref())?),
@@ -1280,15 +1274,8 @@ impl Daemon {
             if p["role"] == "overseer" { crate::account_groups::require_overseer_account(&self.store.lock().unwrap().conn, &prof.id)?; }
             else { self.require_account_usable(&prof.id)?; }
         }
-        let allowed_groups: Option<Vec<String>> = match (&chosen_groups, &profile) {
-            (Some(g), _) => Some(g.clone()),
-            // "New tasks can use" fills it (AC-326): the starting group, or every group that is on.
-            (None, Some(prof)) if p["role"] != "overseer" => Some(crate::account_groups::groups_for_new_task(&self.store.lock().unwrap().conn, &prof.id)?),
-            _ => None,
-        };
-        if let (Some(prof), Some(allowed)) = (&profile, &allowed_groups) {
-            let whose = if by_overseer { "the groups checked for Overseer's" } else { "this task's" };
-            crate::account_groups::require_in_groups(&self.store.lock().unwrap().conn, &prof.id, allowed, whose)?;
+        if let (Some(prof), Some(allowed)) = (&profile, &chosen_groups) {
+            crate::account_groups::require_in_groups(&self.store.lock().unwrap().conn, &prof.id, allowed, "the groups checked for Overseer's")?;
             if let Some(accounts) = &overseer_accounts {
                 if !accounts.iter().any(|a| a == crate::account_groups::canonical(&prof.id)) {
                     return Err(crate::server::ProtoError::new(crate::account_groups::NOT_ALLOWED_CODE, format!("{} is not checked under Use", prof.name)).into());
@@ -1699,19 +1686,12 @@ impl Daemon {
             let hold = slot.as_ref().and_then(|reservation| reservation.hold.clone());
             self.store.lock().unwrap().insert_task_and_run_holding(&task, &run, attempt, director, bind, hold.as_deref())?;
             if let Some(reservation) = slot.as_mut() { reservation.consumed(); }
-            // The account it started on, for good (AC-318), and whether Overseer may switch it
-            // and to which groups (AC-322): a task Overseer starts may, within the groups checked
-            // for its message (AC-321); one the owner starts keeps its account.
+            // The account it started on, for good (AC-318).
             if let Some(pid) = run.profile_id.as_deref() {
                 let store = self.store.lock().unwrap();
                 if let Some(started) = store.profile(pid)? {
                     crate::account_groups::record_started_on(&store.conn, &task.id, pid, &crate::account_groups::account_words(&started))?;
                 }
-            }
-            {
-                let store = self.store.lock().unwrap();
-                crate::account_groups::set_policy(&store.conn, &task.id, by_overseer, allowed_groups.as_deref())?;
-                if let Some(accounts) = &overseer_accounts { crate::account_groups::set_task_accounts(&store.conn, &task.id, Some(accounts))?; }
             }
             // A run of the daemon's own (Overseer, a watcher) carries its role from the start.
             if let Some(role) = p["role"].as_str().filter(|r| ["overseer", "watcher"].contains(r)) {
@@ -4811,7 +4791,7 @@ impl Daemon {
         let reason = error.to_string();
         let data = error.downcast_ref::<crate::server::ProtoError>().map(|p| p.data.clone()).unwrap_or(Value::Null);
         // Why it did not go on elsewhere (AC-314).
-        let why = crate::handoff::lost_account_why(self, run);
+        let why = crate::handoff::LOST_ACCOUNT_WHY;
         self.emit(Some(&run.task_id), Some(&run.id), "account_group_off", "daemon", "exact",
             json!({"notice": reason, "group": data["group"], "group_id": data["group_id"], "messages": messages, "why": why}))?;
         // Settled here without the process gates: this is called from the queue's delivery, which
@@ -5604,7 +5584,7 @@ impl Daemon {
         let reviewed = crate::menubar::reviewed_marks(&store.conn)?;
         let client_preferences = crate::client_preferences::read(&store)?;
         // The account each task started on and runs on now, "<Group> · <Account>" (AC-318),
-        // whether Overseer may switch it (AC-322), and the groups (AC-311).
+        // and the groups (AC-311).
         let mut task_values = serde_json::to_value(&tasks)?;
         let profiles = store.profiles()?;
         for task in task_values.as_array_mut().expect("tasks serialize as an array") {
@@ -5617,11 +5597,9 @@ impl Daemon {
                 .max_by_key(|r| r.created_ms).and_then(profile_of) {
                 task["account"] = group_snapshot.current(p);
             }
-            task["account_switch"] = group_snapshot.policy(&id);
         }
         let account_groups = crate::account_groups::listing(&store.conn)?;
-        let account_group_settings = json!({"new_tasks": crate::account_groups::new_tasks(&store.conn)?, "new_tasks_asked": crate::account_groups::new_tasks_asked(&store.conn)?});
-        Ok(json!({"cursor": store.max_seq()?, "tasks": task_values, "account_groups": account_groups, "account_group_settings": account_group_settings, "task_mode": crate::overseer::modes::task_default(&store.conn), "runs": run_values, "workspaces": workspaces, "profiles": store.profiles()?, "turns": turns, "oversight": oversight, "overseer": overseer, "landings": landings, "reviewed": reviewed, "client_preferences": client_preferences,
+        Ok(json!({"cursor": store.max_seq()?, "tasks": task_values, "account_groups": account_groups, "task_mode": crate::overseer::modes::task_default(&store.conn), "runs": run_values, "workspaces": workspaces, "profiles": store.profiles()?, "turns": turns, "oversight": oversight, "overseer": overseer, "landings": landings, "reviewed": reviewed, "client_preferences": client_preferences,
             "daemon": {"pid": std::process::id(), "started_ms": self.started_ms, "version": env!("CARGO_PKG_VERSION"), "parser_version": adapters::PARSER_VERSION,
                 "swarm_storage": if self.swarm_storage_blocked.load(std::sync::atomic::Ordering::SeqCst) { "blocked" } else { "ready" }}}))
     }

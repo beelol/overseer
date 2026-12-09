@@ -26,10 +26,10 @@ try {
   const accounts = [
     { id: 'w-a', name: 'ChatGPT A', words: 'ChatGPT A', provider: 'openai', harness: 'codex', group_id: 'work', enabled: true, installed: true, signed_in: false, current: true },
     { id: 'w-b', name: 'ChatGPT B', words: 'ChatGPT B', provider: 'openai', harness: 'codex', group_id: 'work', enabled: false, installed: true, signed_in: false },
-    { id: 'p-p', name: 'ChatGPT P', words: 'ChatGPT P', provider: 'openai', harness: 'codex', group_id: 'personal', enabled: true, installed: true, signed_in: true, outside: true },
-    { id: 'p-c', name: 'Claude P', words: 'Claude P', provider: 'anthropic', harness: 'claude', group_id: 'personal', enabled: true, installed: true, signed_in: true, outside: true }];
-  const groups = [{ id: 'personal', name: 'Personal', enabled: true, allowed: false }, { id: 'work', name: 'Work', enabled: true, allowed: true }];
-  const noneFree = { next: null, grouped: true, groups, accounts, why: 'No other account this task may use (in Work) is on.' };
+    { id: 'p-p', name: 'ChatGPT P', words: 'ChatGPT P', provider: 'openai', harness: 'codex', group_id: 'personal', enabled: true, installed: true, signed_in: true },
+    { id: 'p-c', name: 'Claude P', words: 'Claude P', provider: 'anthropic', harness: 'claude', group_id: 'personal', enabled: true, installed: true, signed_in: true }];
+  const groups = [{ id: 'personal', name: 'Personal', enabled: true }, { id: 'work', name: 'Work', enabled: true }];
+  const noneFree = { next: null, grouped: true, groups, accounts, why: 'No other account this task may use is on.' };
 
   // Codex's turn ends on its limit; Continuity parks it (the daemon's status event, then its record).
   add('turn_started', { turn: { n: 1, prompt: 'write the API' } });
@@ -47,17 +47,17 @@ try {
   assert.match(card.querySelector('.text').textContent, /^ChatGPT A reached its usage limit, and no other account it may use is available\.$/);
   assert.match(card.querySelector('.limit-reset').textContent, /^Resets at .* \(in [12]h \d+m\)$/);
   const options = [...card.querySelectorAll('.limit-choice')];
-  assert.deepEqual(options.map(b => b.querySelector('.limit-choice-label').textContent), ['Wait for the reset', 'Run it now on another account', 'Allow another group', 'Use a local model']);
+  assert.deepEqual(options.map(b => b.querySelector('.limit-choice-label').textContent), ['Wait for the reset', 'Run it now on another account', 'Use a local model']);
   assert.equal(options[0].getAttribute('aria-pressed'), 'true', 'waiting for the reset is the default');
   assert.match(options[0].querySelector('.limit-choice-hint').textContent, /^Overseer retries at /);
-  assert.match(options[1].querySelector('.limit-choice-hint').textContent, /^2 signed-in accounts; picking one allows it for this agent$/);
-  assert.equal(options[2].querySelector('.limit-choice-hint').textContent, 'Personal');
-  // The select is the one accounts tree, with the accounts outside the task's groups (Personal).
+  assert.equal(options[1].querySelector('.limit-choice-hint').textContent, '2 signed-in accounts');
+  assert.doesNotMatch(card.textContent, /Allow another group|allows it/, 'no per-agent set to widen');
+  // The select is the one accounts tree, every group and account in it.
   options[1].click();
   const labels = [...window.document.querySelectorAll('.atree-popup .atree-label')].map(x => x.textContent);
   assert(labels.includes('ChatGPT P') && labels.includes('Claude P') && labels.includes('Personal') && labels.includes('Work'), labels.join(', '));
   window.document.getElementById('limit-pick-p-c').click();
-  assert.deepEqual(posted.pop(), { type: 'limitAction', runId: 'codex-1', action: 'continue', profile: 'p-c', harness: 'claude', allow: true }, 'another agent\'s account, allowed as it is picked');
+  assert.deepEqual(posted.pop(), { type: 'limitAction', runId: 'codex-1', action: 'continue', profile: 'p-c', harness: 'claude' }, 'another agent\'s account, picked as it is');
   // The same record again (a countdown refresh) changes nothing: an open select would stay open.
   const drawn = host.querySelector('.limit-card');
   delete conv.limitCard.pending; conv.renderError(conv.limitCard);
@@ -74,7 +74,7 @@ try {
   const cont = host.querySelector('.limit-continue');
   assert.equal(cont.textContent, 'Continue on Work · ChatGPT B');
   cont.click();
-  assert.deepEqual(posted.pop(), { type: 'limitAction', runId: 'codex-1', action: 'continue', profile: 'w-b', harness: 'codex' }, 'inside the allowed set: nothing to allow');
+  assert.deepEqual(posted.pop(), { type: 'limitAction', runId: 'codex-1', action: 'continue', profile: 'w-b', harness: 'codex' });
 
   // The wait ends (the turn went again at the reset): the card's choices go.
   add('turn_started', { turn: { n: 1, prompt: 'write the API' } });
@@ -94,7 +94,7 @@ try {
   add2('retry', { attempt: 1, sending: false, next_in_ms: 60000, kind: 'quota', provider: 'openai', reason: 'x', offers: [], limit: { choices: noneFree, resets_at_ms: resets, retry_at_ms: resets } });
   assert.equal(host2.querySelectorAll('.cont-card').length, 0, 'no waiting card from the events either');
   assert.equal(host2.querySelector('.limit-card .error-head')?.textContent, 'No allowed account is available');
-  assert.equal(host2.querySelectorAll('.limit-choice').length, 4);
+  assert.equal(host2.querySelectorAll('.limit-choice').length, 3);
   console.log('limit card one: a parked Codex limit is one card, none available or one available, never a waiting card beside it PASS');
 } finally {
   dom.window.close();

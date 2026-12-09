@@ -66,8 +66,6 @@ const { Session, makeRepo, latestVsix, until, delay, repoRoot } = require('./har
     const mode = (label, m) => fs.writeFileSync(path.join(homes[label], 'mode'), m);
     const continuity = on => s.ctl('settings.set', { values: { enabled: on } });
     s.ctl('agent.cadence', { cadence: 'off', by: 'owner' });
-    // AC-326's one-time question would cover the chat: answered as the owner would.
-    s.ctl('account_group.new_tasks.set', { value: 'start_group' });
     s.ctl('client.preferences.set', { manual: { account: ids['Personal Claude'], harness: 'claude', model: '' } });
     const session = () => s.ctl('overseer.session');
     const idle = () => until(session, x => x.run_id && !['queued', 'starting', 'running', 'waiting_for_connection'].includes(x.run_status), 60000, 300);

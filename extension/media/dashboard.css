@@ -362,17 +362,3 @@ body:not([data-conversation="1"]) .home-foot-tools { display: none; }
 /* The message box is exactly as wide as the conversation's bubbles. */
 body[data-conversation="1"] .view-composer > .composer-view { padding-inline: 0; }
 body[data-conversation="1"] .composer-hero { max-width: calc(var(--ov-chat-column) + 2 * var(--ov-chat-gutter)); padding-inline: var(--ov-chat-gutter); box-sizing: border-box; }
-
-/* "Should your tasks use all available groups?" (AC-326): a small dialog over Overseer's chat. */
-.groups-question-scrim { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: var(--ov-space-4); background: color-mix(in srgb, var(--ov-bg) 55%, transparent); }
-.groups-question { width: min(420px, 100%); display: flex; flex-direction: column; gap: var(--ov-space-3); padding: var(--ov-space-4); border-radius: var(--ov-radius-card); background: var(--ov-raised); border: 1px solid var(--ov-border); box-shadow: 0 12px 32px var(--ov-shadow); }
-.groups-question-title { margin: 0; font-size: var(--ov-font-lg); font-weight: var(--ov-weight-semibold); color: var(--ov-text); }
-.groups-question-options { display: flex; flex-direction: column; gap: var(--ov-space-2); }
-.groups-question-option { display: flex; align-items: flex-start; gap: var(--ov-space-2); padding: var(--ov-space-2) var(--ov-space-3); border-radius: var(--ov-radius-control); border: 1px solid var(--ov-border); cursor: pointer; }
-.groups-question-option:has(input:checked) { border-color: var(--ov-accent); background: var(--ov-accent-soft); }
-.groups-question-option input { accent-color: var(--ov-accent); margin: 3px 0 0; }
-.groups-question-words { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.groups-question-label { color: var(--ov-text); font-weight: var(--ov-weight-semibold); }
-.groups-question-hint { color: var(--ov-muted); font-size: var(--ov-font-sm); }
-.groups-question-foot { display: flex; align-items: center; gap: var(--ov-space-2); }
-.groups-question-later { flex: 1; color: var(--ov-muted); font-size: var(--ov-font-xs); }

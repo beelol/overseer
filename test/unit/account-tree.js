@@ -1,10 +1,10 @@
-// The one accounts tree: the Accounts side bar, an agent's switcher and the
-// limit card's select draw the same component (extension/media/account-tree.js). Here: the
-// switcher's "Switch to" lists only the task's allowed set, its off accounts dimmed with why,
-// and a pick moves the task; "This agent may use" has a checkbox per group and account, a group's
-// taking the whole group; every group and account row has its checkbox, no "on"/"off" words; and
-// the side bar's own rows (AccountsProvider.rows, the native tree's items) draw with the same
-// component: checkbox, chevron, menu and drag.
+// The one accounts tree: the Accounts side bar, an agent's account picker and the limit card's
+// select draw the same component (extension/media/account-tree.js). Here: the picker is ONE list,
+// every group and account as the Accounts view lists them; a checkbox is the group's or the
+// account's own switch; an account that can't be picked is disabled and says why on its row; the
+// open picker redraws in place when something changes, stays open until the switch is made and
+// shows why the daemon refused one; and the side bar's own rows (AccountsProvider.rows) draw with
+// the same component: checkbox, chevron, menu and drag.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -17,61 +17,118 @@ try {
   const { window } = dom;
   for (const name of ['ui.js', 'logos.js', 'account-groups-text.js', 'account-tree.js']) window.eval(media(name));
   const doc = window.document;
+  const Tree = window.OverseerAccountTree;
   const sent = [];
+  const send = a => sent.push(JSON.parse(JSON.stringify(a)));
   const menu = {
-    groups: [{ id: 'personal', name: 'Personal', enabled: true }, { id: 'work', name: 'Work', enabled: true }, { id: 'client', name: 'Client', enabled: true }],
-    taskGroups: ['work', 'personal'], taskAccounts: null, startGroup: 'work',
+    groups: [{ id: 'personal', name: 'Personal', enabled: true }, { id: 'work', name: 'Work', enabled: true }, { id: 'client', name: 'Client', enabled: false }],
     accounts: [
-      { id: 'w-a', name: 'Claude A', provider: 'anthropic', group_id: 'work', enabled: true, usable: true, why: '', current: true, started: true },
-      { id: 'w-b', name: 'Claude B', provider: 'anthropic', group_id: 'work', enabled: true, usable: true, why: '' },
+      { id: 'p-a', name: 'Claude A', provider: 'anthropic', group_id: 'personal', enabled: true, usable: false, why: 'Not signed in', current: true },
+      { id: 'p-d', name: 'ChatGPT D', provider: 'openai', group_id: 'personal', enabled: true, usable: false, why: 'Not signed in' },
+      { id: 'w-b', name: 'Claude B', provider: 'anthropic', group_id: 'work', enabled: true, usable: true, why: '', account: { plan: 'Max', email: 'sam@work.example' } },
       { id: 'w-c', name: 'ChatGPT C', provider: 'openai', group_id: 'work', enabled: false, usable: false, why: 'Off' },
-      { id: 'p-d', name: 'ChatGPT D', provider: 'openai', group_id: 'personal', enabled: true, usable: false, why: 'signed out' },
-      { id: 'c-e', name: 'Claude E', provider: 'anthropic', group_id: 'client', enabled: true, usable: true, why: '' },
+      { id: 'c-e', name: 'Claude E', provider: 'anthropic', group_id: 'client', enabled: true, usable: false, why: 'Client is off' },
     ],
   };
   const anchor = doc.createElement('button'); doc.body.append(anchor);
-  window.OverseerAccountTree.taskMenu(anchor, menu, a => sent.push(JSON.parse(JSON.stringify(a))), { style: 'short', idPrefix: 'agent-menu' });
-  const box = doc.querySelector('.atree-popup');
-  const trees = [...box.querySelectorAll('.atree')];
-  assert.deepEqual([...box.querySelectorAll('.menu-head')].map(h => h.textContent), ['Switch to', 'This agent may use']);
+  const open = (m = menu) => Tree.taskMenu(anchor, m, send, { style: 'short', idPrefix: 'agent-menu', owner: 'test', run: 'r1' });
+  open();
+  const box = () => doc.querySelector('.atree-popup');
   const read = t => [...t.querySelectorAll('.atree-row')].map(r => `${'  '.repeat(Number(r.getAttribute('aria-level')) - 1)}${r.querySelector('.atree-check') ? (r.querySelector('.atree-check').getAttribute('aria-checked') === 'true' ? '[x] ' : '[ ] ') : ''}${r.querySelector('.atree-label').textContent}${r.querySelector('.plan-tag') ? ` [${r.querySelector('.plan-tag').textContent}]` : ''}${r.querySelector('.atree-desc') ? ' | ' + r.querySelector('.atree-desc').textContent : ''}${r.querySelector('.account-email') ? ` <${r.querySelector('.account-email').textContent}>` : ''}${r.classList.contains('pickable') ? ' [pick]' : ''}${r.getAttribute('aria-selected') === 'true' ? ' *' : ''}${r.classList.contains('dim') ? ' (dim)' : ''}`);
-  assert.deepEqual(read(trees[0]), [
+  const pick = id => doc.getElementById('agent-menu-switch-' + id);
+
+  // One list: no second section, no "This agent may use".
+  assert.deepEqual([...box().querySelectorAll('.menu-head')].map(h => h.textContent), ['Switch to']);
+  assert.equal(box().querySelectorAll('.atree').length, 1, 'one tree');
+  assert.ok(!/may use/i.test(box().textContent), box().textContent);
+  assert.deepEqual(read(box()), [
     '[x] Personal',
     '  ChatGPT',
-    '    [x] ChatGPT D | signed out (dim)',
+    '    [x] ChatGPT D | Not signed in (dim)',
+    '  Claude',
+    '    [x] Claude A | This agent\'s account · Not signed in * (dim)',
     '[x] Work',
     '  ChatGPT',
-    '    [ ] ChatGPT C (dim)',
+    '    [ ] ChatGPT C | Turned off (dim)',
     '  Claude',
-    '    [x] Claude A | runs on it now *',
-    '    [x] Claude B [pick]',
-  ], 'Switch to: the allowed set only (no Client), off dimmed, why for what a checkbox can\'t say');
-  assert.deepEqual(read(trees[1]).filter(r => !/^ {2}\S/.test(r)), read(trees[1]).filter(r => !/^ {2}\S/.test(r)));
-  assert.deepEqual(read(trees[1]), ['[x] Personal', '[x] Work', '[ ] Client'], 'This agent may use: every group with its checkbox, folded at first');
-  trees[1].querySelector('.atree-row[data-row="group:client"] .atree-twistie').click();
-  const unfolded = read([...box.querySelectorAll('.atree')][1]);
-  assert.ok(unfolded.some(r => /^ {4}\[ \] Claude E/.test(r)), unfolded);
-  assert.ok(read(trees[1]).some(r => /^\[x\] Work$/.test(r)), read(trees[1]));
-  assert.equal(doc.querySelector('.atree-popup .atree-row[aria-level="1"] .atree-check').getAttribute('aria-disabled'), null);
-  // Ticking Client takes the whole group.
-  [...[...box.querySelectorAll('.atree')][1].querySelectorAll('.atree-row[aria-level="1"]')].find(r => r.querySelector('.atree-label').textContent === 'Client').querySelector('.atree-check').click();
-  assert.deepEqual(sent.pop(), { action: 'groups', groups: ['work', 'personal', 'client'] });
-  // The starting group can't be left out.
-  const work = [...doc.querySelectorAll('.atree-popup .atree')][1].querySelectorAll('.atree-row[aria-level="1"]');
-  assert.equal([...work].find(r => r.querySelector('.atree-label').textContent === 'Work').querySelector('.atree-check').getAttribute('aria-disabled'), 'true');
-  // An account's switch in "Switch to" is its own on/off.
+    '    [x] Claude B [Max] <sam@work.example> [pick]',
+    '[ ] Client (dim)',
+    '  Claude',
+    '    [x] Claude E | Client is off (dim)',
+  ], 'every group and account, as the Accounts view lists them; what can\'t be picked says why');
+
+  // A row that can't be picked is disabled, and a click on it switches nothing.
+  for (const id of ['p-d', 'p-a', 'w-c', 'c-e']) assert.equal(pick(id).getAttribute('aria-disabled'), 'true', id);
+  assert.equal(pick('w-b').getAttribute('aria-disabled'), null);
+  pick('p-d').click();
+  assert.equal(sent.length, 0, 'a disabled account does nothing');
+  assert.equal(doc.activeElement, pick('p-d'), 'the click lands on the row that says why');
+
+  // A group's checkbox is the group's own switch: everything in it is off at once, here too.
+  const kept = pick('w-b');
+  doc.querySelector('.atree-popup .atree-row[data-row="group:work"] .atree-check').click();
+  assert.deepEqual(sent.pop(), { action: 'enable', kind: 'group', id: 'work', enabled: false });
+  assert.deepEqual(read(box()).slice(5, 10), [
+    '[ ] Work (dim)',
+    '  ChatGPT',
+    '    [ ] ChatGPT C | Turned off (dim)',
+    '  Claude',
+    '    [x] Claude B [Max] | Work is off <sam@work.example> (dim)',
+  ], 'turning the group off disables its accounts in the open picker');
+  assert.equal(pick('w-b'), kept, 'redrawn in place: the row keeps its element');
+  pick('w-b').click();
+  assert.equal(sent.length, 0);
+
+  // The daemon's newer state redraws the open picker in place: the group back on, a sign-in.
+  const next = JSON.parse(JSON.stringify(menu));
+  next.accounts[1] = { ...next.accounts[1], usable: true, why: '' };
+  Tree.taskMenuUpdate(next, { owner: 'test', run: 'r1' });
+  assert.equal(box().querySelectorAll('.atree').length, 1);
+  assert.ok(pick('p-d').classList.contains('pickable') && !pick('p-d').querySelector('.atree-desc'), 'signed in now: it can be picked');
+  assert.ok(pick('w-b').classList.contains('pickable'));
+  Tree.taskMenuUpdate(next, { owner: 'someone-else', run: 'r1' });
+  assert.ok(box(), 'another surface\'s update leaves it alone');
+
+  // An account's checkbox is its own switch.
   doc.querySelector('.atree-popup .atree-row[data-row="profile:w-c"] .atree-check').click();
   assert.deepEqual(sent.pop(), { action: 'enable', kind: 'account', id: 'w-c', enabled: true });
-  // Picking Claude B switches the task; a dimmed account is not picked.
-  doc.getElementById('agent-menu-switch-p-d').click();
-  assert.equal(sent.length, 0, 'a dimmed account does nothing');
-  doc.getElementById('agent-menu-switch-w-b').click();
+
+  // A pick asks for the switch and waits: the picker stays open and says so on the row.
+  pick('w-b').click();
   assert.deepEqual(sent.pop(), { action: 'switch', profile: 'w-b' });
-  assert(!doc.querySelector('.atree-popup'), 'a pick closes the switcher');
-  // No "Overseer may switch accounts": the allowed groups and accounts are the
-  // task's only control; with Continuity on Overseer moves any task inside them.
-  window.OverseerAccountTree.taskMenu(anchor, menu, a => sent.push(JSON.parse(JSON.stringify(a))), { idPrefix: 'agent-menu' });
-  assert(!doc.getElementById('agent-menu-may-switch') && !/may switch/i.test(doc.querySelector('.atree-popup').textContent), 'no may-switch tick');
+  assert.ok(box(), 'open until the switch is made');
+  assert.equal(pick('w-b').querySelector('.atree-desc').textContent, 'Switching…');
+  pick('p-d').click();
+  assert.equal(sent.length, 0, 'one switch at a time');
+
+  // Refused: the reason, in plain words, in the picker; the rows can be picked again.
+  const Words = window.AccountGroupsText;
+  Tree.taskMenuResult({ runId: 'r1', ok: false, refused: Words.switchRefusal({ code: 'agent_working', message: 'raw daemon text' }) });
+  const note = box().querySelector('.atree-note');
+  assert.equal(note.hidden, false);
+  assert.equal(note.textContent, 'This agent is still working. Stop it first.');
+  assert.equal(note.getAttribute('role'), 'alert');
+  assert.ok(pick('w-b').classList.contains('pickable'));
+  assert.equal(Words.switchRefusal({ code: 'account_group_off', data: { group: 'Work' }, message: 'x' }), 'Work is off');
+  assert.equal(Words.switchRefusal({ code: 'account_off', data: { account: 'Claude B' } }), 'Claude B is turned off');
+  assert.equal(Words.switchRefusal({ code: 'account_signed_out', data: { account: 'Claude B' } }), 'Claude B is not signed in');
+  assert.equal(Words.switchRefusal(new Error('database is locked')), 'Overseer could not switch this agent\'s account', 'never the raw error');
+
+  // Made: the picker closes. So does one whose agent now runs on the account asked for.
+  pick('w-b').click();
+  assert.equal(box().querySelector('.atree-note').hidden, true, 'a new try clears the refusal');
+  Tree.taskMenuResult({ runId: 'r1', ok: true });
+  assert.ok(!box(), 'the switch closes the picker');
+  open();
+  pick('w-b').click(); sent.pop();
+  const moved = JSON.parse(JSON.stringify(menu));
+  moved.accounts[0].current = false; moved.accounts[2].current = true;
+  Tree.taskMenuUpdate(moved, { owner: 'test', run: 'r1' });
+  assert.ok(!box(), 'the agent is on that account now');
+  // Its owner shows another agent: the picker goes.
+  open();
+  Tree.taskMenuUpdate(menu, { owner: 'test', run: 'r2' });
+  assert.ok(!box());
 
   // The side bar: the native tree's own rows (AccountsProvider.rows) in the same component.
   class TreeItem { constructor(label, collapsibleState) { this.label = label; this.collapsibleState = collapsibleState; } }
@@ -131,7 +188,7 @@ try {
   assert.ok(rowOf('system-claude').querySelector('.atree-main > .atree-line > .plan-tag') && rowOf('system-claude').querySelector('.atree-main > .atree-line > .account-email'), 'the first line keeps the label, plan chip and email');
   assert.match(rowOf('p-c').getAttribute('aria-label'), /5 hours 100% used, week 41% used/);
   assert.ok(!/ · |free/i.test(rowOf('p-c').textContent + rowOf('p-g').textContent), 'no separator dots, no "free"');
-  console.log('the one accounts tree: the switcher, This agent may use, and the side bar draw the same component PASS');
+  console.log('the one accounts tree: the one-list picker and the side bar draw the same component PASS');
 } finally {
   dom.window.close();
 }

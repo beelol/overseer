@@ -409,7 +409,6 @@ Rows marked **Standalone candidate** remain parity targets and are not commands 
 | `overseer.accountGroupOff` | Turn Group Off | | In the terminal: Accounts (`A`), then `g` on any account of the group |
 | `overseer.toggleAccountGroup` | Turn Account Group On or Off | | In the terminal: Accounts (`A`), then `g` on any account of the group |
 | `overseer.moveAccountToGroup` | Move to Group… | | In the terminal: Accounts (`A`), then `m` moves the account to the next group, with a second `m` to confirm out of a group that is off |
-| `overseer.newTasksCanUse` | New Tasks Can Use… | | A setting asked on the Mac when the second group is made, changed there or on the phone |
 | `overseer.turnAccountOff` | Turn Account Off | | In the terminal: Accounts (`A`), then `o` |
 | `overseer.turnAccountOn` | Turn Account On | | In the terminal: Accounts (`A`), then `o` |
 | `overseer.autoUsage` | Auto Usage… | | Auto Mode's usage view is VS Code's (docs/rfcs/auto-mode.md) |

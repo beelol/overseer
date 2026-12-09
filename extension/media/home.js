@@ -703,34 +703,6 @@
     // redraws the layout from the rows themselves.
     new MutationObserver(refreshVisibility).observe(list, { childList: true, attributes: true, subtree: true, attributeFilter: ['hidden', 'class'] });
 
-    // "Should your tasks use all available groups?" (AC-326): asked once, here, when a second group
-    // exists and the owner has not answered; two choices with what each means, Yes first and chosen.
-    let question = null;
-    function renderQuestion() {
-      const state = getState(), G = window.AccountGroupsText;
-      const ask = G && (state.accountGroups || []).length > 1 && state.accountGroupSettings && state.accountGroupSettings.new_tasks_asked === false;
-      if (!ask) { question?.remove(); question = null; return; }
-      if (question) return;
-      const q = G.newTasksQuestion();
-      question = el('div', 'groups-question-scrim'); question.id = 'groups-question';
-      const box = el('form', 'groups-question'); box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); box.setAttribute('aria-labelledby', 'groups-question-title');
-      const title = el('h2', 'groups-question-title', q.text); title.id = 'groups-question-title';
-      const options = el('div', 'groups-question-options'); options.setAttribute('role', 'radiogroup');
-      for (const o of q.options) {
-        const label = el('label', 'groups-question-option');
-        const input = document.createElement('input'); input.type = 'radio'; input.name = 'new-tasks'; input.value = o.value; input.checked = o.value === 'all_on'; input.id = 'groups-question-' + o.value;
-        const words = el('span', 'groups-question-words'); words.append(el('span', 'groups-question-label', o.label), el('span', 'groups-question-hint', o.hint));
-        label.append(input, words); options.append(label);
-      }
-      const ok = el('button', 'btn primary groups-question-ok', 'OK'); ok.type = 'submit'; ok.id = 'groups-question-ok';
-      const foot = el('div', 'groups-question-foot'); foot.append(el('span', 'groups-question-later', 'You can change this later in Accounts.'), ok);
-      box.append(title, options, foot);
-      box.addEventListener('submit', e => { e.preventDefault(); const v = box.querySelector('input[name="new-tasks"]:checked')?.value || 'all_on'; post({ type: 'newTasksAnswer', value: v }); question?.remove(); question = null; });
-      question.append(box);
-      document.body.append(question);
-      ok.focus();
-    }
-
     function renderAccount() {
       const state = getState(), a = state.overseerAccount;
       const model = (state.overseerModel && state.overseerModel.label) || 'Default model';
@@ -962,7 +934,7 @@
       /** What each agent is doing right now (its last tool or words), for the working stage. */
       activity(map) { activity = map || {}; renderStages(); },
       /** The daemon's state changed (runs, Needs you). */
-      state() { renderNeeds(); fold(); renderStages(); renderAccount(); renderQuestion(); },
+      state() { renderNeeds(); fold(); renderStages(); renderAccount(); },
       plain,
     };
   }

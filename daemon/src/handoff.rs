@@ -171,7 +171,7 @@ fn clip(s: &str, max: usize) -> String {
 // ------------------------------------------------------------------ parking a run
 
 /// Whether Overseer, with Continuity on, would send this run's next turn to another account by
-/// itself for a usage limit: an account of the same agent (provider) inside the task's allowed set
+/// itself for a usage limit: an account of the same agent (provider) that is on
 /// that keeps its permission mode. With none available, the limit card shows.
 fn continuity_would_move(d: &Daemon, run: &Run) -> bool {
     continuity::settings().enabled && next_account_target(d, run).is_some()
@@ -200,7 +200,7 @@ fn signed_out_moves(d: &Daemon, run: &Run) -> bool {
 
 /// The account Overseer sends a task's next turn to when its account reached its usage limit, with
 /// Continuity on: another account of the same agent (the same provider and
-/// harness family), inside the task's allowed set, usable, signed in, best first, in the same
+/// harness family), on, usable, signed in, best first, in the same
 /// permission mode. Never another agent: a task changes agent only when it starts (Auto routing).
 pub fn same_agent_target(d: &Daemon, run: &Run) -> Option<Target> {
     let provider = provider_for_run(run);
@@ -647,7 +647,7 @@ pub fn failover_targets_with(d: &Daemon, run: &Run, status: &Status, offer_gemin
 
 /// Where Overseer may move a task whose own account can't be used now (AC-322, owner decision
 /// "Overseer may switch a task across harnesses in Continuity's order"): its own provider's other
-/// accounts first, then Continuity's provider order, each by quota left, only inside its groups.
+/// accounts first, then Continuity's provider order, each by quota left, only accounts that are on.
 /// Gemini only when the owner put it in that order, as for failover.
 pub fn switch_targets(d: &Daemon, run: &Run) -> Vec<Target> {
     let status = continuity::status();
@@ -708,7 +708,7 @@ fn targets_in_order(d: &Daemon, run: &Run, status: Option<&Status>, same_provide
             if run.profile_id.as_deref() == Some(p.id.as_str()) {
                 continue;
             }
-            if why_not(d, run, &p.id, &settings, &exhausted_profiles).is_none() {
+            if why_not(d, &p.id, &settings, &exhausted_profiles).is_none() {
                 let usage = d.account_usage(&p.id).unwrap_or(Value::Null);
                 let used = usage["windows"].as_array().map(|w| {
                     w.iter()
@@ -823,27 +823,20 @@ fn left_accounts(conn: &rusqlite::Connection, run: &Run) -> std::collections::Ha
 /// - `out_of_usage` / `signed_out`: the run already left it for that, and it has not come back
 ///   (`left_accounts`);
 /// - `account_off` / `group_off`: it, or its group, is off (AC-312, AC-324);
-/// - `not_allowed`: outside the task's allowed groups (an agent's task only; Overseer's own chat
-///   follows the global switches only, AC-323);
 /// - `signed_out`: its harness says it is not signed in. An off account's sign-in is not read.
-fn why_not(d: &Daemon, run: &Run, profile_id: &str, settings: &continuity::Settings, left: &std::collections::HashMap<String, &'static str>) -> Option<&'static str> {
+fn why_not(d: &Daemon, profile_id: &str, settings: &continuity::Settings, left: &std::collections::HashMap<String, &'static str>) -> Option<&'static str> {
     if !settings.allows_profile(profile_id) {
         return Some("continuity_off");
     }
     if let Some(why) = left.get(profile_id) {
         return Some(why);
     }
-    // Only accounts this task may move to: usable, and in its groups (AC-315, AC-322), chosen
-    // here so nothing is picked that the check would then refuse.
+    // Only accounts that are on (AC-315), chosen here so nothing is picked that the check would
+    // then refuse.
     {
         let store = d.store.lock().unwrap();
         if let Ok(Some(refused)) = crate::account_groups::refusal(&store.conn, profile_id) {
             return Some(if refused.data["reason"] == "account_off" { "account_off" } else { "group_off" });
-        }
-        if !crate::account_groups::is_overseer_run(&store.conn, &run.id)
-            && !crate::account_groups::usable_for_task(&store.conn, &run.task_id, profile_id)
-        {
-            return Some("not_allowed");
         }
     }
     if !d.profile_status(profile_id).map(|s| s["logged_in"] == true).unwrap_or(false) {
@@ -872,7 +865,7 @@ pub fn unavailable_accounts(d: &Daemon, run: &Run) -> Vec<Value> {
             }
             // Every check passed and still no target: its harness can't keep the chat's mode, or
             // its provider can't be reached (Continuity's own check). Neither is the account's.
-            let Some(why) = why_not(d, run, &p.id, &settings, &left) else { continue };
+            let Some(why) = why_not(d, &p.id, &settings, &left) else { continue };
             let label = crate::account_groups::words_for(&d.store.lock().unwrap().conn, &p.id);
             out.push(json!({"profile_id": p.id, "account": label, "harness": harness, "why": why}));
         }
@@ -1212,11 +1205,11 @@ fn account_words(d: &Daemon, t: &Target) -> String {
 
 /// The local model that would take the work, or why none can.
 pub fn local_target(d: &Arc<Daemon>, run: &Run) -> Result<Target> {
-    // Local models are an account in a group (AC-325): a task goes local only to local models in
-    // a group that is on and allowed for it; otherwise it waits, and says why.
+    // Local models are an account in a group (AC-325): a task goes local only while they and
+    // their group are on; otherwise it waits, and says why.
     {
         let store = d.store.lock().unwrap();
-        crate::account_groups::require_local_allowed(&store.conn, &run.task_id, opencode_bridge::LOCAL_PROFILE)
+        crate::account_groups::require_usable(&store.conn, opencode_bridge::LOCAL_PROFILE)
             .map_err(|e| anyhow!("local models can't take over: {e}"))?;
     }
     let settings = continuity::settings();
@@ -1650,11 +1643,9 @@ fn switch_in_place(d: &Arc<Daemon>, run: &Run, target: &Target, reason: &str, by
     }
     {
         let store = d.store.lock().unwrap();
-        // The same checks as a move to a successor (AC-312, AC-314, AC-322).
-        if owner || reason == "account_group_off" {
-            crate::account_groups::require_owner_move(&store.conn, &run.task_id, to)?;
-        } else {
-            crate::account_groups::require_switch_allowed(&store.conn, &run.task_id, to)?;
+        // The same checks as a move to a successor (AC-312, AC-314).
+        if !(owner || reason == "account_group_off") {
+            crate::account_groups::require_switch_allowed(&store.conn, to)?;
         }
         crate::account_groups::require_usable(&store.conn, to)?;
         crate::account_selection::require_profile(&store.conn, &run.task_id, Some(to))?;
@@ -1748,26 +1739,20 @@ fn handoff_checked(
     {
         let store = d.store.lock().unwrap();
         // An agent keeps its account (AC-315). The owner's own choice may move it to any usable
-        // account in its groups; Overseer (failover, Continuity, Auto) only when the task allows
-        // it, and only within its groups (AC-322); going local, only to local models in a group
-        // that is on and allowed for it, with no switch permission (AC-325); returning to its own
-        // account, within its groups. Overseer's own conversation follows Continuity onto any
+        // account that is on; Overseer (failover, Continuity, Auto) only with Continuity on
+        // (AC-322); going local, only to local models in a group that is on (AC-325); returning
+        // to its own account, while it is on. Overseer's own conversation follows Continuity onto any
         // account that is on and whose group is on; "Use:" never limits it (AC-321, AC-323).
         let owner = reason == "user" || OWNER_MOVE.with(|owner| owner.get());
         let switching = target.profile_id.is_some() && target.profile_id != predecessor.profile_id;
         let overseer = crate::account_groups::is_overseer_run(&store.conn, &predecessor.id);
-        let task = &predecessor.task_id;
         if let Some(pid) = target.profile_id.as_deref() {
             if overseer {
                 crate::account_groups::require_run_usable(&store.conn, &predecessor.id, pid)?;
-            } else if target.to == "local" {
-                crate::account_groups::require_local_allowed(&store.conn, task, pid)?;
-            } else if owner || reason == "back_online" || reason == "account_group_off" || !switching {
-                // The owner's choice, a return to its own account, or a lost account moving inside
-                // the allowed set (AC-314): only the allowed set and the switches decide.
-                crate::account_groups::require_owner_move(&store.conn, task, pid)?;
-            } else {
-                crate::account_groups::require_switch_allowed(&store.conn, task, pid)?;
+            } else if target.to != "local" && !owner && reason != "back_online" && reason != "account_group_off" && switching {
+                // Overseer's own move needs Continuity on; the owner's choice, a return to its own
+                // account and a lost account's move (AC-314) need only the switches.
+                crate::account_groups::require_switch_allowed(&store.conn, pid)?;
             }
             // And the account it moves to must be usable (AC-312).
             crate::account_groups::require_usable(&store.conn, pid)?;
@@ -2707,7 +2692,7 @@ fn pass(d: &Arc<Daemon>) -> Result<()> {
             }
             continue;
         }
-        // A wait on an account that is now off moves inside the allowed set, or the task fails with
+        // A wait on an account that is now off moves to an account that is on, or the task fails with
         // "Not allowed to use this account" and
         // waits for the owner (AC-314, AC-319); it is never retried by itself.
         if let Some(pid) = run.profile_id.as_deref() {
@@ -2786,8 +2771,8 @@ fn pass(d: &Arc<Daemon>) -> Result<()> {
         let signed_out = wait.kind == "signed_out";
         let automatic = auto_recovery_target(d, &run, &wait)?;
         let degraded = status.state == Conn::Degraded && !status.acts_offline;
-        // A usage limit: Overseer sends the next turn to another account of the same agent inside
-        // the task's allowed set, never to another agent; with none available the
+        // A usage limit: Overseer sends the next turn to another account of the same agent that
+        // is on, never to another agent; with none available the
         // task waits on its limit card. A provider that can't be reached: another provider's
         // account is offered, never taken by itself (a task changes agent only when it starts).
         // The daemon's own runs (Overseer's conversation, a watcher) follow Continuity whenever it
@@ -2820,7 +2805,7 @@ fn pass(d: &Arc<Daemon>) -> Result<()> {
             (Some(Some(t)), _, _) => Some(t.clone()),
             (Some(None), _, _) => {
                 note = Some(
-                    "no route inside this task's allowed accounts and current resource limits"
+                    "no route among the accounts that are on and current resource limits"
                         .into(),
                 );
                 None
@@ -3064,8 +3049,7 @@ fn account_ready(d: &Daemon, task: &str, target: &Target, status: &Status) -> bo
     };
     {
         let store = d.store.lock().unwrap();
-        if crate::account_groups::require_owner_move(&store.conn, task, pid).is_err()
-            || crate::account_groups::require_usable(&store.conn, pid).is_err()
+        if crate::account_groups::require_usable(&store.conn, pid).is_err()
             || at_limit(&store.conn, task, now()).contains(pid)
         {
             return false;
@@ -3090,9 +3074,9 @@ fn way_back_target(d: &Daemon, run: &Run, status: &Status) -> Option<Target> {
     targets_in_order(d, &first, Some(status), true, false)
         .into_iter()
         .filter(|t| t.to == provider)
-        // Another account only when the task lets Overseer switch its account (AC-322).
+        // Another account only while Overseer may switch accounts by itself (Continuity on).
         .filter(|t| t.profile_id.as_deref().is_some_and(|pid|
-            crate::account_groups::require_switch_allowed(&d.store.lock().unwrap().conn, &run.task_id, pid).is_ok()))
+            crate::account_groups::require_switch_allowed(&d.store.lock().unwrap().conn, pid).is_ok()))
         .find(|t| account_ready(d, &run.task_id, t, status))
 }
 
@@ -3642,9 +3626,9 @@ mod tests {
 }
 
 /// AC-314: a task whose own account can't be used now (it, or its group, turned off) moves by
-/// itself to another account in its allowed set that is on, in Continuity's order across
+/// itself to another account that is on, in Continuity's order across
 /// harnesses and by quota left; the chat says from which account to which and why. Losing an
-/// account needs no switch permission: the allowed set is the owner's.
+/// account needs no switch permission: the switches are the owner's.
 /// `None` when no allowed account is on: the task then fails with "Not allowed to use this
 /// account".
 /// Overseer's own reply when its account is off (AC-323): with Continuity or Auto routing on, the
@@ -3658,15 +3642,8 @@ pub fn switch_overseer(d: &Arc<Daemon>, run: &Run) -> Result<Option<Run>> {
     Ok(Some(handoff(d, run, &target, "account_group_off")?))
 }
 
-/// Why a task that lost its account could not go on by itself (AC-314): nothing else it may use is
-/// on. Moves keep Overseer's mode on every harness (AC-328), so none is ever refused for loosening
-/// how the task asks, and nothing is offered instead.
-pub fn lost_account_why(d: &Daemon, run: &Run) -> String {
-    let store = d.store.lock().unwrap();
-    let groups: Vec<String> = crate::account_groups::switch_groups(&store.conn, &run.task_id).unwrap_or_default().iter()
-        .filter_map(|g| crate::account_groups::groups(&store.conn).ok()?.into_iter().find(|x| &x.id == g).map(|x| x.name)).collect();
-    format!("No other account this task may use{} is on.", if groups.is_empty() { String::new() } else { format!(" (in {})", groups.join(" or ")) })
-}
+/// Why a task that lost its account could not go on by itself (AC-314): nothing else is on.
+pub const LOST_ACCOUNT_WHY: &str = "No other account this task may use is on.";
 
 pub fn switch_lost_account(d: &Arc<Daemon>, run: &Run) -> Result<Option<Run>> {
     let Some(from) = run.profile_id.clone() else { return Ok(None) };

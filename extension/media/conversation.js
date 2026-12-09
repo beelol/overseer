@@ -180,7 +180,7 @@
       const style = document.body && document.body.dataset.accountsTree === 'full' ? 'full' : 'short';
       const choices = card.limit && card.offers && !card.closed && words ? words.limitChoices(card.choices || choicesFromOffers(card.offers, this.harness), style) : undefined;
       // No allowed account is available: one card, with when the limit resets and
-      // the four choices, the wait for the reset first, never a second "waiting" card beside it.
+      // the three choices, the wait for the reset first, never a second "waiting" card beside it.
       if (choices && !choices.next && card.choices) return this.renderNoneFree(card, choices);
       // A limit reads as the account's limit, however the harness classed it (its words say "usage limit").
       const title = card.limit ? ERROR_TITLES.quota : [...card.classes].map(c => ERROR_TITLES[c]).find(Boolean) || 'Error';
@@ -243,9 +243,7 @@
      * The one usage-limit card when no account the task may use is available: it
      * says so and when the limit resets, and offers, in this order, waiting for the reset (the
      * default: Overseer retries then), running it now on another signed-in account (the one
-     * accounts tree as a select, accounts outside the task's groups too; picking one allows it for
-     * this task), allowing another group, or a local model. The harness's exact words stay one
-     * click away.
+     * accounts tree as a select), or a local model. The harness's exact words stay one click away.
      */
     renderNoneFree(card, choices) {
       const e = card.el, W = window.AccountGroupsText;
@@ -256,7 +254,7 @@
       const resetsAt = card.resetsAt;
       const retryAt = card.scheduled || (card.parked && card.parked.retryAt) || undefined;
       const said = W.noneFreeWords({ account: choices.current, resetClock: resetsAt ? resetClock(resetsAt) : card.resetsText || '', retryClock: retryAt ? resetClock(retryAt) : '',
-        free: choices.free, groups: choices.groups, scheduled: !!(card.parked || card.scheduled) });
+        free: choices.free, scheduled: !!(card.parked || card.scheduled) });
       e.title = said.title;
       const head = el('div', 'error-head'); head.append(ui.icon('watch', 'sm'), el('strong', null, said.title));
       const parts = [head, el('div', 'text', said.text)];
@@ -280,11 +278,9 @@
       choice('wait', 'clock', said.wait, () => { if (!said.wait.selected && resetsAt && resetsAt > Date.now()) act('retry_at', { at_ms: resetsAt }); });
       choice('now', 'account', said.now, b => window.OverseerAccountTree.popup(b, [{ rows: choices.rows, label: 'Accounts to run it on',
         idFor: r => (r.kind === 'account' ? `limit-pick-${r.data.account}` : undefined),
-        onPick: r => act('continue', { profile: r.data.account, harness: r.data.harness, ...(choices.outside(r.data.account) ? { allow: true } : {}) }),
+        onPick: r => act('continue', { profile: r.data.account, harness: r.data.harness }),
         onCheck: (r, enabled) => this.opts.post(r.kind === 'group' ? { type: 'accountEnabled', runId: card.run, kind: 'group', id: r.data.group, enabled } : { type: 'accountEnabled', runId: card.run, kind: 'account', id: r.data.account, enabled }) }],
         { label: 'Accounts to run it on', returnFocus: b, avoid: e }), { more: 'tree' });
-      choice('group', 'organization', said.group, b => ui.menu(b, [{ head: 'Let this agent use' }, ...choices.groups.map(g => ({ id: `limit-group-${g.id}`, label: g.name, icon: 'folder-opened',
-        disabled: !g.enabled, why: g.enabled ? undefined : `${g.name} is off`, run: () => act('allow_group', { group: g.id }) }))], { label: 'Allow another group' }), { more: 'menu' });
       choice('local', 'server', said.local, () => { card.pending = true; this.renderError(card); this.opts.post({ type: 'continuity', action: 'handoff', to: 'local' }); setTimeout(() => { if (card.pending) { card.pending = false; this.renderError(card); } }, 5000); });
       parts.push(list);
       const row = el('div', 'limit-actions');

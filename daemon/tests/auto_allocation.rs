@@ -510,11 +510,10 @@ fn ac312_an_auto_worker_never_starts_on_an_account_that_is_off() {
         id
     };
     let (a, b) = (profile("alpha"), profile("beta"));
-    // Alpha sits in a group of its own that the parent task may use (new tasks may use every
-    // group that is on); first that group goes off (AC-312), then alpha itself (AC-324).
+    // Alpha sits in a group of its own; first that group goes off (AC-312), then alpha itself
+    // (AC-324).
     let off_group = d.call("account_group.add", json!({"name": "Off"}))["group"]["id"].as_str().unwrap().to_string();
     d.call("account.move", json!({"id": a, "group_id": off_group}));
-    d.call("account_group.new_tasks.set", json!({"value": "all_on"}));
     // A parent of its own for each kind of off: a parent's first dispatch fixes its accounts.
     for kind in ["group", "account"] {
         d.call("account_group.set_enabled", json!({"id": off_group, "enabled": true}));

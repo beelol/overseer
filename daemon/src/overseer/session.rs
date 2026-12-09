@@ -2625,9 +2625,8 @@ impl Daemon {
         !by.starts_with("the ") && !matches!(by, "overseer" | "daemon" | "auto")
     }
 
-    /// `by_owner`: the owner's own choice, which may move the task to any usable account in its
-    /// groups; otherwise Overseer's, which needs the task's switch
-    /// permission too (AC-322).
+    /// `by_owner`: the owner's own choice, which may move the task to any account that is on;
+    /// otherwise Overseer's, which needs Continuity on too.
     pub(crate) fn continue_run(self: &Arc<Self>, a: &Value, title: &str, by_owner: bool) -> Result<(crate::store::Run, String)> {
         let agent = a["agent"].as_str().unwrap_or("");
         let run = self.run(agent)?;
@@ -2635,11 +2634,11 @@ impl Daemon {
             Some(p) => Some(self.store.lock().unwrap().profiles()?.into_iter().find(|x| x.id == p || x.name.eq_ignore_ascii_case(p)).ok_or_else(|| anyhow!("there is no account named {p}"))?),
             None => None,
         };
-        // An account the task may not use is refused first, with the check's own words (AC-322).
+        // An account that is off is refused first, with the check's own words (AC-312).
         if let Some(p) = &profile {
             let store = self.store.lock().unwrap();
-            if by_owner { crate::account_groups::require_owner_move(&store.conn, &run.task_id, &p.id)?; }
-            else { crate::account_groups::require_switch_allowed(&store.conn, &run.task_id, &p.id)?; }
+            if by_owner { crate::account_groups::require_usable(&store.conn, &p.id)?; }
+            else { crate::account_groups::require_switch_allowed(&store.conn, &p.id)?; }
         }
         // A turn Continuity holds (a usage limit, a lost connection) is not working: its turn goes
         // again on the account chosen (the limit card's choices).
@@ -2660,15 +2659,16 @@ impl Daemon {
                 bail!("the account {} is a {} account, not {}", p.name, p.harness, crate::handoff::harness_name(&harness));
             }
             if self.profile_status(&p.id)?["logged_in"] == false {
-                bail!("the account {} is signed out", p.name);
+                return Err(crate::server::ProtoError::new("account_signed_out", format!("the account {} is signed out", p.name))
+                    .with_data(json!({"profile_id": p.id, "account": p.name})).into());
             }
         }
         let model = a["model"].as_str().filter(|m| !m.is_empty()).map(str::to_string);
         if let Some(p) = &profile {
-            // Refused before anything starts, with the check's own words (AC-312, AC-322).
+            // Refused before anything starts, with the check's own words (AC-312).
             let store = self.store.lock().unwrap();
-            if by_owner { crate::account_groups::require_owner_move(&store.conn, &run.task_id, &p.id)?; }
-            else { crate::account_groups::require_switch_allowed(&store.conn, &run.task_id, &p.id)?; }
+            if by_owner { crate::account_groups::require_usable(&store.conn, &p.id)?; }
+            else { crate::account_groups::require_switch_allowed(&store.conn, &p.id)?; }
         }
         let target = crate::handoff::overseer_target(self, &run, &harness, profile.map(|p| p.id), model)?;
         let label = target.label.clone();

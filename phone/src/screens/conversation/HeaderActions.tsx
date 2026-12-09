@@ -2,14 +2,12 @@ import { useRouter } from 'expo-router';
 import { memo, useCallback, useMemo, useState } from 'react';
 import { TextInput, View } from 'react-native';
 
-import { store, text, type agents, type review } from '@/model';
+import { text, type agents, type review } from '@/model';
 import type { GitStatus, Goal, Workspace } from '@/protocol';
 import { routes } from '@/routes';
-import { useSession, useSessionValue } from '@/session';
+import { useSession } from '@/session';
 import { Button, Confirm, IconButton, makeStyles, Menu, Sheet, type MenuItem } from '@/ui';
 
-import { AccountPickSheet } from '../accounts/AccountPickSheet';
-import { pickName } from '../accounts/accounts';
 import { UNLOCK_FAILED, useUnlockBeforeChanges } from '../settings/safety';
 import { WORDS } from './words';
 
@@ -56,31 +54,6 @@ export const HeaderActions = memo(function HeaderActions({ runId, header, taskId
   const [goalOpen, setGoalOpen] = useState(false);
   const [goalDraft, setGoalDraft] = useState('');
   const workspaceId = workspace?.id;
-  // The task's allowed groups and accounts, and whether Overseer may switch it (AC-322, AC-326):
-  // the same choice as the Mac's account menu, kept by the daemon.
-  const accountGroups = useSessionValue((s) => s.state.accountGroups);
-  const profilesTable = useSessionValue((s) => s.state.profiles);
-  const task = useSessionValue((s) => (taskId ? store.task(s.state, taskId) : undefined));
-  const [picking, setPicking] = useState(false);
-  const policy = (task as { account_switch?: { groups?: string[] | null; accounts?: string[] | null } } | undefined)?.account_switch;
-  const started = (task as { started_on?: { group_id?: string; profile_id?: string } } | undefined)?.started_on;
-  const allowedGroups = policy?.groups ?? accountGroups.map((g) => g.id);
-  const pickAccounts = store.rows(profilesTable).filter((p) => p.id !== 'local-ollama-codex').map((p) => {
-    const g = accountGroups.find((x) => x.accounts.includes(p.id)) ?? accountGroups.find((x) => x.id === 'personal');
-    return { id: p.id, name: pickName(p), groupId: g?.id ?? 'personal', usable: !(g?.accounts_off ?? []).includes(p.id) && g?.enabled !== false, fixed: p.id === started?.profile_id };
-  });
-  // The daemon keeps groups plus, when narrowed, the accounts; the sheet shows whole groups and single accounts.
-  const narrowed = policy?.accounts ?? null;
-  const whole = allowedGroups.filter((g) => !narrowed || pickAccounts.filter((a) => a.groupId === g).every((a) => narrowed.includes(a.id)));
-  const singles = narrowed ? narrowed.filter((id) => !whole.includes(pickAccounts.find((a) => a.id === id)?.groupId ?? '')) : [];
-  const setAllowed = useCallback((groups: readonly string[], accounts: readonly string[] | null) => {
-    if (!taskId) return;
-    const singleGroups = (accounts ?? []).map((id) => pickAccounts.find((a) => a.id === id)?.groupId).filter((g): g is string => !!g);
-    const all = [...new Set([...groups, ...singleGroups])];
-    const list = accounts && accounts.length ? [...new Set([...pickAccounts.filter((a) => groups.includes(a.groupId)).map((a) => a.id), ...accounts])] : null;
-    session.request('task.account_groups.set', { task_id: taskId, groups: all, ...(list ? { accounts: list } : { accounts: null }) }).catch(() => undefined);
-  }, [session, taskId, pickAccounts]);
-
   const askCleanUp = useCallback(() => {
     if (!workspaceId) return;
     // The daemon lists what is not committed first; the question names it.
@@ -126,9 +99,6 @@ export const HeaderActions = memo(function HeaderActions({ runId, header, taskId
       list.push({ id: 'pr', label: WORDS.pullRequest, icon: 'git-pull-request', onPress: () => router.push(routes.pr(runId)) });
       if (!watch) list.push({ id: 'cleanup', label: WORDS.cleanUp, icon: 'trash', danger: true, onPress: askCleanUp });
     }
-    if (!watch && taskId && !header.child) {
-      list.push({ id: 'accounts', label: 'Groups and accounts…', icon: 'account', onPress: () => setPicking(true) });
-    }
     if (!watch && idle && taskId) list.push({ id: 'archive', label: archived ? text.TEXT.chat.restore : text.TEXT.chat.archive, icon: archived ? 'discard' : 'archive', onPress: archive });
     return list;
   }, [header, workspace, watch, taskId, archived, runId, router, onStop, askCleanUp, archive, goal]);
@@ -155,8 +125,6 @@ export const HeaderActions = memo(function HeaderActions({ runId, header, taskId
       />
       {items.length > 0 ? <IconButton testID="agent.more" accessibilityLabel={WORDS.more} icon="ellipsis" haptic="selection" onPress={() => setMore(true)} /> : null}
       <Menu testID="agent.more" open={more} onClose={() => setMore(false)} items={items} />
-      <AccountPickSheet testID="agent.accounts" open={picking} title="This agent may use" onClose={() => setPicking(false)} groups={accountGroups} accounts={pickAccounts}
-        checkedGroups={whole} checkedAccounts={singles} {...(started?.group_id ? { fixedGroup: started.group_id } : {})} onChange={setAllowed} watch={watch} />
       <Sheet testID="agent.goal.set" open={goalOpen} onClose={() => setGoalOpen(false)} title={goal ? 'Replace goal' : 'Set goal'} message="The agent keeps working until you confirm this condition holds.">
         <View style={goalStyles.form}>
           <TextInput testID="agent.goal.condition" accessibilityLabel="Goal condition" value={goalDraft} onChangeText={setGoalDraft} multiline placeholder="What must be true?" style={goalStyles.input} />

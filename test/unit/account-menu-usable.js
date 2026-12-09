@@ -1,7 +1,8 @@
-// The task's account menu (AC-315, AC-322) offers to switch only to accounts that can run now: an
+// The agent's account picker (AC-315) offers to switch only to accounts that can run now: an
 // account whose harness is not installed, one signed out, and one that is off (or whose group is)
-// are listed with why and never under "Switch to" (review: OpenCode's default login,
-// not installed, was offered). An account whose status is not read yet is not refused for it.
+// are listed with why and can't be picked (review: OpenCode's default login, not installed, was
+// offered). An account whose status is not read yet is not refused for it. The menu carries no
+// per-agent set: every account that is on may be picked.
 const assert = require('assert');
 const Module = require('module');
 const originalLoad = Module._load;
@@ -27,7 +28,7 @@ const status = new Map([
 ]);
 const model = {
   run: () => ({ id: 'r1', task_id: 't1', profile_id: 'p-a', status: 'completed' }),
-  task: () => ({ id: 't1', started_on: { profile_id: 'p-a' }, account_switch: { allowed: false, groups: ['personal'] } }),
+  task: () => ({ id: 't1', started_on: { profile_id: 'p-a' } }),
   profile: id => ({ id, name: id, harness: 'claude', is_system: false }),
   state: { account_groups: [{ id: 'personal', name: 'Personal', enabled: true, accounts: accounts.map(a => a.id) }] },
   accounts, profileStatus: status,
@@ -40,4 +41,6 @@ assert.equal(by['p-out'][1], require('../../extension/media/account-groups-text.
 assert.deepStrictEqual(by['p-off'], [false, 'Off']);
 assert.deepStrictEqual(by['system-claude'], [true, '']);
 assert.deepStrictEqual(by['p-unread'], [true, ''], 'not read yet: not refused for it');
+for (const gone of ['taskGroups', 'taskAccounts', 'startGroup']) assert.ok(!(gone in menu), `${gone}: no per-agent set`);
+assert.ok(menu.accounts.every(a => !('started' in a)));
 console.log('task account menu: not installed, signed out and off accounts are never offered to switch to PASS');

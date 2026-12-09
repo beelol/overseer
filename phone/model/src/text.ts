@@ -361,15 +361,11 @@ export const LIMIT = {
   waitAt: shaped(ACCOUNT_GROUPS_TEXT, '`Retry at ${resetClock}`', (clock: string) => `Retry at ${clock}`),
   waitLater: from(ACCOUNT_GROUPS_TEXT, 'Retry later from here'),
   now: from(ACCOUNT_GROUPS_TEXT, 'Run it now on another account'),
-  nowFree: shaped(ACCOUNT_GROUPS_TEXT, "`${free} signed-in account${free === 1 ? '' : 's'}; picking one allows it for this agent`", (n: number) => `${n} signed-in account${plural(n)}; picking one allows it for this agent`),
+  nowFree: shaped(ACCOUNT_GROUPS_TEXT, "`${free} signed-in account${free === 1 ? '' : 's'}`", (n: number) => `${n} signed-in account${plural(n)}`),
   nowNone: from(ACCOUNT_GROUPS_TEXT, 'No other account is signed in'),
-  group: from(ACCOUNT_GROUPS_TEXT, 'Allow another group'),
-  groupEvery: from(ACCOUNT_GROUPS_TEXT, 'This agent may use every group'),
   local: from(ACCOUNT_GROUPS_TEXT, 'Use a local model'),
   localHint: from(ACCOUNT_GROUPS_TEXT, 'On this computer, with Ollama'),
   runOn: from(CONVERSATION, 'Accounts to run it on'),
-  letUse: from(CONVERSATION, 'Let this agent use'),
-  notAllowedYet: from(ACCOUNT_GROUPS_TEXT, 'not allowed yet'),
   resetsAt: shaped(CONVERSATION, '`Resets at ${resetClock(resetsAt)}`', (clock: string) => `Resets at ${clock}`),
 } as const;
 

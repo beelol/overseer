@@ -77,6 +77,8 @@ class Model {
     this.emitter = new vscode.EventEmitter();
     this.onDidChange = this.emitter.event;
     this.profileStatus = new Map();
+    // Accounts whose sign-in is open now (the Accounts view says "Signing in…").
+    this.signingIn = new Set();
     this.swarms = [];
     this.swarmFetchMs = 0;
     // Repositories added to Overseer's projects (repo.add: the composer's repository chip or
@@ -983,6 +985,8 @@ class AgentsProvider {
 }
 
 const SHORT = { openai: 'ChatGPT', anthropic: 'Claude', local: 'OpenCode' };
+/** An account whose sign-in is open, on its row in the Accounts view. */
+const SIGNING_IN = 'Signing in…';
 
 class AccountsProvider {
   constructor(model, extensionUri) {
@@ -1010,6 +1014,7 @@ class AccountsProvider {
     const row = node => {
       const { label, description, tooltip, contextValue, iconPath, accessibilityInformation, collapsibleState, id, checkboxState } = node.item;
       return { id, label, description, tooltip: tooltip?.value ?? tooltip, contextValue, iconPath, accessibilityInformation, collapsibleState, checkbox: checkboxState?.state,
+        plan: node.plan, email: node.email, usage: node.usage,
         profile: node.profile && { id: node.profile.id, name: node.profile.name, harness: node.profile.harness, is_system: node.profile.is_system } };
     };
     try { return JSON.stringify(this.getChildren().map(node => [row(node), this.getChildren(node).map(child => [row(child), this.getChildren(child).map(row)])])); } catch { return undefined; }
@@ -1166,6 +1171,9 @@ class AccountsProvider {
         // gray email, so the words here are only what they can't say.
         else detail = ''; // signed out or not yet read: its email's place says Not signed in
       }
+      // Its sign-in is open: the row says so until its own status says it is signed in.
+      const signingIn = !!this.model.signingIn?.has(a.id) && !st?.logged_in;
+      if (signingIn) detail = SIGNING_IN;
       // Local models run through Ollama on this machine: there is no account to sign in to (AC-95).
       if (a.id === 'local-ollama') {
         item.description = 'no account needed';
@@ -1193,7 +1201,8 @@ class AccountsProvider {
       else if ((a.duplicates || []).length) item.tooltip.appendMarkdown('\n\nThe same account is also listed as ' + a.duplicates.map(id => accounts.find(x => x.id === id)?.name || id).join(', ') + '.');
       // A signed-in account that is on shows its usage, or that its harness reported none; one that is off is never read.
       const shown = st?.logged_in && !row.off ? { usage: usage?.reported ? usage : { reported: false } } : {};
-      return { item, profile: p, account: a, inGroup, ...this.planAndEmail(p, a, st), ...shown };
+      const tail = signingIn ? { plan: '', email: '' } : this.planAndEmail(p, a, st);
+      return { item, profile: p, account: a, inGroup, ...tail, ...shown };
     }
   }
 

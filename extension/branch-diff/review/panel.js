@@ -290,8 +290,13 @@ class ReviewManager {
           if (message.type === 'fileClosed') { this.host.fileClosed?.(session.overseer?.runId); return; }
           if (message.type === 'followAgain') { await this.host.followAgain?.(session.overseer?.runId); return; }
           if (message.type === 'followOff') { await this.host.followOff?.(session.overseer?.runId); return; }
-          // The task's groups and accounts, and whether Overseer may switch it (AC-322, AC-326).
-          if (message.type === 'accountMenu') { await this.host.accountAction?.(session.overseer?.runId, message); this.postOverseer(session); return; }
+          // The agent's account picker (AC-315): a switch, or a group's or an account's own switch.
+          if (message.type === 'accountMenu') {
+            const result = await this.host.accountAction?.(session.overseer?.runId, message);
+            if (result) send({ type: 'accountSwitch', ...result });
+            this.postOverseer(session);
+            return;
+          }
           // Refresh reloads the whole Agent view: its Chat too, once it has one (its history again, as when it opened).
           if (message.type === 'refresh') { session.invalidate(true); await sendSnapshot(); this.startActivity(session, true); await chatChannel?.receive({ type: 'ready' }); return; }
           if (message.type === 'pickComparison') { await this.host.pickComparison(session.overseer?.runId); return; }

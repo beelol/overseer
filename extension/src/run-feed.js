@@ -11,10 +11,9 @@ const { center: noticeCenter } = require('./notice-center');
 const PROVIDER_SHORT = { openai: 'ChatGPT', anthropic: 'Claude', local: 'OpenCode' };
 
 /**
- * The task's account line and menu (AC-318, AC-322, AC-326): the account it started on and the one
- * it runs on now, its group as a prefix once there is more than Personal; its allowed groups and
- * accounts (every account, across harnesses: Overseer may move it across them inside the set), and
- * whether Overseer may switch it.
+ * The agent's account line and picker (AC-318, AC-315): the account it started on and the one it
+ * runs on now, its group as a prefix once there is more than Personal, and every group and account
+ * (across harnesses), each with why it can't be picked when it can't.
  */
 function accountMenuFor(model, runId) {
   const run = model.run?.(runId);
@@ -37,9 +36,9 @@ function accountMenuFor(model, runId) {
     nowTip: accountTip(profile),
     // The permission mode it runs in, Overseer's, the same on every harness (AC-328).
     mode: run.permission_mode?.label || '',
-    startGroup: started?.group_id, active: ['queued', 'starting', 'running'].includes(run.status), taskGroups: task.account_switch?.groups || null, taskAccounts: task.account_switch?.accounts || null,
+    active: ['queued', 'starting', 'running'].includes(run.status),
     groups: groups.map(g => ({ id: g.id, name: g.name, enabled: g.enabled })),
-    accounts: (model.accounts || []).filter(a => a.id !== 'local-ollama-codex').map(a => { const why = accountBlock(model, a); return { id: a.id, name: nameOf(a), short: a.name, account: a.account, tip: accountTip(a), group_id: a.group_id, group: a.group, provider: a.provider, enabled: a.enabled !== false, usable: !why, why, current: a.id === profile.id, started: a.id === started?.profile_id, harnesses: a.harnesses || [] }; }) };
+    accounts: (model.accounts || []).filter(a => a.id !== 'local-ollama-codex').map(a => { const why = accountBlock(model, a); return { id: a.id, name: nameOf(a), short: a.name, account: a.account, tip: accountTip(a), group_id: a.group_id, group: a.group, provider: a.provider, enabled: a.enabled !== false, usable: !why, why, current: a.id === profile.id, harnesses: a.harnesses || [] }; }) };
 }
 
 /** The group the account is in, from the accounts the daemon lists. */

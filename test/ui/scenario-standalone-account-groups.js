@@ -42,11 +42,6 @@ const { Session, makeRepo, latestVsix, delay, repoRoot, ACCOUNT_ROWS } = require
     const until = async (what, probe, ms = 20000) => { const end = Date.now() + ms; let last; while (Date.now() < end) { last = await probe(); if (last) return last; await delay(250); } throw Error(`${what}: ${JSON.stringify(last)}`); };
     await showAccounts();
     await cdp.host.begin('overseer.refreshAccounts', []).catch(() => {});
-    // Adding Work asked the one question, "Should your tasks use all available groups?" (its own
-    // picture and checks are the layout scenario's). It is answered first, so it covers nothing here.
-    const home = await s.editorView(`document.body.dataset.gridOnly === '' && !!document.getElementById('groups-question')`, 60000);
-    await home.eval(`document.getElementById('groups-question-ok').click()`);
-    await home.waitFor(`!document.getElementById('groups-question')`, 10000, 'the question answered');
     // Give the Accounts view most of the side bar (it shares it with the agents list).
     const growAccounts = async () => {
       const sash = await cdp.evalWorkbench(`(() => {

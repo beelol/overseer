@@ -34,7 +34,7 @@ again: `Task`, `Run`, `RunStatus`, `Turn`, `Workspace`, `Profile`, `Event`, `Sta
 
 | Export | Meaning |
 | --- | --- |
-| `interface PhoneState { cursor: number; daemon: State['daemon'] \| null; tasks: Table<Task>; runs: Table<Run>; workspaces: Table<Workspace>; profiles: Table<Profile>; accountGroups: ReadonlyArray<AccountGroup>; accountGroupSettings: AccountGroupSettings; taskMode: string; turns; kids; marks; stopping }` | The state. Read it through the functions below. |
+| `interface PhoneState { cursor: number; daemon: State['daemon'] \| null; tasks: Table<Task>; runs: Table<Run>; workspaces: Table<Workspace>; profiles: Table<Profile>; accountGroups: ReadonlyArray<AccountGroup>; taskMode: string; turns; kids; marks; stopping }` | The state. Read it through the functions below. |
 | `interface Table<T> { byId: PMap<T>; order: PVec<string> }` | Records by id, and their ids in the daemon's order. |
 | `EMPTY: PhoneState` | The state before anything was loaded. |
 | `load(state: State): PhoneState` | The daemon's `state`, as the phone keeps it. |

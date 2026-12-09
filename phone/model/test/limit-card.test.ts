@@ -39,9 +39,9 @@ describe('the limit card', () => {
   it('says why when nothing in the set is on', () => {
     seq = 100;
     const c = build({ rootId: 'agent-1' }, [ev('turn_started', { turn: { n: 1, prompt: 'x' } }), ev('error', { class: 'quota', message: 'limit', semantic_authority: true }),
-      ev('trouble', { kind: 'limit', reason: 'x', offers: [], choices: { ...choices, next: null, why: 'No other account this task may use (in Work) is on.' } })]);
+      ev('trouble', { kind: 'limit', reason: 'x', offers: [], choices: { ...choices, next: null, why: 'No other account this task may use is on.' } })]);
     expect(card(rowsOf(c))?.limit?.next).toBeNull();
-    expect(card(rowsOf(c))?.limit?.why).toBe('No other account this task may use (in Work) is on.');
+    expect(card(rowsOf(c))?.limit?.why).toBe('No other account this task may use is on.');
   });
   it('loses its actions once the agent moves on', () => {
     seq = 200;
@@ -78,16 +78,16 @@ describe('the limit card', () => {
 });
 
 // No account the agent may use is available: ONE card that says so and when the
-// limit resets, with four choices, the wait first (and chosen once Overseer set the retry).
+// limit resets, with three choices, the wait first (and chosen once Overseer set the retry).
 describe('the one limit card with no allowed account available', () => {
   const none = {
     grouped: false, next: null, why: 'No other account this agent may use is on.',
-    groups: [{ id: 'personal', name: 'Personal', enabled: true, allowed: true }, { id: 'work', name: 'Work', enabled: true, allowed: false }, { id: 'old', name: 'Old', enabled: false, allowed: false }],
+    groups: [{ id: 'personal', name: 'Personal', enabled: true }, { id: 'work', name: 'Work', enabled: true }, { id: 'old', name: 'Old', enabled: false }],
     accounts: [
       { id: 'p-codex', name: 'ChatGPT Home', words: 'Personal · ChatGPT Home', provider: 'openai', harness: 'codex', group_id: 'personal', enabled: true, installed: true, signed_in: false, current: true },
-      { id: 'w-codex', name: 'ChatGPT Work', provider: 'openai', harness: 'codex', group_id: 'work', enabled: true, installed: true, signed_in: true, outside: true },
-      { id: 'w-claude', name: 'Claude Work', provider: 'anthropic', harness: 'claude', group_id: 'work', enabled: true, installed: true, signed_in: false, outside: true },
-      { id: 'o-codex', name: 'ChatGPT Old', provider: 'openai', harness: 'codex', group_id: 'old', enabled: true, installed: true, signed_in: true, outside: true },
+      { id: 'w-codex', name: 'ChatGPT Work', provider: 'openai', harness: 'codex', group_id: 'work', enabled: true, installed: true, signed_in: true },
+      { id: 'w-claude', name: 'Claude Work', provider: 'anthropic', harness: 'claude', group_id: 'work', enabled: true, installed: true, signed_in: false },
+      { id: 'o-codex', name: 'ChatGPT Old', provider: 'openai', harness: 'codex', group_id: 'old', enabled: true, installed: true, signed_in: true },
     ],
   };
   const failed = (extra: DaemonEvent[] = []): DaemonEvent[] => [
@@ -97,7 +97,7 @@ describe('the one limit card with no allowed account available', () => {
     ev('trouble', { kind: 'limit', reason: 'x', offers: [], choices: none, resets_at_ms: 5_000_000_000_000 }),
     ...extra,
   ];
-  it('is one card for a failed Claude Code turn, with every account and the groups not allowed yet', () => {
+  it('is one card for a failed Claude Code turn, with every account and group and no per-agent set', () => {
     seq = 600;
     const rows = rowsOf(build({ rootId: 'agent-1' }, failed()));
     expect(rows.filter((r) => r.kind === 'error')).toHaveLength(1);
@@ -107,13 +107,14 @@ describe('the one limit card with no allowed account available', () => {
     const n = row?.limit?.noneFree;
     expect(n?.free).toBe(1);
     expect(n?.current).toBe('Personal · ChatGPT Home');
-    expect(n?.accounts.map((a) => [a.id, a.outside])).toEqual([['p-codex', false], ['w-codex', true], ['w-claude', true], ['o-codex', true]]);
-    expect(n?.more).toEqual([{ id: 'work', name: 'Work', enabled: true }, { id: 'old', name: 'Old', enabled: false }]);
+    expect(n?.accounts.map((a) => a.id)).toEqual(['p-codex', 'w-codex', 'w-claude', 'o-codex']);
+    expect(n?.groups).toEqual([{ id: 'personal', name: 'Personal', enabled: true }, { id: 'work', name: 'Work', enabled: true }, { id: 'old', name: 'Old', enabled: false }]);
+    expect(n && 'more' in n).toBe(false);
+    expect(n?.accounts.every((a) => !('outside' in a))).toBe(true);
     expect(n?.grouped).toBe(true);
     expect(row?.limit?.retryAt).toBeNull();
-    // The allowed set alone still drives "Continue on" when an account is available; here there is none.
     expect(row?.limit?.next).toBeNull();
-    expect(row?.limit?.accounts.map((a) => a.id)).toEqual(['p-codex']);
+    expect(row?.limit?.accounts.map((a) => a.id)).toEqual(['p-codex', 'w-codex', 'w-claude', 'o-codex']);
   });
   it('has the wait chosen once Overseer set the retry at the reset, and loses its actions once it went', () => {
     seq = 700;

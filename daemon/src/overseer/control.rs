@@ -98,13 +98,13 @@ pub const METHOD_CLASSES: &[(&str, &str)] = &[
     ("profile.create", NEVER), ("profile.rename", NEVER), ("profile.login_command", NEVER), ("profile.logout", NEVER),
     ("account.create", NEVER), ("account.remove", NEVER),
     // Account groups (AC-323, owner evening): only the owner changes switches, groups,
-    // membership and allowed sets, from the Mac, the phone or the TUI; Overseer and agents read.
+    // membership, from the Mac, the phone or the TUI; Overseer and agents read.
     ("account_group.list", "read"), ("account_group.overseer_use", "read"),
     ("account_group.add", NEVER), ("account_group.rename", NEVER), ("account_group.delete", NEVER),
     ("account_group.set_enabled", NEVER), ("account_group.overseer_use.set", NEVER),
-    ("account_group.new_tasks.set", NEVER), ("account_group.overseer_changes.set", NEVER),
+    ("account_group.overseer_changes.set", NEVER),
     ("account.move", NEVER), ("account.set_enabled", NEVER), ("task.account_switch.set", NEVER),
-    ("task.account_groups.set", NEVER), ("workspace.cleanup", NEVER), ("audio.set", NEVER), ("audio.preview", NEVER),
+    ("workspace.cleanup", NEVER), ("audio.set", NEVER), ("audio.preview", NEVER),
     ("audio.pack.select", NEVER), ("audio.pack.preview", NEVER),
     // Voice packs (AC-327): the owner's own choice, on the Mac; never from the conversation.
     ("audio.voice_pack.add", NEVER), ("audio.voice_pack.select", NEVER), ("audio.voice_pack.preview", NEVER),

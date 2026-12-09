@@ -227,7 +227,7 @@ impl Daemon {
         self.keep_trouble_offers(&run.id, kind, reason, &offers, &none_usable, &mark)?;
         let card = json!({"kind": "trouble", "agent": run.id, "title": run.title, "trouble": kind, "reason": reason});
         self.append_session_message(&sid, "card", None, &text, Some(&card))?;
-        // The agent's own limit card: one "Continue on <next>" with the task's allowed set as a
+        // The agent's own limit card: one "Continue on <next>" with every account as a
         // select.
         let choices = if kind == "limit" { self.limit_choices(run) } else { Value::Null };
         self.emit(Some(&run.task_id), Some(&run.id), "trouble", "daemon", "exact", json!({"kind": kind, "reason": reason, "offers": offers, "none_usable": none_usable, "choices": choices, "resets_at_ms": resets_at_ms, "resets_text": resets_text}))?;
@@ -274,7 +274,7 @@ impl Daemon {
         let run_id = p["run_id"].as_str().ok_or_else(|| anyhow!("missing string parameter run_id"))?;
         let run = self.run(run_id)?;
         if !self.is_plain_agent(&run) || self.store.lock().unwrap().is_swarm_linked_run(&run.id)? {
-            bail!("only an agent of yours can be retried or continued from its chat");
+            return Err(crate::server::ProtoError::new("not_your_agent", "only an agent of yours can be retried or continued from its chat").into());
         }
         let by = p["by"].as_str().filter(|b| !b.is_empty()).unwrap_or("owner");
         let out = match p["action"].as_str().unwrap_or("") {
@@ -301,41 +301,6 @@ impl Daemon {
                 json!({"scheduled_ms": at})
             }
             "cancel_retry" => json!({"cancelled": self.cancel_limit_retry(&run, Some(by))?}),
-            // Another group allowed from the card: the task may use it from now
-            // on, and its next turn goes at once to the account of the same agent Continuity's path
-            // picks there, when one is available.
-            "allow_group" => {
-                if !Self::by_owner(by) {
-                    bail!("only you can allow another group for a task");
-                }
-                let group = p["group"].as_str().filter(|g| !g.is_empty()).ok_or_else(|| anyhow!("missing string parameter group"))?;
-                let (groups, accounts) = {
-                    let store = self.store.lock().unwrap();
-                    let mut ids = crate::account_groups::switch_groups(&store.conn, &run.task_id)?;
-                    if !ids.iter().any(|g| g == group) { ids.push(group.to_string()); }
-                    let kept = crate::account_groups::set_task_groups(&store.conn, &run.task_id, &ids)?;
-                    // Named accounts would keep the new group's out: its accounts join them.
-                    let accounts = match crate::account_groups::task_accounts(&store.conn, &run.task_id)? {
-                        Some(mut named) => {
-                            for id in crate::account_groups::members(&store.conn, group)? { if !named.contains(&id) { named.push(id); } }
-                            crate::account_groups::set_task_accounts(&store.conn, &run.task_id, Some(&named))?
-                        }
-                        None => None,
-                    };
-                    (kept, accounts)
-                };
-                self.emit(Some(&run.task_id), None, "account_switch_policy", "user", "exact", json!({"groups": groups, "accounts": accounts}))?;
-                let moved = match crate::handoff::same_agent_target(self, &run) {
-                    Some(t) if !crate::daemon::ACTIVE.contains(&run.status.as_str()) || crate::handoff::WAITING.contains(&run.status.as_str()) => {
-                        let a = json!({"action": "continue", "agent": run.id, "profile": t.profile_id, "harness": t.harness});
-                        let (successor, label) = self.continue_run(&a, &run.title, true)?;
-                        self.cancel_limit_retry(&run, None)?;
-                        json!({"successor": successor.id, "label": label})
-                    }
-                    _ => Value::Null,
-                };
-                json!({"groups": groups, "accounts": accounts, "moved": moved})
-            }
             "continue" => {
                 // Already there (a move Continuity made meanwhile): nothing to do.
                 if let Some(pid) = p["profile"].as_str().filter(|pid| run.profile_id.as_deref() == Some(*pid)) {
@@ -343,17 +308,7 @@ impl Daemon {
                     return Ok(json!({"same": run.id, "label": ""}));
                 }
                 if crate::daemon::ACTIVE.contains(&run.status.as_str()) && !crate::handoff::WAITING.contains(&run.status.as_str()) {
-                    bail!("{} is still working; stop it first", run.title);
-                }
-                // An account outside the task's allowed set, picked on the card, is allowed for
-                // this task first; only the owner's own pick may do that.
-                if p["allow"] == true {
-                    if !Self::by_owner(by) {
-                        bail!("only you can allow another account for a task");
-                    }
-                    let pid = p["profile"].as_str().filter(|x| !x.is_empty()).ok_or_else(|| anyhow!("missing string parameter profile"))?;
-                    let (groups, accounts) = crate::account_groups::allow_account_for_task(&self.store.lock().unwrap().conn, &run.task_id, pid)?;
-                    self.emit(Some(&run.task_id), None, "account_switch_policy", "user", "exact", json!({"groups": groups, "accounts": accounts}))?;
+                    return Err(crate::server::ProtoError::new("agent_working", format!("{} is still working; stop it first", run.title)).into());
                 }
                 let a = json!({"action": "continue", "agent": run.id, "profile": p["profile"], "harness": p["harness"], "model": p["model"]});
                 let (successor, label) = self.continue_run(&a, &run.title, Self::by_owner(by))?;
@@ -405,39 +360,31 @@ impl Daemon {
         Ok(())
     }
 
-    /// The limit card's one button and its select: `next` is the account
-    /// Continuity's own path would pick, inside the task's allowed set (`switch_targets`, the same
-    /// order a move takes by itself), and `accounts` is every account as the Accounts section
-    /// draws it, under its groups and providers, each with what keeps it from being picked and
-    /// `outside` when it is not in the task's allowed set; `groups` says which groups are
-    /// `allowed`. When nothing in the set is available, `why` says so ("No other account this task may
-    /// use (in Work) is on.") and there is no `next`: the card then offers the accounts outside the
-    /// set too, another group, a local model, or the wait for the reset.
+    /// The limit card's one button and its select: `next` is the account Continuity's own path
+    /// would pick (`switch_targets`, the same order a move takes by itself), and `accounts` is
+    /// every account as the Accounts section draws it, under its groups and providers, each with
+    /// what keeps it from being picked. When none is available, `why` says so and there is no
+    /// `next`: the card then offers a local model or the wait for the reset.
     pub(crate) fn limit_choices(&self, run: &Run) -> Value {
         let next = crate::handoff::switch_targets(self, run).into_iter().find(|t| t.difference.is_none() && t.profile_id.is_some());
         let mine = run.profile_id.clone().unwrap_or_default();
-        let (all_groups, set, rows) = {
+        let (all_groups, rows) = {
             let store = self.store.lock().unwrap();
             let conn = &store.conn;
             let all = crate::account_groups::groups(conn).unwrap_or_default();
-            let set = crate::account_groups::switch_groups(conn, &run.task_id).unwrap_or_default();
-            let named = crate::account_groups::task_accounts(conn, &run.task_id).ok().flatten();
             let mut profiles: Vec<crate::store::Profile> = store.profiles().unwrap_or_default().into_iter()
                 .filter(|p| ["claude", "codex", "opencode"].contains(&p.harness.as_str()) && p.id != crate::continuity::LOCAL_CODEX_PROFILE).collect();
             profiles.sort_by_key(|p| (!p.is_system, p.created_ms));
-            // The task's allowed set, and every other account too, marked `outside` (with no allowed account available, the card's select also offers the accounts
-            // outside the task's groups; picking one allows it for the task).
-            let rows: Vec<(crate::store::Profile, crate::account_groups::Group, bool, bool)> = profiles.into_iter()
+            let rows: Vec<(crate::store::Profile, crate::account_groups::Group, bool)> = profiles.into_iter()
                 .filter_map(|p| crate::account_groups::group_of(conn, &p.id).ok().map(|g| (p, g)))
                 .map(|(p, g)| {
-                    let inside = set.contains(&g.id) && (p.id == mine || named.as_ref().is_none_or(|ids| ids.contains(&p.id)));
                     let on = crate::account_groups::account_enabled(conn, &p.id).unwrap_or(true);
-                    (p, g, on, inside)
+                    (p, g, on)
                 })
                 .collect();
-            (all, set, rows)
+            (all, rows)
         };
-        let accounts: Vec<Value> = rows.into_iter().map(|(p, g, on, inside)| {
+        let accounts: Vec<Value> = rows.into_iter().map(|(p, g, on)| {
             let current = p.id == mine;
             // An account that is off is never read, not even its sign-in (AC-324).
             let installed = crate::adapters::resolve_program(&p.harness).is_some();
@@ -445,17 +392,17 @@ impl Daemon {
             let provider = match p.harness.as_str() { "claude" => "anthropic", "codex" => "openai", _ => "local" };
             let name = p.name.clone();
             json!({"id": p.id, "name": name, "account": p.account, "words": crate::account_groups::account_words(&p), "provider": provider, "harness": p.harness, "group_id": g.id,
-                   "enabled": on, "installed": installed, "signed_in": signed_in, "current": current, "outside": !inside,
+                   "enabled": on, "installed": installed, "signed_in": signed_in, "current": current,
                    "tip": if p.is_system { json!(crate::accounts::COMPUTER_SIGN_IN) } else { Value::Null },
                    "next": next.as_ref().and_then(|t| t.profile_id.as_deref()) == Some(p.id.as_str())})
         }).collect();
-        let groups: Vec<Value> = all_groups.iter().map(|g| json!({"id": g.id, "name": g.name, "enabled": g.enabled, "allowed": set.contains(&g.id)})).collect();
+        let groups: Vec<Value> = all_groups.iter().map(|g| json!({"id": g.id, "name": g.name, "enabled": g.enabled})).collect();
         let next = next.map(|t| {
             let pid = t.profile_id.clone().unwrap_or_default();
             let (group, words) = { let store = self.store.lock().unwrap(); (crate::account_groups::group_of(&store.conn, &pid).map(|g| g.name).unwrap_or_default(), crate::account_groups::words_for(&store.conn, &pid)) };
             json!({"profile": pid, "harness": t.harness, "group": group, "account": words})
         });
-        let why = if next.is_none() { Value::String(crate::handoff::lost_account_why(self, run)) } else { Value::Null };
+        let why = if next.is_none() { json!(crate::handoff::LOST_ACCOUNT_WHY) } else { Value::Null };
         json!({"next": next, "groups": groups, "grouped": all_groups.len() > 1, "accounts": accounts, "why": why})
     }
 

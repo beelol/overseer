@@ -813,19 +813,19 @@ fn a_sign_in_lost_mid_task_moves_to_a_signed_in_account_with_no_line() {
     record("sign_in.signed_out_mid_task+moved_to_signed_in_account", &lines);
 }
 
-/// AC-279 stop case with a signed-in account the task may not use: the agent's other account is
-/// signed in but in a group the task is not allowed, so it is not a place to move to. The task
+/// AC-279 stop case with a signed-in account that is off: the agent's other account is
+/// signed in but in a group that is off, so it is not a place to move to. The task
 /// stops on its own account with one sign-in line, and nothing moves.
 #[test]
-fn a_sign_in_lost_with_the_signed_in_account_outside_the_tasks_groups_stops_with_one_sign_in_line() {
+fn a_sign_in_lost_with_the_signed_in_account_in_a_group_that_is_off_stops_with_one_sign_in_line() {
     let lab = RecordedClaude::start();
     lab.mode(1, "ok");
     let work = lab.d.call("account_group.add", json!({"name": "Work"}))["group"]["id"].as_str().unwrap().to_string();
     lab.d.call("account.move", json!({"id": lab.accounts[1].0, "group_id": work}));
+    lab.d.call("account_group.set_enabled", json!({"id": work, "enabled": false}));
     lab.mode(0, "ok");
     let run = run_id(&lab.d.call("task.create", json!({"repo": lab.repo, "harness": "claude",
-        "profile_id": lab.accounts[0].0, "prompt": "Reply OK", "title": "outside the groups",
-        "allowed_groups": ["personal"]})));
+        "profile_id": lab.accounts[0].0, "prompt": "Reply OK", "title": "the other group off"})));
     assert_eq!(lab.d.wait_done(&run, 20)["status"], "completed");
     wait_audio_line(&lab.audio, "folder:agent_complete");
     lab.mode(0, "signed-out");
@@ -846,8 +846,8 @@ fn a_sign_in_lost_with_the_signed_in_account_outside_the_tasks_groups_stops_with
     let task = lab.d.run(&run)["task_id"].clone();
     let state = lab.d.call("state", json!({}));
     assert!(!state["runs"].as_array().unwrap().iter()
-        .any(|r| r["task_id"] == task && r["profile_id"] == lab.accounts[1].0.as_str()), "nothing moved outside the groups");
-    record("sign_in.signed_out_mid_task+signed_in_account_outside_groups", &lines);
+        .any(|r| r["task_id"] == task && r["profile_id"] == lab.accounts[1].0.as_str()), "nothing moved into the group that is off");
+    record("sign_in.signed_out_mid_task+signed_in_account_group_off", &lines);
 }
 
 /// AC-281: a logical task that ends unsuccessfully (recovery already exhausted — a generic harness
