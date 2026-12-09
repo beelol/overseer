@@ -1,8 +1,8 @@
 // Standalone tool windows, and the way back from them. Mods opens from a small button beside the Agent grid button, in a normal macOS window with
 // close, minimise and zoom; the main window's fixed slots never change, and its left slot keeps the
 // Agent view. Opening Mods again (or Applied Mods) uses the same window; closing it is the way out.
-// Its size and display are remembered. The other tool-like views (New Agent, Extension compatibility,
-// Settings, Show Daemon Log) get the same treatment; Connection and Continuity, Local Models and Audio Mode are quick
+// Its size and display are remembered. New Agent and Extension compatibility get the same treatment; Settings and
+// Show Daemon Log open as tabs of the File window; Connection and Continuity, Local Models and Audio Mode are quick
 // picks that never leave the main window's slots, and Escape closes them. Hidden fixture windows only.
 const fs = require('fs'), path = require('path');
 const { Session, makeRepo, latestVsix, until } = require('./harness');
@@ -51,6 +51,7 @@ const { nativeLists } = require('../standalone/startup-support');
     const repo = makeRepo(path.join(s.root, 'repo'), { dirty: false });
     s.settings({ 'overseer.sideBar.openOnStartup': true, 'window.restoreWindows': 'all', 'overseer.followNewRuns': false });
     s.install(latestVsix());
+    s.enableHostProbe();
     const env = { OVERSEER_CLAUDE_PATH: '/nonexistent/claude', OVERSEER_CODEX_PATH: '/nonexistent/codex', OVERSEER_OPENCODE_PATH: '/nonexistent/opencode', OVERSEER_UI_REQUIRE_HIDDEN: '1' };
     s.launch(repo, env); cdp = await s.connect();
     if (!s.quiet) throw Error('Native window checks need the hidden isolated launcher');
@@ -59,7 +60,8 @@ const { nativeLists } = require('../standalone/startup-support');
     const owner = await home.eval('document.body.dataset.standaloneOwner');
     const native = async () => (((await nativeLists(s, [owner]))[owner]) || []);
     const roles = async () => (await native()).map(w => w.role);
-    const command = async (name, args) => (await s.editorView(`document.body.dataset.gridOnly === ''`)).eval(`window.overseerApi.postMessage({type:'command',command:${JSON.stringify(name)},args:${JSON.stringify(args)}})`);
+    // The commands run in the extension host, as the menu and the palette run them (a page may only ask for its own actions, AC-333).
+    const command = (name, args) => s.hostProbe.command(name, args === undefined ? [] : [args]);
     const win = (id, expr) => s.quiet.main(`(() => { const w = require('electron').BrowserWindow.fromId(${id}); return w && !w.isDestroyed() ? (${expr}) : null; })()`);
     const a = s.ctl('task.create', { repo, harness: 'generic', program: '/bin/sh', args: ['-c', 'printf "alpha line\n" > a.txt'], title: 'Tools Alpha', prompt: '' });
     await until(() => s.ctl('state').runs.find(r => r.id === a.run.id)?.status === 'completed', Boolean, 20000, 100);
@@ -146,20 +148,28 @@ const { nativeLists } = require('../standalone/startup-support');
     await win(settingsWin.id, 'w.close()');
     check('closing Settings leaves the Agent view in its slot', !!(await untilOk(native, l => l?.length === beforeSettings, 20000, 200)) && !!(await untilOk(slots, g => sameSlots(g, fixed), 10000, 200)));
     result.views.push({ view: 'Settings (Continuity, voice and phone settings links)', treatment: 'its own window; closing it is the way back' });
-    // Show Daemon Log: the app has no Output panel, so the log's file opens in a window of its own.
+    // Show Daemon Log: the app has no Output panel, so the log's file opens as a tab of the File window.
     const beforeLog = (await native()).length;
     await command('overseer.showLog');
     const logOut = await untilOk(native, l => l?.length === beforeLog + 1, 20000, 200);
-    const logWin = logOut && logOut.find(w => w.role !== 'main' && /\.log\b/.test(w.title || ''));
-    const logText = logWin && await untilOk(auxPages, p => p.some(x => /\.log\b/.test(x.title)), 10000, 200)
-      .then(pages => pages && evalIn(pages.find(x => /\.log\b/.test(x.title)).session, `document.querySelector('.view-lines')?.textContent || ''`)).catch(() => '');
-    check('Show Daemon Log opens the Overseer log in a window of its own and leaves the main slots as they were', !!logWin && sameSlots(await slots(), fixed), { logOut, slots: await slots() });
-    check('the log window shows the Overseer log', /daemon|standalone|Overseer/i.test(logText || ''), (logText || '').slice(0, 200));
+    const logWin = logOut && logOut.find(w => w.role === 'tool:files');
+    // The File window's page: its tabs' names and the text its editor shows.
+    const logPage = async () => {
+      for (const page of await auxPages()) {
+        const seen = await evalIn(page.session, `({ tabs: [...document.querySelectorAll('.part.editor .tab')].map(t => t.getAttribute('aria-label') || t.textContent), text: document.querySelector('.view-lines')?.textContent || '' })`).catch(() => null);
+        if (seen?.tabs.some(t => /\.log\b/.test(t))) return seen;
+      }
+      return null;
+    };
+    const logSeen = logWin && await untilOk(logPage, p => p.text.length > 0, 10000, 200);
+    check('Show Daemon Log opens the Overseer log as a tab of the File window and leaves the main slots as they were', !!logWin && !!logSeen && sameSlots(await slots(), fixed), { logOut, tabs: logSeen?.tabs, slots: await slots() });
+    check('the log\'s tab shows the Overseer log', /daemon|standalone|Overseer/i.test(logSeen.text), logSeen.text.slice(0, 200));
     await command('overseer.showLog');
-    check('Show Daemon Log again uses the same window', (await native()).length === beforeLog + 1, await native());
+    const logAgain = await logPage();
+    check('Show Daemon Log again uses the same tab of the same window', (await native()).length === beforeLog + 1 && logAgain?.tabs.filter(t => /\.log\b/.test(t)).length === 1, { windows: await native(), tabs: logAgain?.tabs });
     await win(logWin.id, 'w.close()');
-    check('closing the log window leaves the Agent view in its slot', !!(await untilOk(native, l => l?.length === beforeLog, 20000, 200)) && !!(await untilOk(slots, g => sameSlots(g, fixed), 10000, 200)));
-    result.views.push({ view: 'Show Daemon Log', treatment: 'the log file in its own window; closing it is the way back' });
+    check('closing the File window leaves the Agent view in its slot', !!(await untilOk(native, l => l?.length === beforeLog, 20000, 200)) && !!(await untilOk(slots, g => sameSlots(g, fixed), 10000, 200)));
+    result.views.push({ view: 'Show Daemon Log', treatment: 'the log file as a tab of the File window; closing it is the way back' });
     // Quick picks never take a slot; Escape is the way back.
     for (const [name, cmd] of [['Connection and Continuity', 'overseer.continuity.show'], ['Local Models', 'overseer.continuity.localModels'], ['Audio Mode', 'overseer.audioMode']]) {
       command(cmd).catch(() => {});

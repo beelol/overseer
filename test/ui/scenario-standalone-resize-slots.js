@@ -77,7 +77,7 @@ const { fitWidths, MIN_WIDTH } = require('../../extension/src/standalone-windows
     };
     const area = await s.quiet.main(`require('electron').screen.getPrimaryDisplay().workArea`);
     const sized = width => ({ x: area.x, y: area.y, width: Math.min(width, area.width), height: Math.min(900, area.height) });
-    const command = async name => (await s.editorView(`document.body.dataset.gridOnly === ''`)).eval(`window.overseerApi.postMessage({type:'command',command:${JSON.stringify(name)},args:[]})`);
+    const command = async name => (await s.editorView(`document.body.dataset.gridOnly === ''`)).eval(`window.overseerApi.postMessage({type:'command',command:${JSON.stringify(name)}})`);
     const relaunch = async () => { await s.quit(); s.launch(repo, env); cdp = await s.connect(); await s.waitOnline(); await s.editorView(`document.body.dataset.ready === '1'`, 60000).catch(() => {}); };
     const a = s.ctl('task.create', { repo, harness: 'generic', program: '/bin/sh', args: ['-c', 'printf "alpha line\n" > a.txt'], title: 'Resize Alpha', prompt: '' });
     await until(() => s.ctl('state').runs.find(r => r.id === a.run.id)?.status === 'completed', Boolean, 20000, 100);
