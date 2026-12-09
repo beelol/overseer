@@ -9,6 +9,7 @@ const AccountGroups = require('./account-groups');
 const { AccountsView } = require('./accounts-view');
 const { AgentSearch, FILTER_LABELS } = require('./agent-search');
 const { RowGuard } = require('./row-guard');
+const { OverseerAgentFollow, SETTING: FOLLOW_OVERSEER_AGENTS } = require('./overseer-agent-follow');
 const { OutputPanels } = require('./output-panel');
 const { Review } = require('./review');
 const { CommandCenter } = require('./command-center');
@@ -251,6 +252,11 @@ async function activate(context) {
   let ownerMovedAt = 0;
   const ownerMoved = at => { const now = Date.now(); const when = Number.isFinite(at) ? Math.min(at, now) : now; if (when > ownerMovedAt) ownerMovedAt = when; };
   context.subscriptions.push(vscode.window.onDidChangeTextEditorSelection(e => { if (e.kind === vscode.TextEditorSelectionChangeKind.Keyboard || e.kind === vscode.TextEditorSelectionChangeKind.Mouse) ownerMoved(); }));
+  // The eye in Overseer chat: one stored setting, the same in every window.
+  const overseerConfig = () => vscode.workspace.getConfiguration('overseer');
+  const overseerAgentFollow = new OverseerAgentFollow({
+    read: () => overseerConfig().get(FOLLOW_OVERSEER_AGENTS, false),
+    write: on => overseerConfig().update(FOLLOW_OVERSEER_AGENTS, on, vscode.ConfigurationTarget.Global) });
   const center = new CommandCenter(context, model, { ownerInput: at => ownerMoved(at), log: say, windowWidth, select: (runId, opts) => selectRun(runId, opts), selected: () => selectedRun, client, model, launcher, attention, rollup, pinned, setPinned, archived: archivedTasks, search, steering,
     // A card, a request's stage or a Needs-you item opens its agent, or its finished work (AC-226).
     openAgent: (runId, opts) => openAgent(runId, opts),
@@ -260,7 +266,8 @@ async function activate(context) {
     track: runId => arrangement.track(runId), untrack: () => arrangement.untrack(),
     gridEmpty: () => goHome(`The grid is empty: no agent is working or pinned.${rollupNote()} Start one here.`),
     // AC-257: from Overseer's conversation back to the agent it left.
-    backToAgent: runId => backToAgent(runId) });
+    backToAgent: runId => backToAgent(runId),
+    overseerAgentFollow: { on: () => overseerAgentFollow.on, set: on => overseerAgentFollow.set(on) } });
   const gridSurfaces = new (require('./agent-grid-surfaces').AgentGridSurfaces)(context, client, model, outputs, say);
   context.subscriptions.push(gridSurfaces);
   const agentGrid = new CommandCenter(context, model, { ...center.handlers, gridOnly: true, surfaces: gridSurfaces, onMode: undefined, gridEmpty: undefined,
@@ -375,11 +382,11 @@ async function activate(context) {
     if (!id) return vscode.commands.executeCommand('overseer.newAgent');
     if (piece === 'agentChat') {
       if (standaloneWindows?.chatShows(id)) return standaloneWindows.request('focus', { role: 'agentchat' }).catch(() => showAgentChat(id));
-      if (!review.manager.panelFor(id)) await selectRun(id, { force: true });
+      if (!review.manager.panelFor(id)) await selectRun(id);
       return showAgentChat(id);
     }
     if (standaloneWindows?.agentViewShows(id)) return standaloneWindows.request('focus', { role: 'agentview' }).catch(error => say('Jump to: ' + error.message));
-    if (!review.manager.panelFor(id)) await selectRun(id, { force: true });
+    if (!review.manager.panelFor(id)) await selectRun(id);
     const found = review.manager.panelFor(id);
     if (found) found.panel.reveal(found.panel.viewColumn, false);
   };
@@ -563,7 +570,7 @@ async function activate(context) {
     if (work && !ACTIVE.has(run.status)) { await showWork(run.id); return; }
     if (fromConversation) {
       try {
-        await selectRun(run.id, { keepConversation: true, force: true }); await head.focus(run.id);
+        await selectRun(run.id);
         // The conversation's way back to the agent beside it.
         center.headAgent({ runId: run.id, title: agentTitle(run) });
       }
@@ -571,18 +578,17 @@ async function activate(context) {
       return;
     }
     await selectRun(run.id);
-    if (from === 'needs') { await showAgentChat(run.id); return; }
-    await head.focus(run.id);
+    if (from === 'needs') await showAgentChat(run.id);
   }
 
   /** The finished work: the review when the agent changed files, else its chat. */
-  async function showWork(runId, { keepConversation = true } = {}) {
+  async function showWork(runId, { automatic = false } = {}) {
     const run = model.run(runId);
     if (!run) return;
     let files = 0;
     try { files = (await client.request('workspace.changes', { workspace_id: run.workspace_id })).files || 0; } catch { /* removed worktree */ }
-    if (files) { selectedRun = runId; head.select(runId).catch(() => {}); await arrangement.openReview(runId); if (keepConversation) await head.focus(runId); else await showInCenter(runId); }
-    else await selectRun(runId, { keepConversation, force: keepConversation });
+    if (files) { selectedRun = runId; head.select(runId).catch(() => {}); await arrangement.openReview(runId); await head.focus(runId); }
+    else await selectRun(runId, { automatic });
   }
 
   // Overseer moves the owner around VS Code (AC-226): Look actions the daemon carried out and asks
@@ -594,9 +600,10 @@ async function activate(context) {
     const p = event.payload || {}, runId = event.run_id;
     if (!runId || !ownerIsHere()) return;
     say(`overseer: ${p.action} ${runId}`);
-    if (p.action === 'focus') { await selectRun(runId); await head.focus(runId); return; }
+    // The owner asked Overseer to show it. A newer click of the owner's still wins.
+    if (p.action === 'focus') { await selectRun(runId, { automatic: true }); return; }
     if (p.action === 'open_review') { selectedRun = runId; await arrangement.openReview(runId); await head.focus(runId); return; }
-    if (p.action === 'show_work') { await showWork(runId); return; }
+    if (p.action === 'show_work') { await showWork(runId, { automatic: true }); return; }
     if (p.action === 'open_file' && p.path) {
       if (await standaloneSlots.show(p.path, { from: 'diffs' }).catch(() => false)) return;
       // A path outside every agent's worktree: the File window.
@@ -640,20 +647,6 @@ async function activate(context) {
   const findFiles = new (require('./find-files').FindFiles)({ model, viewed: () => arrangement.runId || selectedRun, inView: codeInView, open: file => guard(openAgentFile)(file),
     beside: file => vscode.commands.executeCommand('overseer.files.openBeside', file) });
 
-  // When a request starts a single agent, the view slides aside and shows it working (AC-226),
-  // unless the owner turned "Show the agent I start" off.
-  async function startedByRequest(event) {
-    const p = event.payload || {};
-    if (!p.proposal || !event.run_id || !ownerIsHere()) return;
-    if (!vscode.workspace.getConfiguration('overseer').get('showStartedAgent', true)) return;
-    if (!center.panel || center.mode !== 'composer') return;
-    let starts = 0;
-    try { starts = ((await client.request('overseer.card', { id: p.proposal })).actions || []).filter(a => a.action === 'start').length; } catch { return; }
-    if (starts !== 1) return;
-    for (let i = 0; i < 20 && !model.run(event.run_id); i++) { await model.refresh(); if (!model.run(event.run_id)) await new Promise(r => setTimeout(r, 150)); }
-    if (!model.run(event.run_id)) return;
-    await selectRun(event.run_id);
-  }
   // A move to or from a local model is one thread: the agent selected when its
   // work moves stays selected as the run that has it now, whose chat holds the whole thread.
   client.on('event', event => {
@@ -661,7 +654,8 @@ async function activate(context) {
     if (event?.kind !== 'handoff' || p.one_thread !== true || event.run_id !== p.predecessor || selectedRun !== p.predecessor) return;
     (async () => {
       for (let i = 0; i < 20 && !model.run(p.successor); i++) { await model.refresh(); if (!model.run(p.successor)) await new Promise(r => setTimeout(r, 150)); }
-      if (model.run(p.successor) && selectedRun === p.predecessor) await selectRun(p.successor, { reveal: false, focusHead: false });
+      // Decided in its turn of the queue: an Agent the owner picked meanwhile stays.
+      await queueViewChange(() => model.run(p.successor) && selectedRun === p.predecessor ? selectRunNow(p.successor, { reveal: false, focusHead: false }) : undefined);
     })().catch(e => say('one thread: ' + e.message));
   });
   // Look actions act only on events newer than the app's start, never on the replayed log.
@@ -670,20 +664,27 @@ async function activate(context) {
   client.on('event', event => {
     if (event?.kind !== 'overseer_action') return;
     if (lookActions.wanted(event)) lookAction(event).catch(e => say('overseer look: ' + e.message));
-    if (event.payload?.action === 'start') startedByRequest(event).catch(e => say('overseer start: ' + e.message));
   });
+  // "Follow Overseer's agents" on: the Agent view shows the agent Overseer last started or sent a
+  // turn to. The keyboard stays where it is.
+  async function showOverseerAgent(runId) {
+    for (let i = 0; i < 20 && !model.run(runId); i++) { await model.refresh(); if (!model.run(runId)) await new Promise(r => setTimeout(r, 150)); }
+    if (model.run(runId)) await selectRun(runId, { automatic: true, focusHead: false });
+  }
+  client.on('replayed', replayed => overseerAgentFollow.started(replayed?.cursor));
+  client.on('event', event => {
+    const runId = overseerAgentFollow.actedOn(event);
+    if (runId && overseerAgentFollow.on && ownerIsHere()) showOverseerAgent(runId).catch(e => say('follow Overseer\'s agents: ' + e.message));
+  });
+  context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(e => {
+    if (e.affectsConfiguration(`overseer.${FOLLOW_OVERSEER_AGENTS}`)) center.followOverseerAgents(overseerAgentFollow.on);
+  }));
   // A repository added to Overseer's projects, by any caller (repo_added) or by Overseer chat (its
   // add_repo action): the composer's repository list offers it now. The Hierarchy's folder comes
   // with the model's refresh on every event.
   client.on('event', event => {
     if (event?.kind === 'repo_added' || (event?.kind === 'overseer_action' && event.payload?.action === 'add_repo')) center.pushComposerData().catch(e => say('repo added: ' + e.message));
   });
-
-  /** The Overseer view shows the agent's chat; in the workspace it keeps Overseer's conversation (AC-250). */
-  async function showInCenter(runId) {
-    // (Telling the view which agent is selected would switch it to that agent's chat.)
-    await center.select(runId);
-  }
 
   let viewRequests = 0; // Each requested view change; a newer one ends an earlier one's focus hold (AC-79).
   /** Keep asynchronous view changes in the order the owner requested them. */
@@ -696,44 +697,51 @@ async function activate(context) {
     return next;
   }
 
-  /** Selects an Agent view without rebinding the orchestration conversation. */
+  let agentRequests = 0; // Each Agent the owner asked to see: only the newest is shown.
+  /**
+   * Shows an Agent in the Agent view; Overseer chat stays as it is. The newest request wins: an
+   * older one still waiting its turn is skipped. The queue waits until the view is on screen; the
+   * promise returned waits until it has loaded.
+   */
   function selectRun(runId, options = {}) {
-    return queueViewChange(() => selectRunNow(runId, options));
+    const request = options.automatic ? agentRequests : ++agentRequests;
+    let view;
+    const shown = queueViewChange(async () => {
+      if (request === agentRequests) view = await selectRunNow(runId, options);
+    });
+    return shown.then(() => view?.loaded);
   }
 
-  async function selectRunNow(runId, { follow, reveal = true, keepConversation = true, force, workView = 'chat', focusHead = true } = {}) {
+  async function selectRunNow(runId, { follow, reveal = true, force = true, workView = 'chat', focusHead = true } = {}) {
     const picked = model.run(runId) || (await model.refresh(), model.run(runId));
-    if (!picked) return;
+    if (!picked) { await arrangement.gone(runId); return undefined; }
     selectedRun = runId;
-    if (keepConversation) head.remember(runId, workView);
+    head.remember(runId, workView);
     // Opening an agent at its end opens its review when it has changes (Gate K): it is reviewed (AC-254).
     // Opening one of its child agents is not: the parent stays in To review until it is opened itself.
     if (!picked.parent_run_id && !ACTIVE.has(picked.status)) markReviewed(picked.id);
     context.workspaceState.update('overseer.selectedRun', runId);
     // The head knows the selected agent's worktree (AC-233).
     head.select(runId).catch(error => say('head: ' + error.message));
-    await arrangement.show(runId, { follow, force: force ?? keepConversation, direct: !keepConversation });
-    say(`selected ${runId} (${arrangement.current}${keepConversation ? ', beside the conversation' : ''})`);
-    // Opened from Overseer's conversation, the conversation keeps its tab (AC-257).
-    if (!keepConversation) await showInCenter(runId); // Explicit direct launch/chat mode only.
-    else {
-      // Work selection never changes an explicit direct primary's actor, draft or scroll.
-      center.headAgent({ runId: picked.id, title: agentTitle(picked) });
-      if (focusHead) await head.focus(runId);
-    }
+    const view = await arrangement.show(runId, { follow, force });
+    say(`selected ${runId} (${arrangement.current})`);
+    center.headAgent({ runId: picked.id, title: agentTitle(picked) });
+    if (focusHead) await head.focus(runId);
     if (reveal) revealInTree(runId);
     model.emitter.fire();
+    return view;
   }
 
   // AC-257: Overseer's conversation and the agent's head are one action apart. Going to the
   // conversation leaves the agent's review as it is (open beside, in Follow or Diffs only);
-  // going back focuses the head again and, when the Overseer tab showed the agent's chat, that chat.
-  let leftAgent; // { runId, chat }: the agent the owner left for the conversation
+  // going back focuses the head again.
+  let leftAgent; // The agent the owner left for the conversation.
   async function backToOverseer() {
     const run = (head.runId && model.run(head.runId)) || (selectedRun && model.run(selectedRun));
-    if (run) leftAgent = { runId: run.id, chat: center.mode === 'chat' && center.chatRun && center.chatRun === run.id };
-    if (arrangement.defaultWorkspace) await arrangement.workspaceLayout({ preserveFocus: false });
-    await center.open({ column: center.panel?.viewColumn || vscode.ViewColumn.One });
+    if (run) leftAgent = run.id;
+    // Its own slot, whatever the Agent view shows: closed, it opens again beside it.
+    if (!center.panel && arrangement.defaultWorkspace) await arrangement.chatOnly();
+    else await center.open({ column: center.panel?.viewColumn || vscode.ViewColumn.One });
     if (center.aside) center.setAside(false);
     center.setMode('composer');
     await center.focus('composer');
@@ -741,18 +749,12 @@ async function activate(context) {
     say(`back to Overseer's conversation${run ? ` (from ${run.id})` : ''}`);
   }
   async function backToAgent(runId) {
-    const id = runId || leftAgent?.runId || head.runId || selectedRun;
+    const id = runId || leftAgent || head.runId || selectedRun;
     const run = id && model.run(id);
     if (!run) { vscode.window.showInformationMessage('No agent to go back to: open one from the side bar or the conversation.'); return; }
-    // In the Overseer window the right panel is the agent's chat again (AC-264).
-    const chat = leftAgent?.runId === run.id && leftAgent.chat;
     leftAgent = undefined;
-    if (chat) { selectedRun = run.id; await center.select(run.id); }
     // Its head is still open: straight back there. Closed meanwhile: opened again where it was left.
-    if (!(await head.focus(run.id))) {
-      await selectRun(run.id, { keepConversation: !chat, force: true });
-      await head.focus(run.id);
-    }
+    if (!(await head.focus(run.id))) await selectRun(run.id);
     say(`back to the agent ${run.id}`);
   }
   // AC-252: the zero-friction loop. Follow an agent (its review in Follow, beside the conversation),
@@ -768,7 +770,7 @@ async function activate(context) {
     const run = runId && (model.run(runId) || (await model.refresh(), model.run(runId)));
     if (!run) { vscode.window.showInformationMessage('No agent to follow: open one first (⌥⌘A).'); return; }
     head.remember(run.id, 'follow');
-    await selectRun(run.id, { keepConversation: true, force: true, workView: 'follow' });
+    await selectRun(run.id, { workView: 'follow' });
     await head.follow(run.id);
     say(`following ${run.id}`);
   }
@@ -988,8 +990,7 @@ async function activate(context) {
     if (created.launch_error) vscode.window.showErrorMessage(`Overseer could not launch ${harness}: ${created.launch_error}`);
     else await launcher.saveDefaults({ modeByRepo: WorkspaceChoice.remember(launcher.defaults().modeByRepo, repo, mode.mode) });
     await model.refresh();
-    // A direct launch explicitly chooses the primary agent chat; inspection of managed agents does not.
-    await selectRun(created.run.id, { follow: vscode.workspace.getConfiguration('overseer').get('followNewRuns', true), keepConversation: false, force: undefined });
+    await selectRun(created.run.id, { follow: vscode.workspace.getConfiguration('overseer').get('followNewRuns', true) });
   }
 
   async function signIn(profileId) {
@@ -1182,7 +1183,7 @@ async function activate(context) {
     const runId = action.run;
     await model.refresh();
     if (!model.run(runId)) { vscode.window.showInformationMessage('That agent is no longer in Overseer.'); return undefined; }
-    await selectRun(runId); center.focus('chat');
+    await selectRun(runId);
     return runId;
   }
 
@@ -1296,8 +1297,7 @@ async function activate(context) {
         pick: (items, options) => vscode.window.showQuickPick(items, options),
         chooseFolder: async () => (await vscode.window.showOpenDialog({ canSelectFolders: true, canSelectFiles: false, title: 'Folder whose Claude Code and Codex sessions to list' }))?.[0]?.fsPath,
         info: text => vscode.window.showInformationMessage(text),
-        // The session goes on in its own chat, as a new agent's does (not the chat shown before).
-        selectRun: runId => selectRun(runId, { keepConversation: false }) });
+        selectRun: runId => selectRun(runId) });
     })),
     vscode.commands.registerCommand('overseer.refresh', guard(async () => { await model.refresh(true); })),
     vscode.commands.registerCommand('overseer.filterSwarmJobs', guard(whenOn('swarm', rowButton(async () => {
@@ -1760,7 +1760,7 @@ async function activate(context) {
     const remembered = context.workspaceState.get('overseer.selectedRun');
     // Reopen where the user left off (AC-80) when VS Code did not restore the Overseer editor itself.
     if (remembered && model.run(remembered) && context.workspaceState.get('overseer.editorOpen', false)) {
-      setTimeout(() => { if (require('./layout').shouldReopenAgent({ centerActive: center.active, workspaceActive: overseerWindow.active, groups: vscode.window.tabGroups.all })) selectRun(remembered).catch(error => say('reopen: ' + error.message)); }, 2500);
+      setTimeout(() => { if (require('./layout').shouldReopenAgent({ centerActive: center.active, workspaceActive: overseerWindow.active, groups: vscode.window.tabGroups.all })) selectRun(remembered, { automatic: true }).catch(error => say('reopen: ' + error.message)); }, 2500);
     }
     if (remembered && model.run(remembered)) {
       selectedRun = remembered;

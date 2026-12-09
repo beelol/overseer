@@ -35,7 +35,7 @@ class CommandCenter {
     if (!this.gridOnly) this.primaryEditor = new PrimaryEditor(this);
     this.mode = this.gridOnly ? 'grid' : 'chat';
     this.activity = {}; // root run id -> { text, at }: what each agent is doing now (AC-228)
-    model.onDidChange(() => { if (this.primaryChatIntent && !this.chatRun) this.showChat(this.primaryChatIntent).catch(error => this.handlers.log?.('primary restore: ' + error.message)); this.push(); });
+    model.onDidChange(() => this.push());
     this.client.on('event', event => {
       this.noteActivity(event);
       if (event.kind === 'task_mode' && event.payload?.mode) this.taskMode = String(event.payload.mode);
@@ -89,6 +89,11 @@ class CommandCenter {
     }, () => undefined);
   }
 
+  /** "Follow Overseer's agents" changed (here or in another window): the eye shows it. */
+  followOverseerAgents(on) {
+    this.panel?.webview.postMessage({ type: 'followOverseerAgents', on: on === true });
+  }
+
   pushComposerData() {
     const panel = this.panel;
     if (!panel) { this.composerWaitingPanel = undefined; return Promise.resolve(); }
@@ -100,6 +105,7 @@ class CommandCenter {
     loading.promise = Promise.resolve().then(() => this.handlers.launcher.data()).then(data => {
       // The mode saved since the data was read wins: a composer never shows an older one.
       if (this.panel === panel) panel.webview.postMessage({ type: 'composerData', data: { ...data, ...(this.taskMode ? { taskMode: this.taskMode } : {}),
+        followOverseerAgents: this.handlers.overseerAgentFollow?.on() === true,
         sendTo: vscode.workspace.getConfiguration('overseer').get('home.sendTo', 'overseer') === 'agent' ? 'agent' : 'overseer' } });
     }).catch(error => {
       if (!this.client.connected && this.panel === panel) { this.composerWaitingPanel = panel; return; }
@@ -402,7 +408,7 @@ class CommandCenter {
         return;
       }
       case 'measured': { const done = this.measuring?.get(m.id); if (done) { this.measuring.delete(m.id); done({ w: Number(m.w), h: Number(m.h) }); } return; }
-      case 'select': if (typeof m.runId === 'string') { if (m.restore && m.primaryChat === true) { if (!this.primaryEditor?.hostWinsRestore()) await this.showChat(m.runId); } else { if (m.restore) this.setMode('composer'); await this.handlers.select(m.runId); } } return;
+      case 'select': if (typeof m.runId === 'string') await this.handlers.select(m.runId); return;
       case 'mode': { if (this.primaryEditor?.staleRestore()) return; const was = this.mode; this.mode = m.mode; if (m.mode === 'composer') this.rememberPrimaryIntent(false, { restored: this.primaryEditor?.initialRestore() === true }); if (was !== m.mode) await this.handlers.onMode?.(m.mode, was); return; }
       case 'focusComposer': post({ type: 'mode', mode: 'composer' }); return;
       case 'gridEmpty': if (this.mode === 'grid') await this.handlers.gridEmpty?.(); return;
@@ -420,7 +426,7 @@ class CommandCenter {
       case 'composerAutoRouting': {
         await this.handlers.launcher.setAutoRouting(m.enabled);
         post({ type: 'notice', scope: 'composer', kind: 'autoRouting', enabled: m.enabled });
-        post({ type: 'composerData', data: { ...await this.handlers.launcher.data(), ...(this.taskMode ? { taskMode: this.taskMode } : {}), sendTo: vscode.workspace.getConfiguration('overseer').get('home.sendTo', 'overseer') === 'agent' ? 'agent' : 'overseer' } }); return;
+        post({ type: 'composerData', data: { ...await this.handlers.launcher.data(), ...(this.taskMode ? { taskMode: this.taskMode } : {}), followOverseerAgents: this.handlers.overseerAgentFollow?.on() === true, sendTo: vscode.workspace.getConfiguration('overseer').get('home.sendTo', 'overseer') === 'agent' ? 'agent' : 'overseer' } }); return;
       }
       case 'composerAutoAccount': {
         await this.handlers.launcher.setAutoAccount(m.id, m.allowed); return;
@@ -439,6 +445,7 @@ class CommandCenter {
       case 'composerPathHints': post({ type: 'notice', scope: 'composer', kind: 'pathHints', input: m.input, hints: await this.handlers.launcher.pathHints(m.input) }); return;
       // The permission mode tasks start in (AC-328), the select in Overseer's chat.
       case 'taskMode': if (vscode.workspace.isTrusted) await this.handlers.launcher.client.request('permission.task_mode', { mode: String(m.mode || '') }); return;
+      case 'followOverseerAgents': await this.handlers.overseerAgentFollow?.set(m.on === true); return;
       case 'composerBranches': post({ type: 'notice', scope: 'composer', kind: 'branches', branches: await this.handlers.launcher.branches(m.repo) }); return;
       case 'composerModel': {
         const model = await vscode.window.showInputBox({ title: 'Model', prompt: 'Any model name this harness accepts. Leave empty for the default.', value: m.current || '' });
@@ -449,10 +456,8 @@ class CommandCenter {
         const runId = await this.handlers.launcher.start(m.form || {});
         if (!runId) { post({ type: 'notice', scope: 'composer', message: 'Not started.' }); return; }
         post({ type: 'notice', scope: 'composer', kind: 'started', runId });
-        await this.handlers.select(runId, { follow: vscode.workspace.getConfiguration('overseer').get('followNewRuns', true), keepConversation: false });
-        // Restore only this reply after the final layout handoff. A native picker
-        // or a newer renderer selection retains keyboard ownership.
-        this.focus('chat', { restoreOnly: true });
+        // The owner started it: its own Agent view opens, and Overseer chat stays Overseer's.
+        await this.handlers.select(runId, { follow: vscode.workspace.getConfiguration('overseer').get('followNewRuns', true) });
         return;
       }
       case 'mentionFiles': await handleRunMessage(this.handlers, this.chatRun, { ...m, scope: m.scope || 'composer' }, x => post(x)); return;
@@ -655,13 +660,6 @@ class CommandCenter {
     await prefs.choose({ account: manual.account, harness: manual.harness, model: manual.model || '', efforts });
   }
 
-  /** Shows an agent's chat (host-driven selection from the side bar, commands or keys). */
-  async select(runId) {
-    if (!this.panel) return;
-    this.rememberPrimaryIntent(runId);
-    this.panel.webview.postMessage({ type: 'selected', runId, primaryChat: true });
-    await this.showChat(runId);
-  }
   selected(runId) { this.panel?.webview.postMessage({ type: 'selected', runId }); }
   setDashboard(on) { this.inDashboard = on; this.panel?.webview.postMessage({ type: 'dashboard', on }); }
 
@@ -726,7 +724,7 @@ class CommandCenter {
   async deserializeWebviewPanel(panel, state) {
     // One Overseer view per window: a second restored copy (from an earlier session) is closed.
     if (this.panel && this.panel !== panel) { panel.dispose(); return; }
-    this.rememberPrimaryIntent(typeof state?.primaryChatRunId === 'string' ? state.primaryChatRunId : false);
+    this.rememberPrimaryIntent(false);
     this.attach(panel);
   }
 

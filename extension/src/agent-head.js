@@ -250,9 +250,9 @@ class AgentHead {
 
   /** Brings the agent's review forward (back to the agent, AC-257). Returns false when none is open. */
   async focus(runId = this.runId) {
-    const found = runId && this.review.manager.panelFor(runId);
-    if (!found) return false;
-    found.panel.reveal(found.panel.viewColumn, false);
+    const panel = runId && this.review.manager.viewFor(runId);
+    if (!panel) return false;
+    panel.reveal(panel.viewColumn, false);
     return true;
   }
 

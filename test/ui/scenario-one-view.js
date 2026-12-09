@@ -10,7 +10,7 @@
 //           finishing each clear its Needs-you row within a second.
 //   AC-226  "show me the draft agent", "what did it make?" and "open the file it made", typed and
 //           spoken, each show the right thing; a card click opens its agent; a single agent
-//           started by a request slides the view aside, and not with the setting off.
+//           started by a request is shown in the Agent view with "Follow Overseer's agents" on, and not with it off.
 //   AC-217  home's Voice Mode button with its shortcut, home before, during and after turning it
 //           on, and the removed line.
 const fs = require('fs');
@@ -172,6 +172,9 @@ const { Session, makeRepo, latestVsix, delay, repoRoot, until } = require('./har
     check('an agent finishing clears its Needs-you row within a second', endedAt > 0 && goneAt > 0 && goneAt - endedAt <= 1000, { status: runOf(writer)?.status, withWriter, after: await needsCount(), ms: goneAt - endedAt });
 
     // ---------- A request's stages, typed (AC-228), and the view sliding aside (AC-226).
+    // "Follow Overseer's agents" on: the Agent view shows the agent a request starts.
+    s.settings({ 'workbench.colorTheme': 'Overseer', ...base, 'overseer.chat.followOverseerAgents': true });
+    await delay(1500);
     await cdp.command('Overseer: Talk to Overseer'); await delay(800);
     await view.eval(`(() => { window.__stages = []; const note = () => { const last = [...document.querySelectorAll('#home-conv .home-msg.from-owner')].filter(m => /draft the page/.test(m.querySelector('.home-text')?.textContent || '')).pop(); const st = last && last.querySelector('.req-stage'); if (!st || st.hidden) return; const cur = st.dataset.stage + '|' + st.textContent; const prev = window.__stages[window.__stages.length - 1]; if (!prev || prev.key !== cur) window.__stages.push({ key: cur, stage: st.dataset.stage, text: st.textContent, progress: document.getElementById('home-progress').textContent, t: Date.now() }); }; new MutationObserver(note).observe(document.getElementById('home-conv'), { subtree: true, childList: true, attributes: true, characterData: true }); setInterval(note, 100); })()`);
     let known = ids();
@@ -273,8 +276,8 @@ const { Session, makeRepo, latestVsix, delay, repoRoot, until } = require('./har
     await delay(600); await s.screenshot('card-click-opens-agent');
     check('clicking a request card opens the agent it started (beside the conversation, AC-257)', clicked.back === draft.id && clicked.mode === 'composer', clicked);
 
-    // ---------- With "Show the agent I start" off, the view stays as it is.
-    s.settings({ 'workbench.colorTheme': 'Overseer', ...base, 'overseer.showStartedAgent': false });
+    // ---------- With "Follow Overseer's agents" off, the view stays as it is.
+    s.settings({ 'workbench.colorTheme': 'Overseer', ...base, 'overseer.chat.followOverseerAgents': false });
     await delay(1500);
     { const p = await s.webviewPoint(view, '#home-voice-toggle').catch(() => null); if (p && await view.eval(`document.body.dataset.voice === 'on' && document.body.dataset.mode === 'composer'`)) { await cdp.click(p.x, p.y); await delay(600); } }
     known = ids();
@@ -288,7 +291,7 @@ const { Session, makeRepo, latestVsix, delay, repoRoot, until } = require('./har
     await delay(3000);
     const stayed = { aside: await view.eval(`document.body.dataset.aside || ''`), mode: await view.eval(`window.__overseer.mode()`), selected: await selected() };
     await s.screenshot('setting-off-stays');
-    check('with "Show the agent I start" off, the view does not slide aside', stayed.aside === '' && stayed.mode === 'composer' && stayed.selected !== notes.id, stayed);
+    check('with "Follow Overseer\'s agents" off, the view stays as it is', stayed.aside === '' && stayed.mode === 'composer' && stayed.selected !== notes.id, stayed);
 
     // ---------- Asides are kept as context and never said "On it."; no card shows a token or a raw error.
     // The fixture workers' permission toasts sit over the bottom of the right primary column (AC-305),

@@ -1,7 +1,7 @@
 // B1 (standalone audit): the first launch with the SHIPPED profile, not the harness defaults (which
 // hide VS Code's secondary side bar and turn its AI chat off for every other scenario). At 1440×900
 // with an agent at a permission prompt: no empty "Chat" secondary side bar takes the window, and
-// Overseer's primary column keeps a readable agent title, permission bar and merge bar. Then the
+// the agent's chat in its Agent view keeps a readable agent title, permission bar and merge bar. Then the
 // shared part: with the secondary side bar opened on purpose (a narrow column, as plain VS Code
 // users can have), the same controls stay readable instead of collapsing to letters.
 // Runs in VS Code and, with OVERSEER_STANDALONE_TEST_BUILD, in the standalone app, whose own
@@ -46,7 +46,7 @@ const shell = require('../../standalone/shell');
     result.measured.firstLaunchAux = await aux();
     check('first launch shows no secondary side bar', !result.measured.firstLaunchAux.visible, result.measured.firstLaunchAux);
 
-    // An agent at a permission prompt, started from Overseer's primary column, so the column shows its chat.
+    // An agent at a permission prompt, started from Overseer chat's composer.
     if (!(await cdp.webview(`document.body.dataset.ready === '1' && !!document.querySelector('.view-chat')`, 3000).catch(() => null))) await cdp.command('Overseer: Open Overseer View');
     let primary = await s.editorView();
     const title = 'Add a /health route to src/server.js that returns 200 ok';
@@ -54,13 +54,15 @@ const shell = require('../../standalone/shell');
     const runId = await until(() => s.ctl('state').runs.find(r => r.title === title || s.ctl('state').tasks.some(t => t.id === r.task_id && t.title === title))?.id, Boolean, 30000, 200);
     const waiting = await until(() => s.ctl('state').runs.find(r => r.id === runId), r => r?.status === 'waiting_for_user' && r.attention, 30000, 200);
     check('the fixture agent waits for a permission', !!waiting?.attention, waiting && { status: waiting.status });
-    primary = await s.editorView(`window.__overseer.mode() === 'chat' && window.__overseer.selected() === ${JSON.stringify(runId)} && !document.querySelector('#perm').hidden`);
+    // The agent started from the composer opens in the Agent view: its chat is measured there.
+    primary = await s.agentView(runId, { view: 'chat' });
+    await primary.waitFor(`!document.querySelector('#agent-chat-view #perm').hidden`, 30000);
     const column = () => cdp.evalWorkbench(`(() => { const f = [...document.querySelectorAll('iframe.webview')].map(f => f.getBoundingClientRect()).filter(r => r.width > 1 && r.height > 1); return f.map(r => Math.round(r.width)); })()`);
     // What the owner reads: the title's width and lines, and every bar's label in full.
     const readable = () => primary.eval(`(() => {
       const box = e => e ? e.getBoundingClientRect() : null, whole = b => b.scrollWidth <= b.clientWidth + 1;
-      const title = document.querySelector('.view-chat #title'), tr = box(title), lh = parseFloat(getComputedStyle(title).lineHeight) || 20;
-      const bar = sel => { const e = document.querySelector('.view-chat ' + sel); if (!e || e.hidden) return null; const r = box(e), text = e.querySelector('.needs-text, .land-text');
+      const title = document.querySelector('#agent-chat-view #title'), tr = box(title), lh = parseFloat(getComputedStyle(title).lineHeight) || 20;
+      const bar = sel => { const e = document.querySelector('#agent-chat-view ' + sel); if (!e || e.hidden) return null; const r = box(e), text = e.querySelector('.needs-text, .land-text');
         return { width: Math.round(r.width), text: text ? Math.round(box(text).width) : null, words: text ? text.textContent : null, textWhole: text ? (text.classList.contains('land-text') ? whole(text) : true) : true, buttons: [...e.querySelectorAll('button')].map(b => { const br = box(b); return { label: b.textContent.trim(), whole: whole(b) && [...b.querySelectorAll('span')].every(whole), inside: br.left >= r.left - 1 && br.right <= r.right + 1, width: Math.round(br.width) }; }) }; };
       return { viewport: innerWidth, title: { width: Math.round(tr.width), lines: Math.round(tr.height / lh), text: title.textContent }, perm: bar('#perm'), land: bar('.land-bar') };
     })()`);
@@ -71,7 +73,7 @@ const shell = require('../../standalone/shell');
     const titleOk = m => m.title.width >= 100 && m.title.lines <= 2;
     result.measured.wide = { columns: await column(), ...(await readable()) };
     // The audit measured 286 px with the empty 300 px Chat bar; without it the column gets its share back.
-    check('at 1440×900 the primary column is wider than the audit\'s squeezed 286 px', result.measured.wide.viewport >= 350, result.measured.wide);
+    check('at 1440×900 the agent\'s chat is wider than the audit\'s squeezed 286 px', result.measured.wide.viewport >= 350, result.measured.wide);
     check('the agent title stays readable', titleOk(result.measured.wide), result.measured.wide.title);
     check('the permission bar keeps its question and whole button labels', ok(result.measured.wide, 'perm'), result.measured.wide.perm);
     // The side bar agrees with the chat: the agent at a permission is "needs you", not "working".
@@ -84,30 +86,30 @@ const shell = require('../../standalone/shell');
     result.measured.sideBarNeedsYou = { items: needsYou(rows), ms: Date.now() - t0 };
     check('the side bar lists the agent at a permission under Needs you (Approve)', needsYou(rows)?.length === 1 && needsYou(rows)[0].why === 'Approve', result.measured.sideBarNeedsYou);
     // The chat's "Latest" jump never covers the permission bar's buttons: it sits above the bar.
-    await primary.eval(`(() => { const s = document.querySelector('.view-chat #scroll'); s.scrollTop = 0; s.dispatchEvent(new Event('scroll')); })()`);
-    await primary.waitFor(`!document.querySelector('.view-chat #jump').hidden`, 5000).catch(() => {});
-    result.measured.jump = await primary.eval(`(() => { const j = document.querySelector('.view-chat #jump'), p = document.querySelector('.view-chat #perm'); const a = j.getBoundingClientRect(), b = p.getBoundingClientRect();
+    await primary.eval(`(() => { const s = document.querySelector('#agent-chat-view #scroll'); s.scrollTop = 0; s.dispatchEvent(new Event('scroll')); })()`);
+    await primary.waitFor(`!document.querySelector('#agent-chat-view #jump').hidden`, 5000).catch(() => {});
+    result.measured.jump = await primary.eval(`(() => { const j = document.querySelector('#agent-chat-view #jump'), p = document.querySelector('#agent-chat-view #perm'); const a = j.getBoundingClientRect(), b = p.getBoundingClientRect();
       const over = x => !(x.right <= a.left || x.left >= a.right || x.bottom <= a.top || x.top >= a.bottom);
       return { shown: !j.hidden && a.height > 0, jumpBottom: Math.round(a.bottom), permTop: Math.round(b.top), coversButtons: [...p.querySelectorAll('button')].filter(x => over(x.getBoundingClientRect())).map(x => x.textContent.trim()) }; })()`);
     check('the "Latest" jump sits above the permission bar and covers none of its buttons', result.measured.jump.shown && result.measured.jump.jumpBottom <= result.measured.jump.permTop && !result.measured.jump.coversButtons.length, result.measured.jump);
     await s.screenshot('first-launch-permission');
-    await primary.eval(`document.querySelector('.view-chat #jump').click()`);
+    await primary.eval(`document.querySelector('#agent-chat-view #jump').click()`);
 
     // Shared robustness: a narrow column, as in the audit. The standalone app has no secondary side
     // bar to open (STANDALONE-AC-03), so a narrower window squeezes Overseer chat's fixed slot instead.
     const resizeWebview = require('./resize-webview');
     await resizeWebview(cdp, primary, 300);
     result.measured.narrow = { aux: await aux(), ...(await readable()) };
-    check('a narrow window squeezes the primary column as in the audit (no secondary side bar)', !result.measured.narrow.aux.visible && result.measured.narrow.viewport <= 320, { aux: result.measured.narrow.aux, viewport: result.measured.narrow.viewport });
+    check('a narrow window squeezes the agent\'s chat as in the audit (no secondary side bar)', !result.measured.narrow.aux.visible && result.measured.narrow.viewport <= 320, { aux: result.measured.narrow.aux, viewport: result.measured.narrow.viewport });
     check('narrow: the agent title wraps to readable lines, never single letters', titleOk(result.measured.narrow), result.measured.narrow.title);
     check('narrow: the permission bar keeps its question and whole button labels', ok(result.measured.narrow, 'perm'), result.measured.narrow.perm);
     await s.screenshot('narrow-permission');
 
     // Allow; when the agent finishes, the merge bar keeps "Merge into main" and "Publish…" whole.
-    await primary.eval(`document.querySelector('.view-chat #perm button[data-permission="allow"]').click()`);
+    await primary.eval(`document.querySelector('#agent-chat-view #perm button[data-permission="allow"]').click()`);
     const done = await until(() => s.ctl('state').runs.find(r => r.id === runId)?.status, st => ['completed', 'failed'].includes(st), 60000, 300);
     check('the agent finishes after Allow', done === 'completed', done);
-    await primary.waitFor(`!document.querySelector('.view-chat .land-bar').hidden && !!document.querySelector('.view-chat #merge-now')`, 30000);
+    await primary.waitFor(`!document.querySelector('#agent-chat-view .land-bar').hidden && !!document.querySelector('#agent-chat-view #merge-now')`, 30000);
     result.measured.narrowLand = await readable();
     check('narrow: the merge bar keeps its file count and whole button labels', ok(result.measured.narrowLand, 'land'), result.measured.narrowLand.land);
     await s.screenshot('narrow-merge-bar');

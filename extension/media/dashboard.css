@@ -263,6 +263,11 @@ body:not([data-conversation="1"]) .home-foot-tools { display: none; }
 
 /* Keep home controls aligned while allowing agent choices to wrap. */
 .composer-hero > .composer-choices .chip { height: 32px; box-sizing: border-box; padding: 0 var(--ov-space-3); }
+/* "Follow Overseer's agents": an icon-only choice. Off is an outline, on is filled with the accent. */
+.composer-choices .chip.follow-overseer-agents, .composer-hero > .composer-choices .chip.follow-overseer-agents { flex: 0 0 auto; padding: 0 var(--ov-space-2); background: transparent; }
+.composer-choices .chip.follow-overseer-agents[aria-pressed="true"] { background: var(--ov-accent-bg); border-color: var(--ov-accent-bg); }
+.composer-choices .chip.follow-overseer-agents[aria-pressed="true"]:hover { background: var(--ov-accent-bg-hover); border-color: var(--ov-accent-bg-hover); }
+.composer-choices .chip.follow-overseer-agents[aria-pressed="true"] .codicon { color: var(--ov-accent-fg); }
 
 /* Home uses the same gutters as its composer in empty and conversation states. */
 .view-composer > .home { padding: var(--ov-space-4) var(--ov-chat-gutter) 0; box-sizing: border-box; max-width: calc(var(--ov-chat-column) + 2 * var(--ov-chat-gutter)); }

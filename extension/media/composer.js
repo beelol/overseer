@@ -26,7 +26,7 @@
   }
 
 
-  function create(host, { post, onStarted, agents = () => [], draft = '', onDraft = () => {}, targetState, onTarget = () => {} }) {
+  function create(host, { post, agents = () => [], draft = '', onDraft = () => {}, targetState, onTarget = () => {} }) {
     // AC-236: home talks to Overseer first. `remembered` is the owner's choice (overseer.home.sendTo);
     // New Agent and "Start as an agent" send one task straight to a new agent without changing it.
     let data, form = {}, starting = false, requested = false, remembered = 'overseer', target = 'overseer', explicit = false;
@@ -107,6 +107,18 @@
       ui.menu(permChip, [{ head: 'Permission mode' }, ...PERMISSIONS.map(([mode, label, hint, icon]) => ({ id: `composer-permission-${mode}`, label, hint: mode === 'auto' ? `${hint} · default` : hint, icon, checked: taskMode === mode,
         run: () => { taskMode = mode; renderPermission(); post({ type: 'taskMode', mode }); } }))], { label: 'Permission mode' });
     });
+    // "Follow Overseer's agents": on, the Agent view shows the agent Overseer last started or sent
+    // a turn to. Not the Agent view's own Follow.
+    const followOverseerAgents = el('button', 'chip follow-overseer-agents'); followOverseerAgents.type = 'button'; followOverseerAgents.id = 'follow-overseer-agents';
+    followOverseerAgents.title = 'Follow Overseer\'s agents'; followOverseerAgents.setAttribute('aria-label', 'Follow Overseer\'s agents');
+    followOverseerAgents.append(ui.icon('eye', 'sm'));
+    const setFollowOverseerAgents = on => followOverseerAgents.setAttribute('aria-pressed', String(on === true));
+    setFollowOverseerAgents(false);
+    followOverseerAgents.addEventListener('click', () => {
+      const on = followOverseerAgents.getAttribute('aria-pressed') !== 'true';
+      setFollowOverseerAgents(on);
+      post({ type: 'followOverseerAgents', on });
+    });
     let groupsState = [], accountsState = [];
     const toggleUse = ({ group, account }) => {
       const on = groupsState.filter(g => g.enabled);
@@ -153,7 +165,7 @@
       // The accounts icon in the same gradient as Continuity's and Auto routing's marks beside it.
       useChip.querySelector('.codicon')?.classList.add('use-mark');
     }
-    chips.append(targetChip, autoControl, useChip, permChip, repoChip, modeChip);
+    chips.append(targetChip, autoControl, useChip, permChip, followOverseerAgents, repoChip, modeChip);
     targetChip.setAttribute('aria-label', 'Agent and model');
     const toolsBar = el('div', 'composer-tools');
     const tray = el('div', 'composer-tray'); tray.hidden = true;
@@ -711,9 +723,12 @@
       focus() { requestFocus(true); },
       /** The saved permission mode changed (here, in another composer or on the phone). */
       setTaskMode(mode) { if (PERMISSIONS.some(p => p[0] === mode)) { taskMode = mode; renderPermission(); } },
+      /** The stored "Follow Overseer's agents" state (changed here or in another window). */
+      setFollowOverseerAgents,
       data(d) {
         data = d;
         if (d.taskMode) { taskMode = d.taskMode; renderPermission(); }
+        if (typeof d.followOverseerAgents === 'boolean') setFollowOverseerAgents(d.followOverseerAgents);
         window.OverseerContinuity?.accountContext({ accounts: d.accounts, trusted: d.trusted,
           continuity: d.continuity,
           onChange: chooseAutomaticAccount,
@@ -739,13 +754,7 @@
       notice(m) {
         // The field was cleared when the task was sent; anything typed since stays (AC-259).
         if (m.kind === 'started') {
-          const currentStart = starting && sent?.phase === 'sending';
-          // A direct start may finish after the owner has entered a native picker,
-          // another editor, or a different control. Only its still-owned input can
-          // hand keyboard focus to the new reply, and only for this pending start.
-          const focusReply = currentStart && document.hasFocus() && box.contains(document.activeElement);
           starting = false; program.value = ''; target = remembered; explicit = false; showSent('started');
-          if (currentStart) onStarted(m.runId, { focusReply });
           return;
         }
         if (m.kind === 'repo') { if (data) data.repos = [m.repo, ...data.repos.filter(r => r.path !== m.repo.path)]; chooseRepo(m.repo.path); if (picker) closeRepoPicker({ focus: 'task' }); save(); return; }

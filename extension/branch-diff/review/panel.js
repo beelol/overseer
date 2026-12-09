@@ -12,6 +12,8 @@ const { Editing } = require('./editing');
 const { PresentationCache } = require('./presentation');
 const path = require('path');
 const fsp = require('fs').promises;
+const { openingPage } = require('../../src/inspection-empty');
+const { localRoots } = require('../../src/webview-html');
 
 /** One folder of the worktree for the file navigator: folders first, then files; .git is left out. */
 async function listDir(root, relPath) {
@@ -56,6 +58,7 @@ class ReviewManager {
     this.presentations = new PresentationCache();
     this.context = context; this.host = host;
     this.sessions = new Map(); this.sessionSubscriptions = new Map(); this.panels = new Map(); this.subscriptions = []; this.activities = new Map();
+    this.shells = new Map(); // run id -> its Agent view shown before its files are read
     this.identityReady = new WeakSet();
     // An out-of-workspace file change can miss the watcher. Give visible
     // comparisons time to compute and render within the two-second refresh budget.
@@ -107,6 +110,59 @@ class ReviewManager {
   panelFor(runId) {
     for (const [session, panel] of this.panels) if (session.overseer?.runId === runId) return { session, panel };
     return undefined;
+  }
+
+  /** The Agent's view on screen: loaded, or still opening. */
+  viewFor(runId) { return this.panelFor(runId)?.panel || this.shells.get(runId)?.panel; }
+
+  /** The Agent view at once, with the Agent's title; attach() fills it when its files are read. */
+  async shell(runId, title, { viewColumn, preserveFocus = false } = {}) {
+    const open = this.shells.get(runId);
+    if (open) {
+      if (open.problem) this.shellPage(open);
+      open.panel.reveal(viewColumn, preserveFocus);
+      return open;
+    }
+    await this.restoreNativeTab().catch(() => this.closeUnrestoredTabs());
+
+    const panel = vscode.window.createWebviewPanel('overseer.review', `Agent: ${title || 'Agent'}`, { viewColumn: viewColumn || vscode.ViewColumn.One, preserveFocus }, { retainContextWhenHidden: false });
+    panel.iconPath = vscode.Uri.joinPath(this.context.extensionUri, 'media', 'overseer-logo.png');
+    const entry = { panel, title: title || 'Agent' };
+    entry.closed = new Promise(resolve => {
+      entry.subscription = panel.onDidDispose(() => {
+        resolve();
+        if (this.shells.get(runId) !== entry) return;
+        this.shells.delete(runId);
+        this.host.closed?.(runId);
+      });
+    });
+    this.shells.set(runId, entry);
+    this.shellPage(entry);
+    return entry;
+  }
+
+  /** What an opening Agent view says: that it is opening, or in plain words why it could not. */
+  shellPage(entry, problem) {
+    if (!entry) return;
+    entry.problem = problem;
+    entry.panel.webview.options = { enableScripts: true, localResourceRoots: localRoots(this.context.extensionUri) };
+    entry.panel.webview.html = openingPage(entry.panel.webview, this.context.extensionUri, { title: entry.title, problem });
+  }
+
+  /** Agent views still opening close, except `keepRunId`'s: their reads end at once. */
+  closeShells(keepRunId) {
+    for (const [runId, entry] of [...this.shells]) {
+      if (runId === keepRunId) continue;
+      this.shells.delete(runId);
+      entry.panel.dispose();
+    }
+  }
+
+  /** A saved Agent tab that never restored would sit behind the Agent the owner opens: it closes. */
+  async closeUnrestoredTabs() {
+    const known = new Set([...this.panels.values(), ...[...this.shells.values()].map(entry => entry.panel)].map(panel => `${panel.viewColumn}:${panel.title}`));
+    const stale = (vscode.window.tabGroups?.all || []).flatMap(group => group.tabs).filter(tab => /overseer\.review$/.test(tab.input?.viewType || '') && !known.has(`${tab.group.viewColumn}:${tab.label}`));
+    if (stale.length) await Promise.resolve(vscode.window.tabGroups.close(stale, true)).catch(() => {});
   }
 
   publish(session, snapshot) {
@@ -184,7 +240,7 @@ class ReviewManager {
 
   /** Hydrate a lazy native Agent before navigation decides it needs a new panel. */
   async restoreNativeTab() {
-    if (this.host.sessionKey || this.panels.size) return;
+    if (this.host.sessionKey || this.panels.size || this.shells.size) return;
     if (this.nativeRestore) return this.nativeRestore;
     const groups = vscode.window.tabGroups?.all || [];
     const found = groups.flatMap(group => group.tabs.map((tab, index) => ({ group, tab, index })))
@@ -233,6 +289,8 @@ class ReviewManager {
     const media = vscode.Uri.joinPath(this.context.extensionUri, 'media');
     const tokens = vscode.Uri.joinPath(media, 'tokens.css');
     panel.webview.options = { enableScripts: true, localResourceRoots: [assets, media] };
+    const opening = this.shells.get(session.overseer?.runId);
+    if (opening?.panel === panel) { opening.subscription.dispose(); this.shells.delete(session.overseer.runId); }
     this.panels.set(session, panel);
     panel.title = `Agent: ${session.overseer?.runTitle || 'Agent'}`;
     const sendSnapshot = async () => {
@@ -465,6 +523,7 @@ ${chatJs}<script nonce="${nonce}" src="${escapeAttribute(panel.webview.asWebview
     this.sessionSubscriptions.clear();
     this.disposed = true; clearInterval(this.poll); this.presentations.clear();
     for (const panel of this.panels.values()) panel.dispose();
+    this.closeShells();
     for (const session of this.sessions.values()) session.dispose();
     this.subscriptions.forEach(d => d.dispose());
     this.sessions.clear(); this.panels.clear();

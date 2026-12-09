@@ -98,8 +98,11 @@ document.querySelector('#result').textContent = input === 'accepted' ? 'Success:
       await delay(250);
     }
     if (root.status !== 'running') throw new Error(`Auto root did not remain in flight for reconnect: ${root.status}`);
-    const shownBeforeCrash = await dash.waitFor(`document.body.dataset.mode === 'chat' && document.getElementById('title')?.textContent === 'seed context' && !!document.querySelector('.auto-decision')`, 20000).then(() => true, () => false);
-    const decisionCardBeforeCrash = shownBeforeCrash ? await dash.eval(`document.querySelector('.auto-decision')?.textContent || ''`) : '';
+    // The agent the owner started from the composer opens in the Agent view, with its chat.
+    const chatOf = id => s.agentView(id, { view: 'chat', ms: 20000 });
+    let rootChat = await chatOf(root.id);
+    const shownBeforeCrash = await rootChat.waitFor(`document.getElementById('title')?.textContent === 'seed context' && !!document.querySelector('.auto-decision')`, 20000).then(() => true, () => false);
+    const decisionCardBeforeCrash = shownBeforeCrash ? await rootChat.eval(`document.querySelector('.auto-decision')?.textContent || ''`) : '';
     await bCdp.command('Overseer: Switch Agent');
     await bCdp.pick('Switch to agent', 'seed context');
     const bReview = await bCdp.webview(`document.body.dataset.runId === ${JSON.stringify(root.id)} && !!document.getElementById('view-mode')`,20000);
@@ -116,7 +119,8 @@ document.querySelector('#result').textContent = input === 'accepted' ? 'Success:
     const hello2 = s.ctl('hello');
     const rootsAfterReconnect = s.ctl('state').runs.filter(r => !r.parent_run_id && r.title === 'seed context');
     const decisionsAfterReconnect = s.ctl('events.list', { after: 0, limit: 2000 }).events.filter(e => e.kind === 'auto_decision');
-    const decisionCardAfterCrash = await dash.waitFor(`document.querySelector('.auto-decision')?.textContent`, 20000).then(() => dash.eval(`document.querySelector('.auto-decision')?.textContent || ''`), () => '');
+    rootChat = await chatOf(root.id);
+    const decisionCardAfterCrash = await rootChat.waitFor(`document.querySelector('.auto-decision')?.textContent`, 20000).then(() => rootChat.eval(`document.querySelector('.auto-decision')?.textContent || ''`), () => '');
     const secondDecisionAfterCrash = await bDash.waitFor(`document.querySelector('.auto-decision')?.textContent`, 20000).then(() => bDash.eval(`document.querySelector('.auto-decision')?.textContent || ''`), () => '');
     check('both open VS Code windows reconnect to one in-flight Auto root and its same decision',
       sawDisconnect && hello2.pid !== hello.pid && rootsAfterReconnect.length === 1 && rootsAfterReconnect[0].id === root.id &&
@@ -144,9 +148,10 @@ document.querySelector('#result').textContent = input === 'accepted' ? 'Success:
     check('the UI enabled Auto and the daemon chose one model and effort before the fixture turn',
       s.ctl('auto.mode.get').enabled && root.status === 'completed' && root.model && root.effort && selected && /parent ready/.test(output),
       { run: root.id, status: root.status, model: root.model, effort: root.effort, selected, output });
-    const shown = await dash.waitFor(`document.body.dataset.mode === 'chat' && document.getElementById('title')?.textContent === 'seed context'`, 20000).then(() => true, () => false);
-    check('the selected Auto run opens in the same chat surface as a manual run', shown);
-    const decisionCard = await dash.eval(`document.querySelector('.auto-decision')?.textContent || ''`);
+    rootChat = await chatOf(root.id);
+    const shown = await rootChat.waitFor(`document.getElementById('title')?.textContent === 'seed context'`, 20000).then(() => true, () => false);
+    check('the selected Auto run opens in the same chat surface as a manual run', shown && await dash.eval(`window.__overseer.mode() === 'composer'`));
+    const decisionCard = await rootChat.eval(`document.querySelector('.auto-decision')?.textContent || ''`);
     check('the chat explains the selected model, effort, allowance, and expected-use uncertainty',
       /gpt-6-sol/.test(decisionCard) && /medium/.test(decisionCard) && /Allowance: unknown/.test(decisionCard) && /Expected use: uncalibrated/.test(decisionCard),
       decisionCard);
@@ -203,15 +208,16 @@ document.querySelector('#result').textContent = input === 'accepted' ? 'Success:
       browserEvidence?.evidence?.every(name => fs.existsSync(path.join(browserWorkspace.path, name))),
       { parent: parent.id, status: parent.status, children: children.map(r => ({ id: r.id, model: r.model, effort: r.effort, status: r.status })),
         browserEvidence, output: parentOutput });
-    await dash.waitFor(`document.querySelectorAll('.auto-decision').length >= 3`, 10000);
-    const childDecisionCards = await dash.eval(`[...document.querySelectorAll('.auto-decision')].map(e => e.textContent)`);
+    let parentChat = await chatOf(parent.id);
+    await parentChat.waitFor(`document.querySelectorAll('.auto-decision').length >= 3`, 10000);
+    const childDecisionCards = await parentChat.eval(`[...document.querySelectorAll('.auto-decision')].map(e => e.textContent)`);
     check('the parent chat records both child route choices and their uncertainty',
       childDecisionCards.some(t => /gpt-6-sol/.test(t) && /medium/.test(t) && /Expected use: uncalibrated/.test(t)) &&
       childDecisionCards.some(t => /gpt-6-astra/.test(t) && /high/.test(t) && /Expected use: uncalibrated/.test(t)), childDecisionCards);
-    const excludedDetail = await dash.eval(`[...document.querySelectorAll('.auto-decision')].find(e => /gpt-6-astra/.test(e.textContent))?.querySelector('details')?.textContent || ''`);
+    const excludedDetail = await parentChat.eval(`[...document.querySelectorAll('.auto-decision')].find(e => /gpt-6-astra/.test(e.textContent))?.querySelector('details')?.textContent || ''`);
     check('the diagnosis explanation identifies why another route was excluded',
       /gpt-6-sol/.test(excludedDetail) && /capability/i.test(excludedDetail), excludedDetail);
-    const childUsage = await dash.eval(`[...document.querySelectorAll('.child-head')].map(e => ({ run: e.parentElement.dataset.run, text: e.textContent, title: e.title }))`);
+    const childUsage = await parentChat.eval(`[...document.querySelectorAll('.child-head')].map(e => ({ run: e.parentElement.dataset.run, text: e.textContent, title: e.title }))`);
     check('the parent chat shows each child’s reported token activity without calling it subscription allowance',
       children.every(c => childUsage.some(u => u.run === c.id && /49 reported tokens/.test(u.text) && /activity, not subscription allowance/.test(u.title))),
       childUsage);
@@ -284,17 +290,16 @@ document.querySelector('#result').textContent = input === 'accepted' ? 'Success:
     const usageAfterReload = s.ctl('auto.usage.work.list', { limit: 30 }).work_units;
     check('cleared local learning stays empty after window reload without reconstructing completed work',
       usageAfterReload.length === 0, { work_units: usageAfterReload.length });
-    await dash.waitFor(`document.querySelectorAll('.auto-decision').length >= ${childDecisionCards.length}`, 20000);
-    const reloadedCards = await dash.eval(`[...document.querySelectorAll('.auto-decision')].map(e => e.textContent)`);
+    parentChat = await chatOf(parent.id);
+    await parentChat.waitFor(`document.querySelectorAll('.auto-decision').length >= ${childDecisionCards.length}`, 20000);
+    const reloadedCards = await parentChat.eval(`[...document.querySelectorAll('.auto-decision')].map(e => e.textContent)`);
     check('window reload restores the same child decision history', reloadedCards.length === childDecisionCards.length &&
       reloadedCards.every((text, i) => text === childDecisionCards[i]), reloadedCards);
-    const reloadedChildUsage = await dash.eval(`[...document.querySelectorAll('.child-head')].map(e => ({ run: e.parentElement.dataset.run, text: e.textContent, title: e.title }))`);
+    const reloadedChildUsage = await parentChat.eval(`[...document.querySelectorAll('.child-head')].map(e => ({ run: e.parentElement.dataset.run, text: e.textContent, title: e.title }))`);
     check('window reload restores each child’s reported token activity',
       children.every(c => reloadedChildUsage.some(u => u.run === c.id && /49 reported tokens/.test(u.text) && /activity, not subscription allowance/.test(u.title))),
       reloadedChildUsage);
     const after = s.ctl('state').runs.filter(r => !r.parent_run_id && r.title === 'seed context');
-    const back = await s.webviewPoint(dash, '#back-to-overseer');
-    await cdp.click(back.x, back.y);
     dash = await s.editorView(`document.body.dataset.mode === 'composer' && document.querySelector('[data-chip="target"]')?.getAttribute('aria-label')?.includes('Auto routing')`, 20000);
     const remembered = await dash.eval(`document.querySelector('[data-chip="target"]').getAttribute('aria-label')`);
     check('window reload keeps the original Auto run and remembers Auto as the next choice', after.length === 1 && after[0].id === root.id && /Auto routing/.test(remembered),

@@ -9,6 +9,12 @@ const SCHEME='overseer-inspection',NAME='Agent inspection';
 // No words (AC-66). With no Agent there is no Agent view:
 // Overseer chat takes its width. The tab is only the layout's brief anchor while a split is made.
 const EMPTY_TEXT='';
+/** An Agent view before its files are read: the Agent's title, and that it is opening or why it could not. */
+function openingPage(webview,extensionUri,{title,problem}){
+ const line=problem?escape(problem):'Opening…';
+ const body=`<main class="empty-state"><span class="overseer-mark xl" role="img" aria-label="Overseer"></span><h1>${escape(title)}</h1><p>${line}</p></main>`;
+ return page(webview,extensionUri,{title:'Agent',css:['inspection-empty.css'],bodyAttrs:`data-overseer-agent-opening="${problem?'problem':'opening'}"`,body});
+}
 class InspectionEmpty {
  constructor(context){
   this.context=context;
@@ -35,7 +41,7 @@ class InspectionEmpty {
   this.fresh=false;
   if(actor){
    await this.closeText();
-   this.actor={id:actor.id,title:actor.title||'Agent',status:actor.status};this.reason=reason;
+   this.actor={id:actor.id,title:actor.title||'Agent',status:actor.status,...(actor.gone?{gone:true}:{})};this.reason=reason;
    if(this.web){this.render();this.web.reveal(column,true);return this.web;}
    const panel=vscode.window.createWebviewPanel('overseer.inspection','Agent',{viewColumn:column,preserveFocus:true},{enableScripts:true,retainContextWhenHidden:true,localResourceRoots:localRoots(this.context.extensionUri)});
    this.attach(panel);return panel;
@@ -70,8 +76,8 @@ class InspectionEmpty {
  render(){
   if(!this.actor&&this.fresh)return this.renderNew();
   const actor=this.actor,title=actor?.title&&actor.title!==actor.id?actor.title:'Agent';this.web.title='Agent: '+title;
-  const detail=`<h1>${escape(title)}</h1><p>${escape(String(actor?.status||'').replace(/_/g,' '))}</p><p>${escape(this.reason||'Files are not available for this Agent.')}</p><p>Its recorded conversation is still available.</p>`;
-  this.web.webview.html=page(this.web.webview,this.context.extensionUri,{title:'Agent inspection unavailable',css:['inspection-empty.css'],bodyAttrs:`data-overseer-inspection-unavailable="1" data-run-id="${escape(actor?.id)}"`,body:`<main class="empty-state"><span class="overseer-mark xl" role="img" aria-label="Overseer"></span>${detail}<div class="inspection-actions"><button data-command="overseer.showOutput">Recorded conversation</button><button data-command="overseer.switchAgent">Choose Agent</button><button data-command="overseer.newAgent">New Agent</button></div></main>`,script:`const api=acquireVsCodeApi();api.setState(${JSON.stringify({actor,reason:this.reason}).replace(/</g,'\\u003c')});document.querySelectorAll('[data-command]').forEach(button=>button.addEventListener('click',()=>api.postMessage({command:button.dataset.command})));`});
+  const detail=`<h1>${escape(title)}</h1><p>${escape(String(actor?.status||'').replace(/_/g,' '))}</p><p>${escape(this.reason||'Files are not available for this Agent.')}</p>${actor?.gone?'':'<p>Its recorded conversation is still available.</p>'}`;
+  this.web.webview.html=page(this.web.webview,this.context.extensionUri,{title:'Agent inspection unavailable',css:['inspection-empty.css'],bodyAttrs:`data-overseer-inspection-unavailable="1" data-run-id="${escape(actor?.id)}"`,body:`<main class="empty-state"><span class="overseer-mark xl" role="img" aria-label="Overseer"></span>${detail}<div class="inspection-actions">${actor?.gone?'':'<button data-command="overseer.showOutput">Recorded conversation</button>'}<button data-command="overseer.switchAgent">Choose Agent</button><button data-command="overseer.newAgent">New Agent</button></div></main>`,script:`const api=acquireVsCodeApi();api.setState(${JSON.stringify({actor,reason:this.reason}).replace(/</g,'\\u003c')});document.querySelectorAll('[data-command]').forEach(button=>button.addEventListener('click',()=>api.postMessage({command:button.dataset.command})));`});
  }
  renderNew(){
   this.web.title='New agent';
@@ -92,4 +98,4 @@ class InspectionEmpty {
  async closeText(){const found=this.textTab();if(found)await vscode.window.tabGroups.close(found.tab,true);}
  dispose(){if(this.web){const web=this.web;this.web=undefined;web.dispose();}return this.closeText();}
 }
-module.exports={InspectionEmpty,INSPECTION_SCHEME:SCHEME};
+module.exports={InspectionEmpty,INSPECTION_SCHEME:SCHEME,openingPage};

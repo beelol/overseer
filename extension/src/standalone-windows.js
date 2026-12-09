@@ -580,18 +580,20 @@ class StandaloneWindows {
   async retarget(id, { follow } = {}) {
     if (!id || !this.roles.has(VIEW) || !this.model.run(id)) return;
     const current = this.panel(VIEW);
-    if (this.agentViewRun === id) {
-      if (current && follow !== undefined) await this.review.open(id, { viewColumn: current.viewColumn, preserveFocus: true, follow });
+    if (this.agentViewRun === id && current) {
+      if (follow !== undefined) await this.review.open(id, { viewColumn: current.viewColumn, preserveFocus: true, follow });
       return;
     }
     if (this.roles.has(`agent:${id}`)) return; // That Agent has its own pinned window already.
     const group = this.roleGroup(VIEW);
-    if (!current || !group) { this.log('standalone windows: the Agent view window is still restoring; it keeps showing its Agent'); return; }
+    if (!group && this.restoring) { this.log('standalone windows: the Agent view window is still restoring; it keeps showing its Agent'); return; }
+    // The window is gone: the Agent shows in the Agent view's slot instead.
+    if (!group) { this.agentViewLost(id); return; }
     const old = this.agentViewRun;
     // The new Agent opens in the Agent view window before the old one closes, so the window never empties.
     await this.review.open(id, { viewColumn: group.viewColumn, preserveFocus: true, follow });
     this.agentViewRun = id; await this.saveAgentView();
-    if (this.review.manager.panelFor(old)?.panel === current) {
+    if (current && old !== id && this.review.manager.panelFor(old)?.panel === current) {
       this.arrangement.quiet++;
       try { current.dispose(); } finally { this.arrangement.quiet--; }
     }
@@ -600,12 +602,16 @@ class StandaloneWindows {
   /** The owner closed the Agent view window itself: its Agent comes back to the Agent view slot. */
   agentViewClosed(id) {
     if (!this.agentViewShows(id) || this.restoring) return false;
+    this.log(`standalone windows: the Agent view window closed; ${id} returns to its slot`);
+    this.agentViewLost(id);
+    return true;
+  }
+  /** The Agent view has no window any more: `id` shows in the Agent view's slot. */
+  agentViewLost(id) {
     this.roles.delete(VIEW); this.agentViewPinned = false;
     Promise.all([this.save(), this.saveAgentView()]).catch(() => {});
     this.request('forget', { role: VIEW }).catch(() => {});
-    this.log(`standalone windows: the Agent view window closed; ${id} returns to its slot`);
     setTimeout(() => { if (this.arrangement.runId === id && this.model.run(id)) this.arrangement.split(id).catch(error => this.log('standalone windows: ' + error.message)); }, 0);
-    return true;
   }
   /** Send back the Agent view: its window closes and it is in its slot, left of the grid and the chat. */
   async returnAgentView() {
