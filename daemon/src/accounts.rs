@@ -206,7 +206,7 @@ impl Daemon {
 
     /// Adds an account into a group (AC-309): the one it was added from, else Personal.
     pub fn account_create_in(&self, provider: &str, name: &str, group_id: Option<&str>) -> Result<Value> {
-        let harness = harness_for(provider).ok_or_else(|| anyhow!("{provider} has no account login Overseer can use (no API keys)"))?;
+        let harness = harness_for(provider).ok_or_else(|| anyhow!("{provider} has no account login Overseer can use"))?;
         // A short label, its name everywhere (AC-309): no account is added without one.
         if name.trim().is_empty() || name.trim().chars().count() > 40 {
             bail!("an account needs a short label (1 to 40 characters)");
@@ -219,7 +219,7 @@ impl Daemon {
 
     /// Adds this computer's own sign-in back after the owner removed it.
     pub fn account_restore_sign_in(&self, provider: &str, group_id: Option<&str>) -> Result<Value> {
-        let harness = harness_for(provider).ok_or_else(|| anyhow!("{provider} has no account login Overseer can use (no API keys)"))?;
+        let harness = harness_for(provider).ok_or_else(|| anyhow!("{provider} has no account login Overseer can use"))?;
         let group_id = self.group_for_new_account(group_id)?;
         let profile = {
             let store = self.store.lock().unwrap();
