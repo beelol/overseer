@@ -9,6 +9,7 @@ const AccountGroups = require('./account-groups');
 const { AccountsView } = require('./accounts-view');
 const { AgentSearch, FILTER_LABELS } = require('./agent-search');
 const { RowGuard } = require('./row-guard');
+const { changesState } = require('./state-events');
 const { OverseerAgentFollow, SETTING: FOLLOW_OVERSEER_AGENTS } = require('./overseer-agent-follow');
 const { OutputPanels } = require('./output-panel');
 const { Review } = require('./review');
@@ -509,12 +510,11 @@ async function activate(context) {
   // The window's Notices (notice-center.js): the daemon's events read into one list
   // that the agents' chats and Overseer's chat show as Notice cards.
   require('./notice-center').center.attach({ client, model });
-  // Output and tool events do not change the daemon's state summary; streaming skips the refresh.
-  const STREAM_ONLY = new Set(['output', 'tool', 'tool_result']);
   // A permission or question is the agent's Notice card (and Needs you); away from Overseer the
   // daemon posts the Mac banner (AC-240). No VSCodium pop-up about an agent.
   client.on('event', event => {
-    if (!STREAM_ONLY.has(event.kind)) model.scheduleRefresh();
+    // What an agent streams is not in the state summary (state-events.js): no reload for it.
+    if (changesState(event)) model.scheduleRefresh();
     // A switch, a move or a setting changes what each account says (AC-313, AC-324).
     if (event.kind === 'profile' || event.kind === 'usage' || event.kind === 'account_groups' || (event.kind === 'harness_install' && (event.payload?.installed || event.payload?.failed))) accountsSoon();
   });

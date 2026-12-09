@@ -76,6 +76,8 @@ class Model {
     this.hidden = new Set();
     this.emitter = new vscode.EventEmitter();
     this.onDidChange = this.emitter.event;
+    // A change told from outside a load (a sign-in, a mark) makes the next load tell again.
+    this.onDidChange(() => { if (!this.announcing) this.announced = undefined; });
     this.profileStatus = new Map();
     // Accounts whose sign-in is open now (the Accounts view says "Signing in…").
     this.signingIn = new Set();
@@ -85,10 +87,32 @@ class Model {
     // Overseer chat's add_repo), shown as project folders before they have an agent.
     this.addedRepos = [];
   }
-  async refresh(forceSwarm = false) {
+  /** One `state` request at a time: calls made while it runs share the one after it. */
+  refresh(forceSwarm = false) {
+    if (!this.loading) return this.startLoad(forceSwarm);
+
+    this.queuedSwarm ||= forceSwarm;
+    this.queued ||= this.loading.then(() => this.startLoad(this.queuedSwarm));
+    return this.queued;
+  }
+  startLoad(forceSwarm) {
+    this.queued = undefined;
+    this.queuedSwarm = false;
+
+    const load = this.load(forceSwarm);
+    this.loading = load;
+
+    const finished = () => { if (this.loading === load) this.loading = undefined; };
+    load.then(finished, finished);
+    return load;
+  }
+  async load(forceSwarm) {
+    const before = [this.loaded, this.error];
+    let received;
     try {
       const [all, added] = await Promise.all([this.client.request('state', { include_hidden: true }),
         this.client.request('repo.added', {}).then(r => r, () => undefined)]);
+      received = JSON.stringify({ ...all, cursor: undefined });
       this.all = all; for (const p of this.all.profiles || []) p.name = accountName(p);
       if (added) this.addedRepos = (Array.isArray(added.repos) ? added.repos : []).filter(r => typeof r?.path === 'string' && r.path);
       this.state = this.visible(this.all); this.loaded = true; this.error = undefined;
@@ -149,7 +173,21 @@ class Model {
       }
     }
     catch (error) { this.error = error.message; }
-    this.emitter.fire();
+    this.announce(before, received);
+  }
+  /** Tells the listeners, unless this load read exactly what they were last told. */
+  announce(before, received) {
+    // Relative times on rows move in 30-second steps.
+    const step = Math.floor(Date.now() / 30000);
+    const shown = received === undefined ? undefined
+      : JSON.stringify([step, received, this.addedRepos, this.swarms, this.swarmError]);
+    const same = shown !== undefined && shown === this.announced
+      && before[0] === this.loaded && before[1] === this.error;
+    if (same) return;
+
+    this.announcing = true;
+    try { this.emitter.fire(); } finally { this.announcing = false; }
+    this.announced = shown;
   }
   // Coalesces bursts without starving: a steady stream of events still refreshes every 120 ms.
   scheduleRefresh() { if (!this.timer) this.timer = setTimeout(() => { this.timer = undefined; this.refresh(); }, 120); }

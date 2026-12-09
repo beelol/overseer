@@ -14,19 +14,24 @@ class OutputPanels {
     this.panels = new Map();
     this.chatStates = new Map(Object.entries(context.workspaceState?.get('overseer.agentChat', {}) || {}));
     this.changes = changesFetcher(client);
-    model.onDidChange(() => { for (const [runId, entry] of this.panels) this.pushRun(runId, entry); });
+    model.onDidChange(() => { for (const [runId, entry] of this.panels) this.pushRun(runId, entry, { changed: true }); });
     client.on('event', event => {
       if (!['file_activity', 'turn_done', 'status'].includes(event.kind)) return;
       for (const [runId, entry] of this.panels) if (entry.feed.roots.get(runId)?.has(event.run_id)) this.pushChanges(runId, entry);
     });
   }
 
-  pushRun(runId, entry) {
+  /** `changed`: after a model change, sent only when this agent's own message differs. */
+  pushRun(runId, entry, { changed = false } = {}) {
     const msg = runMessage(this.model, runId, this.steering);
     if (!msg) return;
     entry.feed.refreshDescendants();
     // The Agent view keeps its own title when it shows the chat under a banner.
     if (!entry.keepsTitle) entry.panel.title = msg.run.title.slice(0, 40) || 'Agent';
+
+    const text = JSON.stringify(msg);
+    if (changed && text === entry.sentRun) return;
+    entry.sentRun = text;
     entry.panel.webview.postMessage({ type: 'run', ...msg });
   }
 
@@ -67,14 +72,24 @@ class OutputPanels {
     let closed = false;
     const send = message => { if (!closed) post(message); };
     const feed = new RunFeed(this.client, this.model, send, { thread: true });
-    const push = () => { const msg = runMessage(this.model, runId, this.steering); if (msg) { feed.refreshDescendants(); send({ type: 'run', ...msg }); } };
+    let sentRun;
+    const push = ({ changed = false } = {}) => {
+      const msg = runMessage(this.model, runId, this.steering);
+      if (!msg) return;
+      feed.refreshDescendants();
+
+      const text = JSON.stringify(msg);
+      if (changed && text === sentRun) return;
+      sentRun = text;
+      send({ type: 'run', ...msg });
+    };
     const changes = async force => {
       const run = this.model.run(runId);
       if (!run || run.parent_run_id) return;
       const value = await this.changes(run.workspace_id, { force });
       if (value) send({ type: 'changes', runId, changes: value });
     };
-    const subscription = this.model.onDidChange(push);
+    const subscription = this.model.onDidChange(() => push({ changed: true }));
     const listener = event => { if (['file_activity', 'turn_done', 'status'].includes(event.kind) && feed.roots.get(runId)?.has(event.run_id)) changes().catch(() => {}); };
     this.client.on('event', listener);
     return {
