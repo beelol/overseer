@@ -5,6 +5,10 @@ const vscode = require('vscode');
 const CONTROL = ['followUp', 'interrupt', 'retryTurn', 'permission', 'nativeAnswer', 'nativeOpenExternal', 'mergeBack', 'signIn', 'openPullRequest', 'cleanup', 'steer', 'cancelMerge', 'publishToGitHub', 'setGoal', 'goalAnswer', 'goalClear', 'limitAction', 'setupAction', 'rewind', 'fork'];
 const drafts = require('./drafts');
 const GroupWords = require('../media/account-groups-text.js');
+const Plain = require('../media/plain-words.js');
+
+// A chat message that is not one the chat's own cards send: said by its code's words (plain-words.js FAILURES).
+const invalidRequest = message => Object.assign(new Error(message), { code: 'request_invalid' });
 
 const firstLine = (text, max) => { const line = String(text || '').split('\n').find(l => l.trim()) || ''; return line.length > max ? line.slice(0, max - 1) + '…' : line; };
 
@@ -178,14 +182,14 @@ async function handleRunMessage({ client, model, steering }, runId, message, rep
     case 'setupAction': {
       // A worktree setup that failed (or did not finish in time): the owner's answer.
       const action = String(message.action || '');
-      if (!['continue', 'retry', 'stop'].includes(action)) throw new Error('Unknown setup action.');
+      if (!['continue', 'retry', 'stop'].includes(action)) throw invalidRequest('Unknown setup action.');
       await client.request('run.setup.resolve', { run_id: runId, action });
       model.scheduleRefresh();
       return true;
     }
     case 'limitAction': {
       const action = String(message.action || '');
-      if (!['retry_now', 'retry_at', 'cancel_retry', 'continue'].includes(action)) throw new Error('Unknown limit action.');
+      if (!['retry_now', 'retry_at', 'cancel_retry', 'continue'].includes(action)) throw invalidRequest('Unknown limit action.');
       const params = { run_id: runId, action, by: 'owner' };
       if (action === 'retry_at') params.at_ms = Number(message.at_ms);
       if (action === 'continue') { params.profile = String(message.profile || ''); if (message.harness) params.harness = String(message.harness); }
@@ -203,8 +207,9 @@ async function handleRunMessage({ client, model, steering }, runId, message, rep
       if (mode && !vscode.workspace.isTrusted) throw new Error('Controlling agents requires a trusted workspace.');
       const run = model.run(runId);
       if (!run || !['claude', 'codex', 'codex-app'].includes(run.harness)) return true;
-      const result = await client.request('run.mode', mode ? { run_id: runId, mode } : { run_id: runId }).catch(error => ({ error: error.message }));
-      if (result?.error && mode) vscode.window.showWarningMessage(`Permission mode not changed: ${result.error}`);
+      const result = await client.request('run.mode', mode ? { run_id: runId, mode } : { run_id: runId }).catch(error => ({ error }));
+      // Said under the reply box, where the owner chose the mode.
+      if (result?.error && mode) reply({ type: 'notice', message: Plain.failure(result.error, 'The permission mode was not changed. Try again.') });
       reply({ type: 'runMode', runId, mode: result?.mode || '' });
       if (mode) model.scheduleRefresh();
       return true;
@@ -256,14 +261,14 @@ async function handleRunMessage({ client, model, steering }, runId, message, rep
     case 'nativeAnswer': {
       let sent = false;
       try {
-      const invalid = () => { throw new Error('Invalid native choice or authority fields.'); };
+      const invalid = () => { throw invalidRequest('Invalid native choice or authority fields.'); };
       if (Object.keys(message).some(k => !['type', 'request_key', 'revision', 'answer', 'runId', 'scope'].includes(k)) ||
           message.runId !== undefined && message.runId !== runId || message.scope !== undefined && !['chat', 'grid', 'tile'].includes(message.scope) ||
           typeof message.request_key !== 'string' || !Number.isSafeInteger(message.revision) || message.revision < 1) invalid();
       const run = model.run(runId);
       const request = run?.pending_requests?.find(p => p.key === message.request_key && p.run_id === runId);
-      if (!request || request.revision !== message.revision || request.lifecycle !== 'pending') throw new Error('The native request changed or is no longer pending. Refresh its card.');
-      if (client.connected === false) throw new Error('The connection changed. Refresh the native request before answering.');
+      if (!request || request.revision !== message.revision || request.lifecycle !== 'pending') throw new Error('This request changed or was already answered. Refresh its card.');
+      if (client.connected === false) throw new Error('The connection changed. Refresh the request before answering.');
       const answer = message.answer;
       if (!answer || typeof answer !== 'object' || Array.isArray(answer) || answer.kind !== 'choice' ||
           Object.keys(answer).some(k => !['kind', 'choice_key', 'fields'].includes(k))) invalid();
@@ -281,19 +286,19 @@ async function handleRunMessage({ client, model, steering }, runId, message, rep
       return true;
       } catch (error) {
         nativeStatus(sent ? 'uncertain' : 'not_sent');
-        if (sent) throw new Error('Native answer delivery is uncertain. Refresh the request before another answer.');
+        if (sent) throw new Error('It is uncertain whether the answer reached the agent. Refresh the request before answering again.');
         throw error;
       }
     }
     case 'nativeOpenExternal': {
-      const invalid = () => { throw new Error('Invalid native external-step authority fields.'); };
+      const invalid = () => { throw invalidRequest('Invalid native external-step authority fields.'); };
       if (Object.keys(message).some(k => !['type', 'request_key', 'revision', 'runId', 'scope'].includes(k)) ||
           message.runId !== undefined && message.runId !== runId || message.scope !== undefined && !['chat', 'grid', 'tile'].includes(message.scope) ||
           typeof message.request_key !== 'string' || !Number.isSafeInteger(message.revision) || message.revision < 1) invalid();
       const request = model.run(runId)?.pending_requests?.find(p => p.key === message.request_key && p.run_id === runId);
       if (!request || request.revision !== message.revision || request.lifecycle !== 'pending' || request.family !== 'url' || request.external_step?.kind !== 'url')
-        throw new Error('The external native request changed or is no longer pending. Refresh its card.');
-      if (client.connected === false) throw new Error('Reconnect before opening the external step.');
+        throw new Error('This request changed or was already answered. Refresh its card.');
+      if (client.connected === false) throw new Error('Overseer is reconnecting. Open the link again in a moment.');
       const result = await client.request('run.request.external', { run_id: runId, request_key: request.key, revision: request.revision });
       if (result?.request_key !== request.key || result?.revision !== request.revision || typeof result?.url !== 'string') invalid();
       let url;
@@ -306,7 +311,7 @@ async function handleRunMessage({ client, model, steering }, runId, message, rep
       if (Object.keys(message).some(k => !['type', 'request_key', 'revision', 'runId', 'scope'].includes(k)) ||
           message.runId !== undefined && message.runId !== runId || message.scope !== undefined && !['chat', 'grid', 'tile'].includes(message.scope) ||
           typeof message.request_key !== 'string' || !Number.isSafeInteger(message.revision) || message.revision < 1 || !model.run(runId))
-        throw new Error('Invalid native refresh authority fields.');
+        throw invalidRequest('Invalid native refresh authority fields.');
       try {
         if (client.connected === false) throw new Error('Reconnect before refreshing the native request.');
         const result = await client.request('run.requests', { run_id: runId });
@@ -315,12 +320,12 @@ async function handleRunMessage({ client, model, steering }, runId, message, rep
         model.scheduleRefresh();
       } catch {
         reply({ type: 'nativeRefreshFailed', run_id: runId, request_key: message.request_key, revision: message.revision });
-        throw new Error('Unable to refresh the native request. Reconnect and refresh again.');
+        throw new Error('The request could not be refreshed. Try again in a moment.');
       }
       return true;
     }
     case 'permission':
-      if (model.run(runId)?.attention?.typed_native) throw new Error('Use the typed native request card and its exact offered choice.');
+      if (model.run(runId)?.attention?.typed_native) throw Object.assign(new Error('a typed native request takes its own card\'s answer'), { plain: 'Answer this request on its own card.' });
       // Allow once, Allow for this session (the harness's rule) or Deny with a note (AC-241).
       await client.request('run.permission', { run_id: runId, request_id: String(message.request_id), allow: !!message.allow || !!message.always,
         ...(message.always ? { always: true } : {}), ...(!message.allow && message.message ? { message: String(message.message).slice(0, 4000) } : {}) });

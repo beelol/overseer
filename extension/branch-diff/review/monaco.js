@@ -17,7 +17,7 @@ export function initialize(report) {
       const worker = new Worker(workerUrl, { name: 'Branch Diff editor' }); workers.add(worker);
       const terminate = worker.terminate.bind(worker);
       worker.terminate = () => { workers.delete(worker); terminate(); };
-      const fail = error => { clearTimeout(timer); worker.terminate(); report('Diff worker unavailable: ' + error.message); reject(error); };
+      const fail = error => { clearTimeout(timer); worker.terminate(); console.error(error); report('Diffs cannot be drawn right now. Reopen this agent to try again.'); reject(error); };
       const timer = setTimeout(() => fail(new Error('local worker startup timed out')), 10000);
       worker.addEventListener('error', event => fail(new Error(event.message || 'worker initialization failed')), { once: true });
       worker.onmessage = event => {

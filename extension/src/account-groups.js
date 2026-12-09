@@ -97,7 +97,7 @@ function activate({ context, client, model, accounts, refreshAccounts, guard }) 
     })),
     vscode.commands.registerCommand('overseer.deleteAccountGroup', guard(async node => {
       const g = await arg(node, 'Delete which group?', g => g.deletable); if (!g) return;
-      if (!g.deletable) { vscode.window.showInformationMessage(Words.notDeletable(g)); return; }
+      if (!g.deletable) { require('./notice-center').center.say(Words.notDeletable(g)); return; }
       await client.request('account_group.delete', { id: g.id }); await after();
     })),
     // An account's own switch (AC-324): off, nothing runs on it, not even background reads.

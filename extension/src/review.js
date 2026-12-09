@@ -11,6 +11,7 @@ const { switchAccount } = require('./run-actions');
 const { accountLabel } = require('./views');
 const { fileIndex } = require('./file-index');
 const { narrow } = require('./shared/file-match');
+const Plain = require('../media/plain-words.js');
 
 // Follow shows a file of up to this size in the review (larger ones say so); changes are marked up to 2 MB.
 const FOLLOW_MAX_BYTES = 5 * 1024 * 1024;
@@ -70,6 +71,7 @@ class Review {
     this.followEditTools = new Map(); // bounded exact actor/tool IDs, only file names (never tool content)
     this.followSeq = 0; this.followLatest = new Map(); // runId -> the newest Follow message's number
     this.manager = new ReviewManager(context, {
+      log: text => this.log(text),
       sessionKey: embedded ? target => target.runId : undefined,
       activity: (runId, post) => {
         const activity = require('../media/agent-activity');
@@ -532,9 +534,16 @@ class Review {
     this.rememberChoices(runId, opts);
     const option = opts.options.find(o => o.mode === mode);
     if (!option) return;
-    if (!option.available) { vscode.window.showWarningMessage(`${option.label} is unavailable: ${option.detail}`); return; }
+    if (!option.available) { this.sayInReview(runId, `${option.label} is unavailable: ${Plain.plain(option.detail, 300)}`); return; }
     this.setComparison(runId, option);
     await this.open(runId, { preserveFocus: true });
+  }
+
+  /** A line in the agent's own review, where the owner chose. */
+  sayInReview(runId, text) {
+    const found = this.manager.panelFor(runId);
+    if (found) found.panel.webview.postMessage({ type: 'notice', message: text });
+    else require('./notice-center').center.say(text, { error: true });
   }
 
   async pickComparison(runId) {
@@ -554,7 +563,7 @@ class Review {
       option = withBranch.options.find(o => o.mode === kind.mode && o.branch === branch) || withBranch.options.find(o => o.mode === 'branch_merge_base');
     }
     if (!option) return;
-    if (!option.available) { vscode.window.showWarningMessage(`${option.label} is unavailable: ${option.detail}`); return; }
+    if (!option.available) { this.sayInReview(runId, `${option.label} is unavailable: ${Plain.plain(option.detail, 300)}`); return; }
     this.setComparison(runId, option);
     await this.open(runId);
   }
@@ -1073,7 +1082,7 @@ class Review {
         if (buf.subarray(0, 8000).includes(0)) problem = `${rel} is a binary file.`;
         else text = buf.toString('utf8');
       }
-    } catch (error) { problem = error.code === 'ENOENT' ? `${rel} is no longer in the agent's worktree (it was removed).` : error.message; }
+    } catch (error) { if (error.code !== 'ENOENT') this.log?.('follow: ' + error.message); problem = error.code === 'ENOENT' ? `${rel} is no longer in the agent's worktree (it was removed).` : Plain.failure(error, `${rel} could not be read.`); }
     const changed = this.isChanged(found.session, rel);
     const base = found.session.overseer?.comparison?.base;
     let marks;

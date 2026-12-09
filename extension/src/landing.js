@@ -8,6 +8,7 @@ const vscode = require('vscode');
 const path = require('path');
 const Text = require('../media/landing-text.js');
 const Plain = require('../media/plain-words.js');
+const { center: noticeCenter } = require('./notice-center');
 
 const ACTIVE = new Set(['queued', 'starting', 'running', 'waiting_for_user', 'waiting_for_connection', 'waiting_for_memory']);
 const HARNESS = { claude: 'Claude Code', codex: 'Codex', 'codex-app': 'Codex', opencode: 'OpenCode', 'opencode-serve': 'the local model', antigravity: 'Antigravity', generic: 'the program' };
@@ -111,7 +112,8 @@ class Landing {
     if (!plan.ok) {
       const landed = Text.text(plan.landing);
       this.say(run.id, plan.landing?.state === 'merged' ? `${landed}. Nothing new to merge.` : `Nothing to merge: ${Plain.plain(plan.reason, 300)}`);
-      vscode.window.showInformationMessage(plan.landing?.state === 'merged' ? `“${run.title}” is already ${landed.replace(/^M/, 'm')}.` : `Nothing to merge: ${Plain.plain(plan.reason, 300)}`);
+      // Its chat is not on screen (Merge from the list): the window's line says it.
+      if (!this.deps.chatShows?.(run.id)) noticeCenter.say(plan.landing?.state === 'merged' ? `“${run.title}” is already ${landed.replace(/^M/, 'm')}.` : `Nothing to merge in “${run.title}”: ${Plain.plain(plan.reason, 300)}`);
       return undefined;
     }
     // A merge that stopped on conflicts: finish it once the files are resolved.
@@ -125,8 +127,8 @@ class Landing {
       plan = await this.plan(wsId);
     }
     if (plan.blockers.length) {
-      // Answers a click, so a dialog (Do Not Disturb hides toasts).
-      await vscode.window.showWarningMessage(`Cannot merge into ${plan.target} yet.`, { modal: true, detail: plan.blockers.map(b => Plain.plain(b, 300)).join('\n\n') });
+      // Answers a click: a card in the agent's chat (and the window's line when that is not on screen).
+      noticeCenter.problem(run.id, `Cannot merge into ${plan.target} yet`, plan.blockers.map(b => Plain.plain(b, 300).replace(/\.?$/, '.')).join(' '));
       return undefined;
     }
     const label = Text.mergeLabel(plan.target);
@@ -162,7 +164,7 @@ class Landing {
     // line) and as the merge bar with Clean up; a third "Merged into main" said nothing new.
     this.deps.log?.(`landing ${run.id}: ${text}. The worktree is kept until you clean it up.`);
     this.deps.onMerged?.(run.id);
-    if (!this.deps.chatShows?.(run.id)) vscode.window.showInformationMessage(`${text}: “${run.title}”.`, 'Clean Up').then(choice => { if (choice) vscode.commands.executeCommand('overseer.cleanupWorkspace', run.id); });
+    if (!this.deps.chatShows?.(run.id)) noticeCenter.say(`${text}: “${run.title}”. Its chat offers Clean up.`);
     return done;
   }
 

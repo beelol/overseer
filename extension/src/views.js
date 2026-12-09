@@ -132,7 +132,7 @@ class Model {
           const previous = new Map(this.swarms.map(run => [run.id, run]));
           let page, listError;
           try { page = await this.client.request('swarm.list', { limit: 20 }); }
-          catch (error) { page = { runs: [] }; listError = error.message; }
+          catch (error) { page = { runs: [] }; listError = Plain.failure(error, 'The swarms could not be listed.'); }
           const instances = new Map((page.runs || []).map(run => [run.id, run]));
           // Resolve active memberships and the one explicitly inspected instance
           // outside recent summaries. Stalled work can have no active processes.
@@ -149,7 +149,7 @@ class Model {
             } catch (error) {
               // Keep a real last-known name when available; otherwise show the actual ID.
               // Never claim an invented current status or hide its still-active actors.
-              instances.set(id, { ...previous.get(id), id, unavailable: true, lookupError: Plain.plain(error.message, 300) });
+              instances.set(id, { ...previous.get(id), id, unavailable: true, lookupError: Plain.failure(error, 'Its details could not be read.') });
             }
           }));
           // A newer explicit selection can finish while this older refresh is
@@ -162,7 +162,7 @@ class Model {
           this.swarms = [...instances.values()];
           this.swarmError = listError || this.swarms.find(run => run.unavailable)?.lookupError;
         } catch (error) {
-          this.swarmError = error.message;
+          this.swarmError = Plain.failure(error, 'The swarms could not be listed.');
         }
         this.swarmFetchMs = Date.now();
       } else if (membersChanged && !this.swarmTimer) {
@@ -173,7 +173,7 @@ class Model {
         this.swarmTimer.unref?.();
       }
     }
-    catch (error) { this.error = error.message; }
+    catch (error) { this.client.log?.('agents list: ' + error.message); this.error = Plain.failure(error, 'Overseer could not load its agents. Reload the list to try again.'); }
     this.announce(before, received);
   }
   /** Tells the listeners, unless this load read exactly what they were last told. */
@@ -563,7 +563,7 @@ class AgentsProvider {
   rows(node) {
     const m = this.model;
     if (!node) {
-      if (m.error) return [{ item: Object.assign(new vscode.TreeItem(`Daemon unavailable: ${m.error}`), { iconPath: new vscode.ThemeIcon('warning') }) }];
+      if (m.error) return [{ item: Object.assign(new vscode.TreeItem(m.error), { iconPath: new vscode.ThemeIcon('warning') }) }];
       const out = [];
       const plain = !this.filter && this.statusFilter === 'all';
       const needs = plain ? (this.handlers.attention?.() || []) : [];

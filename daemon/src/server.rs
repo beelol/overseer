@@ -49,6 +49,12 @@ impl std::fmt::Display for ProtoError {
 
 impl std::error::Error for ProtoError {}
 
+/// A run the store no longer has: clients say it in their own words, never this message.
+pub fn unknown_run(id: &str) -> anyhow::Error {
+    let message = if id.is_empty() { "unknown run".to_string() } else { format!("unknown run {id}") };
+    ProtoError::new("unknown_run", message).into()
+}
+
 /// What every screen shows when Overseer's own database could not be read or written.
 pub const STORAGE_UNAVAILABLE: &str = "Unavailable";
 
@@ -4100,5 +4106,7 @@ mod storage_error_tests {
         assert_eq!(shown_error(&anyhow::anyhow!("unknown run")), "unknown run");
         let typed = anyhow::Error::from(ProtoError::new("invalid_params", "bad"));
         assert_eq!(error_value(&typed), json!({"code": "invalid_params", "message": "bad"}));
+        assert_eq!(error_value(&unknown_run("r-1")), json!({"code": "unknown_run", "message": "unknown run r-1"}));
+        assert_eq!(error_value(&unknown_run(""))["message"], "unknown run");
     }
 }

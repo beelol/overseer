@@ -7,6 +7,7 @@
 const vscode = require('vscode');
 const { page, localRoots } = require('./webview-html');
 const { standalonePresentationOwner } = require('./standalone');
+const Plain = require('../media/plain-words.js');
 const VIEW_TYPE = 'overseer.agentChat';
 const safeId = id => String(id || '').replace(/[^A-Za-z0-9_-]/g, '');
 
@@ -51,7 +52,7 @@ class AgentChatWindow {
     panel.iconPath = vscode.Uri.joinPath(this.context.extensionUri, 'media', 'overseer-logo.png');
     panel.webview.options = { enableScripts: true, localResourceRoots: localRoots(this.context.extensionUri) };
     const subscriptions = [
-      panel.webview.onDidReceiveMessage(message => this.receive(panel, message).catch(error => panel.webview.postMessage({ type: 'agentChatData', runId: this.runId, message: { type: 'notice', message: error.message } }))),
+      panel.webview.onDidReceiveMessage(message => this.receive(panel, message).catch(error => { this.log?.('agent chat: ' + error.message); return panel.webview.postMessage({ type: 'agentChatData', runId: this.runId, message: { type: 'notice', message: Plain.failure(error) } }); })),
       panel.onDidChangeViewState(event => { if (!event.webviewPanel.visible) this.identityReady = false; }),
     ];
     panel.onDidDispose(() => {

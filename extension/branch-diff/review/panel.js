@@ -14,6 +14,7 @@ const path = require('path');
 const fsp = require('fs').promises;
 const { openingPage } = require('../../src/inspection-empty');
 const { localRoots } = require('../../src/webview-html');
+const Plain = require('../../media/plain-words.js');
 
 /** One folder of the worktree for the file navigator: folders first, then files; .git is left out. */
 async function listDir(root, relPath) {
@@ -26,7 +27,7 @@ async function listDir(root, relPath) {
     const entries = items.filter(d => !(parts.length === 0 && d.name === '.git')).map(d => ({ name: d.name, dir: d.isDirectory() }))
       .sort((a, b) => (a.dir === b.dir ? a.name.localeCompare(b.name) : a.dir ? -1 : 1));
     return { entries };
-  } catch (error) { return { error: error.code === 'ENOENT' ? 'This folder no longer exists.' : error.message }; }
+  } catch (error) { return { error: error.code === 'ENOENT' ? 'This folder no longer exists.' : Plain.failure(error, 'This folder could not be read.') }; }
 }
 /**
  * A file opened from Diffs in the standalone app: read for the work
@@ -47,7 +48,7 @@ async function surfaceFile(root, relPath) {
     if (buf.subarray(0, 8000).includes(0)) return { path: relPath, problem: `${relPath} is a binary file.` };
     let editable = true; try { await fsp.access(real, require('fs').constants.W_OK); } catch { editable = false; }
     return { path: relPath, text: buf.toString('utf8'), mtimeMs: st.mtimeMs, editable };
-  } catch (error) { return { path: relPath, problem: error.code === 'ENOENT' ? `${relPath} is no longer in the agent's worktree.` : error.message }; }
+  } catch (error) { return { path: relPath, problem: error.code === 'ENOENT' ? `${relPath} is no longer in the agent's worktree.` : Plain.failure(error, `${relPath} could not be read.`) }; }
 }
 const surfaceFiles = () => require('../../src/standalone').isStandaloneApp(vscode.env.appName);
 const escapeAttribute = value => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -447,7 +448,8 @@ class ReviewManager {
               { type: 'retry', id: message.id, version: message.version, request: message.request });
           }
         } catch (error) {
-          if (this.panels.get(session) === panel) await panel.webview.postMessage({ type: 'notice', message: error.message || String(error) });
+          this.host.log?.('agent view: ' + (error?.message || String(error)));
+          if (this.panels.get(session) === panel) await panel.webview.postMessage({ type: 'notice', message: Plain.failure(error) });
         }
       }),
     ];
@@ -520,7 +522,7 @@ ${chatJs}<script nonce="${nonce}" src="${escapeAttribute(panel.webview.asWebview
         // Explain instead of failing (for example a worktree that was cleaned up since).
         panel.webview.options = { enableScripts: false, localResourceRoots: [] };
         if (error.runTitle) panel.title = `Agent: ${error.runTitle} (unavailable)`;
-        panel.webview.html = `<!doctype html><html><head><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline';"></head><body style="font-family:var(--vscode-font-family);color:var(--vscode-foreground);padding:16px"><h2 style="font-size:1.1em">Review unavailable</h2><p id="restore-error">${escapeAttribute(error.message)}</p></body></html>`;
+        panel.webview.html = `<!doctype html><html><head><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline';"></head><body style="font-family:var(--vscode-font-family);color:var(--vscode-foreground);padding:16px"><h2 style="font-size:1.1em">Review unavailable</h2><p id="restore-error">${escapeAttribute(Plain.failure(error, 'This agent\'s review could not be opened.'))}</p></body></html>`;
       }
     } finally {
       this.nativeRestoreEpoch = (this.nativeRestoreEpoch || 0) + 1;

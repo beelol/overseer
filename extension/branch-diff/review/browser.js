@@ -766,7 +766,7 @@ async function prepare(job) {
       if (valid(job)) applyBody(body);
     }
   } catch (error) {
-    if (valid(job)) showProblem(job.row, job.revision, `Diff preview failed: ${error.message || error}. Open in Native Diff to inspect it.`);
+    if (valid(job)) { console.error(error); showProblem(job.row, job.revision, 'This diff could not be drawn. Open in Native Diff to inspect it.'); }
   } finally { classifying = false; finish(job); }
 }
 function showCounts(row, stats) {
@@ -1242,7 +1242,7 @@ function applySnapshot(next) {
   if (next.version < Math.max(snapshot?.version || 0, nextSnapshot?.version || 0)) return;
   // Coalesce snapshots while yielding to paint. Never interleave two DOM reconciliations.
   nextSnapshot = next;
-  if (!rendering) reconcile().catch(error => { message('File list failed to render: ' + error.message); });
+  if (!rendering) reconcile().catch(error => { console.error(error); message('The file list could not be drawn. Refresh to try again.'); });
 }
 async function reconcile() {
   rendering = true;
@@ -1837,7 +1837,7 @@ async function applyFollowFile(value) {
 }
 window.addEventListener('message', event => {
   const value = event.data;
-  if (value.type === 'fileShow') { showSurfaceFile(value).catch(error => fileState(error.message, 'error')); return; }
+  if (value.type === 'fileShow') { showSurfaceFile(value).catch(error => { console.error(error); fileState('This file could not be shown.', 'error'); }); return; }
   // Back to Follow from Manual edit (⌥⌘E): the file view closes, unsaved edits asked about as on Back.
   if (value.type === 'fileHide') { closeFile(); return; }
   if (value.type === 'fileSaved') {
@@ -1887,7 +1887,7 @@ window.addEventListener('message', event => {
   else if (value.type === 'accountSwitch') window.OverseerAccountTree?.taskMenuResult(value);
   else if (value.type === 'reveal') applyReveal(value);
   else if (value.type === 'followTrail') { followTrail.queued = Number(value.queued) || 0; renderFollowTrail(); }
-  else if (value.type === 'followFile') applyFollowFile(value).catch(error => showFollowProblem('This file could not be shown: ' + (error.message || error)));
+  else if (value.type === 'followFile') applyFollowFile(value).catch(error => { console.error(error); showFollowProblem('This file could not be shown.'); });
   else if (value.type === 'body' && snapshot) {
     const job = requests.get(value.request);
     if (!job) return;

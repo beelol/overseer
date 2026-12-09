@@ -73,7 +73,7 @@ class MergeDialog {
             if (!done) panel.webview.postMessage({ type: 'asked', message: written?.message || '', source: written?.source || 'agent' });
           } catch (error) {
             this.log?.('merge message: ' + error.message);
-            if (!done) panel.webview.postMessage({ type: 'asked', error: error.message });
+            if (!done) panel.webview.postMessage({ type: 'asked', error: require('../media/plain-words.js').failure(error, 'The agent did not write a message. Edit the proposed one instead.') });
           }
         }
       });

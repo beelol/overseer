@@ -55,7 +55,7 @@ class NewTaskPanel {
       panel.webview.postMessage({ type: 'accountCatalog', accounts, trusted });
     });
     panel.onDidDispose(() => { accountSubscription.dispose(); if (this.panel === panel) this.panel = undefined; });
-    panel.webview.onDidReceiveMessage(m => this.receive(m).catch(error => panel.webview.postMessage({ type: 'error', message: error.message, ...(m.type === 'composerAutoAccount' ? { accountId: m.id } : {}) })));
+    panel.webview.onDidReceiveMessage(m => this.receive(m).catch(error => panel.webview.postMessage({ type: 'error', message: require('../media/plain-words.js').failure(error), ...(m.type === 'composerAutoAccount' ? { accountId: m.id } : {}) })));
   }
 
   async receive(m) {

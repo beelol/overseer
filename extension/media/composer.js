@@ -37,8 +37,8 @@
     // AC-259: what was just sent, while the field says so ({ phase: 'sending' | 'started', text }).
     let sent = null, sentTimer = 0;
     // A one-line note from the host ("the grid has nothing to show…") stays until the owner types or sends.
-    let info = '';
-    const showInfo = () => { note.className = 'composer-note'; note.replaceChildren(ui.icon('info', 'sm'), el('span', null, info)); };
+    let info = '', infoError = false;
+    const showInfo = () => { note.className = 'composer-note' + (infoError ? ' error' : ''); note.replaceChildren(ui.icon(infoError ? 'error' : 'info', 'sm'), el('span', null, info)); };
     const PLACEHOLDER = 'Send off a task';
     const TO_OVERSEER = 'Tell Overseer what to do, or ask what is going on';
     const wrap = el('div', 'composer-view');
@@ -765,6 +765,8 @@
         if (m.kind === 'branches') { data.branches = m.branches; return; }
         if (m.kind === 'autoRouting') { data.autoEnabled = m.enabled; data.autoRouting = m.enabled; form.routing = m.enabled ? 'auto' : 'manual'; save(); return; }
         if (m.kind === 'model') { form.model = m.model; save(); return; }
+        // The window's own line: something said about no agent, or a command that did not work.
+        if (m.kind === 'line') { info = m.message; infoError = !!m.error; showInfo(); return; }
         // A start that failed puts the words back (unless something new was typed meanwhile).
         autoAccounts.rollback(m.id);
         window.OverseerContinuity?.rollbackAccounts(m.id);
@@ -778,7 +780,7 @@
         if (failedStart && !task.value) { task.value = sent.text; grow(); }
         if (failedStart) { clearTimeout(sentTimer); sent = null; delete box.dataset.sent; render(); }
         starting = false; validate();
-        if (m.kind === 'info') { info = m.message; showInfo(); return; }
+        if (m.kind === 'info') { info = m.message; infoError = false; showInfo(); return; }
         note.className = 'composer-note error'; note.replaceChildren(ui.icon('error', 'sm'), el('span', null, m.message));
       },
       onState(s) {

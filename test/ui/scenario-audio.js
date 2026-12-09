@@ -29,7 +29,6 @@ const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
     await cdp.waitFor(`[...document.querySelectorAll('.statusbar-item')].some(e => /Overseer (?:dev-standalone-shell12 )?\\d+ active/.test(e.textContent))`, 60000, 'status bar');
     const state = id => s.ctl('state').runs.find(r => r.id === id);
     const waitStatus = async (id, re, ms = 30000) => { for (let t = 0; t < ms; t += 300) { if (re.test(state(id)?.status || '')) return true; await delay(300); } return false; };
-    const toast = pattern => cdp.waitFor(`[...document.querySelectorAll('.notification-toast')].map(t => t.innerText).find(t => ${pattern}.test(t)) || null`, 20000).catch(() => null);
 
     // Off on a new install.
     const initial = s.ctl('audio.get');
@@ -75,7 +74,7 @@ const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
     const placeholder = await cdp.evalWorkbench(`document.querySelector('.quick-input-widget input')?.getAttribute('placeholder') || ''`);
     await s.screenshot('audio-mode-menu');
     await cdp.pick('Overseer Audio Mode', 'Turn Audio Mode on');
-    const onToast = await toast('/Audio Mode on/');
+    const onToast = await s.windowLine('/Audio Mode on/');
     const enabled = s.ctl('audio.get');
     check('the Audio Mode menu says Overseer · Off, and Turn Audio Mode on enables it in the daemon',
       /Overseer · Off/.test(placeholder) && menu.rows.some(r => /Turn Audio Mode on/.test(r)) && menu.rows.some(r => /Preview cue/.test(r)) && !!onToast && enabled.enabled === true,

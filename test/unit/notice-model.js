@@ -15,7 +15,7 @@ ok('a Notice has every field, and an unknown kind is refused', () => {
   assert.equal(n.title, 'Failed'); assert.equal(n.resolved, false); assert.equal(n.started_by, 'user');
   assert.throws(() => M.make({ id: 'x', kind: 'toast' }), /unknown notice kind/);
   assert.throws(() => M.make({ kind: 'failed' }), /needs an id/);
-  assert.deepEqual(M.KINDS, ['permission', 'question', 'stopped', 'finished', 'failed', 'out_of_usage', 'limit', 'switched', 'routed', 'compacted']);
+  assert.deepEqual(M.KINDS, ['permission', 'question', 'stopped', 'finished', 'failed', 'out_of_usage', 'limit', 'switched', 'routed', 'compacted', 'problem']);
   // Owner: Overseer has no trust card of its own. A harness's own question about trust is a question like any other (below).
   assert.throws(() => M.make({ id: 'x', kind: 'trust' }), /unknown notice kind/);
   assert.equal(M.trust, undefined);
@@ -273,6 +273,55 @@ ok("answering from Overseer's chat takes the agent card's path, and its answer s
   c.onEvent(ev('permission_answered', { request_id: 'p', allow: true }, { run_id: 'r2', seq: 2 }));
   assert.equal(c.bubbled()[0].notice.resolved, 'allowed', "the daemon's answer settles the bubbled card as the agent's");
   await assert.rejects(c.answer('permission:r2:p', 'deny'), /Already answered/);
+  clearTimeout(c.timer);
+});
+
+ok("an action on an agent that did not work is a card in that agent's chat, in plain words", () => {
+  const runs = { r1: { id: 'r1', task_id: 't1', title: 'Fix login' } };
+  const c = new NoticeCenter(), events = [], lines = [];
+  c.model = { run: id => runs[id], task: () => ({ prompt: 'Fix the login form' }), state: { runs: Object.values(runs) } };
+  c.on('event', e => events.push(e)); c.on('line', l => lines.push(l));
+  c.shows = () => true;
+  const busy = Object.assign(new Error('Unavailable'), { code: 'unavailable' });
+  const card = c.problem('r1', '', busy);
+  assert.equal(card.kind, 'problem'); assert.equal(card.run_id, 'r1'); assert.equal(card.resolved, 'done', 'it waits for nobody');
+  assert.equal(card.title, 'That did not work');
+  assert.equal(card.body, 'Overseer could not read or save its own data just now. Try again in a moment.');
+  assert.deepEqual(events.map(e => [e.kind, e.run_id, e.payload.notice.id]), [['notice', 'r1', card.id]], 'sent to the agent\'s chat as a notice event');
+  assert.equal(lines.length, 0, 'its chat is on screen: nothing more');
+  assert.equal(M.bubbles(card), false, 'the owner\'s own action: never a card in Overseer\'s chat');
+  assert.deepEqual(c.bubbled(), []);
+  // A program error has no words for the owner: the card says only what did not happen.
+  const raw = c.problem('r1', 'The worktree was not removed', new TypeError("Cannot read properties of undefined (reading 'path')"));
+  assert.equal(raw.title, 'The worktree was not removed'); assert.equal(raw.body, '');
+  assert.notEqual(raw.id, card.id, 'each failure is its own card');
+  // The daemon's reason, already a sentence, is the card's line.
+  assert.equal(c.problem('r1', 'The worktree was not removed', 'the agent is still running').body, 'The agent is still running');
+  assert.deepEqual(c.localEvents(new Set(['r1'])).map(e => e.payload.notice.kind), ['problem', 'problem', 'problem'], 'a chat opened later still shows them');
+  clearTimeout(c.timer);
+});
+
+ok("with the agent's chat off screen, or about no agent, the window's own line says it", () => {
+  const runs = { r1: { id: 'r1', task_id: 't1', title: 'Fix login' } };
+  const c = new NoticeCenter(), lines = [];
+  c.model = { run: id => runs[id], task: () => ({ prompt: 'Fix the login form' }), state: { runs: Object.values(runs) } };
+  c.on('line', l => lines.push(l));
+  c.shows = () => false;
+  c.problem('r1', 'The worktree was not removed', Object.assign(new Error('database is locked'), { code: 'failed' }));
+  assert.deepEqual(lines.at(-1), { text: '“Fix login”: The worktree was not removed: Overseer could not read or save its own data just now. Try again in a moment.', error: true });
+  assert.equal(c.list.forRun('r1').length, 1, 'and the card is in its chat for when it opens');
+  // No agent (a command from the menu), or one that is gone: only the line.
+  c.problem(undefined, '', new RangeError('Invalid array length'));
+  assert.deepEqual(lines.at(-1), { text: 'That did not work. Try again.', error: true });
+  c.problem('r-gone', 'The agent was not stopped', Object.assign(new Error('unknown run r-gone'), { code: 'unknown_run' }));
+  assert.deepEqual(lines.at(-1), { text: 'The agent was not stopped: That agent is no longer in Overseer.', error: true });
+  c.say('Signed in to ChatGPT Work.');
+  assert.deepEqual(lines.at(-1), { text: 'Signed in to ChatGPT Work.', error: false });
+  assert.equal(c.say(''), undefined, 'nothing to say is not a line');
+  // A surface that opens later shows the last line once.
+  assert.deepEqual(c.takeLine(), { text: 'Signed in to ChatGPT Work.', error: false });
+  assert.equal(c.takeLine(), undefined);
+  for (const l of lines) assert.ok(!/database is locked|RangeError|unknown run|r-gone/.test(l.text), l.text);
   clearTimeout(c.timer);
 });
 

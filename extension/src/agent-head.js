@@ -7,6 +7,7 @@ const path = require('path');
 const fsp = require('fs').promises;
 const { execFile } = require('child_process');
 const { diffLines, splitLines } = require('./line-diff');
+const { center: noticeCenter } = require('./notice-center');
 
 const README = /^readme(\.[a-z]+)?$/i;
 const MAX_FILES = 20000;
@@ -128,13 +129,13 @@ class AgentHead {
    */
   async manualEdit(runId) {
     runId = runId || this.runId;
-    if (!runId) { vscode.window.showInformationMessage('No agent to edit: open one first (⌥⌘A).'); return; }
+    if (!runId) { noticeCenter.say('No agent to edit: open one first (⌥⌘A).'); return; }
     if (this.runId !== runId || !this.root) await this.select(runId);
-    if (!this.root) { vscode.window.showInformationMessage('That agent\'s worktree was removed: there is nothing to edit.'); return; }
+    if (!this.root) { noticeCenter.say('That agent\'s worktree was removed: there is nothing to edit.'); return; }
     const found = this.review.manager.panelFor(runId);
     const shown = found?.session.followShown?.runId === runId && found.session.followShown.path ? found.session.followShown
       : (this.review.lastFile?.get(runId) || await this.defaultTarget(runId).catch(() => undefined));
-    if (!shown?.path) { vscode.window.showInformationMessage('The agent has not opened a file yet: nothing to edit.'); return; }
+    if (!shown?.path) { noticeCenter.say('The agent has not opened a file yet: nothing to edit.'); return; }
     const line = Math.max(0, Number(shown.line || 1) - 1);
     // The standalone app: Manual edit is the Agent view's own editable file view, with Back to
     // Follow, never a native editor left in a fixed slot.

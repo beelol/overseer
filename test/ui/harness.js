@@ -796,6 +796,17 @@ class Session {
     return frame;
   }
 
+  /**
+   * The window's own line (home's composer note; notice-center.js `say`) once it matches `pattern`
+   * (a RegExp literal as text), or null. Home is opened first when it is not on screen: the line
+   * waits for it.
+   */
+  async windowLine(pattern, ms = 20000) {
+    const home = `document.body.dataset.gridOnly !== '1' && !!document.querySelector('.composer-note')`;
+    const view = await this.editorView(home, 5000).catch(async () => { await this.cdp.command('Overseer: Open Overseer View'); return this.editorView(home, ms); });
+    return view.waitFor(`[...document.querySelectorAll('.composer-note')].map(n => n.textContent).find(t => ${pattern}.test(t)) || null`, ms).catch(() => null);
+  }
+
   /** The Overseer editor view (chat, composer or grid) once it is ready. */
   editorView(extra = 'true', ms = 30000) {
     return this.cdp.webview(`document.body.dataset.ready === '1' && !!document.querySelector('.view-chat') && (${extra})`, ms);

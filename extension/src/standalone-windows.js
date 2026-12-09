@@ -4,6 +4,9 @@ const vscode = require('vscode');
 const fs = require('fs');
 const net = require('net');
 const { standaloneWindowOwner } = require('./standalone');
+const Plain = require('../media/plain-words.js');
+const { center: noticeCenter } = require('./notice-center');
+const WINDOW_FAILED = 'That window could not be arranged. Try again.';
 const KEY = 'overseer.standalone.windows';
 // The Agent view (VIEW, 'agentview') is the per-agent surface with Audit, Follow, Diffs and Chat. Popped
 // out, it is one native window for the selected Agent's Agent view (and the editors it opens); it
@@ -214,7 +217,7 @@ class StandaloneWindows {
     next.then(() => { this.busy--; }, () => { this.busy--; });
     this.operation = next;
     if (propagate) return next; // Internal transactions must fail closed before changing main.
-    return next.catch(error => { this.log('standalone windows: ' + error.message + (/disposed/i.test(error.message) ? ' ' + String(error.stack || '').split('\n').slice(1, 6).join(' | ') : '')); vscode.window.showWarningMessage(`Overseer windows: ${error.message}`); });
+    return next.catch(error => { this.log('standalone windows: ' + error.message + (/disposed/i.test(error.message) ? ' ' + String(error.stack || '').split('\n').slice(1, 6).join(' | ') : '')); noticeCenter.say(/disposed/i.test(error.message) ? WINDOW_FAILED : Plain.failure(error, WINDOW_FAILED), { error: true }); });
   }
   /** The window operations queued so far, finished (failed ones included). */
   settled() { return this.operation.catch(() => {}); }

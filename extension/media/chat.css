@@ -405,7 +405,7 @@ pre.code.error { color: var(--ov-failed); }
 .notice-card .notice-resolved, .notice-card .notice-status:not(:empty) { font-size: var(--ov-font-sm); color: var(--ov-muted); }
 /* The kind's state is its icon's colour, as Continuity's mark carries its own. */
 .notice-card.notice-permission .codicon-shield, .notice-card.notice-question .notice-head > .codicon, .notice-card.notice-limit .error-head > .codicon, .notice-card.notice-limit .notice-head > .codicon, .notice-card.notice-out_of_usage .error-head > .codicon, .notice-card.notice-out_of_usage .notice-head > .codicon { color: var(--ov-waiting); }
-.notice-card.notice-failed .notice-head > .codicon, .notice-card.notice-failed .error-head > .codicon { color: var(--ov-failed); }
+.notice-card.notice-failed .notice-head > .codicon, .notice-card.notice-problem .notice-head > .codicon, .notice-card.notice-failed .error-head > .codicon { color: var(--ov-failed); }
 .notice-card.notice-finished .notice-head > .codicon { color: var(--ov-done); }
 .notice-card.error-block.limit-card .error-head { color: var(--ov-text); }
 /* An answered permission stays one quiet line, as before. */
