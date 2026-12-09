@@ -1354,10 +1354,10 @@ fn no_way_back(l: &Lab, run: &str) {
 }
 
 #[test]
-fn ac295_each_usage_limit_moves_to_whichever_allowed_account_is_available_and_never_back() {
-    // The owner: after a usage limit there is no way back. The agent stays on the
-    // account it moved to; when that one reaches its limit, Overseer moves it to whichever allowed
-    // account is available, and the first account is one of them again once its reset has passed.
+fn ac295_each_usage_limit_moves_to_whichever_allowed_account_is_available_never_to_one_still_at_its_limit() {
+    // Overseer never switches the agent back by itself: it stays on the account it moved to; at that
+    // one's limit Overseer moves it to whichever allowed account is available, which may again be the
+    // first account once its reset has passed, or once more one whose limit gave no reset.
     let l = lab();
     l.online();
     let three = three_accounts(&l);
