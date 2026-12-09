@@ -10,6 +10,7 @@ import { StatisticsWorker } from './statistics-client';
 import { EditingClient, replaceText } from './editing-client';
 import { matching, treeOf, step } from './file-filter';
 import { hunkKey, changeLines, acceptedBaseline, keysFromRanges, baselineFromRanges, leftInFile, leftText } from './hide-accepted';
+import { RENAMED_ONLY, fileTitle, renamedOnly, noChangesText } from './file-change';
 // A harness by name in tooltips (AC-245), never its lowercase id.
 const HARNESS_NAME = { claude: 'Claude Code', codex: 'Codex', 'codex-app': 'Codex', opencode: 'OpenCode', 'opencode-serve': 'Local model', generic: 'Program' };
 
@@ -636,7 +637,7 @@ function makeRow(entry) {
   const element = node('article', 'diff-file'); element.dataset.id = entry.id;
   const header = node('header', 'file-header'); header.tabIndex = -1;
   const toggle = node('button', 'fold'); toggle.setAttribute('aria-label', 'Collapse or expand ' + entry.path); toggle.title = 'Collapse or expand'; toggle.setAttribute('aria-expanded', 'true');
-  const title = node('a', 'file-path', entry.path); title.setAttribute('role', 'link');
+  const title = node('a', 'file-path', fileTitle(entry)); title.setAttribute('role', 'link');
   const status = node('span', 'status'); const unsaved = node('span', 'unsaved');
   const stats = node('span', 'stats', '…');
   const open = node('button', 'open-native', '↗'); open.title = 'Open in native diff (undo, redo, Git gutters)'; open.setAttribute('aria-label', 'Open ' + entry.path + ' in native diff');
@@ -846,6 +847,21 @@ function showProblem(row, revision, problem) {
   showCounts(row); row.renderedRevision = revision; row.element.dataset.loadState = 'unsupported';
   loading(row, false); restoreAnchor(position); trackScroll();
 }
+// A file renamed without edits: one plain line, not the whole file.
+function showRenamedOnly(row, body) {
+  if (editing.held(row)) return;
+  const position = anchor();
+  release(row);
+  row.original?.dispose(); row.modified?.dispose(); row.original = undefined; row.modified = undefined;
+
+  row.host.style.height = '64px';
+  row.host.replaceChildren(node('p', 'file-note', RENAMED_ONLY));
+  showCounts(row, row.classification);
+
+  row.renderedRevision = body.revision;
+  row.element.dataset.revision = body.revision; row.element.dataset.loadState = 'rendered'; row.element.dataset.hunks = '0';
+  loading(row, false); restoreAnchor(position); trackScroll();
+}
 // A text file not in UTF-8 shows in the encoding it was read in, read only, with a small note.
 function showEncoding(row, body) {
   let note = row.header.querySelector('.file-encoding');
@@ -861,6 +877,9 @@ function applyBody(body) {
   if (!row.nearby || closedFiles.has(row.entry.id)) return;
   if (body.problem) {
     showProblem(row, body.revision, body.problem); return;
+  }
+  if (renamedOnly(row.entry, body)) {
+    showRenamedOnly(row, body); return;
   }
   row.progress.hidden = false; row.progress.textContent = row.editor ? 'Updating…' : 'Loading diff…';
   row.element.setAttribute('aria-busy', 'true');
@@ -1267,7 +1286,7 @@ async function reconcile() {
         row.element.classList.toggle('browsed', !!entry.browsed); row.close.hidden = !entry.browsed;
         if (row.editor && wasBrowsed !== !!entry.browsed) row.editor.updateOptions(options(row));
         if (row.editor) editing.update(row);
-        if (row.title.textContent !== entry.path) row.title.textContent = entry.path;
+        if (row.title.textContent !== fileTitle(entry)) row.title.textContent = fileTitle(entry);
         if (row.status.textContent !== entry.status) { row.status.textContent = entry.status; row.status.className = 'status status-' + entry.status; }
         const unsaved = entry.unsaved ? 'Unsaved' : '';
         if (row.unsaved.textContent !== unsaved) row.unsaved.textContent = unsaved;
@@ -1286,7 +1305,7 @@ async function reconcile() {
           batchStart = performance.now();
         }
       }
-      if (!changedCount && !next.entries.length) diffs.append(node('p', 'empty', next.error ? 'Comparison unavailable: ' + next.error : next.checking ? 'Checking files…' : 'No changes for this comparison. Pre-existing dirty work stays listed in the Workspace Dirty view.'));
+      if (!changedCount && !next.entries.length) diffs.append(node('p', 'empty', next.error ? 'Comparison unavailable: ' + next.error : next.checking ? 'Checking files…' : noChangesText(!!identity.runId)));
       if (restoring) {
         diffs.scrollTop = saved.scrollTop || 0; restoreAnchor(saved.anchor); pursueRestore(); restoring = false;
       } else { restoreAnchor(previousAnchor); pursueRestore(); }

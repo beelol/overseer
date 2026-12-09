@@ -157,7 +157,7 @@ class ReviewManager {
     return { type: 'snapshot', version: snapshot.version, description: snapshot.description, mode: snapshot.mode,
       repository: session.repo.rootUri.toString(), target: session.target || '', overseer: this.overseerInfo(session),
       checking: !!snapshot.checking, warning: snapshot.warning, error: snapshot.error, settings: this.settings(session.repo),
-      entries: snapshot.entries.map(e => ({ id: e.id, path: e.relPath, status: e.browsed ? '' : this.host.statusLetter(e.status), browsed: !!e.browsed,
+      entries: snapshot.entries.map(e => ({ id: e.id, path: e.relPath, oldPath: e.oldPath, status: e.browsed ? '' : this.host.statusLetter(e.status), browsed: !!e.browsed,
         pending: !!e.pending, unsaved: !!e.unsaved, conflicted: !!e.conflicted, readOnly: !!e.readOnly, revision: e.revision, problem: e.problem })) };
   }
 
