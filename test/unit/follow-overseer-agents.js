@@ -40,6 +40,14 @@ function itNamesTheAgentOverseerActedOn() {
   assert.strictEqual(it.actedOn({ seq: 12, kind: 'queued', source: 'owner', run_id: 'totals' }), undefined, 'the owner\'s own queued message');
   assert.strictEqual(it.actedOn({ seq: 13, kind: 'turn_started', run_id: 'moved', payload: { copied: true, turn: { n: 2, prompt: 'From Overseer: add tests' } } }), undefined, 'a turn copied into a successor');
   assert.strictEqual(it.actedOn({ seq: 14, kind: 'overseer_action', run_id: 'totals', payload: { action: 'stop' } }), undefined, 'another action');
+  const act = (seq, run_id, payload) => it.actedOn({ seq, kind: 'overseer_action', run_id, payload });
+  assert.strictEqual(act(15, 'routed', { action: 'start', route: { how: 'auto' } }), 'routed', 'an agent Auto picked the route for');
+  assert.strictEqual(act(16, 'asker', { action: 'answer' }), 'asker', 'an agent whose open question Overseer answered');
+  assert.strictEqual(act(17, 'successor', { action: 'continue' }), 'successor', 'an agent Overseer continued on another account');
+  assert.strictEqual(act(18, 'stuck', { action: 'retry' }), 'stuck', 'an agent whose turn Overseer sent again');
+  assert.strictEqual(act(19, 'director', { action: 'swarm', op: 'start' }), 'director', 'a swarm Overseer started');
+  assert.strictEqual(act(20, 'director', { action: 'swarm', op: 'pause' }), undefined, 'a swarm paused is no new agent');
+  for (const action of ['pin', 'focus', 'mode', 'add_repo', 'pull_request']) assert.strictEqual(act(21, 'totals', { action }), undefined, action);
   assert.strictEqual(it.actedOn({ ...started, seq: 3 }), undefined, 'an event from before the app started');
 }
 

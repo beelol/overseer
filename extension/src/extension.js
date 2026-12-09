@@ -283,6 +283,12 @@ async function activate(context) {
   review.head = head;
   // Optional conversation is a tab of this agent's Agent view, never Overseer's chat.
   review.chatChannel = (runId, post) => outputs.bindEmbedded(runId, post);
+  // An agent whose folder is gone: its own chat in the Agent view, under the words that say so.
+  review.chatInstead = (runId, panel, banner) => {
+    let entry, closed = false;
+    outputs.attach(runId, panel, { banner }).then(value => { entry = value; if (closed) entry.dispose(); }, error => say('agent chat: ' + error.message));
+    return { dispose() { closed = true; entry?.dispose(); } };
+  };
   review.onOwnerInput = outputs.onOwnerInput = at => ownerMoved(at);
   review.chatState = runId => outputs.chatState(runId);
   review.rememberChat = (runId, state) => outputs.rememberChat(runId, state);
@@ -647,16 +653,18 @@ async function activate(context) {
   const findFiles = new (require('./find-files').FindFiles)({ model, viewed: () => arrangement.runId || selectedRun, inView: codeInView, open: file => guard(openAgentFile)(file),
     beside: file => vscode.commands.executeCommand('overseer.files.openBeside', file) });
 
-  // A move to or from a local model is one thread: the agent selected when its
-  // work moves stays selected as the run that has it now, whose chat holds the whole thread.
+  // An agent whose work moves to a successor (another account, a local model) is still that
+  // agent: the one shown when it moves stays shown as the run that has it now, eye on or off.
   client.on('event', event => {
     const p = event?.payload || {};
-    if (event?.kind !== 'handoff' || p.one_thread !== true || event.run_id !== p.predecessor || selectedRun !== p.predecessor) return;
+    if (event?.kind !== 'handoff' || !p.successor || event.run_id !== p.predecessor || selectedRun !== p.predecessor) return;
+    // A local move is one thread whenever it is read; any other successor only as it happens.
+    if (p.one_thread !== true && !overseerAgentFollow.isNew(event)) return;
     (async () => {
       for (let i = 0; i < 20 && !model.run(p.successor); i++) { await model.refresh(); if (!model.run(p.successor)) await new Promise(r => setTimeout(r, 150)); }
       // Decided in its turn of the queue: an Agent the owner picked meanwhile stays.
       await queueViewChange(() => model.run(p.successor) && selectedRun === p.predecessor ? selectRunNow(p.successor, { reveal: false, focusHead: false }) : undefined);
-    })().catch(e => say('one thread: ' + e.message));
+    })().catch(e => say('successor: ' + e.message));
   });
   // Look actions act only on events newer than the app's start, never on the replayed log.
   const lookActions = new (require('./look-actions').LookActions)();
