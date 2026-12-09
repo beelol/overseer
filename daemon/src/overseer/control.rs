@@ -118,7 +118,7 @@ pub const METHOD_CLASSES: &[(&str, &str)] = &[
     ("voice.get", "read"), ("voice.requests", "read"), ("voice.subscribe", "read"), ("overseer.stream.subscribe", "read"), ("voice.set", NEVER), ("voice.say", NEVER), ("voice.simulate", NEVER),
     ("voice.speak", NEVER), ("voice.focus", NEVER), ("voice.download", NEVER), ("voice.cancel", NEVER), ("voice.read_back", NEVER), ("voice.answer", NEVER),
     ("voice.voices", "read"), ("voice.preview", NEVER),
-    ("overseer.token", NEVER), ("overseer.level", NEVER), ("overseer.auto_repos", NEVER), ("agent.share_deny", NEVER), ("overseer.cap", NEVER), ("overseer.fresh", NEVER), ("overseer.retry", NEVER), ("run.retry_turn", NEVER), ("run.mode", NEVER), ("permission.task_mode", NEVER), ("overseer.send", NEVER), ("overseer.visit", NEVER), ("overseer.answer", NEVER), ("overseer.answer_question", NEVER), ("overseer.cancel", NEVER),
+    ("overseer.token", NEVER), ("overseer.level", NEVER), ("overseer.chat_tools", NEVER), ("overseer.auto_repos", NEVER), ("agent.share_deny", NEVER), ("overseer.cap", NEVER), ("overseer.fresh", NEVER), ("overseer.retry", NEVER), ("run.retry_turn", NEVER), ("run.mode", NEVER), ("permission.task_mode", NEVER), ("overseer.send", NEVER), ("overseer.visit", NEVER), ("overseer.answer", NEVER), ("overseer.answer_question", NEVER), ("overseer.cancel", NEVER),
     // Auto Mode and Swarm (claude/auto-swarm). Reads are reads. Starting a swarm, raising its
     // limits or deadline, changing its targets, resuming it, or starting an Auto root need the
     // owner's confirmation (the Swarm/Auto contract: Overseer's level grants no route, allocation

@@ -2106,6 +2106,7 @@ fn manual_and_continuity_handoffs_keep_exact_mod_plans_without_relabelling_local
 #[test]
 fn ac197_overseers_own_conversation_continues_on_the_local_model_offline() {
     let l = lab();
+    l.d.call("overseer.chat_tools", json!({"mode": "restricted"}));
     l.d.call("overseer.session", json!({}));
     l.d.call("agent.cadence", json!({"cadence": "off", "by": "owner"}));
     // The owner chose Overseer's account (as every desktop client does).

@@ -36,6 +36,7 @@ fn start(harness: &str) -> Daemon {
     let key = if harness == "claude" { "OVERSEER_CLAUDE_PATH" } else { "OVERSEER_CODEX_PATH" };
     let d = Daemon::start(&[(key, executable.to_str().unwrap()), ("OVERSEER_TEST_AUTO_DISABLED", "1")]);
     d.call("agent.cadence", json!({"cadence":"off","by":"owner"}));
+    d.call("overseer.chat_tools", json!({"mode": "restricted"}));
     d.call("overseer.send", json!({"text":"Summarize this synthetic fixture.","surface":"ctl","harness":harness}));
     idle(&d);
     d

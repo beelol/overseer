@@ -2115,6 +2115,8 @@ export interface Methods {
   }; result: unknown };
   /** Set how much Overseer does on its own. */
   "overseer.level": { class: 'mac_only'; params: unknown; result: unknown };
+  /** Choose whether Overseer's chat works as its full tool or restricted. */
+  "overseer.chat_tools": { class: 'mac_only'; params: unknown; result: unknown };
   /** Choose the repositories where Overseer may suggest Auto. */
   "overseer.auto_repos": { class: 'mac_only'; params: unknown; result: unknown };
   /** Overseer's one permission mode (Auto, Accept edits, Ask first): the mode tasks start in when none is named, the select in the Overseer chat and New agent on the Mac and the phone. With `mode`, sets it; every surface hears the task_mode event. */
@@ -2762,6 +2764,7 @@ export const METHOD_CLASS = {
   "overseer.cancel": 'control',
   "overseer.card": 'read',
   "overseer.level": 'mac_only',
+  "overseer.chat_tools": 'mac_only',
   "overseer.auto_repos": 'mac_only',
   "permission.task_mode": 'control',
   "permission.run_mode": 'read',

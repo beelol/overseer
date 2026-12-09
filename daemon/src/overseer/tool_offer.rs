@@ -51,6 +51,34 @@ pub(crate) fn opencode_builtins_off() -> Value {
     Value::Object(OPENCODE_BUILTINS_OFF.iter().map(|t| (t.to_string(), json!(false))).collect())
 }
 
+/// Claude Code's arguments for a turn of Overseer's chat. Restricted: its built-ins off. Full
+/// (chat_tools.rs): they stay on, and each project folder is one it may work in (`--add-dir`).
+pub(crate) fn claude_chat_args(config: &Path, allowed: String, full: bool, folders: &[String]) -> Vec<String> {
+    // Partial messages: Overseer's reply streams into its chat as it is written.
+    let mut args: Vec<String> = vec!["--include-partial-messages".into(), "--mcp-config".into(), config.display().to_string(), "--strict-mcp-config".into(), "--allowedTools".into(), allowed];
+    if !full {
+        args.extend(["--disallowedTools".into(), CLAUDE_BUILTINS_OFF.into()]);
+        return args;
+    }
+    for folder in folders {
+        args.extend(["--add-dir".into(), folder.clone()]);
+    }
+    args
+}
+
+/// OpenCode's config for a turn of Overseer's chat. Restricted: its built-ins off. Full: they
+/// stay on, and each project folder is allowed as a folder outside its own (`external_directory`).
+pub(crate) fn opencode_chat_config(server: Value, full: bool, folders: &[String]) -> Value {
+    let mut body = json!({"$schema": "https://opencode.ai/config.json", "mcp": {"overseer": server}});
+    if !full {
+        body["tools"] = opencode_builtins_off();
+        return body;
+    }
+    let outside: serde_json::Map<String, Value> = folders.iter().map(|folder| (format!("{folder}/**"), json!("allow"))).collect();
+    body["permission"] = json!({"external_directory": outside});
+    body
+}
+
 /// What Overseer's chat says while Continuity keeps it from a harness that can't show it its
 /// tools: the owner's words wait there, never answered without the tools.
 pub(crate) const WAITING_PREFIX: &str = "Waiting for a connection: Overseer's tools aren't available on ";
@@ -183,13 +211,54 @@ pub(crate) fn require_chat_launch(harness: &str, launch: &crate::adapters::Launc
             if !open.is_empty() {
                 return refuse(format!("its own {} would be on", open.join(", ")));
             }
-            if harness == "opencode-serve" {
-                // The bridge's start line names the mode, which picks OpenCode's agent.
-                let start: Value = launch.initial_stdin.as_deref().and_then(|l| serde_json::from_str(l.trim()).ok()).unwrap_or(Value::Null);
-                let mode = start["mode"].as_str().unwrap_or(crate::opencode_bridge::DEFAULT_MODE);
-                if crate::opencode_bridge::rules(mode).map(|(agent, _)| agent).unwrap_or("plan") == "plan" {
-                    return refuse(format!("it would run in OpenCode's {mode} agent, which tells the model it is in plan mode"));
-                }
+            if let Some(mode) = serve_plan_mode(harness, launch) {
+                return refuse(format!("it would run in OpenCode's {mode} agent, which tells the model it is in plan mode"));
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// The mode of an OpenCode server launch when it picks OpenCode's plan agent. The bridge's start
+/// line names the mode.
+fn serve_plan_mode(harness: &str, launch: &crate::adapters::Launch) -> Option<String> {
+    if harness != "opencode-serve" {
+        return None;
+    }
+    let start: Value = launch.initial_stdin.as_deref().and_then(|l| serde_json::from_str(l.trim()).ok()).unwrap_or(Value::Null);
+    let mode = start["mode"].as_str().unwrap_or(crate::opencode_bridge::DEFAULT_MODE);
+    let agent = crate::opencode_bridge::rules(mode).map(|(agent, _)| agent).unwrap_or("plan");
+    (agent == "plan").then(|| mode.to_string())
+}
+
+/// The guard for a turn of Overseer's chat in full (chat_tools.rs): `require_shown`, its tool's
+/// own abilities are on, and it is never a plan agent or mode.
+pub(crate) fn require_full_chat_launch(harness: &str, launch: &crate::adapters::Launch, cwd: &Path, tools: &[String]) -> Result<()> {
+    require_shown(harness, launch, cwd, tools)?;
+    let refuse = |why: String| -> Result<()> {
+        Err(refused(format!("Overseer's chat was not started on {}: {why}", crate::handoff::harness_name(harness))))
+    };
+    match harness {
+        "claude" => {
+            let flag = |name: &str| launch.args.iter().position(|a| a == name).and_then(|i| launch.args.get(i + 1)).cloned();
+            if flag("--permission-mode").as_deref() == Some("plan") {
+                return refuse("it would run in plan mode".into());
+            }
+            let denied: Vec<String> = flag("--disallowedTools").unwrap_or_default().split(',').map(str::to_string).collect();
+            let off: Vec<&str> = CLAUDE_BUILTINS_OFF.split(',').filter(|t| denied.iter().any(|d| d == t)).collect();
+            if !off.is_empty() {
+                return refuse(format!("its own {} would be off", off.join(", ")));
+            }
+        }
+        "opencode" | "opencode-serve" => {
+            let config = opencode_config(launch, cwd);
+            let off: Vec<&str> = OPENCODE_BUILTINS_OFF.iter().copied().filter(|t| config["tools"][*t] == false).collect();
+            if !off.is_empty() {
+                return refuse(format!("its own {} would be off", off.join(", ")));
+            }
+            if let Some(mode) = serve_plan_mode(harness, launch) {
+                return refuse(format!("it would run in OpenCode's {mode} agent, which tells the model it is in plan mode"));
             }
         }
         _ => {}
@@ -428,6 +497,66 @@ mod tests {
         require_chat_launch("claude", &launch, dir.path(), &tools).unwrap();
         launch.args.extend(["--permission-mode".into(), "plan".into()]);
         assert!(is_tools_not_shown(&require_chat_launch("claude", &launch, dir.path(), &tools).unwrap_err()));
+    }
+
+    /// The chat's launch per mode on Claude Code: restricted has every built-in off and no folder
+    /// but its own; full has none off and each project folder added, and each guard takes its own.
+    #[test]
+    fn claude_chat_args_turn_the_builtins_off_only_when_restricted_and_add_the_folders_only_when_full() {
+        let dir = tempfile::tempdir().unwrap();
+        let tools = names("overseer");
+        let server = Server { command: "/bin/overseerd".into(), args: vec!["mcp".into()], env: BTreeMap::new() };
+        let folders = vec!["/work/shop-api".to_string(), "/work/web".to_string()];
+        let launch_in = |full: bool| {
+            let mut launch = launch_for("claude", offer("claude", &server, &tools).unwrap(), dir.path());
+            let (config, allowed) = (std::path::PathBuf::from(&launch.args[1]), launch.args[3].clone());
+            launch.args = claude_chat_args(&config, allowed, full, &folders);
+            launch
+        };
+        let flag = |args: &[String], name: &str| args.iter().position(|a| a == name).map(|i| args[i + 1].clone());
+        let added = |args: &[String]| args.windows(2).filter(|w| w[0] == "--add-dir").map(|w| w[1].clone()).collect::<Vec<_>>();
+
+        let restricted = launch_in(false);
+        assert_eq!(flag(&restricted.args, "--disallowedTools").as_deref(), Some(CLAUDE_BUILTINS_OFF));
+        assert!(added(&restricted.args).is_empty(), "{:?}", restricted.args);
+        require_chat_launch("claude", &restricted, dir.path(), &tools).unwrap();
+        assert!(require_full_chat_launch("claude", &restricted, dir.path(), &tools).unwrap_err().to_string().contains("its own Bash"));
+
+        let mut full = launch_in(true);
+        assert_eq!(flag(&full.args, "--disallowedTools"), None, "{:?}", full.args);
+        assert_eq!(added(&full.args), folders);
+        assert!(flag(&full.args, "--allowedTools").unwrap().contains("mcp__overseer__propose"), "Overseer's tools as before");
+        require_full_chat_launch("claude", &full, dir.path(), &tools).unwrap();
+        assert!(require_chat_launch("claude", &full, dir.path(), &tools).is_err(), "the restricted guard refuses it");
+        full.args.extend(["--permission-mode".into(), "plan".into()]);
+        assert!(is_tools_not_shown(&require_full_chat_launch("claude", &full, dir.path(), &tools).unwrap_err()), "never plan mode");
+    }
+
+    /// The same on OpenCode: its `tools` entry off only when restricted, the folders allowed as
+    /// folders outside its own only when full.
+    #[test]
+    fn opencode_chat_config_turns_the_builtins_off_only_when_restricted_and_allows_the_folders_only_when_full() {
+        let dir = tempfile::tempdir().unwrap();
+        let tools = names("overseer");
+        let server = Server { command: "/bin/overseerd".into(), args: vec!["mcp".into()], env: BTreeMap::new() };
+        let Offer::OpenCode { server: entry } = offer("opencode", &server, &tools).unwrap() else { panic!("an OpenCode offer") };
+        let launch_with = |config: &Value| {
+            let mut launch = launch_for("opencode", offer("opencode", &server, &tools).unwrap(), dir.path());
+            launch.env.insert("OPENCODE_CONFIG_CONTENT".into(), config.to_string());
+            launch
+        };
+
+        let restricted = opencode_chat_config(entry.clone(), false, &["/work/shop-api".to_string()]);
+        assert_eq!(restricted["tools"], opencode_builtins_off());
+        assert!(restricted["permission"].is_null(), "{restricted}");
+        require_chat_launch("opencode", &launch_with(&restricted), dir.path(), &tools).unwrap();
+        assert!(require_full_chat_launch("opencode", &launch_with(&restricted), dir.path(), &tools).is_err());
+
+        let full = opencode_chat_config(entry, true, &["/work/shop-api".to_string()]);
+        assert!(full["tools"].is_null(), "{full}");
+        assert_eq!(full["permission"]["external_directory"], json!({"/work/shop-api/**": "allow"}));
+        require_full_chat_launch("opencode", &launch_with(&full), dir.path(), &tools).unwrap();
+        assert!(require_chat_launch("opencode", &launch_with(&full), dir.path(), &tools).is_err());
     }
 
     /// Every built-in tool OpenCode 1.15.13 used in the recorded local-server sessions

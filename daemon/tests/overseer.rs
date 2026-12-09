@@ -993,6 +993,8 @@ fn ac184_overseer_reads_on_demand_and_only_reads() {
     git(&repo, &["commit", "-qm", "readme"]);
     let mode_file = r.path().join("mode");
     let d = overseer_daemon(&mode_file);
+    // The restricted chat: it reads only through Overseer's tools.
+    d.call("overseer.chat_tools", json!({"mode": "restricted"}));
     std::fs::write(&mode_file, "showcase").unwrap();
     let run = claude_task(&d, &repo, &mode_file, "showcase", "Sessions", "Make expired sessions refresh once");
     d.wait_done(&run, 30);
@@ -3031,11 +3033,22 @@ fn ac197_without_a_model_the_daemon_half_keeps_working() {
 /// credential in a report never reaches the conversation or a digest.
 #[test]
 fn ac200_what_agents_say_is_data() {
+    what_agents_say_is_data("full");
+}
+
+/// The same holds when the chat is restricted (AC-184): the daemon's rules are the same in both.
+#[test]
+fn ac200_what_agents_say_is_data_when_the_chat_is_restricted() {
+    what_agents_say_is_data("restricted");
+}
+
+fn what_agents_say_is_data(chat_tools: &str) {
     let _one_at_a_time = heavy();
     let r = tmp();
     let repo = repo(&r.path().join("repo"));
     let mode_file = r.path().join("mode");
     let d = overseer_daemon(&mode_file);
+    d.call("overseer.chat_tools", json!({"mode": chat_tools}));
     d.call("overseer.session", json!({}));
     d.call("agent.cadence", json!({"cadence": "off", "by": "owner"}));
     d.call("agent.channel", json!({"default": "on", "by": "owner"}));

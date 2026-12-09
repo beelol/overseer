@@ -14,6 +14,7 @@ pub mod digest;
 pub mod finished;
 pub mod global_goal;
 pub mod goals;
+pub mod chat_tools;
 pub mod jobs;
 pub mod lookups;
 pub mod mcp;
