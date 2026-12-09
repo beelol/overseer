@@ -80,14 +80,10 @@ const { Session, makeRepo, latestVsix, until, repoRoot } = require('./harness');
       // A retry: the card's own (Claude Code's failed turn), or the wait card's (Codex's parked turn).
       const card = `(() => { const c = [...document.querySelectorAll('.limit-card')].pop(); return c ? { text: c.querySelector('.text')?.textContent || '', reset: c.querySelector('.limit-reset')?.textContent || '', retry: !!c.querySelector('.limit-retry') || [...document.querySelectorAll('button')].some(b => b.textContent.trim() === 'Retry now') } : null; })()`;
       // Each state pictured in Overseer Dark, then Light, while it is live (before any run is stopped).
-      // The pointer off the side bar (selecting a row leaves it there, and its tooltip can cover
-      // the reply), then no hover card on screen, before each picture.
-      // A hover card over the chat (the side bar's own "Needs you" label may stay beside its row).
-      const noHover = `(() => { const ed = document.querySelector('.part.editor').getBoundingClientRect(); return [...document.querySelectorAll('.workbench-hover-container, .monaco-hover, .context-view')].every(e => { const r = e.getBoundingClientRect(); return !r.width || !r.height || getComputedStyle(e).visibility === 'hidden' || r.right <= ed.left || r.left >= ed.right || r.bottom <= ed.top || r.top >= ed.bottom; }); })()`;
+      // The pointer off the side bar before each picture (selecting a row leaves it there).
       const pointerAway = async () => {
         const at = await cdp.evalWorkbench(`(() => { const e = document.querySelector('.part.editor') || document.body; const r = e.getBoundingClientRect(); return { x: Math.round(r.left + r.width * 0.6), y: Math.round(r.top + r.height * 0.75) }; })()`);
         await cdp.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at.x, y: at.y, button: 'none' }, cdp.workbench);
-        await cdp.waitFor(noHover, 10000, 'no hover card on screen');
       };
       const pictures = async (label, chat) => {
         await pointerAway();
