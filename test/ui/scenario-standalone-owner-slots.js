@@ -8,6 +8,7 @@
 //    diff button, Overseer's "open file" action and Manual edit.
 // 5. A stray editor never stays in a fixed slot: it moves to the File window as a tab, and Reset keeps the slots.
 // 6. Launch never brings back an extra window, and a stray editor left at quit is not in a slot after launch.
+// 7. The status bar and the app menu hold only what belongs to Overseer, and nothing in them opens the bottom panel.
 const fs = require('fs'), path = require('path');
 const { Session, makeRepo, latestVsix, until, repoRoot } = require('./harness');
 const { nativeLists } = require('../standalone/startup-support');
@@ -162,6 +163,64 @@ const { nativeLists } = require('../standalone/startup-support');
     check('a piece sent back before quitting does not come back as a window on launch', sentBack === 1 && windows === 1 + ownWindows, { sentBack, windows, ownWindows });
     check('a stray editor left at quit is not in a fixed slot after launch', strayAfterLaunch?.length === 0, strayAfterLaunch);
     await s.screenshot('after-launch');
+
+    // ---------- 7. The status bar and the app menu (the fixture repository is a Git repository, so VSCodium has its branch item to show).
+    const visible = `e => e.getClientRects().length > 0 && e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().height > 0`;
+    const statusItems = () => cdp.evalWorkbench(`[...document.querySelectorAll('.part.statusbar .statusbar-item')].filter(${visible}).map(e => e.id)`);
+    const ownItem = id => /^beelol\.overseer/.test(id) || ['status.message', 'status.progress', 'status.notifications'].includes(id);
+    const shownItems = await until(statusItems, ids => Array.isArray(ids) && ids.some(id => /^beelol\.overseer/.test(id)), 15000, 200);
+    const stock = ['status.problems', 'status.host', 'status.scm.0', 'status.scm.1'];
+    check('the status bar has no Problems count, remote indicator, branch or Publish item', Array.isArray(shownItems) && !shownItems.some(id => stock.includes(id)), shownItems);
+    check('every status bar item is Overseer\'s own, a message, progress or the bell', Array.isArray(shownItems) && shownItems.some(id => /^beelol\.overseer/.test(id)) && shownItems.every(ownItem), shownItems);
+
+    // Visible menu items as paths ("View > Appearance > Zoom In"); macOS fills Services itself.
+    const menuPaths = () => s.quiet.main(`(() => {
+      const walk = (items, at) => items.filter(i => i.visible && i.type !== 'separator').flatMap(i => {
+        const here = at ? at + ' > ' + i.label : i.label;
+        return i.submenu && i.role !== 'services' ? [here, ...walk(i.submenu.items, here)] : [here];
+      });
+      const menu = require('electron').Menu.getApplicationMenu();
+      return menu ? walk(menu.items, '') : null;
+    })()`);
+    const paths = await until(menuPaths, list => Array.isArray(list) && list.includes('View') && list.some(p => / > Jump To$/.test(p)), 20000, 300);
+    const tops = (paths || []).filter(p => !p.includes(' > '));
+    check('the app menu has no Run or Terminal menu', tops.length >= 7 && !tops.includes('Run') && !tops.includes('Terminal') && ['File', 'Edit', 'Selection', 'View', 'Go', 'Window', 'Help'].every(t => tops.includes(t)), tops);
+    const removed = [/ > Start Debugging$/, / > Run Task/, / > Configure Snippets$/, / > Profiles$/, / > Editor Playground$/, /^View > Browser$/, /^View > Problems$/, /^View > Output$/, /^View > Debug Console$/,
+      / > Zen Mode$/, /^View > Explorer$/, /^View > Search$/, /^View > Source Control$/, /^View > Run$/, /^View > Testing$/, /^File > New Window$/, /^File > Open Folder/, / > Switch Window/, /^Help > Welcome$/];
+    const leftovers = (paths || []).filter(p => removed.some(r => r.test(p)));
+    check('no menu item opens a VSCodium view, picker or window', Array.isArray(paths) && leftovers.length === 0, { leftovers, paths });
+    const kept = ['Edit > Undo', 'Edit > Cut', 'Edit > Copy', 'Edit > Paste', 'Selection > Select All', 'Window > Minimize', 'Window > Zoom', 'File > Save', 'File > Close Window', 'Window > Reset Windows to Main Screen'];
+    check('editing, window and File window items and Overseer\'s own are still in the menu', kept.every(p => (paths || []).includes(p)) && (paths || []).some(p => /^[^>]+ > Quit /.test(p)), { missing: kept.filter(p => !(paths || []).includes(p)) });
+
+    // A menu installed the way VSCodium installs one is Overseer's as it is set, with no wait; VSCodium's own menu is put back.
+    const installed = await s.quiet.main(`(() => {
+      const { Menu } = require('electron'), current = Menu.getApplicationMenu();
+      const stock = Menu.buildFromTemplate([{ label: 'Overseer', submenu: [{ label: 'About Overseer' }] }, { label: 'View', submenu: [{ label: 'Command Palette...' }, { label: 'Problems' }] },
+        { label: 'Run', submenu: [{ label: 'Start Debugging' }] }, { label: 'Terminal', submenu: [{ label: 'Run Task...' }] }, { label: 'Window', role: 'window', submenu: [{ role: 'minimize' }] }]);
+      Menu.setApplicationMenu(stock);
+      const set = Menu.getApplicationMenu();
+      const seen = { tops: set.items.filter(i => i.visible).map(i => i.label), view: set.items[1].submenu.items.filter(i => i.visible).map(i => i.label), jump: !!set.getMenuItemById('overseer-jump') };
+      Menu.setApplicationMenu(current);
+      return seen;
+    })()`);
+    check('a menu VSCodium installs has no Run or Terminal from the moment it is set', JSON.stringify(installed?.tops) === JSON.stringify(['Overseer', 'View', 'Window']) && JSON.stringify(installed?.view) === JSON.stringify(['Command Palette...']) && installed?.jump, installed);
+
+    // What the removed status bar items ran, and the removed menus' commands: nothing opens.
+    const open = () => cdp.evalWorkbench(`(() => { const shown = ${visible}; const part = s => [...document.querySelectorAll(s)].some(shown);
+      return { panel: part('.part.panel'), question: part('.quick-input-widget'), dialog: part('.monaco-dialog-box'), toasts: document.querySelectorAll('.notifications-toasts .notification-toast').length }; })()`);
+    const openBefore = await open();
+    const columnsBefore = await cdp.evalWorkbench(`document.querySelectorAll('.part.editor .editor-group-container').length`);
+    const windowsBefore = await windowCount();
+    const gone = ['workbench.actions.view.toggleProblems', 'workbench.action.remote.showMenu', 'workbench.action.debug.start', 'workbench.action.tasks.runTask', 'workbench.action.openSnippets',
+      'workbench.profiles.actions.manageProfiles', 'workbench.action.showInteractivePlayground', 'workbench.action.browser.openOrList', 'workbench.actions.view.problems', 'workbench.action.output.toggleOutput',
+      'workbench.debug.action.toggleRepl'];
+    for (const id of gone) await host.command(id).catch(error => s.note(`command ${id}`, error.message));
+    await new Promise(r => setTimeout(r, 1500));
+    const openAfter = await open();
+    check('the bottom panel stays closed and no picker, dialog or notification opens', !openAfter.panel && !openAfter.question && !openAfter.dialog && openAfter.toasts === openBefore.toasts, { openBefore, openAfter });
+    check('the removed commands open no editor and no window', (await mainStray()).length === 0 && await windowCount() === windowsBefore
+      && await cdp.evalWorkbench(`document.querySelectorAll('.part.editor .editor-group-container').length`) === columnsBefore, { stray: await stray(), windowsBefore, windows: await windowCount() });
+    await s.screenshot('status-bar-and-menu');
 
     const activations = await s.quiet.activations();
     check('hidden test windows never took the owner\'s focus', !activations.some(event => ['app became active', 'window focused'].includes(event.what)), activations);

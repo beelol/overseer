@@ -4,6 +4,9 @@
 // 3. The bottom panel and the secondary side bar keys close them, never open them.
 // 4. Folders and VSCodium's own windows open nothing; the status bar says why.
 // 5. Closing several editors at once acts only in the File window, never on a piece.
+// 6. The status bar's Problems count and each panel view's own focus command close the panel.
+// 7. Debugging, tasks, snippets, profiles, the playground, Code OSS's browser and the remote menu open nothing.
+// 8. File › Open… is Overseer's own file picker.
 // Run: node test/unit/standalone-chrome.js
 'use strict';
 const assert = require('assert'), Module = require('module');
@@ -23,7 +26,8 @@ const vscode = {
 };
 const load = Module._load;
 Module._load = function (name, ...args) { return name === 'vscode' ? vscode : load.call(this, name, ...args); };
-const { StandaloneChrome, PAGES, PANELS, FOLDERS, CLOSE_IN_FILES, LAYOUT } = require('../../extension/src/standalone-chrome');
+const chromeLists = require('../../extension/src/standalone-chrome');
+const { StandaloneChrome, PAGES, PANELS, FOLDERS, CLOSE_IN_FILES, LAYOUT, OPEN_FILE, PANEL_VIEWS, SIDE_VIEWS, ABSENT } = chromeLists;
 Module._load = load;
 
 (async () => {
@@ -79,6 +83,38 @@ Module._load = load;
   await press('workbench.action.closeOtherEditors');
   assert.deepStrictEqual(executed.map(c => c.slice(0, 2)), [['workbench.action.closeOtherEditors', 'real']], 'in the File window, its other tabs close');
 
+  // 6. The panel's other ways in.
+  for (const id of ['workbench.actions.view.toggleProblems', 'workbench.panel.output.focus', 'workbench.panel.repl.view.focus']) {
+    assert.ok(PANEL_VIEWS.includes(id), `${id} is a way into the panel`);
+    executed.length = 0;
+    await press(id);
+    assert.deepStrictEqual(executed.map(c => c[0]).sort(), ['workbench.action.closeAuxiliaryBar', 'workbench.action.closePanel'], `${id} closes the panel, never opens it`);
+  }
+  executed.length = 0;
+  await press('workbench.scm.history.focus');
+  assert.ok(SIDE_VIEWS.includes('workbench.scm.history.focus'));
+  assert.deepStrictEqual(executed.map(c => c[0]), ['workbench.view.extension.overseer'], 'a Source Control view shows the agents list instead');
+
+  // 7. What is not part of Overseer.
+  const absent = ['workbench.action.debug.start', 'workbench.action.debug.run', 'workbench.action.tasks.runTask', 'workbench.action.tasks.build', 'workbench.action.openSnippets',
+    'workbench.profiles.actions.manageProfiles', 'workbench.action.showInteractivePlayground', 'workbench.action.browser.openOrList', 'workbench.action.remote.showMenu'];
+  executed.length = 0; messages.length = 0;
+  const pagesBefore = pages.length;
+  for (const id of absent) { assert.ok(ABSENT.includes(id), `${id} is not part of Overseer`); assert.strictEqual(await press(id), undefined); }
+  assert.ok(executed.length === 0 && messages.length === 0 && pages.length === pagesBefore, 'nothing runs, opens or is said');
+
+  // 8. Open.
+  assert.ok(!FOLDERS.includes('workbench.action.files.openFileFolder'), 'Open is no longer refused with the folders');
+  for (const id of OPEN_FILE) {
+    executed.length = 0;
+    await press(id);
+    assert.deepStrictEqual(executed.map(c => c[0]), ['overseer.files.open'], `${id} opens Overseer's own file picker`);
+  }
+
+  // Every command is taken once: a second registration of one id would throw in the extension host.
+  const taken = Object.values(chromeLists).filter(Array.isArray).flat();
+  assert.strictEqual(new Set(taken).size, taken.length, 'no command is in two lists');
+
   chrome.dispose();
-  console.log('VSCodium pages, the terminal, panels, folders and closing several editors in the standalone app: PASS');
+  console.log('VSCodium pages, the terminal, panels, folders, closing several editors and what is not part of Overseer in the standalone app: PASS');
 })().catch(error => { console.error(error); process.exitCode = 1; });

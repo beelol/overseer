@@ -36,7 +36,8 @@
       "workbench.startupEditor": "none",
       "workbench.editor.dragToOpenWindow": false,
       "workbench.editor.enablePreview": false,
-      "window.commandCenter": false
+      "window.commandCenter": false,
+      "git.enableStatusBarSync": false
     }
   }
 }

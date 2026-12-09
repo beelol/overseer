@@ -31,7 +31,7 @@ const PAGES = ['workbench.action.openSettings', 'workbench.action.openSettings2'
 // The Process Explorer: VSCodium opens it in an always-on-top window of its own; here, by its address, a File window tab.
 const PROCESS_EXPLORER = 'process-explorer:default';
 // Folders and VSCodium's own windows: Overseer opens no folder, workspace or empty window of VSCodium's.
-const FOLDERS = ['workbench.action.newWindow', 'workbench.action.files.openFolder', 'workbench.action.files.openFileFolder', 'workbench.action.files.openFolderViaWorkspace',
+const FOLDERS = ['workbench.action.newWindow', 'workbench.action.files.openFolder', 'workbench.action.files.openFolderViaWorkspace',
   'workbench.action.openWorkspace', 'workbench.action.openRecent', 'workbench.action.quickOpenRecent', 'workbench.action.duplicateWorkspaceInNewWindow',
   'workbench.action.addRootFolder', 'workbench.action.files.openFolderInNewWindow', 'workbench.action.files.openFileFolderInNewWindow', 'workbench.action.openWorkspaceInNewWindow',
   'workbench.action.closeFolder', 'workbench.action.reloadWindowWithExtensionsDisabled'];
@@ -42,6 +42,25 @@ const CLOSE_IN_FILES = ['workbench.action.closeOtherEditors', 'workbench.action.
 // The Extensions view: Overseer's Extensions list instead, each extension's page a tab of the File window.
 const EXTENSIONS = ['workbench.view.extensions', 'workbench.extensions.action.showInstalledExtensions', 'workbench.extensions.search'];
 const FOLDERS_REASON = 'Overseer opens no folders or extra windows: start an agent on a repository, or open a file with ⌘O.';
+// File › Open… is Overseer's own file picker: what it picks opens in the File window.
+const OPEN_FILE = ['workbench.action.files.openFile', 'workbench.action.files.openFileFolder'];
+// More ways into the panel and the side bar's other views (the Problems count in the status bar, each view's own focus command).
+const PANEL_VIEWS = ['workbench.actions.view.toggleProblems', 'workbench.action.problems.focus', 'workbench.action.tasks.toggleProblems',
+  'workbench.panel.output.focus', 'workbench.panel.repl.view.focus', 'workbench.panel.testResults.view.focus'];
+const SIDE_VIEWS = ['workbench.scm.repositories.focus', 'workbench.scm.history.focus', 'workbench.view.testing.focus'];
+// Debugging, tasks, snippets, profiles, the playground, Code OSS's browser and the remote menu are not part of Overseer: nothing opens.
+const ABSENT = ['workbench.action.debug.start', 'workbench.action.debug.run', 'workbench.action.debug.selectandstart', 'workbench.action.debug.configure',
+  'debug.addConfiguration', 'debug.installAdditionalDebuggers',
+  'workbench.action.tasks.runTask', 'workbench.action.tasks.build', 'workbench.action.tasks.test', 'workbench.action.tasks.reRunTask', 'workbench.action.tasks.showTasks',
+  'workbench.action.tasks.restartTask', 'workbench.action.tasks.terminate', 'workbench.action.tasks.showLog', 'workbench.action.tasks.configureTaskRunner',
+  'workbench.action.tasks.configureDefaultBuildTask', 'workbench.action.tasks.configureDefaultTestTask', 'workbench.action.tasks.openUserTasks',
+  'workbench.action.tasks.openWorkspaceFileTasks', 'workbench.action.tasks.manageAutomaticRunning',
+  'workbench.action.openSnippets', 'workbench.action.showInteractivePlayground',
+  'workbench.profiles.actions.manageProfiles', 'workbench.profiles.actions.switchProfile', 'workbench.profiles.actions.createProfile',
+  'workbench.profiles.actions.createTemporaryProfile', 'workbench.profiles.actions.createFromCurrentProfile', 'workbench.profiles.actions.newWindowWithProfile',
+  'workbench.profiles.actions.exportProfile', 'workbench.profiles.actions.deleteProfile',
+  'workbench.action.browser.open', 'workbench.action.browser.openOrList', 'workbench.action.browser.openFile', 'workbench.action.browser.newTab', 'workbench.action.browser.quickOpen',
+  'workbench.action.remote.showMenu'];
 // Anything that splits, moves, joins, maximizes or re-docks editor groups: the three slots stay fixed.
 const LAYOUT = ['workbench.action.splitEditor', 'workbench.action.splitEditorRight', 'workbench.action.splitEditorLeft', 'workbench.action.splitEditorUp', 'workbench.action.splitEditorDown',
   'workbench.action.splitEditorOrthogonal', 'workbench.action.splitEditorInGroup', 'workbench.action.splitEditorToNextGroup', 'workbench.action.splitEditorToPreviousGroup',
@@ -76,6 +95,10 @@ class StandaloneChrome {
     for (const id of NEW_TERMINAL) this.take(id, () => this.terminal({ fresh: true }));
     for (const id of EXTENSIONS) this.take(id, () => vscode.commands.executeCommand('overseer.extensions'));
     for (const id of FOLDERS) this.take(id, () => { vscode.window.setStatusBarMessage(FOLDERS_REASON, 6000); });
+    for (const id of OPEN_FILE) this.take(id, () => vscode.commands.executeCommand('overseer.files.open'));
+    for (const id of PANEL_VIEWS) this.take(id, () => this.closeParts());
+    for (const id of SIDE_VIEWS) this.take(id, sidebar);
+    for (const id of ABSENT) this.take(id, () => undefined);
     for (const id of CLOSE_IN_FILES) this.take(id, (...args) => this.files?.holds(vscode.window.tabGroups.activeTabGroup) ? this.run(id, ...args) : undefined);
     // ⌘T is Find File. Code OSS's own search for symbols would open what it finds in a plain editor.
     this.take('workbench.action.showAllSymbols', () => vscode.commands.executeCommand('overseer.findFile'));
@@ -124,4 +147,4 @@ class StandaloneChrome {
   dispose() { this.disposed = true; for (const registration of this.registrations.values()) registration.dispose(); this.registrations.clear(); }
 }
 
-module.exports = { StandaloneChrome, VIEWS, PANELS, LAYOUT, PAGES, TERMINAL, NEW_TERMINAL, FOLDERS, EXTENSIONS, CLOSE_IN_FILES };
+module.exports = { StandaloneChrome, VIEWS, PANELS, LAYOUT, PAGES, TERMINAL, NEW_TERMINAL, FOLDERS, EXTENSIONS, CLOSE_IN_FILES, OPEN_FILE, PANEL_VIEWS, SIDE_VIEWS, ABSENT };
