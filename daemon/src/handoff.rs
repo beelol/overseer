@@ -133,7 +133,7 @@ fn jitter(seed: &str, attempts: i64) -> f64 {
     (h[0] as f64 / 255.0) * 2.0 - 1.0
 }
 
-fn clock(ms: i64) -> String {
+pub(crate) fn clock(ms: i64) -> String {
     let secs = (ms / 1000) as libc::time_t;
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     unsafe { libc::localtime_r(&secs, &mut tm) };
@@ -2912,7 +2912,7 @@ fn pass(d: &Arc<Daemon>) -> Result<()> {
             let why = match (&note, offers.is_empty()) {
                 (Some(note), _) => format!("the turn waits for the limit to reset: {note}"),
                 (None, false) => "the turn waits for the limit to reset; another account is offered, not taken".to_string(),
-                (None, true) => "no other allowed account was available, so the turn waits for the limit to reset".to_string(),
+                (None, true) => "no other account could take the agent, so the turn waits for the limit to reset".to_string(),
             };
             crate::limit_capture::log_decision(&run.id, "waiting", json!({"offers": offers}), &why, None);
         }
@@ -3669,7 +3669,7 @@ pub fn switch_overseer(d: &Arc<Daemon>, run: &Run) -> Result<Option<Run>> {
 }
 
 /// Why a task that lost its account could not go on by itself (AC-314): nothing else is on.
-pub const LOST_ACCOUNT_WHY: &str = "No other account this task may use is on.";
+pub const LOST_ACCOUNT_WHY: &str = "No other account can take this agent right now.";
 
 pub fn switch_lost_account(d: &Arc<Daemon>, run: &Run) -> Result<Option<Run>> {
     let Some(from) = run.profile_id.clone() else { return Ok(None) };

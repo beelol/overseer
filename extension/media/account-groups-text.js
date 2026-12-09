@@ -201,18 +201,22 @@
     const label = n ? `Continue on ${grouped && n.group ? `${n.group} · ${n.account}` : n.account}` : '';
     const free = accounts.filter(a => !a.current && a.enabled !== false && !groupOff(a) && a.installed !== false && a.signed_in);
     const current = all.find(a => a.current);
-    return { rows, next: n, label, why: n ? '' : (choices.why || 'No other account this agent may use is on.'), free: free.length, current: current ? (current.words || current.name) : '' };
+    return { rows, next: n, label, why: n ? '' : (choices.why || 'No other account can take this agent right now.'), free: free.length, current: current ? (current.words || current.name) : '' };
   }
   /**
-   * The one limit card's words when no allowed account is available: what it says,
-   * when the limit resets, and its three choices, waiting for the reset first (the default).
+   * The one limit card's words when Overseer has no account to send the agent on to by itself:
+   * what it says, and its choices, waiting for the reset first (the default). `helped`: the
+   * daemon's none-usable words follow, so the line stops at the limit.
    */
-  function noneFreeWords({ account, resetClock, retryClock, free, scheduled }) {
+  function noneFreeWords({ account, resetClock, retryClock, free, scheduled, helped }) {
+    const who = account || 'This agent\'s account';
+    const alone = !free && !helped;
     return {
-      title: 'No allowed account is available',
-      text: `${account ? `${account} reached its usage limit` : 'This agent\'s account reached its usage limit'}, and no other account it may use is available.`,
+      title: 'Usage limit reached',
+      text: `${who} reached its usage limit${alone ? ', and no other account can take this agent right now' : ''}.`,
       wait: { label: 'Wait for the reset', hint: scheduled ? (retryClock ? `Overseer retries at ${retryClock}` : 'Overseer retries when it resets') : resetClock ? `Retry at ${resetClock}` : 'Retry later from here', selected: !!scheduled },
-      now: { label: 'Run it now on another account', hint: free ? `${free} signed-in account${free === 1 ? '' : 's'}` : 'No other account is signed in', disabled: !free },
+      // Offered only when an account can take the agent now.
+      now: free ? { label: 'Run it now on another account', hint: `${free} signed-in account${free === 1 ? '' : 's'}` } : undefined,
       local: { label: 'Use a local model', hint: 'On this computer, with Ollama' },
     };
   }

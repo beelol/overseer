@@ -179,8 +179,8 @@
       const words = window.AccountGroupsText;
       const style = document.body && document.body.dataset.accountsTree === 'full' ? 'full' : 'short';
       const choices = card.limit && card.offers && !card.closed && words ? words.limitChoices(card.choices || choicesFromOffers(card.offers, this.harness), style) : undefined;
-      // No allowed account is available: one card, with when the limit resets and
-      // the three choices, the wait for the reset first, never a second "waiting" card beside it.
+      // Overseer has no account to send it on to: one card, with when the limit resets and its
+      // choices, the wait for the reset first, never a second "waiting" card beside it.
       if (choices && !choices.next && card.choices) return this.renderNoneFree(card, choices);
       // A limit reads as the account's limit, however the harness classed it (its words say "usage limit").
       const title = card.limit ? ERROR_TITLES.quota : [...card.classes].map(c => ERROR_TITLES[c]).find(Boolean) || 'Error';
@@ -203,18 +203,18 @@
           button('Cancel retry', 'limit-cancel', () => act('cancel_retry'), 'Cancel the retry when the limit resets');
         } else if (card.resetsAt && card.resetsAt > Date.now()) button('Retry when it resets', 'primary limit-retry', () => act('retry_at', { at_ms: card.resetsAt }), `Retry at ${resetClock(card.resetsAt)}, when the limit resets`);
         else button('Retry now', 'primary limit-retry', () => act('retry_now'), 'Retry now on the same account');
-        // One button: "Continue on <next>", the account Continuity's own path
-        // picks inside the task's allowed set; its chevron opens that set as a select drawn like the
-        // Accounts tree, those that can't be used dimmed with why. None on: the line says so.
+        // One button: "Continue on <next>", the account Continuity's own path picks; its chevron
+        // opens every account as a select drawn like the Accounts tree, those that can't be used
+        // dimmed with why. None on: the line says so.
         if (choices && choices.next) {
           const split = el('span', 'split-btn limit-continue-split'); split.setAttribute('role', 'group'); split.setAttribute('aria-label', choices.label);
           const main = button(choices.label, 'limit-continue', () => act('continue', { profile: choices.next.profile, harness: choices.next.harness }));
           // The one accounts tree (account-tree.js), as the Accounts side bar draws it.
-          const more = button('', 'limit-continue-more', () => window.OverseerAccountTree.popup(more, [{ rows: choices.rows, label: 'Accounts this agent may use',
+          const more = button('', 'limit-continue-more', () => window.OverseerAccountTree.popup(more, [{ rows: choices.rows, label: 'Accounts to continue on',
             idFor: r => (r.kind === 'account' ? `limit-pick-${r.data.account}` : undefined),
             onPick: r => act('continue', { profile: r.data.account, harness: r.data.harness }),
             onCheck: (r, enabled) => this.opts.post(r.kind === 'group' ? { type: 'accountEnabled', runId: card.run, kind: 'group', id: r.data.group, enabled } : { type: 'accountEnabled', runId: card.run, kind: 'account', id: r.data.account, enabled }) }],
-            { label: 'Accounts this agent may use', returnFocus: more, avoid: e }), 'Continue on another account this agent may use');
+            { label: 'Accounts to continue on', returnFocus: more, avoid: e }), 'Continue on another account');
           more.append(ui.icon('chevron-down', 'xs')); more.setAttribute('aria-haspopup', 'tree'); more.setAttribute('aria-expanded', 'false');
           split.append(main, more); row.append(split);
         } else if (choices) row.append(el('span', 'limit-none', choices.why));
@@ -264,10 +264,11 @@
     }
 
     /**
-     * The one usage-limit card when no account the task may use is available: it
-     * says so and when the limit resets, and offers, in this order, waiting for the reset (the
-     * default: Overseer retries then), running it now on another signed-in account (the one
-     * accounts tree as a select), or a local model. The harness's exact words stay one click away.
+     * The one usage-limit card when Overseer has no account to send the agent on to: it says so
+     * once, what would help (the daemon's none-usable words and a button each), when the limit
+     * resets, and offers, in this order, waiting for the reset (the default: Overseer retries
+     * then), running it now on another account when one can take it (the one accounts tree as a
+     * select), or a local model. The harness's exact words stay one click away.
      */
     renderNoneFree(card, choices) {
       const e = card.el, W = window.AccountGroupsText;
@@ -277,12 +278,14 @@
       e.setAttribute('role', 'alert'); e.setAttribute('data-class', 'quota');
       const resetsAt = card.resetsAt;
       const retryAt = card.scheduled || (card.parked && card.parked.retryAt) || undefined;
+      // The daemon's one check decides: when it says no account is usable, none is offered.
+      const fixes = this.noneUsableBlock(card);
+      const free = fixes ? 0 : choices.free;
       const said = W.noneFreeWords({ account: choices.current, resetClock: resetsAt ? resetClock(resetsAt) : card.resetsText || '', retryClock: retryAt ? resetClock(retryAt) : '',
-        free: choices.free, scheduled: !!(card.parked || card.scheduled) });
+        free, scheduled: !!(card.parked || card.scheduled), helped: !!fixes });
       e.title = said.title;
       const head = el('div', 'error-head'); head.append(ui.icon('watch', 'sm'), el('strong', null, said.title));
       const parts = [head, el('div', 'text', said.text)];
-      const fixes = this.noneUsableBlock(card);
       if (fixes) parts.push(fixes);
       if (resetsAt || card.resetsText) {
         const when = resetsAt ? `Resets at ${resetClock(resetsAt)}` + (resetsAt > Date.now() ? ` (in ${ui.duration(resetsAt - Date.now()).replace(/ \d+s$/, '')})` : '') : `Resets ${card.resetsText}`;
@@ -302,7 +305,7 @@
       };
       // Waiting is the default: a retry at the reset is already set (the daemon's, or Continuity's wait).
       choice('wait', 'clock', said.wait, () => { if (!said.wait.selected && resetsAt && resetsAt > Date.now()) act('retry_at', { at_ms: resetsAt }); });
-      choice('now', 'account', said.now, b => window.OverseerAccountTree.popup(b, [{ rows: choices.rows, label: 'Accounts to run it on',
+      if (said.now) choice('now', 'account', said.now, b => window.OverseerAccountTree.popup(b, [{ rows: choices.rows, label: 'Accounts to run it on',
         idFor: r => (r.kind === 'account' ? `limit-pick-${r.data.account}` : undefined),
         onPick: r => act('continue', { profile: r.data.account, harness: r.data.harness }),
         onCheck: (r, enabled) => this.opts.post(r.kind === 'group' ? { type: 'accountEnabled', runId: card.run, kind: 'group', id: r.data.group, enabled } : { type: 'accountEnabled', runId: card.run, kind: 'account', id: r.data.account, enabled }) }],
@@ -336,7 +339,7 @@
     /** An error card is a Notice: a usage limit, or a failure. */
     errorNotice(card) {
       if (!card.noticeId) card.noticeId = `${card.limit ? 'limit' : 'error'}:${card.run}:${++Conversation.noticeSerial}`;
-      // No account it may use is available (the one none-free card): out of usage, not a passing limit.
+      // Overseer has no account to send it on to (the one none-free card): out of usage, not a passing limit.
       const kind = card.limit ? (card.el.classList.contains('limit-none-free') ? 'out_of_usage' : 'limit') : 'failed';
       this.asNotice(card.el, { id: card.noticeId, run_id: card.run, kind, title: card.limit ? 'Usage limit' : 'Error', resolved: card.closed ? 'closed' : false });
     }
@@ -841,7 +844,7 @@
           if (child) break;
           const s = el('div', 'sys account-off'); s.setAttribute('role', 'status');
           s.append(ui.icon('circle-slash', 'xs'), el('span', null, p.notice || 'Not allowed to use this account'));
-          // Why it did not go on by itself: nothing else it may use is on (AC-314).
+          // Why it did not go on by itself: no other account can take it (AC-314).
           if (p.why) s.append(el('div', 'account-why', p.why));
           for (const text of (p.messages || [])) {
             const again = el('button', 'link account-resend', 'Send again'); again.type = 'button'; again.title = text;

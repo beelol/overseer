@@ -186,7 +186,7 @@ export interface LimitAccount {
 }
 
 /**
- * The one limit card when no account the agent may use is available, as the Mac
+ * The one limit card when no other account can take the agent, as the Mac
  * draws it (conversation.js renderNoneFree): it says so and when the limit resets, and offers,
  * in this order, waiting for the reset (the default: Overseer retries then), running it now on
  * another signed-in account, or a local model.
@@ -217,7 +217,7 @@ export interface LimitOffer {
   readonly groups: ReadonlyArray<{ readonly id: string; readonly name: string; readonly enabled: boolean }>;
   readonly grouped: boolean;
   readonly accounts: ReadonlyArray<LimitAccount>;
-  /** No account the agent may use is available: the card's three choices. */
+  /** No other account can take the agent: the card's choices. */
   readonly noneFree: NoneFree | null;
   /** When Overseer sends the turn again on the same account: a retry set for the reset. */
   readonly retryAt: number | null;
@@ -1028,12 +1028,12 @@ function closeLimit(w: Work): void {
 
 /**
  * The turn's one limit card with the daemon's reading of the limit (`offer`): the card already
- * there gets it, or one is made. With no allowed account available it says so.
+ * there gets it, or one is made. With no other account to take the agent it says so.
  */
 function limitCard(w: Work, ev: DaemonEvent, ordinal: number, run: string, offer: LimitOffer | null): void {
   const was = (w.c.turns[ordinal] as TurnState).errorCard;
   const at = was ? locate(w.c.rows, was.key, was.at) : -1;
-  const words = (card: ErrorCard): Partial<ErrorRow> => offer?.noneFree ? { title: LIMIT_TEXT.noneFreeTitle, message: LIMIT_TEXT.noneFreeText(offer.noneFree.current) } : { message: card.plain };
+  const words = (card: ErrorCard): Partial<ErrorRow> => offer?.noneFree ? { title: LIMIT_TEXT.noneFreeTitle, message: LIMIT_TEXT.noneFreeText(offer.noneFree.current, offer.noneFree.free) } : { message: card.plain };
   if (was && at >= 0) {
     const card: ErrorCard = { ...was, at, limit: true };
     turnChange(w, ordinal, { errorCard: card });

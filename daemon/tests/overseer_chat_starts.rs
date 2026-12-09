@@ -127,9 +127,14 @@ fn claude_task(d: &Daemon, repo: &Path, mode_file: &Path, mode: &str, title: &st
 
 /// An agent that reached its usage limit and came back to Overseer, whose turn about it ended.
 fn limited_agent(d: &Daemon, repo: &Path, mode_file: &Path) -> String {
+    limited_agent_in(d, repo, mode_file, "ratelimit")
+}
+
+/// The same, in the fixture's mode: `ratelimit-reset` says when the limit resets.
+fn limited_agent_in(d: &Daemon, repo: &Path, mode_file: &Path, mode: &str) -> String {
     // Continuity off: with it on, a usage limit waits on the agent's own card and its run does not end.
     d.call("settings.set", json!({"values": {"enabled": false}}));
-    let run = claude_task(d, repo, mode_file, "ratelimit", "Limited", "write the API");
+    let run = claude_task(d, repo, mode_file, mode, "Limited", "write the API");
     assert_eq!(d.wait_done(&run, 30)["status"], "failed");
     until("Overseer's turn about the limit", 60, || {
         let told: i64 = db(d).query_row("SELECT COUNT(*) FROM overseer_turns WHERE cause='trouble'", [], |r| r.get(0)).unwrap();
@@ -216,6 +221,57 @@ fn a_trouble_card_offers_only_accounts_usable_now_and_follows_a_group_turned_on(
     let card = trouble_card(&d, &limited);
     assert!(continue_offers(&card).is_empty(), "{card}");
     assert!(card["card"]["none_usable"]["words"].as_str().unwrap().starts_with("No other account can take this agent right now."), "{card}");
+}
+
+/// While no account can take an agent at its usage limit, Overseer says what would help and
+/// proposes nothing: its own retry, or a continue on the same account, is refused. Once an account
+/// is usable, Overseer's continue on it is a proposal again.
+#[test]
+fn overseer_proposes_nothing_for_a_limited_agent_until_an_account_can_take_it() {
+    let r = tmp();
+    let checkout = repo(&r.path().join("repo"));
+    let mode_file = r.path().join("mode");
+    let d = daemon(&mode_file, &[]);
+    let (spare, _) = account(&d, "Claude B", "personal");
+    d.call("account.set_enabled", json!({"id": spare, "enabled": false}));
+    first_reply(&d);
+
+    let limited = limited_agent_in(&d, &checkout, &mode_file, "ratelimit-reset");
+    let help = "No other account can take this agent right now. You can turn on the account Claude B.";
+    let card = trouble_card(&d, &limited);
+    assert_eq!(card["card"]["none_usable"]["words"], help, "{card}");
+
+    // Overseer's turn about it said the card's words and proposed nothing for the agent.
+    let names_agent = |p: &Value| p["actions"].as_array().unwrap().iter().any(|a| a["agent"] == limited.as_str());
+    let proposed: Vec<Value> = session(&d)["proposals"].as_array().unwrap().iter().filter(|p| names_agent(p)).cloned().collect();
+    assert!(proposed.is_empty(), "a proposal that cannot work: {proposed:?}");
+    let messages = d.call("overseer.messages", json!({"after": 0, "limit": 500}))["messages"].as_array().cloned().unwrap();
+    let said = messages.iter().filter(|m| m["source"] == "overseer").filter_map(|m| m["text"].as_str()).last().unwrap().to_string();
+    assert!(said.starts_with("Limited reached its account's usage limit; it resets at ") && said.ends_with(help), "{said}");
+
+    // The model asking anyway is refused, with when the limit resets and the same words.
+    last_turn_was(&d, "trouble");
+    for action in [json!({"action": "retry", "agent": limited}), json!({"action": "continue", "agent": limited})] {
+        let refused = reply(&d, "overseer.propose", json!({"actions": [action], "source": "ctl"}));
+        assert_eq!(refused["error"]["code"], "usage_limit_not_reset", "{refused}");
+        assert!(refused["error"]["data"]["resets_at_ms"].as_i64().is_some(), "{refused}");
+        let message = refused["error"]["message"].as_str().unwrap();
+        assert!(message.contains("the turn would fail at once. It resets at ") && message.ends_with(help), "{refused}");
+    }
+    assert!(session(&d)["proposals"].as_array().unwrap().iter().all(|p| !names_agent(p)), "a refused action left a proposal");
+    assert_eq!(d.runs().iter().filter(|x| x["task_id"] == d.run(&limited)["task_id"]).count(), 1, "nothing started");
+    assert_eq!(d.run(&limited)["status"], "failed", "the agent was sent again");
+
+    // Claude B is turned on: the card offers it, and Overseer's continue on it is proposed.
+    d.call("account.set_enabled", json!({"id": spare, "enabled": true}));
+    until("the card offers Claude B", 20, || (continue_offers(&trouble_card(&d, &limited)) == vec![spare.clone()]).then_some(()));
+    last_turn_was(&d, "trouble");
+    let asked = reply(&d, "overseer.propose", json!({"actions": [{"action": "continue", "agent": limited, "profile": spare}], "source": "ctl"}));
+    let made = proposal(&d, &asked["result"]["proposal"]);
+    assert_eq!((made["actions"][0]["action"].as_str(), made["actions"][0]["profile"].as_str()), (Some("continue"), Some(spare.as_str())), "{made}");
+    // A retry on the limited account still cannot work before its reset.
+    let refused = reply(&d, "overseer.propose", json!({"actions": [{"action": "retry", "agent": limited}], "source": "ctl"}));
+    assert_eq!(refused["error"]["code"], "usage_limit_not_reset", "{refused}");
 }
 
 // ---------------------------------------------------------------------- the accounts tool

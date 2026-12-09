@@ -22,7 +22,7 @@ try {
   const add = (kind, payload) => conv.add({ seq: ++seq, run_id: 'agent-1', kind, ts: Date.now(), payload });
   const cards = () => [...host.querySelectorAll('.error-block')];
   const buttons = () => [...host.querySelectorAll('.error-block button')].map(b => b.textContent || `[${b.getAttribute('aria-label')}]`);
-  const MORE = '[Continue on another account this agent may use]';
+  const MORE = '[Continue on another account]';
   const click = label => { const b = [...host.querySelectorAll('.error-block button')].find(x => x.textContent === label); assert(b, `a "${label}" button in ${JSON.stringify(buttons())}`); b.click(); };
 
   // A limit with no reset time: the harness's error, then its result with the same words.
@@ -150,11 +150,11 @@ try {
   const outside = { id: 'p-codex', name: 'ChatGPT P', words: 'ChatGPT P', provider: 'openai', harness: 'codex', group_id: 'personal', enabled: true, installed: true, signed_in: true };
   add('trouble', { kind: 'limit', reason: 'x', offers: [], resets_at_ms: resetAt, choices: { grouped: true, next: null,
     groups: [{ id: 'work', name: 'Work', enabled: true }, { id: 'personal', name: 'Personal', enabled: true }],
-    accounts: [{ ...choices.accounts[0], words: 'Claude Work' }, choices.accounts[2], outside], why: 'No other account this task may use is on.' } });
+    accounts: [{ ...choices.accounts[0], words: 'Claude Work' }, choices.accounts[2], outside], why: 'No other account can take this agent right now.' } });
   add('limit_retry', { state: 'scheduled', at_ms: resetAt, default: true });
   const fourth = cards()[3];
-  assert.equal(fourth.querySelector('.error-head').textContent, 'No allowed account is available', 'it says no allowed account is available');
-  assert.match(fourth.querySelector('.text').textContent, /^Claude Work reached its usage limit/);
+  assert.equal(fourth.querySelector('.error-head').textContent, 'Usage limit reached');
+  assert.equal(fourth.querySelector('.text').textContent, 'Claude Work reached its usage limit.', 'said once, with an account to run it on below');
   assert.match(fourth.querySelector('.limit-reset').textContent, /^Resets at /, 'and when the limit resets');
   const options = [...fourth.querySelectorAll('.limit-choice')];
   assert.deepEqual(options.map(b => b.querySelector('.limit-choice-label').textContent), ['Wait for the reset', 'Run it now on another account', 'Use a local model']);
@@ -186,7 +186,7 @@ try {
   assert.equal(sw.querySelector('.switch-line').textContent, 'Switched this agent toWork · ChatGPT Work');
   assert(sw.querySelector('.switch-account svg, .switch-account img, .switch-account .codicon'), "the account's logo");
   assert.equal(sw.title, 'Switched this agent to Work · ChatGPT Work (was Work · Claude Work): its account reached its usage limit');
-  console.log('limit card: one card, its reset, retry when it resets, one Continue button with the allowed set as a tree, the exact error PASS');
+  console.log('limit card: one card, its reset, retry when it resets, one Continue button with every account as a tree, the exact error PASS');
 } finally {
   dom.window.close();
 }

@@ -58,13 +58,13 @@ class NoticeCenter extends EventEmitter {
     // ends there and never reaches Overseer's chat.
     const moved = (event.kind === 'account_switch' && event.payload?.reason !== 'owner') || (event.kind === 'handoff' && event.payload?.predecessor === event.run_id);
     if (moved && limit && !limit.resolved && limit.kind === 'limit') { this.list.resolve(limitId, 'moved'); this.changed(); }
-    // The run stopped or waits at its limit: no account it may use is available. The limit says it,
+    // The run stopped or waits at its limit: no other account can take it. The limit says it,
     // once, as the agent's stuck notice (its failure is the same news).
     const STUCK = ['failed', 'disconnected', 'interrupted', 'waiting_for_user', 'waiting_for_connection'];
     if (event.kind === 'status' && limit && !limit.resolved && STUCK.includes(event.payload?.status)) {
       if (limit.kind !== 'out_of_usage') {
         const who = this.run(event.run_id)?.title || 'The agent';
-        this.list.add({ ...limit, kind: 'out_of_usage', title: `${who} ran out of usage: no account it may use is available` });
+        this.list.add({ ...limit, kind: 'out_of_usage', title: `${who} reached its usage limit, and no other account can take it right now` });
         this.changed();
       }
       if (['failed', 'disconnected'].includes(event.payload?.status)) return;
