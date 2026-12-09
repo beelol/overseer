@@ -716,6 +716,8 @@
     // Draw the chips at once, not only when the host's data arrives (the standalone audit's empty chip boxes).
     render();
     renderPermission();
+    // The connection changed: what stops a new agent (the offline reason, or its end) is checked again.
+    window.OverseerContinuity?.watch?.(() => { if (data) render(); });
     return {
       open(opts = {}) {
         if (!requested || opts.refresh) { requested = true; post({ type: 'composerData' }); }
