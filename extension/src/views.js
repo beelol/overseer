@@ -1130,7 +1130,7 @@ class AccountsProvider {
         item.id = row.id;
         item.iconPath = new vscode.ThemeIcon(row.icon);
         item.description = row.description;
-        item.tooltip = pr.available ? `${pr.label}${groups.length > 1 ? ' in ' + g.name : ''}\nAccount login only; no API keys.` : Plain.plain(pr.why, 200);
+        item.tooltip = pr.available ? `${pr.label}${groups.length > 1 ? ' in ' + g.name : ''}` : Plain.plain(pr.why, 200);
         // The short tree adds accounts from its one "Add account" row; the full tree from each provider.
         item.contextValue = pr.available && pr.id !== 'local' && style === 'full' ? 'provider' : 'provider-unavailable';
         return { item, provider: pr, inGroup: g, rows: row.children };
