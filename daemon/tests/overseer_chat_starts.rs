@@ -152,6 +152,10 @@ fn continue_offers(card: &Value) -> Vec<String> {
     card["card"]["offers"].as_array().unwrap().iter().filter(|o| o["action"] == "continue").map(|o| o["profile"].as_str().unwrap().to_string()).collect()
 }
 
+fn proposal(d: &Daemon, id: &Value) -> Value {
+    session(d)["proposals"].as_array().unwrap().iter().find(|p| &p["id"] == id).cloned().unwrap_or_else(|| panic!("no proposal {id}"))
+}
+
 fn yes(d: &Daemon, id: &Value) -> Value {
     d.call("overseer.answer", json!({"id": id, "yes": true, "surface": "ctl", "by": "owner"}))
 }
