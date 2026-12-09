@@ -360,7 +360,7 @@ class Session {
       fs.mkdirSync(this.standalone.socketDir, { recursive: true, mode: 0o700 });
       fs.mkdirSync(this.standalone.systemHome, { recursive: true });
       const bin = this.daemonBinary();
-      this.fixtureDaemon = cp.spawn(bin, ['serve'], { env: { ...this.baseEnv(), OVERSEER_CLAUDE_PATH: '/nonexistent/fixture-disabled', OVERSEER_CODEX_PATH: '/nonexistent/fixture-disabled', OVERSEER_OPENCODE_PATH: '/nonexistent/fixture-disabled', ...env }, stdio: ['ignore', fs.openSync(path.join(this.root,'standalone-daemon.log'),'a'), fs.openSync(path.join(this.root,'standalone-daemon-error.log'),'a')] });
+      this.fixtureDaemon = cp.spawn(bin, ['serve'], { env: { ...this.baseEnv(), OVERSEER_CLAUDE_PATH: '/nonexistent/fixture-disabled', OVERSEER_CODEX_PATH: '/nonexistent/fixture-disabled', OVERSEER_OPENCODE_PATH: '/nonexistent/fixture-disabled', OVERSEER_ANTIGRAVITY_PATH: '/nonexistent/fixture-disabled', ...env }, stdio: ['ignore', fs.openSync(path.join(this.root,'standalone-daemon.log'),'a'), fs.openSync(path.join(this.root,'standalone-daemon-error.log'),'a')] });
       children.add(this.fixtureDaemon);
       // The scenario's exit stops it (reapAll); it must not keep a finished scenario's process alive.
       this.fixtureDaemon.unref();
