@@ -14,6 +14,7 @@ pub mod digest;
 pub mod finished;
 pub mod global_goal;
 pub mod goals;
+pub mod lookups;
 pub mod mcp;
 pub mod modes;
 pub mod needs;
@@ -212,6 +213,10 @@ pub(crate) fn tool_list(role: &str) -> Vec<Value> {
         fields["mod_id"] = json!({"type":"string"});
         if let Some(d) = propose["description"].as_str() {
             propose["description"] = json!(d.replacen("retry (agent: send the turn that did not finish again).", "retry (agent: send the turn that did not finish again), mode (agent, mode: Ask first, Accept edits or Auto, why: its permission mode; when you set Auto without the owner asking, the reason is required and it is allowed only in the repositories the owner allows).", 1));
+        }
+        // The lookup principle rides the tool too, so a chat session already running reads it.
+        if let Some(d) = propose["description"].as_str() {
+            propose["description"] = json!(format!("{d} {}", lookups::TOOL_NOTE));
         }
         tools.push(propose);
     }

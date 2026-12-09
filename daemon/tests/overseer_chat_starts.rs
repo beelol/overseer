@@ -152,10 +152,6 @@ fn continue_offers(card: &Value) -> Vec<String> {
     card["card"]["offers"].as_array().unwrap().iter().filter(|o| o["action"] == "continue").map(|o| o["profile"].as_str().unwrap().to_string()).collect()
 }
 
-fn proposal(d: &Daemon, id: &Value) -> Value {
-    session(d)["proposals"].as_array().unwrap().iter().find(|p| &p["id"] == id).cloned().unwrap_or_else(|| panic!("no proposal {id}"))
-}
-
 fn yes(d: &Daemon, id: &Value) -> Value {
     d.call("overseer.answer", json!({"id": id, "yes": true, "surface": "ctl", "by": "owner"}))
 }
@@ -433,15 +429,15 @@ fn routing_daemon(mode_file: &Path, repo: &Path) -> Daemon {
     d
 }
 
-/// Proposes a start as the owner's request, says yes, and returns the proposal's action and the
-/// agent it started.
+/// Proposes a read-only start as the owner's request, which goes out at once without a yes
+/// (overseer/lookups.rs), and returns the proposal's action and the agent it started.
 fn start(d: &Daemon, action: Value) -> (Value, Value) {
     let before: Vec<Value> = d.runs().iter().map(|r| r["id"].clone()).collect();
     last_turn_was(d, "owner");
     let asked = d.call("overseer.propose", json!({"actions": [action], "source": "ctl"}));
-    let proposed = proposal(d, &asked["proposal"])["actions"][0].clone();
-    let answered = yes(d, &asked["proposal"]);
-    assert!(answered["result"].as_str().unwrap().contains("started"), "{answered}");
+    assert_eq!(asked["done"], true, "{asked}");
+    assert!(asked["result"].as_str().unwrap().contains("started"), "{asked}");
+    let proposed = d.call("overseer.card", json!({"id": asked["proposal"]}))["actions"][0].clone();
     let run = until("the new agent", 20, || d.runs().into_iter().find(|r| !before.contains(&r["id"])));
     (proposed, run)
 }
