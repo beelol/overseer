@@ -3,6 +3,8 @@
 //   1. A click shows the Agent's view; after its view was closed, the next click shows it again.
 //   2. Two quick clicks on different agents end on the second, even while the first is still opening.
 //   3. An agent whose files cannot be read shows its title and a plain sentence: no empty slot, no toast.
+//      One whose folder was deleted opens its own chat with its history, under plain words: no toast,
+//      no "not ready yet", and its grid tile says the same instead of staying busy.
 //   4. Go Back, Go Forward and Reopen Closed Editor leave the pieces as they are.
 //   5. An agent Overseer starts leaves the shown agent and the keyboard where they are.
 //   6. Overseer chat and an Agent view open independently, ten times in a row, and after either was closed.
@@ -33,9 +35,14 @@ const { Session, makeRepo, latestVsix, delay, repoRoot, until } = require('./har
     const totals = start('Checkout totals', '/bin/sleep', ['900']);
     const stock = start('Stock sync', '/bin/sleep', ['900']);
     const emails = start('Refund emails', '/bin/sleep', ['900']);
-    const rounding = start('Price rounding', '/usr/bin/true', []);
+    // An agent that finished a turn, so its chat has something to show.
+    fs.writeFileSync(modeFile, 'echo');
+    const rounding = s.ctl('task.create', { repo, harness: 'claude', workspace_mode: 'worktree', prompt: 'Round every price to whole cents', title: 'Price rounding' }).run.id;
+    const taxes = start('Tax tables', '/usr/bin/true', []);
     const working = [totals, stock, emails];
-    await until(() => state(), st => working.every(id => st.runs.find(r => r.id === id)?.status === 'running') && !['queued', 'starting', 'running'].includes(st.runs.find(r => r.id === rounding)?.status), 30000, 200);
+    const ended = (st, id) => !['queued', 'starting', 'running'].includes(st.runs.find(r => r.id === id)?.status);
+    await until(() => state(), st => working.every(id => st.runs.find(r => r.id === id)?.status === 'running') && ended(st, rounding) && ended(st, taxes), 30000, 200);
+    fs.writeFileSync(modeFile, 'overseer');
 
     // What the editor area holds, by slot, from the extension host (the standalone app has no tab strip).
     const tabs = () => s.hostProbe.tabs();
@@ -77,10 +84,13 @@ const { Session, makeRepo, latestVsix, delay, repoRoot, until } = require('./har
 
     // An agent whose worktree folder is not there: while it works, Overseer waits for the folder.
     const folderOf = id => state().workspaces.find(w => w.id === runOf(id).workspace_id).path;
-    const stockFolder = folderOf(stock), roundingFolder = folderOf(rounding);
-    if (![stockFolder, roundingFolder].every(folder => folder.startsWith(s.root))) throw new Error('a worktree is outside the fixture');
+    const stockFolder = folderOf(stock), roundingFolder = folderOf(rounding), taxesFolder = folderOf(taxes);
+    if (![stockFolder, roundingFolder, taxesFolder].every(folder => folder.startsWith(s.root))) throw new Error('a worktree is outside the fixture');
     fs.rmSync(stockFolder, { recursive: true, force: true });
     fs.rmSync(roundingFolder, { recursive: true, force: true });
+    // A folder that is there and is no longer the agent's worktree: its files cannot be read.
+    fs.rmSync(taxesFolder, { recursive: true, force: true });
+    fs.mkdirSync(taxesFolder);
 
     await s.clickAgentRow('Stock sync', { settle: 0 });
     const opening = await cdp.webview(`document.body.dataset.overseerAgentOpening === 'opening' && document.querySelector('h1')?.textContent === 'Stock sync'`, 10000);
@@ -97,14 +107,26 @@ const { Session, makeRepo, latestVsix, delay, repoRoot, until } = require('./har
     check('a click on another agent while the first is still opening shows the second without waiting for the first', shown.ok && tookMs < 8000, { shown, tookMs });
 
     // ---------- 3. An agent that cannot be shown says so in plain words.
-    await s.clickAgentRow('Price rounding', { settle: 0 });
-    const problem = await cdp.webview(`document.body.dataset.overseerAgentOpening === 'problem' && document.querySelector('h1')?.textContent === 'Price rounding'`, 20000);
+    await s.clickAgentRow('Tax tables', { settle: 0 });
+    const problem = await cdp.webview(`document.body.dataset.overseerAgentOpening === 'problem' && document.querySelector('h1')?.textContent === 'Tax tables'`, 20000);
     const problemText = await problem.eval(`document.querySelector('main').innerText`);
     await delay(800);
     await s.screenshot('cannot-open');
-    const said = { labels: await agentTabs(), anchor: await emptyAnchor(), text: problemText, toasts: await toasts() };
+    const unread = { labels: await agentTabs(), anchor: await emptyAnchor(), text: problemText, toasts: await toasts() };
     check('an agent whose files cannot be read shows its title and a plain sentence: no empty slot, no toast, no error text',
-      said.labels.join() === 'Agent: Price rounding' && !said.anchor && /worktree is not ready yet/.test(problemText) && !/Error|ENOENT|\bat \w+ \(|\/private\//.test(problemText) && said.toasts.length === 0, said);
+      unread.labels.join() === 'Agent: Tax tables' && !unread.anchor && /files could not be read/.test(problemText) && !/Error|ENOENT|\bat \w+ \(|\/private\//.test(problemText) && unread.toasts.length === 0, unread);
+
+    // An agent whose folder was deleted opens its own chat, under plain words.
+    await s.clickAgentRow('Price rounding', { settle: 0 });
+    const gone = await cdp.webview(`document.body.dataset.agentBanner === '1' && document.body.dataset.runId === ${JSON.stringify(rounding)} && !!document.querySelector('textarea')`, 20000);
+    await gone.waitFor(`/Round every price/.test(document.body.innerText)`, 15000).catch(() => {});
+    await delay(800);
+    await s.screenshot('folder-missing');
+    const said = { labels: await agentTabs(), anchor: await emptyAnchor(), selected: await selectedRow(), toasts: await toasts(),
+      ...(await gone.eval(`({ banner: document.querySelector('.agent-banner').textContent, history: /Round every price/.test(document.body.innerText), box: !!document.querySelector('textarea').checkVisibility(), words: document.body.innerText.slice(0, 600) })`)) };
+    check('an agent whose folder was deleted opens its own chat with its history and its box, under plain words: no toast, no "not ready yet", no error text',
+      said.labels.join() === 'Agent: Price rounding' && !said.anchor && said.selected.join() === 'Price rounding' && /folder is missing/.test(said.banner) && said.history && said.box
+        && !/not ready|Try again|Error|ENOENT|\bat \w+ \(|\/private\//.test(said.banner) && !/worktree is not ready/.test(said.words) && said.toasts.length === 0, said);
 
     await s.clickAgentRow('Refund emails', { settle: 0 });
     await s.agentView(emails);
@@ -193,6 +215,15 @@ const { Session, makeRepo, latestVsix, delay, repoRoot, until } = require('./har
     await s.waitFocusedEditor('Overseer');
     const reopened = { agent: await agentTabs(), overseer: (await tabs()).filter(t => t.label === 'Overseer').length, anchor: await emptyAnchor() };
     check('after Overseer chat was closed, it opens again and the Agent view stays', reopened.agent.join() === 'Agent: Checkout totals' && reopened.overseer === 1 && !reopened.anchor, reopened);
+
+    // ---------- 7. The grid's tile of the agent whose folder is gone says the same, and is not busy.
+    await s.showGridFrom(chat);
+    const grid = await s.editorView(`document.body.dataset.gridOnly === '1' && document.body.dataset.mode === 'grid'`);
+    const tileOf = `document.querySelector('.agent-grid-tile[data-run=${JSON.stringify(rounding)}]')`;
+    await grid.waitFor(`${tileOf}?.dataset.problem === 'plain'`, 30000).catch(() => {});
+    const tile = await grid.eval(`(() => { const t = ${tileOf}; return t ? { busy: t.getAttribute('aria-busy'), problem: t.dataset.problem, text: t.innerText } : null; })()`);
+    await s.screenshot('grid-folder-missing');
+    check('its grid tile says the folder is missing in plain words and is not busy', tile?.busy === 'false' && tile.problem === 'plain' && /folder is missing/.test(tile.text) && !/Agent unavailable|not ready/.test(tile.text) && (await toasts()).length === 0, tile);
 
     check('no renderer exceptions', cdp.errors.length === 0, cdp.errors);
     for (const id of working) { try { s.ctl('run.interrupt', { run_id: id }); } catch { /* already ended */ } }

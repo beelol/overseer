@@ -34,6 +34,7 @@ function gitShow(root, spec) {
 }
 
 const WORKTREE_NOT_READY = 'The agent\'s worktree is not ready yet. Try again in a moment.';
+const FOLDER_MISSING = 'This agent\'s folder is missing, so its files cannot be shown. Its chat is still here.';
 /** What an Agent view says when it could not open: our own sentence as it is, anything else in general words. */
 const plainProblem = error => error?.plain || 'This agent\'s files could not be read. Click the agent again to try once more.';
 
@@ -437,10 +438,12 @@ class Review {
     let target;
     try { target = await this.target(run, ws, opening); }
     catch (error) {
-      if (!closed()) this.manager.shellPage(opening, plainProblem(error));
+      if (!closed()) this.cannotLoad(run, opening, error);
       throw error;
     }
     if (!target || closed()) return undefined;
+    // Its folder is back: the chat shown in its place gives the view to the files.
+    if (opening?.chat) { opening.chat.dispose(); opening.chat = undefined; }
 
     if (follow !== undefined) { this.follow.set(runId, follow ? 'following' : 'off'); this.persistFollow(); }
     if (String(run.capabilities?.file_activity || '').startsWith('unknown')) this.followNotes.set(runId, 'Filesystem evidence only: this harness does not report its edits, so Follow cannot attribute or jump to them. The file list still refreshes live.');
@@ -454,6 +457,13 @@ class Review {
     return this.manager.open(target, { reveal: false, preserveFocus, viewColumn: column });
   }
 
+  /** The opening view says why. An agent whose folder is gone shows its own chat under those words. */
+  cannotLoad(run, opening, error) {
+    if (!opening) return;
+    if (!error.folderMissing || !this.chatInstead) { this.manager.shellPage(opening, plainProblem(error)); return; }
+    if (!opening.chat) opening.chat = this.chatInstead(run.id, opening.panel, error.plain);
+  }
+
   /** What the Agent view shows: its repository and its comparison, read side by side. */
   async target(run, ws, opening) {
     const runId = run.id;
@@ -461,10 +471,14 @@ class Review {
     // An Auto root's worktree is created by the daemon's launch worker after auto.start returns,
     // so a direct start can select it a moment before its folder exists. Wait (bounded) for it
     // rather than failing the selection on a missing path.
-    const wait = ['queued', 'starting', 'running', 'waiting_for_user'].includes(run.status) ? 15000 : 0;
+    const launching = ['queued', 'starting'].includes(run.status);
+    const working = launching || ['running', 'waiting_for_user'].includes(run.status);
+    // An agent that already has its tool's session worked in its folder: a folder not there is gone, not late.
+    const wait = working && !run.native_id ? 15000 : 0;
     if (!(await this.waitForWorkspace(ws.path, wait, closed))) {
       if (closed()) return undefined;
-      throw Object.assign(new Error(WORKTREE_NOT_READY), { plain: WORKTREE_NOT_READY });
+      const words = launching ? WORKTREE_NOT_READY : FOLDER_MISSING;
+      throw Object.assign(new Error(words), { plain: words, folderMissing: !launching });
     }
 
     const ready = this.prepared?.runId === runId && this.prepared.path === ws.path && Date.now() - this.prepared.at < 60000 ? this.prepared.lookup.catch(() => null) : null;

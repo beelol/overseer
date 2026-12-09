@@ -6,6 +6,8 @@ const { RunFeed, runMessage } = require('./run-feed');
 const { handleRunMessage, changesFetcher } = require('./run-actions');
 const { page, localRoots } = require('./webview-html');
 
+const escapeHtml = value => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
 class OutputPanels {
   constructor(context, client, model) {
     this.context = context; this.client = client; this.model = model;
@@ -86,17 +88,21 @@ class OutputPanels {
     };
   }
 
-  async attach(runId, panel) {
+  /** The agent's chat in `panel`, under `banner` when given. The entry's dispose() takes the chat out again. */
+  async attach(runId, panel, { banner } = {}) {
     const feed = new RunFeed(this.client, this.model, m => panel.webview.postMessage(m), { thread: true });
     const entry = { panel, feed };
     this.panels.set(runId, entry);
     // A panel view (Talk to Overseer) has no tab icon.
     if (!('onDidChangeVisibility' in panel)) panel.iconPath = vscode.Uri.joinPath(this.context.extensionUri, 'media', 'overseer-logo.png');
-    panel.onDidDispose(() => { feed.dispose(); if (this.panels.get(runId) === entry) this.panels.delete(runId); });
-    panel.webview.onDidReceiveMessage(message => this.receive(runId, message).catch(error => panel.webview.postMessage({ type: 'notice', message: error.message })));
+    const messages = panel.webview.onDidReceiveMessage(message => this.receive(runId, message).catch(error => panel.webview.postMessage({ type: 'notice', message: error.message })));
+    const closed = panel.onDidDispose(() => entry.dispose());
+    entry.dispose = () => { feed.dispose(); messages?.dispose?.(); closed?.dispose?.(); if (this.panels.get(runId) === entry) this.panels.delete(runId); };
     panel.webview.options = { enableScripts: true, localResourceRoots: localRoots(this.context.extensionUri) };
+    const words = banner ? `<div class="agent-banner" role="status">${escapeHtml(banner)}</div>` : '';
     panel.webview.html = page(panel.webview, this.context.extensionUri, { title: 'Agent', chat: true, js: ['run-panel.js'], css: ['run-panel.css'],
-      body: '<main id="app"></main>', bodyAttrs: `data-run-id="${runId.replace(/[^A-Za-z0-9_-]/g, '')}"` });
+      body: `${words}<main id="app"></main>`, bodyAttrs: `data-run-id="${runId.replace(/[^A-Za-z0-9_-]/g, '')}"${banner ? ' data-agent-banner="1"' : ''}` });
+    return entry;
   }
 
   async receive(runId, message) {

@@ -94,7 +94,8 @@ class AgentGridSurfaces {
           if (entry.interrupted && this.connectionGeneration !== generation) {
             this.recoverInterrupted();
           } else {
-            await panel.post('agentSurfaceError', { message: String(error.message || 'Agent unavailable') });
+            // Our own sentence as it is (a missing folder, say); anything else under "Agent unavailable".
+            await panel.post('agentSurfaceError', { message: String(error.plain || error.message || 'Agent unavailable'), plain: !!error.plain });
           }
         }
         finally {this.activeMounts--;entry.finish();this.publishResources();this.pump();}
