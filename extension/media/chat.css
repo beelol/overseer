@@ -338,6 +338,10 @@ pre.code.error { color: var(--ov-failed); }
 .native-requests { display: flex; flex-direction: column; gap: var(--ov-space-3); margin-bottom: var(--ov-space-3); }
 .native-request { display: flex; flex-direction: column; gap: var(--ov-space-2); padding: var(--ov-space-3) var(--ov-space-4); border-radius: var(--ov-radius-card); background: var(--ov-raised); border: 1px solid var(--ov-border); overflow-wrap: anywhere; }
 .native-request h3 { margin: 0; font-size: var(--ov-font-md); }
+.native-request.native-settled { padding: var(--ov-space-2) var(--ov-space-4); background: transparent; }
+.native-settled-line { display: flex; align-items: baseline; gap: var(--ov-space-2); min-width: 0; font-size: var(--ov-font-sm); }
+.native-settled-decision { flex: none; }
+.native-settled-what { flex: 1; min-width: 0; }
 .native-field { display: flex; flex-direction: column; gap: var(--ov-space-2); margin-bottom: var(--ov-space-3); }
 .native-field label { display: flex; flex-direction: column; gap: var(--ov-space-2); }
 .native-request .perm-actions { flex-wrap: wrap; }

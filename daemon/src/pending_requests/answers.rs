@@ -309,6 +309,19 @@ fn response(store: &Store, row: &Item, answer: &Value) -> Result<String> {
     }
     Ok(data)
 }
+/// Keeps what the claimed answer decided in the public card, before its claim is published.
+fn save_decision(store: &Store, row: &Item, answer: &Value) -> Result<()> {
+    let mut public: Value = serde_json::from_str(&row.projection)?;
+    let Some(decided) = super::projection::decided(&public, answer) else {
+        return Ok(());
+    };
+    public["decided"] = decided;
+    store.conn.execute(
+        "UPDATE native_pending_requests SET projection=?2 WHERE key=?1",
+        params![row.key, public.to_string()],
+    )?;
+    Ok(())
+}
 fn update(
     store: &Store,
     row: &Item,
@@ -325,6 +338,12 @@ fn update(
     public["lifecycle"] = json!(lifecycle);
     public["reason_code"] = json!(reason);
     public["actor"] = actor.clone();
+    if lifecycle == "pending" {
+        // The answer never reached the agent: nothing was decided.
+        if let Some(fields) = public.as_object_mut() {
+            fields.remove("decided");
+        }
+    }
     let run = store
         .run(&row.owner)?
         .ok_or_else(|| refuse("stale_generation"))?;
@@ -544,6 +563,7 @@ pub(crate) fn answer(d: &Daemon, p: &Value) -> Result<Value> {
             "UPDATE native_pending_requests SET delivery_token=?2,answer_digest=?3 WHERE key=?1",
             params![key, token, digest],
         )?;
+        save_decision(&store, &row, &p["answer"])?;
         let event = update(&store, &row, "claimed", "answer_claimed", &actor)?;
         tx.commit()?;
         let _ = d.events.send(event);
