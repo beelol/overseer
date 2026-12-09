@@ -2,8 +2,9 @@
 // Overseer and as the agent; no paid tokens, no account, no network). It checks, in the Overseer
 // view and an agent's chat:
 //   - Stop in place of Send while Overseer answers (and while an agent works), interrupting the turn;
-//   - a request Overseer could not answer because its sign-in ran out says "Sign in again" and offers
-//     Retry, which sends the same words once (one copy of the message) and gets Overseer's answer;
+//   - a request Overseer could not answer because its sign-in ran out says the account is signed out
+//     on one card with "Sign in", and offers Retry, which sends the same words once (one copy of the
+//     message) and gets Overseer's answer;
 //   - an agent's failed turn offers Retry, which sends the same turn again (no second turn), and
 //     the turn's time is then the retry's own, not the time since the failed attempt began;
 //   - flipping a Continuity setting and a daemon restart leave the conversation on screen.
@@ -54,15 +55,15 @@ const { Session, makeRepo, latestVsix, delay, until, repoRoot } = require('./har
     const after = await view.waitFor(`(() => { const stop = document.querySelector('#home-stop'); return !stop.checkVisibility() && document.querySelector('.composer-row #start').checkVisibility(); })()`, 15000).catch(() => false);
     check('Stop interrupts Overseer\'s own turn, and Send comes back', stopped === 'interrupted' && after, { stopped });
 
-    // ---- 2. Overseer's sign-in ran out: "Sign in again", and Retry sends the same words once.
+    // ---- 2. Overseer's sign-in ran out: the card says so with "Sign in", and Retry sends the same words once.
     fs.writeFileSync(overseerMode, 'auth');
     const words = 'What is everyone doing in the web app?';
     await say(words);
-    const failed = await view.waitFor(`(() => { const c = [...document.querySelectorAll('#home-conv .home-card[data-kind="cannot_answer"]')].pop(); const b = c?.querySelector('.sign-in-again');
+    const failed = await view.waitFor(`(() => { const c = [...document.querySelectorAll('#home-conv .home-own-notice[data-kind="cannot_answer"] .notice-card')].pop(); const b = c?.querySelector('[data-notice-action^="sign_in:"]');
       const owner = [...document.querySelectorAll('#home-conv .home-msg.from-owner')].pop(); const retry = owner?.querySelector('.req-retry');
-      return c && b && b.checkVisibility() && retry && retry.checkVisibility() ? { card: c.innerText, retry: retry.textContent } : null; })()`, 40000).catch(() => null);
+      return c && b && b.checkVisibility() && retry && retry.checkVisibility() ? { card: c.querySelector('.notice-title')?.textContent, buttons: [...c.querySelectorAll('button')].map(x => x.textContent), retry: retry.textContent } : null; })()`, 40000).catch(() => null);
     await s.screenshot('overseer-sign-in-retry');
-    check('a request Overseer could not answer because its sign-in expired says to sign in again, and offers Retry', !!failed && /sign-in has expired/.test(failed.card) && /Sign in again/.test(failed.card) && failed.retry === 'Retry', failed);
+    check('a request Overseer could not answer because its account is signed out says so on one card with Sign in, and offers Retry', !!failed && /is signed out/.test(failed.card) && failed.buttons.join() === 'Sign in' && failed.retry === 'Retry', failed);
     fs.writeFileSync(overseerMode, 'overseer');
     const asked = session().messages.filter(m => m.source === 'owner' && m.text === words).pop();
     await view.eval(`document.querySelector('.home-msg[data-id="${asked.id}"]').scrollIntoView({ block: 'center' })`);
@@ -109,7 +110,7 @@ const { Session, makeRepo, latestVsix, delay, until, repoRoot } = require('./har
     const timed = s.ctl('events.list', { run_id: failing.run.id, limit: 2000 }).events;
     const sentAgain = timed.find(e => e.kind === 'turn_retry'), ended = timed.filter(e => e.kind === 'turn_done').pop(), began = timed.find(e => e.kind === 'turn_started');
     const stamp = e => e.ts_ms || e.ts;
-    const took = await failChat.waitFor(`(() => { const foot = document.querySelector('#agent-chat-view .turn-foot'); return foot && /Done/.test(foot.querySelector('.done').textContent) ? { shown: foot.querySelector('.dur').textContent, retry: OverseerUI.duration(${stamp(ended) - stamp(sentAgain)}), sinceFirst: OverseerUI.duration(${stamp(ended) - stamp(began)}) } : null; })()`, 20000).catch(() => null);
+    const took = await failChat.waitFor(`(() => { const foot = [...document.querySelectorAll('#agent-chat-view .turn-foot')].filter(f => f.checkVisibility()).pop(); return foot && /Done/.test(foot.querySelector('.done').textContent) ? { shown: foot.querySelector('.dur').textContent, retry: OverseerUI.duration(${stamp(ended) - stamp(sentAgain)}), sinceFirst: OverseerUI.duration(${stamp(ended) - stamp(began)}) } : null; })()`, 20000).catch(() => null);
     check('the retried turn shows how long the retry took, not the time since the failed attempt began', !!took && took.shown === took.retry && took.retry !== took.sinceFirst, took);
     // ---- 5. (last: the daemon the app starts again has no fixture harness paths) A daemon restart: the conversation comes back, whole.
     const hello = s.ctl('hello');
