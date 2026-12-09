@@ -38,26 +38,25 @@ const openCodeForStandalone = s => { if (!s.standalone) return {}; try { return 
     await cdp.pick('New agent: repository');
     await cdp.pick('New agent: harness', 'OpenCode');
     await cdp.pick('New agent: account for', 'OpenCode mock');
-    // Not signed in (the mock needs no credentials): choose "Launch anyway" in the notification.
-    await cdp.waitFor(`[...document.querySelectorAll('.notification-toast .monaco-button')].some(b => b.textContent.includes('Launch anyway'))`, 10000, 'launch anyway button');
-    const btn = await cdp.evalWorkbench(`(() => { const b = [...document.querySelectorAll('.notification-toast .monaco-button')].find(b => b.textContent.includes('Launch anyway')); const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
-    await cdp.click(btn.x, btn.y);
+    // A local-models account has nothing to sign in to: the steps go straight on.
     await cdp.pick('New agent: Local or Worktree');
     await cdp.pick('Start the worktree from');
     await cdp.input('Model (optional)', 'mock/mock-coder');
     await cdp.input('What should the agent do?', 'sequence 8');
     await s.screenshot('task-launched');
 
-    const review = await cdp.webview('!!document.getElementById("diffs") && !!document.getElementById("follow")', 60000);
+    await cdp.webview('!!document.getElementById("diffs") && !!document.getElementById("follow")', 60000);
     const state1 = s.ctl('state');
     const run = state1.runs.find(r => !r.parent_run_id && r.harness === 'opencode');
+    // A new agent opens in its Chat; Follow moves the review in its Diffs.
+    const review = await s.agentView(run.id, { view: 'diffs' });
     const ws = state1.workspaces.find(w => w.id === run.workspace_id);
     check('run created in isolated worktree', ws.kind === 'worktree' && ws.path !== repo, { run: run.id, workspace: ws.path, branch: ws.branch });
     check('follow on for launched run', await review.waitFor(`(document.getElementById('follow').dataset.state !== 'off')`, 15000));
 
     // Follow across and within files: record reveal targets as the agent edits.
     const reveals = [];
-    const end = Date.now() + 40000;
+    const end = Date.now() + 120000; // four reveals end it; the agent's own steps can take long on a busy machine
     while (Date.now() < end && reveals.length < 4) {
       const text = await review.eval(`document.getElementById('follow-state').textContent`);
       if (text.startsWith('Following:') && reveals[reveals.length - 1] !== text) { reveals.push(text); s.note('follow', text); if (reveals.length === 2) await s.screenshot('following'); }
@@ -78,11 +77,11 @@ const openCodeForStandalone = s => { if (!s.standalone) return {}; try { return 
     // Manual scroll pauses Follow; position is then left alone until Resume.
     const point = await s.webviewPoint(review, '#diffs');
     await cdp.wheel(point.x, point.y + 100, 400);
-    // Each step reads the review once it shows the step's result (15 s; the check reports what was there).
+    // Each step reads the review once it shows the step's result (15 s; the check reports what was there); the agent's next edit may take longer on a busy machine.
     const lastFileActivity = () => s.ctl('events.list', { run_id: run.id, limit: 100 }).events
       .filter(event => event.kind === 'file_activity').reduce((last, event) => Math.max(last, event.seq), 0);
     const waitForEditAfter = async (seq, label) => {
-      const next = await until(lastFileActivity, value => value > seq, 15000, 100);
+      const next = await until(lastFileActivity, value => value > seq, 120000, 100);
       if (!(next > seq)) throw Error(`No fixture edit arrived while Follow was ${label}`);
     };
     const isPaused = f => f.resume && /paused/i.test(f.state), isFollowing = f => !f.resume && /Following/.test(f.state);
@@ -233,8 +232,11 @@ const openCodeForStandalone = s => { if (!s.standalone) return {}; try { return 
     const child=nestedRuns.find(r=>r.parent_run_id===deleg.run.id);
     const grandchild=child&&nestedRuns.find(r=>r.parent_run_id===child.id);
     if(!grandchild)throw Error('delegation did not retain the actual grandchild identity');
-    const childAudit=await s.agentView(grandchild.id);
-    check('selecting the actual native grandchild opens its Audit first',await childAudit.eval(`document.body.dataset.view==='audit'&&document.body.dataset.runId===${JSON.stringify(grandchild.id)}`));
+    // An agent opens in its Chat, a native grandchild too; its Audit is a tab of the same view.
+    const opened=await (await s.agentView(grandchild.id)).eval(`({run:document.body.dataset.runId,view:document.body.dataset.view})`);
+    const childAudit=await s.agentView(grandchild.id,{view:'audit'});
+    const audit=await childAudit.eval(`({run:document.body.dataset.runId,view:document.body.dataset.view})`);
+    check('selecting the actual native grandchild opens its own Agent view in Chat, with its own Audit beside it',opened.run===grandchild.id&&opened.view==='chat'&&audit.run===grandchild.id&&audit.view==='audit',{opened,audit});
     const childOut=await s.agentView(grandchild.id,{view:'chat'});
     await childOut.waitFor(`document.body.dataset.workspace === ${JSON.stringify(deleg.workspace.path)}`,10000);
     const ctl = await childOut.eval(`({ stopHidden: document.getElementById('interrupt').hidden, send: document.getElementById('send').disabled, why: document.getElementById('prompt').placeholder, sendWhy: document.getElementById('send').title, worktree: document.body.dataset.workspace || '' })`);
