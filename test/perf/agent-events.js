@@ -3,11 +3,13 @@
 // `state` requests the app sends, the whole-list messages Home receives, and the extension host's
 // live timers with an Agent view open and after it is closed.
 //
-//   node extension/scripts/package.js --test-hooks
-//   node test/perf/agent-events.js --label after
+// It runs in a hidden test app like a UI scenario (README, "To run one UI scenario by hand"):
+//   HOME=/var/empty OVERSEER_TEST_PRIVATE_RUNTIME=1 OVERSEER_UI_REQUIRE_HIDDEN=1 \
+//     OVERSEER_STANDALONE_TEST_BUILD=/absolute/standalone-test node test/perf/agent-events.js --label after
 //
-// For the numbers before a change, point it at that build's package:
-//   OVERSEER_TEST_UI_VSIX=/absolute/path/to/before.vsix node test/perf/agent-events.js --label before
+// For the numbers before a change, run this same script with `--label before` against a test app
+// built from the older code: its OVERSEER_STANDALONE_TEST_BUILD, and OVERSEER_TEST_UI_VSIX set to
+// the package that app was built from. An older build that cannot count requests leaves those out.
 //
 // Each run keeps its numbers in /private/tmp/overseer-perf-agent-events/<label>.json and prints
 // them beside the other label's once both exist. It opens one isolated test app and closes it.
@@ -19,6 +21,7 @@ const { Session, makeRepo, latestVsix, delay, until, repoRoot } = require('../ui
 const AGENTS = 3;
 const STREAM_MS = 10000;
 const KEPT = '/private/tmp/overseer-perf-agent-events';
+if (!process.env.OVERSEER_STANDALONE_TEST_BUILD) { console.error('Set OVERSEER_STANDALONE_TEST_BUILD to a hidden test app (see the top of this file).'); process.exit(2); }
 const label = (() => { const at = process.argv.indexOf('--label'); return at > 0 && /^[a-z0-9-]+$/.test(process.argv[at + 1] || '') ? process.argv[at + 1] : 'after'; })();
 
 /** The fewest live timers seen over a few seconds: the ones that stay, not the passing ones. */
