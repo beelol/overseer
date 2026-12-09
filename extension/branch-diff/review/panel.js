@@ -60,25 +60,48 @@ class ReviewManager {
     this.sessions = new Map(); this.sessionSubscriptions = new Map(); this.panels = new Map(); this.subscriptions = []; this.activities = new Map();
     this.shells = new Map(); // run id -> its Agent view shown before its files are read
     this.identityReady = new WeakSet();
-    // An out-of-workspace file change can miss the watcher. Give visible
-    // comparisons time to compute and render within the two-second refresh budget.
-    this.poll = setInterval(() => {
-      for (const session of this.sessions.values()) {
-        if (this.host.sessionKey && !['follow', 'diffs'].includes(this.host.view?.(session.overseer?.runId))) continue;
-        if (!session.running && this.panels.get(session)?.visible) session.invalidate(true, undefined, { quiet: true });
-        const panel = this.panels.get(session);
-        if (panel?.visible && this.host.view?.(session.overseer?.runId) === 'follow') {
-          panel.webview.postMessage({ type: 'refreshDirectories' });
-        }
-        // Follow also reads the worktree itself (edits no harness event names), before a file is shown too.
-        if ((session.followShown || this.host.view?.(session.overseer?.runId) === 'follow') && panel?.visible) this.host.followPoll?.(session.overseer?.runId)?.catch?.(() => {});
-      }
-    }, 1250);
+    // Worktree edits no event names (a command's own writes, edits made outside the app) can miss
+    // the watcher: syncPoll() reads for them, only while an Agent view shows Follow or Diffs.
+    this.poll = undefined;
     this.subscriptions.push(vscode.workspace.onDidChangeConfiguration(e => {
       if (e.affectsConfiguration('editor') || e.affectsConfiguration('workbench.colorTheme') || e.affectsConfiguration('overseer.review') || e.affectsConfiguration('files')) {
         for (const [session, panel] of this.panels) panel.webview.postMessage({ type: 'settings', settings: this.settings(session.repo) });
       }
     }));
+  }
+
+  /** The Agent views on screen in Follow or Diffs: the ones the poll reads for. */
+  polled() {
+    const shown = [];
+    for (const [session, panel] of this.panels) {
+      if (!panel.visible) continue;
+      if (this.host.sessionKey && !['follow', 'diffs'].includes(this.host.view?.(session.overseer?.runId))) continue;
+      shown.push([session, panel]);
+    }
+    return shown;
+  }
+
+  /** Starts the poll when an Agent view needs it and stops it when none does. */
+  syncPoll() {
+    const wanted = !this.disposed && this.polled().length > 0;
+    // Visible comparisons compute and render within the two-second refresh budget.
+    if (wanted && !this.poll) { this.poll = setInterval(() => this.pollTick(), 1250); this.poll.unref?.(); }
+    if (!wanted && this.poll) { clearInterval(this.poll); this.poll = undefined; }
+  }
+
+  pollTick() {
+    const shown = this.polled();
+    if (!shown.length) { this.syncPoll(); return; }
+
+    for (const [session, panel] of shown) {
+      const runId = session.overseer?.runId;
+      const follow = this.host.view?.(runId) === 'follow';
+
+      if (!session.running) session.invalidate(true, undefined, { quiet: true });
+      if (follow) panel.webview.postMessage({ type: 'refreshDirectories' });
+      // Follow also reads the worktree itself (edits no harness event names), before a file is shown too.
+      if (session.followShown || follow) this.host.followPoll?.(runId)?.catch?.(() => {});
+    }
   }
 
   settings(repo) {
@@ -220,6 +243,8 @@ class ReviewManager {
   postOverseer(session) {
     this.panels.get(session)?.webview.postMessage({ type: 'overseer', overseer: this.overseerInfo(session) });
     this.startActivity(session);
+    // The view may have changed (Follow, Diffs, Chat).
+    this.syncPoll();
   }
 
   startActivity(session, reload = false) {
@@ -292,6 +317,7 @@ class ReviewManager {
     const opening = this.shells.get(session.overseer?.runId);
     if (opening?.panel === panel) { opening.subscription.dispose(); this.shells.delete(session.overseer.runId); }
     this.panels.set(session, panel);
+    this.syncPoll();
     panel.title = `Agent: ${session.overseer?.runTitle || 'Agent'}`;
     const sendSnapshot = async () => {
       if (session.display) await panel.webview.postMessage(this.message(session, session.display));
@@ -306,6 +332,7 @@ class ReviewManager {
       panel.onDidChangeViewState(e => {
         if (!e.webviewPanel.visible) this.identityReady?.delete(panel);
         if (e.webviewPanel.visible) { session.invalidate(true); sendSnapshot().catch(() => {}); }
+        this.syncPoll();
       }),
       panel.webview.onDidReceiveMessage(async message => {
         try {
@@ -427,7 +454,7 @@ class ReviewManager {
     panel.onDidDispose(() => {
       chatChannel?.dispose(); subscriptions.forEach(s => s.dispose());
       if (this.panels.get(session) !== panel) return;
-      this.editing.close(session); this.panels.delete(session); this.releaseComparison(session); this.host.closed?.(session.overseer?.runId);
+      this.editing.close(session); this.panels.delete(session); this.syncPoll(); this.releaseComparison(session); this.host.closed?.(session.overseer?.runId);
     });
     const nonce = randomBytes(24).toString('base64');
     const asset = name => escapeAttribute(panel.webview.asWebviewUri(vscode.Uri.joinPath(assets, name)));
@@ -475,7 +502,7 @@ ${chatJs}<script nonce="${nonce}" src="${escapeAttribute(panel.webview.asWebview
         if (existing) {
           existing.panel.dispose();
           // Disposal can arrive later. Remove the old binding before creating its replacement.
-          if (this.panels.get(existing.session) === existing.panel) { this.editing.close(existing.session); this.panels.delete(existing.session); }
+          if (this.panels.get(existing.session) === existing.panel) { this.editing.close(existing.session); this.panels.delete(existing.session); this.syncPoll(); }
           this.releaseComparison(existing.session);
         }
         const session = this.sessionFor(target);
@@ -521,7 +548,7 @@ ${chatJs}<script nonce="${nonce}" src="${escapeAttribute(panel.webview.asWebview
   dispose() {
     for (const subscriptions of this.sessionSubscriptions.values()) for (const subscription of subscriptions) subscription.dispose();
     this.sessionSubscriptions.clear();
-    this.disposed = true; clearInterval(this.poll); this.presentations.clear();
+    this.disposed = true; clearInterval(this.poll); this.poll = undefined; this.presentations.clear();
     for (const panel of this.panels.values()) panel.dispose();
     this.closeShells();
     for (const session of this.sessions.values()) session.dispose();
