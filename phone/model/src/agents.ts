@@ -15,7 +15,7 @@
 import { harnessName, plain } from './plain.ts';
 import { childrenOf, profile as profileOf, rows as rowsOfTable, run as runOf, task as taskOf, workspace as workspaceOf } from './store.ts';
 import type { PhoneState } from './store.ts';
-import { ago, basename, continuityState, firstLine, listStatusText, PHONE_ONLY, statusText, TEXT } from './text.ts';
+import { ago, basename, continuityState, firstLine, listStatusText, PHONE_ONLY, statusText, TEXT, wantsWords } from './text.ts';
 import { isActive, record } from './types.ts';
 import type { Profile, Run, Task } from './types.ts';
 
@@ -216,7 +216,7 @@ export function needsYou(state: PhoneState, _options: Pick<AgentsOptions, 'now' 
   for (const r of listedRoots(state)) {
     if (r.status !== 'waiting_for_user') continue;
     const asks = r.attention?.kind === 'permission';
-    out.push({ run_id: r.id, rank: 0, label: asks ? t.approve : t.reply, detail: asks ? t.wantsToUse(String(r.attention?.tool || 'a tool')) : t.waitingForReply });
+    out.push({ run_id: r.id, rank: 0, label: asks ? t.approve : t.reply, detail: asks ? wantsWords(r.attention) : t.waitingForReply });
   }
   return out;
 }

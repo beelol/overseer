@@ -204,6 +204,11 @@ documented aliases. The phone keeps no model and no effort of its own.
 | `LIMIT` | The one limit card's words when no other account can take the agent, copied from the extension's account-groups-text.js and conversation.js. |
 | `PHONE_ONLY` | Sentences only the phone has. |
 | `COPIED: ReadonlyArray<{ text: string; from: string }>` | Every copied sentence with the file it came from. |
+| `interface AskedRequest` | What is read of an agent's request to word it: `family`, `lifecycle`, `capability`, `preview`, `external_step`, `decided`, `actor`, all optional (the protocol's PendingRequest fits). |
+| `requestAsks(p: AskedRequest, past?: boolean): string` | A request after the agent's name: "asks to use Write", "asked to run a command" (notice-model.js `requestAsks`). |
+| `settledWords(p: AskedRequest): string` | An answered or closed request in one line, "You allowed this once from the phone"; '' while it is open (notice-model.js `settledWords`). |
+| `REQUEST_WAITING` | A request that still waits, by its state: "Needs your answer" (pending-requests.js `waiting`). |
+| `wantsWords(attention): string` | Needs you's words for a permission: "Wants to use Write", "Wants to run a command" (notice-model.js `fromAttention`). |
 | `statusText(status: string \| null \| undefined): string` | "Running", "Needs you", "Done". |
 | `listStatusText(status: string): string` | The agents list's word: "working", "needs you". |
 | `continuityState(status: string \| null \| undefined): { text: string; icon: string; active: boolean } \| undefined` | One of the states Continuity adds (Gate L): waiting for a connection or for memory, handed off. |

@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { ago, agoInWords, basename, compact, COPIED, duration, firstLine, grouped, NOTICE, PHONE_ONLY, shortPath, statusText, TEXT } from '../src/text.ts';
+import { ago, agoInWords, basename, compact, COPIED, duration, firstLine, grouped, NOTICE, PHONE_ONLY, REQUEST_WAITING, requestAsks, settledWords, shortPath, statusText, TEXT, wantsWords } from '../src/text.ts';
 import { repoRoot } from './helpers/fixtures.ts';
 import { constant, functionSource, repoModule } from './helpers/source.ts';
 import { page } from './helpers/vscode.ts';
@@ -44,6 +44,43 @@ describe('the words are the extension\'s', () => {
       expect(NOTICE.ofStatus(status), status).toBe(theirs?.kind ?? null);
     }
     for (const [kind, icon] of Object.entries(NOTICE.icon)) expect(icon, kind).toBe(w.OverseerNoticeCard.ICON[kind]);
+  });
+});
+
+describe('an agent\'s request reads as it does on the Mac', () => {
+  type Model = { requestAsks(p: unknown, past?: boolean): string; settledWords(p: unknown): string; fromAttention(run: unknown): { title: string } | undefined };
+  const theirs = repoModule<Model>('extension/media/notice-model.js');
+  const families = ['tool', 'command', 'file', 'permissions', 'questions', 'form', 'external_form', 'verification', 'url', 'unsupported'];
+  const capabilities = [undefined, { name: 'Write' }, { name: 'mcp__linear__get_issue', server: 'linear' }];
+
+  it('what it asks, now and once answered', () => {
+    for (const family of families) for (const capability of capabilities) for (const preview of [undefined, { kind: 'plan' }, { kind: 'command' }]) {
+      const p = { family, capability, preview, external_step: family === 'url' ? { site: 'example.test' } : undefined };
+      expect(requestAsks(p), JSON.stringify(p)).toBe(theirs.requestAsks(p));
+      expect(requestAsks(p, true), JSON.stringify(p)).toBe(theirs.requestAsks(p, true));
+    }
+  });
+
+  it('what was decided and by whom, in one line', () => {
+    const lifecycles = ['pending', 'claimed', 'uncertain', 'unsupported', 'answered_awaiting_native', 'native_resolved', 'cancelled', 'process_ended', 'process_unknown'];
+    const decisions = [undefined, ...['allow_once', 'allow_session', 'policy_amendment', 'deny', 'cancel', 'submit'].map(effect => ({ effect })), { effect: 'policy_amendment', label: 'Always allow npm test' }, { effect: 'policy_amendment', label: 'Native rule' }];
+    const actors = [undefined, ...['local_owner', 'device', 'confirmed_voice', 'confirmed_overseer'].map(origin => ({ origin }))];
+    for (const lifecycle of lifecycles) for (const decided of decisions) for (const actor of actors) for (const preview of [undefined, { kind: 'plan' }]) {
+      const p = { family: 'tool', lifecycle, decided, actor, preview };
+      expect(settledWords(p), JSON.stringify(p)).toBe(theirs.settledWords(p));
+    }
+    expect(settledWords({ lifecycle: 'native_resolved', decided: { effect: 'allow_once' }, actor: { origin: 'device' } })).toBe('You allowed this once from the phone');
+    expect(Object.keys(REQUEST_WAITING).sort()).toEqual(['claimed', 'pending', 'uncertain', 'unsupported']);
+  });
+
+  it('Needs you says what a typed request wants', () => {
+    const attentions = [{ tool: 'Write' }, { tool: '' }, { tool: 'Native tool request', typed_native: true, native_tool: 'Write' }, { tool: 'Native command request', typed_native: true },
+      { tool: 'Native file request', typed_native: true }, { tool: 'Native tool request', typed_native: true, native_tool: 'mcp__linear__get_issue' }, { tool: 'Native tool request' }];
+    for (const a of attentions) {
+      const run = { id: 'r-1', status: 'waiting_for_user', created_ms: 1, attention: { kind: 'permission', request_id: 'q', ...a } };
+      expect(wantsWords(a), JSON.stringify(a)).toBe(theirs.fromAttention(run)?.title);
+    }
+    expect(wantsWords({ tool: 'Native tool request', typed_native: true, native_tool: 'Write' })).toBe('Wants to use Write');
   });
 });
 

@@ -8,6 +8,7 @@ import type {
   PendingPermissionScope,
   PendingRequest,
 } from '@/protocol';
+import { text } from '@/model';
 import { useSession, useSessionValue } from '@/session';
 import { Button, makeStyles, Txt } from '@/ui';
 
@@ -32,16 +33,6 @@ const useStyles = makeStyles((t) => ({
     padding: t.space[3],
   },
 }));
-const states: Record<string, string> = {
-  pending: 'Needs your answer',
-  claimed: 'Answer being checked',
-  answered_awaiting_native: 'Answer sent; waiting for the agent',
-  uncertain: 'Delivery uncertain',
-  native_resolved: 'Resolved by the agent',
-  cancelled: 'Cancelled',
-  process_ended: 'Agent process ended',
-  process_unknown: 'Agent process status unknown',
-};
 const OMIT = Symbol('omitted');
 type Drafts = Record<string, unknown>;
 const pathKey = (path: string[]) => JSON.stringify(path);
@@ -490,9 +481,11 @@ function Card({
   };
   return (
     <View testID={prefix} style={styles.card} accessibilityRole="alert">
-      <Txt kind="strong">{`${p.agent?.harness ?? 'Agent'} · ${p.family} request`}</Txt>
+      <Txt kind="strong">{`${text.TEXT.harness[p.agent?.harness ?? ''] ?? p.agent?.harness ?? 'Agent'} ${text.requestAsks(p)}`}</Txt>
       <Txt testID={`${prefix}.status`} kind="small" accessibilityLiveRegion="polite">
-        {status ?? states[p.lifecycle] ?? 'Unavailable request'}
+        {status ??
+          (text.settledWords(p) || text.REQUEST_WAITING[p.lifecycle]) ??
+          'Unavailable request'}
       </Txt>
       {p.capability ? (
         <Txt kind="small">

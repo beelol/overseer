@@ -4,6 +4,8 @@
 //
 // Sentences the phone has and VS Code does not are in PHONE_ONLY, at the end.
 
+import { plainTool } from './plain.ts';
+
 export { plain, plainTool } from './plain.ts';
 
 const UI = 'extension/media/ui.js';
@@ -18,6 +20,7 @@ const BROWSER = 'extension/branch-diff/review/browser.js';
 const PHONE_TEXT = 'extension/src/phone-text.js';
 const DAEMON = 'daemon/src/daemon.rs';
 const NOTICE_MODEL = 'extension/media/notice-model.js';
+const PENDING_REQUESTS = 'extension/media/pending-requests.js';
 const AGENT_SEARCH = 'extension/src/agent-search.js';
 const CONTINUITY_TEXT = 'extension/media/continuity-text.js';
 const CONTINUITY = 'extension/media/continuity.js';
@@ -402,6 +405,118 @@ export const NOTICE = {
   /** Each kind's mark (notice-card.js ICON). */
   icon: { failed: 'error', stopped: 'circle-slash' } as Readonly<Record<NoticeKind, string>>,
 };
+
+/** What the phone reads of an agent's request to word it (the protocol's PendingRequest). */
+export interface AskedRequest {
+  readonly family?: string | null;
+  readonly lifecycle?: string | null;
+  readonly capability?: { readonly name?: string | null; readonly server?: string | null } | null;
+  readonly preview?: { readonly kind?: string | null } | null;
+  readonly external_step?: { readonly site?: string | null } | null;
+  readonly decided?: { readonly effect?: string | null; readonly label?: string | null } | null;
+  readonly actor?: { readonly origin?: string | null } | null;
+}
+
+const ASKS = {
+  command: from(NOTICE_MODEL, 'run a command'),
+  file: from(NOTICE_MODEL, 'change files'),
+  plan: from(NOTICE_MODEL, 'start its plan'),
+  use: shaped(NOTICE_MODEL, "`use ${toolName(tool) || 'a tool'}`", (tool: string) => `use ${tool || 'a tool'}`),
+  to: shaped(NOTICE_MODEL, '`${asks} to ${permissionFor(', (asks: string, what: string) => `${asks} to ${what}`),
+  access: shaped(NOTICE_MODEL, '`${asks} for more access`', (asks: string) => `${asks} for more access`),
+  question: from(NOTICE_MODEL, 'has a question'),
+  questionPast: from(NOTICE_MODEL, 'had a question'),
+  form: shaped(NOTICE_MODEL, '`${asks} for details${forServer}`', (asks: string, forServer: string) => `${asks} for details${forServer}`),
+  externalForm: shaped(NOTICE_MODEL, '`${asks} for a form${forServer} that Overseer cannot show`', (asks: string, forServer: string) => `${asks} for a form${forServer} that Overseer cannot show`),
+  verification: shaped(NOTICE_MODEL, '`${asks} you to confirm it is you${forServer}`', (asks: string, forServer: string) => `${asks} you to confirm it is you${forServer}`),
+  url: shaped(NOTICE_MODEL, "`${asks} you to open ${site || 'a web page'}${forServer}`", (asks: string, site: string, forServer: string) => `${asks} you to open ${site || 'a web page'}${forServer}`),
+  other: shaped(NOTICE_MODEL, '`${asks} something Overseer cannot answer yet`', (asks: string) => `${asks} something Overseer cannot answer yet`),
+  forServer: shaped(NOTICE_MODEL, '` for ${capability.server}`', (server: string) => ` for ${server}`),
+  wants: shaped(NOTICE_MODEL, '`Wants to ${permissionFor(typed[1], a.native_tool)}`', (what: string) => `Wants to ${what}`),
+};
+
+const DECIDED: Readonly<Record<string, string>> = {
+  allow_once: from(NOTICE_MODEL, 'allowed this once'), allow_session: from(NOTICE_MODEL, 'allowed this for the session'),
+  policy_amendment: from(NOTICE_MODEL, 'allowed this and set the rule it offered'), deny: from(NOTICE_MODEL, 'denied this'),
+  cancel: from(NOTICE_MODEL, 'cancelled this'), submit: from(NOTICE_MODEL, 'answered this'),
+};
+const SETTLED = {
+  plan: from(NOTICE_MODEL, 'approved the plan'),
+  keepPlanning: from(NOTICE_MODEL, 'chose to keep planning'),
+  chose: shaped(NOTICE_MODEL, '`chose "${label}"`', (label: string) => `chose "${label}"`),
+  fromPhone: from(NOTICE_MODEL, ' from the phone'),
+  byVoice: from(NOTICE_MODEL, ' by voice'),
+  afterYes: from(NOTICE_MODEL, ', after your yes'),
+  cancelled: from(NOTICE_MODEL, 'The agent cancelled this request'),
+  ended: from(NOTICE_MODEL, 'The agent stopped before this was answered'),
+  unknown: from(NOTICE_MODEL, 'The agent may have stopped before this was answered'),
+  notNeeded: from(NOTICE_MODEL, 'The agent no longer needs this'),
+};
+const OPEN_REQUEST = ['pending', 'claimed', 'uncertain', 'unsupported'];
+
+/** A request that still waits, by its state (pending-requests.js `waiting`). */
+export const REQUEST_WAITING: Readonly<Record<string, string>> = {
+  pending: from(PENDING_REQUESTS, 'Needs your answer'), claimed: from(PENDING_REQUESTS, 'Answer being checked'),
+  uncertain: from(PENDING_REQUESTS, 'Delivery uncertain; refresh before another answer'), unsupported: from(PENDING_REQUESTS, 'This request cannot be answered in Overseer yet'),
+};
+
+/** What a yes-or-no request is for: "use Write", "run a command" (notice-model.js permissionFor). */
+function permissionFor(family: string, tool: unknown, plan = false): string {
+  if (family === 'command') return ASKS.command;
+  if (family === 'file') return ASKS.file;
+  if (plan) return ASKS.plan;
+  return ASKS.use(plainTool(tool));
+}
+
+/** A request after the agent's name: "asks to use Write"; `past`: "asked to use Write" (notice-model.js requestAsks). */
+export function requestAsks(p: AskedRequest, past = false): string {
+  const forServer = p.capability?.server ? ASKS.forServer(p.capability.server) : '';
+  const asks = past ? 'asked' : 'asks';
+  switch (p.family) {
+    case 'tool': case 'command': case 'file': return ASKS.to(asks, permissionFor(p.family, p.capability?.name, p.preview?.kind === 'plan'));
+    case 'permissions': return ASKS.access(asks);
+    case 'questions': return past ? ASKS.questionPast : ASKS.question;
+    case 'form': return ASKS.form(asks, forServer);
+    case 'external_form': return ASKS.externalForm(asks, forServer);
+    case 'verification': return ASKS.verification(asks, forServer);
+    case 'url': return ASKS.url(asks, String(p.external_step?.site || ''), forServer);
+    default: return ASKS.other(asks);
+  }
+}
+
+/** An answered or closed request in one line: "You allowed this once"; '' while it is open (notice-model.js settledWords). */
+export function settledWords(p: AskedRequest): string {
+  if (!p || OPEN_REQUEST.includes(String(p.lifecycle))) return '';
+  const effect = p.decided?.effect || '';
+  if (effect || p.lifecycle === 'answered_awaiting_native') {
+    const origin = p.actor?.origin;
+    const who = origin === 'confirmed_overseer' ? 'Overseer' : 'You';
+    const where = origin === 'device' ? SETTLED.fromPhone : origin === 'confirmed_voice' ? SETTLED.byVoice : origin === 'confirmed_overseer' ? SETTLED.afterYes : '';
+    return `${who} ${decisionWords(p, effect)}${where}`;
+  }
+  if (p.lifecycle === 'cancelled') return SETTLED.cancelled;
+  if (p.lifecycle === 'process_ended') return SETTLED.ended;
+  if (p.lifecycle === 'process_unknown') return SETTLED.unknown;
+  return SETTLED.notNeeded;
+}
+
+function decisionWords(p: AskedRequest, effect: string): string {
+  const plan = p.preview?.kind === 'plan';
+  if (plan && effect === 'allow_once') return SETTLED.plan;
+  if (plan && effect === 'deny') return SETTLED.keepPlanning;
+
+  const label = effect === 'policy_amendment' ? String(p.decided?.label || '') : '';
+  if (label && !/native/i.test(label)) return SETTLED.chose(label);
+
+  return (Object.hasOwn(DECIDED, effect) ? DECIDED[effect] : undefined) ?? DECIDED['submit'] ?? '';
+}
+
+/** Needs you's words for an agent that asks a permission (notice-model.js fromAttention). */
+export function wantsWords(attention: { readonly tool?: string | null; readonly typed_native?: boolean | null; readonly native_tool?: string | null } | null | undefined): string {
+  const tool = String(attention?.tool || '');
+  const typed = attention?.typed_native ? /^Native (\w+) request$/.exec(tool) : null;
+  return typed ? ASKS.wants(permissionFor(String(typed[1]), attention?.native_tool)) : TEXT.agents.wantsToUse(tool || 'a tool');
+}
 
 export function statusText(status: string | null | undefined): string {
   const known = status ? (TEXT.status[status] ?? continuityState(status)?.text) : undefined;
