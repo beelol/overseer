@@ -90,7 +90,7 @@ const { Session, makeRepo, latestVsix, delay, repoRoot, ACCOUNT_ROWS } = require
 
     // Add an account from Work's Add account row (AC-309): it asks for a label, and lands in Work.
     await av.eval(`(() => { let group = ''; for (const r of document.querySelectorAll('#accounts .atree-row')) { const l = r.querySelector('.atree-label').textContent.trim(); if (r.getAttribute('aria-level') === '1') group = l; else if (group === 'Work' && r.getAttribute('aria-level') === '2' && l === 'Add account') { r.click(); return true; } } return false; })()`);
-    await cdp.pick('Add account: provider', 'OpenAI');
+    await cdp.pick('Add account', 'OpenAI');
     await cdp.input('Label for the', 'ChatGPT C');
     await delay(1200);
     await cdp.key('Escape');
@@ -98,7 +98,7 @@ const { Session, makeRepo, latestVsix, delay, repoRoot, ACCOUNT_ROWS } = require
     check("an account added from Work's Add account row is in Work", created && created.group_id === work, created);
     // From anywhere else it asks for its group, with Personal first (AC-309).
     await cdp.host.begin('overseer.addProfile', []).catch(() => {});
-    await cdp.pick('Add account: provider', 'OpenAI');
+    await cdp.pick('Add account', 'OpenAI');
     await cdp.input('Label for the', 'ChatGPT D');
     await cdp.pick('Add the account to which group?', 'Work');
     await delay(1200);

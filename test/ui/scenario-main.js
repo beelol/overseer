@@ -25,7 +25,7 @@ const openCodeForStandalone = s => { if (!s.standalone) return {}; try { return 
 
     // Account profile for OpenCode through the UI; its config points at the local mock.
     await cdp.command('Overseer: Add Account');
-    await cdp.pick('Add account: provider', 'OpenCode');
+    await cdp.pick('Add account', 'Local models');
     await cdp.input('Label for the', 'OpenCode mock');
     const profile = await until(() => s.ctl('profile.list').find(p => p.name === 'OpenCode mock'), Boolean, 20000, 200);
     await cdp.key('Escape');

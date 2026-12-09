@@ -1041,7 +1041,7 @@ class AccountsProvider {
    */
   getChildren(node) {
     const accounts = this.model.accounts || this.model.state.profiles.map(p => ({ id: p.id, name: p.name, provider: { codex: 'openai', claude: 'anthropic', opencode: 'local', antigravity: 'antigravity' }[p.harness], kind: p.is_system ? 'follows-app' : 'fixed', harnesses: [p.harness] }));
-    const providers = this.model.providers || [{ id: 'openai', label: 'OpenAI / ChatGPT', available: true }, { id: 'anthropic', label: 'Anthropic / Claude', available: true }, { id: 'local', label: 'OpenCode (local models)', available: true }];
+    const providers = this.model.providers;
     const style = this.treeStyle();
     const groups = this.groups();
     // Which rows, in which order, under which group: the shared tree, which every select drawn
@@ -1085,8 +1085,7 @@ class AccountsProvider {
         return { item, group: g, rows: row.children };
       }
       if (row.kind === 'provider') {
-        // Providers without an account login (Devin) are listed in Add Account, not here; added
-        // accounts stay discoverable when their harness is missing (their status explains it).
+        // Added accounts stay discoverable when their harness is missing (their status explains it).
         const pr = row.provider, g = row.group;
         const item = new vscode.TreeItem(row.label, row.expanded ? vscode.TreeItemCollapsibleState.Expanded : vscode.TreeItemCollapsibleState.None);
         item.id = row.id;

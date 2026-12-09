@@ -85,10 +85,24 @@ require(${JSON.stringify(replay)});
     const chosen = await dash.eval(`document.querySelector('.view-composer:not([hidden])').textContent`);
     check('the composer is on Antigravity and no longer asks to sign in', /Antigravity/.test(chosen) && !/not signed in/i.test(chosen), chosen.slice(0, 400));
 
+    // ---------- Add account lists four providers; one whose tool is not installed says so and opens nothing.
+    const toasts = () => cdp.evalWorkbench(`[...document.querySelectorAll('.notifications-toasts .notification-toast')].length`);
+    const toastsBefore = await toasts();
+    await cdp.host.begin('overseer.addProfile', []).catch(() => {});
+    await cdp.waitQuickTitle('Add account');
+    await delay(300);
+    const listed = await cdp.quickInputState();
+    const lines = ['OpenAI, Codex · not installed', 'Anthropic, Claude Code · not installed', 'Google, Antigravity', 'Local models, OpenCode · not installed'];
+    check('Add account lists four providers, one line each, a missing tool saying "not installed"', listed.title === 'Add account' && JSON.stringify(listed.rows) === JSON.stringify(lines), listed);
+    await cdp.pick('Add account', 'OpenAI');
+    await delay(1200);
+    const afterPick = { prompt: await cdp.quickInputState(), toasts: await toasts() - toastsBefore };
+    check('picking a provider whose tool is not installed opens no prompt and no notification', !afterPick.prompt && afterPick.toasts === 0, afterPick);
+
     // ---------- Add account: a second one, signed in through Google's page and its code. No terminal.
     await menu();
     await dash.eval(`document.getElementById('composer-add-account-antigravity').click()`);
-    await cdp.input('Label for the Google / Antigravity account', 'Antigravity Work');
+    await cdp.input('Label for the Google account', 'Antigravity Work');
     const press = async text => {
       const button = `[...document.querySelectorAll('.notifications-toasts .monaco-button')].find(b => b.textContent.trim() === ${JSON.stringify(text)})`;
       await cdp.waitFor(`!!${button}`, 15000);

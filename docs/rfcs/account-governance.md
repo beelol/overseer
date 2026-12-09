@@ -16,8 +16,8 @@ which account a run will bill to.
 
 An ultra-simple account list:
 
-1. **Add an account**: choose a provider (Claude / Anthropic, OpenAI / ChatGPT, Devin once it
-   has an account login), give it a name, and sign in with that provider's own login flow.
+1. **Add an account**: choose a provider (OpenAI, Anthropic, Google or Local models, each with
+   the tool that runs it), give it a name, and sign in with that provider's own login flow.
 2. **See its state**: signed in or not, plan, and a short identity fingerprint (never the
    email or token), plus the last time it was used.
 3. **Pick it for a task**: New Task first chooses the harness, then shows only the accounts
@@ -28,9 +28,9 @@ An ultra-simple account list:
 
 | Concept | Meaning |
 | --- | --- |
-| Provider | Who issues the login: `anthropic`, `openai`, `devin`, … |
+| Provider | Who issues the login: `openai`, `anthropic`, `antigravity` (Google), `local`. |
 | Account | A named provider login owned by Overseer: its own credential folder (0700), identity fingerprint, plan, status. |
-| Harness compatibility | Static map of harness to accepted providers: `claude` → anthropic; `codex`, `codex-app` → openai; `opencode` → local models only (no OpenCode sign-in, no cloud provider through OpenCode); `devin` → devin; `generic` → none. |
+| Harness compatibility | Static map of harness to accepted providers: `claude` → anthropic; `codex`, `codex-app` → openai; `opencode` → local models only (no OpenCode sign-in, no cloud provider through OpenCode); `antigravity` → antigravity; `generic` → none. |
 | Linked desktop login | An account entry that points at a harness's default folder (e.g. `~/.codex`, `~/.claude`) is labeled **follows <app>**. It is never logged out by Overseer, and the task picker warns that it can change when the app switches accounts. |
 
 One account can serve several harnesses: the daemon derives each harness's credential

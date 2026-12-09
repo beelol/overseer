@@ -34,7 +34,7 @@ try {
     { id: 'w-c', name: 'ChatGPT C', provider: 'openai', kind: 'fixed', harnesses: ['codex'], account: { plan: 'Team', email: 'samuel@work.example' } }];
   const later = Date.now() + 3600000;
   const model = { state: { profiles: [], account_groups: groups }, accounts,
-    providers: [{ id: 'anthropic', label: 'Anthropic / Claude', available: true }, { id: 'openai', label: 'OpenAI / ChatGPT', available: true }],
+    providers: [{ id: 'anthropic', label: 'Anthropic', available: true }, { id: 'openai', label: 'OpenAI', available: true }],
     profileStatus: new Map([['p-a', { installed: true, logged_in: true }], ['p-b', { installed: true, logged_in: false }], ['w-c', { installed: true, logged_in: true }]]),
     accountUsage: new Map([['p-a', { reported: true, source: 'Claude rate_limit_event', windows: [{ label: '5 hours', used: 0.02, resets_at_ms: later }] }]]),
     signingIn: new Set(), profile: () => undefined, onDidChange() {} };

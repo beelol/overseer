@@ -4,10 +4,14 @@
 // daemon's: this file only asks it, and redraws from its state.
 const vscode = require('vscode');
 const Words = require('../media/account-groups-text.js');
+const Plain = require('../media/plain-words.js');
 
 const MIME = 'application/vnd.code.tree.overseer.accounts';
 
 function groupsOf(model) { return model.state.account_groups || model.all?.account_groups || []; }
+
+/** The Add account list's rows: each provider, then its tool by its plain name. */
+function addAccountRows(providers) { return Words.addAccountRows(providers, Plain.harness); }
 
 /** Moving an account out of a group that is off makes it usable again: asked first (AC-324). */
 async function confirmMove(from, to, name) {
@@ -126,4 +130,4 @@ async function groupForNewAccount(model, node) {
   return pick?.id;
 }
 
-module.exports = { activate, dragController, groupForNewAccount, groupsOf, MIME };
+module.exports = { activate, addAccountRows, dragController, groupForNewAccount, groupsOf, MIME };

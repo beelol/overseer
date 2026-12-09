@@ -1452,11 +1452,13 @@ async function activate(context) {
       // New Task's "Add account…" names its agent's provider (AC-309).
       let provider = arg?.provider || (arg?.providerId && (model.providers || []).find(p => p.id === arg.providerId));
       if (!provider) {
-        const pick = await vscode.window.showQuickPick((model.providers || []).map(p => ({ label: p.label, description: p.available ? (p.harnesses || []).join(', ') : 'unavailable', detail: p.available ? `Sign-in: ${p.sign_in}` : p.why, p })), { title: 'Add account: provider (account login only; no API keys)' });
+        const rows = AccountGroups.addAccountRows(model.providers);
+        const pick = await vscode.window.showQuickPick(rows, { title: 'Add account', matchOnDescription: true });
         if (!pick) return;
-        provider = pick.p;
+        provider = pick.provider;
       }
-      if (!provider.available || provider.id === 'devin') { vscode.window.showInformationMessage(`${provider.label} is not available: ${provider.why || 'no account login'}`); return; }
+      // A tool that is not installed has no account to add: its row says so.
+      if (!provider.available) return;
       // A sign-in on this computer that was removed can be added back, beside a new account.
       if (provider.computer_sign_in_removed) {
         const which = await vscode.window.showQuickPick([

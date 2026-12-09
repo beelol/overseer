@@ -21,6 +21,7 @@ const config = {};
 Module._load = function (name, ...args) { return name === 'vscode' ? vscode : originalLoad.call(this, name, ...args); };
 const { AccountsProvider } = require('../../extension/src/views');
 const { TaskLauncher } = require('../../extension/src/task-launcher');
+const AccountGroups = require('../../extension/src/account-groups.js');
 Module._load = originalLoad;
 const Words = require('../../extension/media/account-groups-text.js');
 
@@ -36,7 +37,7 @@ const accounts = [
   { id: 'system-claude', name: 'sam…@work.example', provider: 'anthropic', kind: 'follows-app', harnesses: ['claude'] },
   { id: 'local-ollama', name: 'Local models', provider: 'local', kind: 'fixed', harnesses: ['opencode'] },
 ];
-const providers = [{ id: 'openai', label: 'OpenAI / ChatGPT', available: true }, { id: 'anthropic', label: 'Anthropic / Claude', available: true }, { id: 'local', label: 'OpenCode (local models)', available: true }, { id: 'devin', label: 'Devin', available: false }];
+const providers = [{ id: 'openai', label: 'OpenAI', available: true }, { id: 'anthropic', label: 'Anthropic', available: true }, { id: 'local', label: 'Local models', available: true }];
 const signedIn = { installed: true, logged_in: true, identity: { plan: 'pro' } };
 const model = { state: { profiles: [], account_groups: groups }, accounts, providers, profileStatus: new Map(accounts.map(a => [a.id, signedIn])), profile: () => undefined, onDidChange() {} };
 const tree = new AccountsProvider(model, undefined);
@@ -203,4 +204,22 @@ assert.equal(Words.moveConfirm(groups[0], groups[2], 'ChatGPT B'), undefined, 'n
   assert.ok(!labels.includes('sam…@work.example') && labels.includes('Add account'), 'removed: its row is gone, and Add account is there to add it back');
   assert.ok(!labels.some(l => /hidden/i.test(l)), 'no "Show hidden accounts" row');
 }
-console.log('Account groups: short and full trees, one group, off accounts, Remove Account on every account, the Use label, the question and the move confirm PASS');
+
+// Add account: four providers, one line each, the tool that runs each in gray by its plain name.
+{
+  const listed = [
+    { id: 'openai', label: 'OpenAI', harnesses: ['codex', 'codex-app'], available: true },
+    { id: 'anthropic', label: 'Anthropic', harnesses: ['claude'], available: true },
+    { id: 'antigravity', label: 'Google', harnesses: ['antigravity'], available: true },
+    { id: 'local', label: 'Local models', harnesses: ['opencode', 'opencode-serve'], available: true },
+  ];
+  const rows = AccountGroups.addAccountRows(listed);
+  assert.deepStrictEqual(rows.map(r => [r.label, r.description]), [['OpenAI', 'Codex'], ['Anthropic', 'Claude Code'], ['Google', 'Antigravity'], ['Local models', 'OpenCode']]);
+  assert.ok(rows.every(r => r.detail === undefined), 'no second line');
+  assert.deepStrictEqual(rows.map(r => r.provider.id), listed.map(p => p.id), 'each row carries its provider');
+  assert.ok(!/gemini|devin|codex-app|opencode-serve|api key|sign-in/i.test(JSON.stringify(rows.map(r => [r.label, r.description]))), 'no Gemini, no Devin, no ids');
+
+  const missing = AccountGroups.addAccountRows(listed.map(p => ({ ...p, available: p.id !== 'openai' })));
+  assert.deepStrictEqual([missing[0].label, missing[0].description, missing[0].detail], ['OpenAI', 'Codex · not installed', undefined], 'a tool that is not installed keeps its row and says so');
+}
+console.log('Account groups: short and full trees, one group, off accounts, Remove Account on every account, the Use label, the question, the move confirm and the Add account list PASS');

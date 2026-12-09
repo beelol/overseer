@@ -151,7 +151,7 @@ try {
   const groups = [{ id: 'personal', name: 'Personal', enabled: true, accounts: ['system-claude', 'p-b'] }, { id: 'work', name: 'Work', enabled: false, accounts: ['p-a'] }];
   const accounts = [{ id: 'system-claude', name: 'sam…@work.example', provider: 'anthropic', kind: 'follows-app', harnesses: ['claude'], account: { email: 'sam…@work.example' } },
     { id: 'p-b', name: 'Claude B', provider: 'anthropic', kind: 'fixed', harnesses: ['claude'], enabled: false }, { id: 'p-a', name: 'Claude A', provider: 'anthropic', kind: 'fixed', harnesses: ['claude'] }];
-  const model = { state: { profiles: [], account_groups: groups }, accounts, providers: [{ id: 'anthropic', label: 'Anthropic / Claude', available: true }],
+  const model = { state: { profiles: [], account_groups: groups }, accounts, providers: [{ id: 'anthropic', label: 'Anthropic', available: true }],
     profileStatus: new Map(accounts.map(a => [a.id, { installed: true, logged_in: true, identity: { plan: 'max' } }])), profile: () => undefined, onDidChange() {} };
   const side = doc.createElement('div'); doc.body.append(side);
   window.OverseerAccountTree.render(side, new AccountsProvider(model, undefined).rows(), { label: 'Accounts', onCheck: () => {}, onMenu: () => {} });
@@ -181,8 +181,8 @@ try {
     ['p-b', { reported: true, windows: [{ label: 'week', used: 0.3, resets_at_ms: later }] }],
   ]);
   model.accounts = [...accounts, { id: 'p-c', name: 'ChatGPT C', provider: 'openai', kind: 'fixed', harnesses: ['codex'] }, { id: 'p-o', name: 'ChatGPT O', provider: 'openai', kind: 'fixed', harnesses: ['codex'] },
-    { id: 'p-g', name: 'Gemini G', provider: 'google', kind: 'fixed', harnesses: ['antigravity'] }];
-  model.providers = [...model.providers, { id: 'openai', label: 'OpenAI / ChatGPT', available: true }, { id: 'google', label: 'Google / Antigravity', available: true }];
+    { id: 'p-g', name: 'Antigravity G', provider: 'antigravity', kind: 'fixed', harnesses: ['antigravity'] }];
+  model.providers = [...model.providers, { id: 'openai', label: 'OpenAI', available: true }, { id: 'antigravity', label: 'Google', available: true }];
   groups[0].accounts.push('p-c', 'p-o', 'p-g');
   for (const a of model.accounts) model.profileStatus.set(a.id, { installed: true, logged_in: true, identity: { plan: 'max' } });
   const used = doc.createElement('div'); doc.body.append(used);
