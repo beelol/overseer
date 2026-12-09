@@ -122,7 +122,7 @@ describe('the small functions give what the extension\'s give', () => {
   });
 
   it('has words of its own where VS Code has none, short and plain', () => {
-    const own = [PHONE_ONLY.filter.all, PHONE_ONLY.filter.active, PHONE_ONLY.filter.needs, PHONE_ONLY.sending, PHONE_ONLY.notSent, PHONE_ONLY.noMatches, PHONE_ONLY.noActive, PHONE_ONLY.nothingNeedsYou, PHONE_ONLY.noArchived, PHONE_ONLY.newFile, PHONE_ONLY.deletedFile, PHONE_ONLY.conflicted, PHONE_ONLY.notShown('a binary file'), PHONE_ONLY.renamedFrom('a.ts'), PHONE_ONLY.answeredBy('the Mac')];
+    const own = [PHONE_ONLY.filter.all, PHONE_ONLY.filter.active, PHONE_ONLY.filter.needs, PHONE_ONLY.sending, PHONE_ONLY.notSent, PHONE_ONLY.noMatches, PHONE_ONLY.noActive, PHONE_ONLY.nothingNeedsYou, PHONE_ONLY.newFile, PHONE_ONLY.deletedFile, PHONE_ONLY.conflicted, PHONE_ONLY.notShown('a binary file'), PHONE_ONLY.renamedFrom('a.ts'), PHONE_ONLY.answeredBy('the Mac')];
     for (const words of own) { expect(words.length).toBeGreaterThan(0); expect(words.length).toBeLessThan(40); }
     expect(PHONE_ONLY.filter.needs).toBe('Needs you');
   });

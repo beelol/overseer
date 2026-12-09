@@ -127,7 +127,7 @@ function walk(p: Page, container: Element, depth: number, turn: string, out: Lin
       const list = (fold ?? el).querySelector(':scope > .steps-list') as HTMLElement;
       if (fold) {
         const sum = fold.querySelector(':scope > summary') as HTMLElement;
-        out.push({ depth, turn, kind: 'steps', icon: icon(sum), label: text(sum.querySelector('.steps-label')), summary: text(sum.querySelector('.steps-verbs')), failed: text(sum.querySelector('.steps-failed')), tooltip: attr(sum, 'title') });
+        out.push({ depth, turn, kind: 'steps', icon: icon(sum), label: text(sum.querySelector('.steps-label')), summary: text(sum.querySelector('.steps-verbs')), failed: text(sum.querySelector('.steps-failed')), exited: text(sum.querySelector('.steps-exited')), tooltip: attr(sum, 'title') });
       }
       for (const item of kids(list)) if (item.matches('details.tool')) tool(p, item as HTMLDetailsElement, depth + (fold ? 1 : 0), turn, out);
       const edits = el.querySelector(':scope > .steps-edits');
@@ -177,7 +177,7 @@ function walk(p: Page, container: Element, depth: number, turn: string, out: Lin
 
 function tool(p: Page, el: HTMLDetailsElement, depth: number, turn: string, out: Line[]): void {
   const result = el.querySelector(':scope > summary > .tool-result') as HTMLElement;
-  const state = has(result, 'bad') ? `failed: ${text(result)}` : has(result, 'run') ? 'running' : result.querySelector('.add') ? `${text(result.querySelector('.add'))} ${text(result.querySelector('.del'))}` : icon(result) === 'check' ? 'ok' : `unread: ${result.outerHTML}`;
+  const state = has(result, 'bad') ? `failed: ${text(result)}` : has(result, 'exited') ? `exited: ${text(result)}` : has(result, 'run') ? 'running' : result.querySelector('.add') ? `${text(result.querySelector('.add'))} ${text(result.querySelector('.del'))}` : icon(result) === 'check' ? 'ok' : `unread: ${result.outerHTML}`;
   // Open it, as a click does: VS Code fills the two sections when the row opens.
   const was = el.open;
   el.open = true;

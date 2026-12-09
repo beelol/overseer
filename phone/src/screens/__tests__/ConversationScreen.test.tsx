@@ -76,7 +76,7 @@ describe('the header', () => {
   test('says the title, the status in words, and leads back', async () => {
     const { app } = await open('showcase');
     expect(words('agent.title')).toBe('Refresh sessions once');
-    expect(words('agent.subtitle')).toBe("Done · Not signed in");
+    expect(words('agent.subtitle')).toBe("Done · claude (existing login)");
     await fireEvent.press(screen.getByTestId('agent.back'));
     expect(router.backs).toBe(1);
     expect(app.connection.calls('events.list')).toHaveLength(1);
@@ -87,7 +87,7 @@ describe('the header', () => {
     const run = rootOf(r);
     const state: State = { ...r.final, runs: r.final.runs.map((x) => (x.id === run ? { ...x, permission_mode: { mode: 'manual', label: 'Ask first' } } : x)) };
     await open('showcase', { state });
-    expect(words('agent.subtitle')).toBe("Ask first · Done · Not signed in");
+    expect(words('agent.subtitle')).toBe("Ask first · Done · claude (existing login)");
   });
 
   test('Changes carries the count of changed files and opens them', async () => {
@@ -371,7 +371,7 @@ describe('the rows', () => {
     expect(screen.getByTestId('agent.working')).toBeTruthy();
     await arrive(app, ...after(r, 10));
     expect(screen.queryByTestId('agent.working')).toBeNull();
-    expect(words('agent.subtitle')).toBe("Done · Not signed in");
+    expect(words('agent.subtitle')).toBe("Done · claude (existing login)");
   });
 });
 

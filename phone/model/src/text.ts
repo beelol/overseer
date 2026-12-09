@@ -4,7 +4,7 @@
 //
 // Sentences the phone has and VS Code does not are in PHONE_ONLY, at the end.
 
-import { plainTool } from './plain.ts';
+import { plain, plainTool } from './plain.ts';
 
 export { plain, plainTool } from './plain.ts';
 
@@ -17,6 +17,7 @@ const EXTENSION = 'extension/src/extension.js';
 const PACKAGE = 'extension/package.json';
 const REVIEW = 'extension/src/review.js';
 const BROWSER = 'extension/branch-diff/review/browser.js';
+const FILE_CHANGE = 'extension/branch-diff/review/file-change.js';
 const PHONE_TEXT = 'extension/src/phone-text.js';
 const DAEMON = 'daemon/src/daemon.rs';
 const NOTICE_MODEL = 'extension/media/notice-model.js';
@@ -152,6 +153,9 @@ export const TEXT = {
     title: from(PACKAGE, 'Agents'),
     needsYou: from(VIEWS, 'Needs you'),
     needsYouCount: shaped(VIEWS, '`Needs you, ${list.length}`', (n: number) => `Needs you, ${n}`),
+    /** The group of archived agents at the bottom of the list, when it is asked for. */
+    archived: from(VIEWS, 'Archived'),
+    archivedCount: shaped(VIEWS, '`Archived, ${list.length}`', (n: number) => `Archived, ${n}`),
     /** The status's words after an agent's end (AC-254): ", to review" until its review is opened, then ", reviewed". */
     toReview: shaped(VIEWS, "', to review'", ', to review'),
     reviewed: shaped(VIEWS, "', reviewed'", ', reviewed'),
@@ -163,7 +167,6 @@ export const TEXT = {
     repoFailedToReview: shaped(VIEWS, '`${failed} failed, to review`', (n: number) => `${n} failed, to review`),
     empty: from(PACKAGE, 'No agents yet.'),
     newTask: from(PACKAGE, 'New Agent'),
-    unavailable: shaped(VIEWS, '`Daemon unavailable: ${m.error}`', (error: string) => `Daemon unavailable: ${error}`),
     nativeChild: from(VIEWS, 'native child'),
     inferred: from(VIEWS, ' (inferred)'),
     currentCheckout: from(VIEWS, 'current checkout'),
@@ -180,8 +183,6 @@ export const TEXT = {
     searchHint: from(AGENT_SEARCH, 'Title, message, file, repository, account or status'),
     clearSearch: from(PACKAGE, 'Clear Search'),
     matches: shaped(EXTENSION, "match${shown === 1 ? '' : 'es'}", (shown: number) => `${shown} match${shown === 1 ? '' : 'es'}`),
-    showArchived: from(PACKAGE, 'Show Archived Agents'),
-    showActive: from(PACKAGE, 'Show Active Agents'),
     archive: from(PACKAGE, 'Archive'),
     stop: from(PACKAGE, 'Stop'),
   },
@@ -201,7 +202,9 @@ export const TEXT = {
     stepsFailed: shaped(CONVERSATION, '`${g.failed} failed`', (n: number) => `${n} failed`),
     failedResult: from(CONVERSATION, 'failed'),
     refusedResult: from(CONVERSATION, 'refused'),
-    exit: shaped(CONVERSATION, '`exit ${exit[1]}`', (code: string) => `exit ${code}`),
+    /** A command's own non-zero exit code: its answer, not a failure of the step. */
+    exit: shaped(CONVERSATION, '`exit ${code}`', (code: number) => `exit ${code}`),
+    stepsExited: shaped(CONVERSATION, '`${g.exited} exited non-zero`', (n: number) => `${n} exited non-zero`),
     added: shaped(CONVERSATION, '`+${card.desc.added || 0}`', (n: number) => `+${n}`),
     removed: shaped(CONVERSATION, '`−${card.desc.removed || 0}`', (n: number) => `−${n}`),
     command: from(CONVERSATION, 'Command'),
@@ -310,9 +313,10 @@ export const TEXT = {
     unavailable: from(REVIEW, 'unavailable'),
     mergeBase: from(REVIEW, 'Merge-base (PR-style)'),
     branchTip: from(REVIEW, 'Branch tip (direct)'),
-    isUnavailable: shaped(REVIEW, '`${option.label} is unavailable: ${option.detail}`', (label: string, detail: string) => `${label} is unavailable: ${detail}`),
+    isUnavailable: shaped(REVIEW, '`${option.label} is unavailable: ${Plain.plain(option.detail, 300)}`', (label: string, detail: string) => `${label} is unavailable: ${plain(detail, 300)}`),
     comparison: from(BROWSER, 'Comparison'),
-    noChanges: from(BROWSER, 'No changes for this comparison.'),
+    /** The phone's review is always an agent's (file-change.js `noChangesText(true)`). */
+    noChanges: from(FILE_CHANGE, 'This agent has no changes in this comparison yet.'),
     comparisonUnavailable: shaped(BROWSER, "'Comparison unavailable: ' + next.error", (why: string) => `Comparison unavailable: ${why}`),
     checking: from(BROWSER, 'Checking files…'),
     loading: from(BROWSER, 'Loading diff…'),
@@ -380,7 +384,6 @@ export const PHONE_ONLY = {
   noMatches: 'No agents match.',
   noActive: 'No agents are working.',
   nothingNeedsYou: 'Nothing needs you.',
-  noArchived: 'No archived agents.',
   notShown: (why: string): string => (why ? `Not shown: ${why}.` : 'Not shown.'),
   newFile: 'New file',
   deletedFile: 'Deleted file',

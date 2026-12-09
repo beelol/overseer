@@ -118,7 +118,7 @@ export function stream(seed: number, count: number): Step[] {
     } else if (roll < 0.55) {
       const id = chance(0.85) && toolIds.length ? pick(toolIds) : chance(0.5) ? `toolu_late_${seq}` : null;
       if (id && !toolIds.includes(id)) toolIds.push(id);
-      push('tool_result', anyRun(), { id, input: chance(0.3) ? { command: 'ls -la' } : null, output: pick([null, 'ok', 'a\nb\nc', '']), status: pick(['completed', 'failed', 'started', 'declined', null]), is_error: pick([false, false, true, null]) });
+      push('tool_result', anyRun(), { id, input: chance(0.3) ? { command: 'ls -la' } : null, output: pick([null, 'ok', 'a\nb\nc', '']), status: pick(['completed', 'failed', 'started', 'declined', null]), is_error: pick([false, false, true, null]), exit_code: pick([null, null, 0, 2, 127]) });
     } else if (roll < 0.61) {
       push('file_activity', anyRun(), { paths: pick([['src/a.ts'], ['a/b/c.md', 'd.txt'], []]), kind: 'edit', attribution: 'reported by the agent harness' }, pick(['reported', 'tool-input', 'inferred']));
     } else if (roll < 0.66) {

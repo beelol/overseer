@@ -53,6 +53,8 @@ describe('conversation parity with VS Code, on streams made from a seed', () => 
         if (l.kind === 'child' && l.depth > 0) count(last[i - 1]?.kind === 'tool' || (last[i - 1]?.depth ?? 0) >= l.depth ? 'child under a tool call or a child' : 'child, deeper');
         if (l.kind === 'edit' && last.slice(0, i).reverse().find(x => x.depth === l.depth && x.kind !== 'edit')?.kind === 'steps') count('edit under a fold');
         if (l.kind === 'tool' && l.depth > 0) count('tool in a fold or a child');
+        if (l.kind === 'tool' && String(l['result']).startsWith('exited: ')) count('tool exited non-zero');
+        if (l.kind === 'steps' && l['exited']) count('fold with a non-zero exit');
         if (l.kind === 'permission') count(`permission ${String(l['state'])}`);
         if (l.kind === 'footer') count(`footer ${String(l['state'])}`);
       });
@@ -60,6 +62,9 @@ describe('conversation parity with VS Code, on streams made from a seed', () => 
     console.log(`What the made streams end with: ${Object.entries(seen).sort().map(([k, n]) => `${k} ${n}`).join(', ')}`);
     console.log(`Conversation parity on made streams: ${STREAMS} streams, ${compared} conversations compared, ${rows} rows compared, ${failures.length} streams with a difference`);
     expect(failures).toEqual([]);
+    // The streams hold commands that ran and gave a non-zero exit code, alone and in a fold.
+    expect(seen['tool exited non-zero']).toBeGreaterThan(0);
+    expect(seen['fold with a non-zero exit']).toBeGreaterThan(0);
     // A hang guard only: the test computes a fixed amount and waits on nothing, so its time is the
     // machine's load (7 minutes beside a full test-all run, past the old 5).
   }, 30 * 60_000);

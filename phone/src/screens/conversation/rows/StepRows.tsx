@@ -24,7 +24,7 @@ export function Steps({ id, row, open }: { readonly id: string; readonly row: co
   const actions = useRowActions();
   const toggle = useCallback(() => actions.toggle(row.key), [actions, row.key]);
   return (
-    <Tap testID={id} accessibilityLabel={[row.label, row.tooltip, row.failedText].filter(Boolean).join(', ')} accessibilityState={{ expanded: open }} haptic="selection" scales={false} onPress={toggle} style={styles.line}>
+    <Tap testID={id} accessibilityLabel={[row.label, row.tooltip, row.failedText, row.exitedText].filter(Boolean).join(', ')} accessibilityState={{ expanded: open }} haptic="selection" scales={false} onPress={toggle} style={styles.line}>
       <Icon name={iconOf(row.icon, 'tools')} size="md" tone="muted" />
       <Txt kind="label">{row.label}</Txt>
       <Txt testID={`${id}.verbs`} kind="small" tone="muted" numberOfLines={1} style={styles.rest}>
@@ -33,6 +33,11 @@ export function Steps({ id, row, open }: { readonly id: string; readonly row: co
       {row.failedText ? (
         <Txt kind="small" tone="red">
           {row.failedText}
+        </Txt>
+      ) : null}
+      {row.exitedText ? (
+        <Txt kind="small" tone="muted">
+          {row.exitedText}
         </Txt>
       ) : null}
       <Icon name={open ? 'chevron-down' : 'chevron-right'} size="sm" tone="faint" />
@@ -47,6 +52,7 @@ function resultWords(result: conversation.ToolResult): string {
     case 'ok':
       return text.TEXT.conversation.done;
     case 'failed':
+    case 'exited':
       return result.text;
     case 'changed':
       return `${result.addedText} ${result.removedText}`;
@@ -81,6 +87,10 @@ export function Tool({ id, row }: { readonly id: string; readonly row: conversat
                 {result.text}
               </Txt>
             </>
+          ) : result.state === 'exited' ? (
+            <Txt kind="small" tone="muted">
+              {result.text}
+            </Txt>
           ) : (
             <>
               <Txt kind="small" tone="green">

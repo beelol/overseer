@@ -5,6 +5,8 @@
 // number on its own side, and whether the hunk is marked reviewed. Marks are the daemon's: one
 // made in VS Code shows here and the reverse (`review_mark` events keep the store's copy current).
 
+import { matching, treeOf } from './file-match.ts';
+import type { FoundFolder } from './file-match.ts';
 import { PHONE_ONLY, TEXT } from './text.ts';
 import type { Change, Comparison, Hunk } from './types.ts';
 
@@ -44,9 +46,9 @@ export interface FileRow {
 }
 
 export interface FilesOptions {
-  /** Only files whose path holds this. */
+  /** Only the files this text matches, as the Mac's filter matches them: by name first, in the folders that hold them. */
   readonly query?: string;
-  /** Folders closed by the owner, by key. */
+  /** Folders closed by the owner, by key. A filtered list shows its folders open. */
   readonly collapsed?: ReadonlySet<string>;
   /** By path, for the files whose hunks were fetched. */
   readonly hunks?: Readonly<Record<string, ReadonlyArray<Hunk>>>;
@@ -54,18 +56,50 @@ export interface FilesOptions {
   readonly conflicted?: ReadonlyArray<string>;
 }
 
-interface Folder { dirs: Map<string, Folder>; files: Array<{ change: Change; conflicted: boolean }> }
+interface Entry { change: Change; conflicted: boolean }
+interface Folder { dirs: Map<string, Folder>; files: Entry[] }
 
-/** The changed files, flat, grouped by folder the way VS Code's tree groups them: folders first, then files, in the daemon's order. */
+/**
+ * The changed files, flat, as VS Code's tree lists them. Without a filter: folders first, then files, in
+ * the daemon's order. With one: the matching files in their folders, each level by name.
+ */
 export function changedFiles(changes: ReadonlyArray<Change>, options: FilesOptions = {}): ReadonlyArray<FileRow> {
-  const query = (options.query ?? '').toLocaleLowerCase();
+  const query = options.query ?? '';
   const conflicted = new Set(options.conflicted ?? []);
-  const entries = changes.map(change => ({ change, conflicted: conflicted.has(change.path) }));
+  const entries: Entry[] = changes.map(change => ({ change, conflicted: conflicted.has(change.path) }));
   // A conflicted file stays in the list even when the comparison does not include it.
   for (const path of conflicted) if (!changes.some(c => c.path === path)) entries.push({ change: { status: 'U', path, old_path: null }, conflicted: true });
+  const out: FileRow[] = [];
+  const folder = (key: string, name: string, depth: number, expanded: boolean): void => {
+    out.push({ kind: 'folder', key, depth, name, path: key, status: null, statusText: null, oldPath: null, conflicted: false, added: null, removed: null, hunks: null, reviewed: null, tooltip: key, accessibilityLabel: name, expanded, icon: 'folder' });
+  };
+  const file = ({ change, conflicted: clash }: Entry, depth: number): void => {
+    const letter = statusLetter(change.status);
+    const known = options.hunks?.[change.path];
+    out.push({
+      kind: 'file', key: change.path, depth, name: change.path.split('/').pop() as string, path: change.path, status: letter,
+      statusText: clash ? PHONE_ONLY.conflicted : letter === 'A' ? PHONE_ONLY.newFile : letter === 'D' ? PHONE_ONLY.deletedFile : letter === 'R' && change.old_path ? PHONE_ONLY.renamedFrom(change.old_path) : null,
+      oldPath: change.old_path ?? null, conflicted: clash,
+      added: known ? known.reduce((n, h) => n + h.modified_lines.length, 0) : null, removed: known ? known.reduce((n, h) => n + h.base_lines.length, 0) : null,
+      hunks: known ? known.length : null, reviewed: known ? known.filter(h => h.reviewed).length : null,
+      tooltip: change.path + (clash ? ` (${TEXT.review.conflicted})` : ''), accessibilityLabel: [change.path, letter, clash && TEXT.review.conflicted].filter(Boolean).join(', '),
+      expanded: true, icon: clash ? 'warning' : 'file',
+    });
+  };
+  if (query.trim()) {
+    const byPath = new Map(entries.map(entry => [entry.change.path, entry]));
+    const found = (dir: FoundFolder, depth: number): void => {
+      for (const child of dir.folders) {
+        folder(child.path + '/', child.name, depth, true);
+        found(child, depth + 1);
+      }
+      for (const path of dir.files) file(byPath.get(path) as Entry, depth);
+    };
+    found(treeOf(matching([...byPath.keys()], query)), 0);
+    return out;
+  }
   const root: Folder = { dirs: new Map(), files: [] };
   for (const entry of entries) {
-    if (!entry.change.path.toLocaleLowerCase().includes(query)) continue;
     const parts = entry.change.path.split('/');
     parts.pop();
     let dir = root;
@@ -76,27 +110,14 @@ export function changedFiles(changes: ReadonlyArray<Change>, options: FilesOptio
     }
     dir.files.push(entry);
   }
-  const out: FileRow[] = [];
   const fill = (dir: Folder, prefix: string, depth: number): void => {
     for (const [name, child] of dir.dirs) {
       const key = prefix + name + '/';
-      const expanded = !options.collapsed?.has(key) || !!query;
-      out.push({ kind: 'folder', key, depth, name, path: key, status: null, statusText: null, oldPath: null, conflicted: false, added: null, removed: null, hunks: null, reviewed: null, tooltip: key, accessibilityLabel: name, expanded, icon: 'folder' });
+      const expanded = !options.collapsed?.has(key);
+      folder(key, name, depth, expanded);
       if (expanded) fill(child, key, depth + 1);
     }
-    for (const { change, conflicted: clash } of dir.files) {
-      const letter = statusLetter(change.status);
-      const known = options.hunks?.[change.path];
-      out.push({
-        kind: 'file', key: change.path, depth, name: change.path.split('/').pop() as string, path: change.path, status: letter,
-        statusText: clash ? PHONE_ONLY.conflicted : letter === 'A' ? PHONE_ONLY.newFile : letter === 'D' ? PHONE_ONLY.deletedFile : letter === 'R' && change.old_path ? PHONE_ONLY.renamedFrom(change.old_path) : null,
-        oldPath: change.old_path ?? null, conflicted: clash,
-        added: known ? known.reduce((n, h) => n + h.modified_lines.length, 0) : null, removed: known ? known.reduce((n, h) => n + h.base_lines.length, 0) : null,
-        hunks: known ? known.length : null, reviewed: known ? known.filter(h => h.reviewed).length : null,
-        tooltip: change.path + (clash ? ` (${TEXT.review.conflicted})` : ''), accessibilityLabel: [change.path, letter, clash && TEXT.review.conflicted].filter(Boolean).join(', '),
-        expanded: true, icon: clash ? 'warning' : 'file',
-      });
-    }
+    for (const entry of dir.files) file(entry, depth);
   };
   fill(root, '', 0);
   return out;

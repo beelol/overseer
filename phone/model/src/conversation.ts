@@ -91,6 +91,10 @@ export interface StepsRow extends RowBase {
   readonly failed: number;
   /** "1 failed", or empty. */
   readonly failedText: string;
+  /** Commands that ran and gave a non-zero exit code. */
+  readonly exited: number;
+  /** "1 exited non-zero", or empty. */
+  readonly exitedText: string;
   /** "Read, Searched, Edited 2×" */
   readonly tooltip: string;
 }
@@ -99,6 +103,8 @@ export type ToolResult =
   | { readonly state: 'running' }
   | { readonly state: 'ok' }
   | { readonly state: 'failed'; readonly text: string }
+  /** A command that ran and gave a non-zero exit code: its answer, said quietly ("exit 2"). */
+  | { readonly state: 'exited'; readonly code: number; readonly text: string }
   | { readonly state: 'changed'; readonly added: number; readonly removed: number; readonly addedText: string; readonly removedText: string };
 
 export interface ToolRow extends RowBase {
@@ -358,7 +364,9 @@ interface ToolState {
   readonly output: unknown;
   readonly reported: unknown;
   readonly isError: unknown;
+  readonly exitCode: unknown;
   readonly failedCounted: boolean;
+  readonly exitedCounted: boolean;
   readonly verb: string;
   /** Child blocks directly under it. */
   readonly kids: number;
@@ -373,6 +381,7 @@ interface GroupState {
   readonly tools: ReadonlyArray<string>;
   readonly edits: number;
   readonly failed: number;
+  readonly exited: number;
   readonly at: number;
 }
 
@@ -741,17 +750,18 @@ function toolRow(b: RowBase, t: ToolState, c: Conversation): ToolRow {
   };
 }
 
-const failedOf = (t: ToolState): boolean => !!(t.isError || /failed|error|declined/.test(String(t.reported || t.status || '')));
+/** The exit code a command reported, or null. */
+const exitCodeOf = (t: ToolState): number | null => (Number.isInteger(t.exitCode) ? (t.exitCode as number) : null);
+// Failed is only what the harness reports as not run: an error result, or a failed or declined step with no exit code.
+const failedOf = (t: ToolState): boolean => !!t.isError || (exitCodeOf(t) === null && /failed|error|declined/.test(String(t.reported || t.status || '')));
+const exitedOf = (t: ToolState): boolean => !failedOf(t) && exitCodeOf(t) !== null && exitCodeOf(t) !== 0;
 
 function resultOf(t: ToolState, d: ToolDescription, c: Conversation): ToolResult {
   const st = String(t.reported || t.status || '');
   const running = !st || /running|started|inProgress|in_progress/.test(st);
   // A declined step never ran: the harness or the user refused it.
-  if (st === 'declined') return { state: 'failed', text: TEXT.conversation.refusedResult };
-  if (failedOf(t)) {
-    const exit = /exit (\d+)/.exec(t.summary || '');
-    return { state: 'failed', text: exit && exit[1] !== '0' ? TEXT.conversation.exit(exit[1] as string) : TEXT.conversation.failedResult };
-  }
+  if (failedOf(t)) return { state: 'failed', text: st === 'declined' ? TEXT.conversation.refusedResult : TEXT.conversation.failedResult };
+  if (exitedOf(t)) return { state: 'exited', code: exitCodeOf(t) as number, text: TEXT.conversation.exit(exitCodeOf(t) as number) };
   if (running && !(!c.active && t.run === c.rootId)) return { state: 'running' };
   if (d.added || d.removed) return { state: 'changed', added: d.added || 0, removed: d.removed || 0, addedText: TEXT.conversation.added(d.added || 0), removedText: TEXT.conversation.removed(d.removed || 0) };
   return { state: 'ok' };
@@ -767,7 +777,7 @@ function stepsRow(b: RowBase, g: GroupState, c: Conversation): StepsRow {
   const parts = verbs.map(v => (v.count > 1 ? TEXT.conversation.times(v.verb, v.count) : v.verb));
   return {
     ...b, kind: 'steps', icon: 'tools', count: g.tools.length, label: TEXT.conversation.steps(g.tools.length), verbs, summary: parts.join(' · '),
-    failed: g.failed, failedText: g.failed ? TEXT.conversation.stepsFailed(g.failed) : '', tooltip: parts.join(', '),
+    failed: g.failed, failedText: g.failed ? TEXT.conversation.stepsFailed(g.failed) : '', exited: g.exited, exitedText: g.exited ? TEXT.conversation.stepsExited(g.exited) : '', tooltip: parts.join(', '),
   };
 }
 
@@ -780,7 +790,7 @@ function toolCard(w: Work, event: DaemonEvent, id: unknown, name: unknown): Tool
   if (known !== undefined) return known;
   const place = placeFor(w, event);
   const called = typeof name === 'string' ? name : name ? String(name) : '';
-  let state: ToolState = { key, id: given, name: called, run, group: undefined, summary: '', status: undefined, input: undefined, output: undefined, reported: undefined, isError: undefined, failedCounted: false, verb: '', kids: 0, at: place.end };
+  let state: ToolState = { key, id: given, name: called, run, group: undefined, summary: '', status: undefined, input: undefined, output: undefined, reported: undefined, isError: undefined, exitCode: undefined, failedCounted: false, exitedCounted: false, verb: '', kids: 0, at: place.end };
   if (SPAWN_TOOLS.test(called)) {
     put(w, place.end, [toolRow(base(place, key, run, event.seq), state, w.c)]);
   } else {
@@ -794,7 +804,7 @@ function toolCard(w: Work, event: DaemonEvent, id: unknown, name: unknown): Tool
     } else {
       const gkey = `steps:${event.seq}`;
       state = { ...state, group: gkey };
-      w.c.groups = mapSet(w.c.groups, gkey, { key: gkey, parent: place.owner, tools: [key], edits: 0, failed: 0, at: place.end });
+      w.c.groups = mapSet(w.c.groups, gkey, { key: gkey, parent: place.owner, tools: [key], edits: 0, failed: 0, exited: 0, at: place.end });
       put(w, place.end, [toolRow(base(place, key, run, event.seq, gkey), state, w.c)]);
     }
   }
@@ -831,6 +841,12 @@ function label(w: Work, key: string): void {
     const g = mapGet(w.c.groups, t.group) as GroupState;
     w.c.groups = mapSet(w.c.groups, g.key, { ...g, failed: g.failed + (failed ? 1 : -1) });
     t = { ...t, failedCounted: failed };
+  }
+  const exited = exitedOf(t);
+  if (t.group !== undefined && exited !== t.exitedCounted) {
+    const g = mapGet(w.c.groups, t.group) as GroupState;
+    w.c.groups = mapSet(w.c.groups, g.key, { ...g, exited: g.exited + (exited ? 1 : -1) });
+    t = { ...t, exitedCounted: exited };
   }
   t = { ...t, at };
   w.c.tools = mapSet(w.c.tools, key, t);
@@ -1245,7 +1261,7 @@ function add(w: Work, ev: DaemonEvent): void {
       const has = (k: string): boolean => p[k] !== undefined && p[k] !== null;
       card = {
         ...card, input: has('input') ? p['input'] : card.input, output: has('output') ? p['output'] : card.output, reported: has('status') ? p['status'] : card.reported,
-        isError: has('is_error') ? p['is_error'] : card.isError, status: p['is_error'] ? 'failed' : String(p['status'] || 'completed'),
+        isError: has('is_error') ? p['is_error'] : card.isError, exitCode: has('exit_code') ? p['exit_code'] : card.exitCode, status: p['is_error'] ? 'failed' : String(p['status'] || 'completed'),
       };
       w.c.tools = mapSet(w.c.tools, card.key, card);
       label(w, card.key);
@@ -1504,7 +1520,7 @@ function continuity(w: Work, ev: DaemonEvent, p: Readonly<Record<string, unknown
       if (!(p['role'] === 'system' && p['continuity'])) return false;
       if (mine) {
         const said = String(p['text'] ?? '');
-        continuityNote(w, ev, /^Back online/.test(said) ? 'cloud' : /^Queued/.test(said) ? 'clock' : /^Memory/.test(said) ? 'chip' : 'arrow-right', said);
+        continuityNote(w, ev, /^Queued/.test(said) ? 'clock' : /^Memory/.test(said) ? 'chip' : 'arrow-right', said);
       }
       return true;
     case 'status': {
