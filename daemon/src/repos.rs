@@ -515,6 +515,7 @@ impl Daemon {
     /// list and the repositories where Overseer may set Auto.
     fn repoint_project(&self, gone: &str, live: &str) -> Result<()> {
         let common = git::common_dir(Path::new(live))?.display().to_string();
+        let local_sessions = self.folder_sessions_in(gone)?;
         {
             let store = self.store.lock().unwrap();
             let tx = rusqlite::Transaction::new_unchecked(&store.conn, rusqlite::TransactionBehavior::Immediate)?;
@@ -534,7 +535,19 @@ impl Daemon {
             }
         }
         self.save_added_repos(&added)?;
+        for run_id in local_sessions {
+            crate::rewind::folder_moved(self, &run_id, gone, live)?;
+        }
         self.repoint_auto_repositories(gone, live)
+    }
+
+    /// The agents working in `folder` itself (Local) whose tool keeps a session with its folder: Claude Code's.
+    fn folder_sessions_in(&self, folder: &str) -> Result<Vec<String>> {
+        let store = self.store.lock().unwrap();
+        let mut query = store.conn.prepare(
+            "SELECT r.id FROM runs r JOIN workspaces w ON w.id=r.workspace_id WHERE w.path=?1 AND w.kind<>'worktree' AND r.harness='claude' AND r.native_id IS NOT NULL")?;
+        let ids = query.query_map([folder], |row| row.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
+        Ok(ids)
     }
 
     /// `repo.added`: the repositories added to Overseer's projects that are still there.

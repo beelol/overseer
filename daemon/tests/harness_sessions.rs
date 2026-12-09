@@ -420,3 +420,34 @@ fn overseer_chat_opens_a_session_locally_with_no_turn_and_a_pr_style_review() {
     let (text, error) = chat_tool(&f.d, "open_session", json!({"session": "5b0c41a2-0000-0000-0000-000000000000"}));
     assert!(error && text.contains("no Claude Code or Codex account has a session"), "{text}");
 }
+
+/// A project whose folder moved: its Local agent's Claude Code session stays with the old folder.
+#[test]
+fn a_local_agent_of_a_moved_project_continues_in_the_new_folder() {
+    let f = fixture();
+    let opened = f.d.call("harness.session.open", json!({"harness": "claude", "profile_id": "system-claude", "session_id": CLAUDE_OLD}));
+    let run = opened["run"]["id"].as_str().unwrap().to_string();
+
+    let live = f.repo.parent().unwrap().join("moved/repo");
+    std::fs::create_dir_all(live.parent().unwrap()).unwrap();
+    std::fs::rename(&f.repo, &live).unwrap();
+    f.d.call("repo.add", json!({"path": live}));
+    let token = f.d.call("overseer.token", json!({"run_id": "t-overseer", "role": "overseer"}))["token"].as_str().unwrap().to_string();
+    f.d.call("overseer.tool", json!({"token": token, "name": "projects", "arguments": {}}));
+
+    // Claude Code would not find its session from the new folder: a new session gets the conversation.
+    let done = f.say(&run, "and the tests?");
+    assert_eq!(done["status"], "completed", "{done:#}");
+    let fresh = trace(&f.dir.path().join("fixture-sessions/trace.jsonl")).pop().unwrap();
+    let argv: Vec<&str> = fresh["argv"].as_array().unwrap().iter().map(|a| a.as_str().unwrap()).collect();
+    assert!(!argv.contains(&"--resume"), "{argv:?}");
+    let system = argv[argv.iter().position(|a| *a == "--append-system-prompt").unwrap() + 1];
+    assert!(system.contains("project folder moved") && system.contains("You: explain the parser") && system.contains("Agent: Done: make it faster"), "{system}");
+    assert_eq!(fresh["cwd"], live.display().to_string());
+
+    // The next message resumes the new session as usual.
+    let again = f.say(&run, "thanks");
+    assert_eq!(again["status"], "completed", "{again:#}");
+    let resumed = trace(&f.dir.path().join("fixture-sessions/trace.jsonl")).pop().unwrap();
+    assert_eq!(resumed["resumed"], fresh["session"], "{resumed:#}");
+}
