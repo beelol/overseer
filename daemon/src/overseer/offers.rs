@@ -66,7 +66,13 @@ impl Fixes {
     }
 
     fn words(&self) -> String {
-        let names = |list: &[(String, String)]| list.iter().map(|(_, name)| name.clone()).collect::<Vec<_>>().join(", ");
+        let names = |list: &[(String, String)]| {
+            let all: Vec<&str> = list.iter().map(|(_, name)| name.as_str()).collect();
+            match all.split_last() {
+                Some((last, rest)) if !rest.is_empty() => format!("{} or {last}", rest.join(", ")),
+                _ => all.concat(),
+            }
+        };
         let mut steps = Vec::new();
         if !self.groups.is_empty() { steps.push(format!("turn on the group {}", names(&self.groups))); }
         if !self.accounts.is_empty() { steps.push(format!("turn on the account {}", names(&self.accounts))); }
@@ -407,12 +413,16 @@ mod tests {
         fixes.note(&profile("c", "Claude C"), &refusal("account_off"));
         fixes.note(&profile("d", "Claude D"), &refusal("signed_out"));
         fixes.note(&profile("e", "Claude E"), &refusal("not_installed"));
+        fixes.note(&profile("f", "Claude F"), &refusal("signed_out"));
+        fixes.note(&profile("g", "Claude G"), &refusal("signed_out"));
 
-        assert_eq!(fixes.words(), "No other account can take this agent right now. You can turn on the group Work, or turn on the account Claude C, or sign in to Claude D.");
+        assert_eq!(fixes.words(), "No other account can take this agent right now. You can turn on the group Work, or turn on the account Claude C, or sign in to Claude D, Claude F or Claude G.");
         assert_eq!(fixes.typed()["fixes"], json!([
             {"fix": "turn_on_group", "group_id": "g-work", "name": "Work"},
             {"fix": "turn_on_account", "profile_id": "c", "name": "Claude C"},
             {"fix": "sign_in", "profile_id": "d", "name": "Claude D"},
+            {"fix": "sign_in", "profile_id": "f", "name": "Claude F"},
+            {"fix": "sign_in", "profile_id": "g", "name": "Claude G"},
         ]));
     }
 
