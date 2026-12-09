@@ -373,6 +373,8 @@
     // the delivery, the state and when it got there; the whole text sent is the row's tooltip. A
     // row opens its agent (AC-226).
     const STATE = { yes: 'Done', done: 'Done', no: 'Declined', cancelled: 'Cancelled', stale: 'Not done', not_done: 'Not done', failed: 'Failed', refused: 'Refused' };
+    // A card carried out is titled by its outcome (the daemon's): "Done" only when every row went through.
+    const OUTCOME = { partly: 'Partly done', not_done: 'Not done' };
     // Why an agent was chosen and how the words reached it, in words (AC-245).
     const WHY = { named: 'you named it' };
     const DELIVERY = { add: 'added to its work', advisory: 'for its information', start: 'a new agent', stop: 'stop', allow: 'allowed', deny: 'denied', guardrail: 'a guardrail', auto: 'as it fits' };
@@ -382,7 +384,7 @@
       const waiting = ['yes', 'done'].includes(c.state) && (c.rows || []).some(row => row.state === 'held');
       // Closed by the daemon because it was done another way (B3): quiet, not "Not done".
       if (closed(c)) card.classList.add('closed');
-      const head = el('div', 'proposal-head'); head.append(ui.mark('sm'), el('span', null, waiting ? 'Waiting' : closed(c) ? (/^Already done/.test(c.result) ? 'Done already' : 'Not needed') : STATE[c.state] || plain(c.state)));
+      const head = el('div', 'proposal-head'); head.append(ui.mark('sm'), el('span', null, waiting ? 'Waiting' : closed(c) ? (/^Already done/.test(c.result) ? 'Done already' : 'Not needed') : OUTCOME[c.outcome] || STATE[c.state] || plain(c.state)));
       const by = window.OverseerPlain.answeredBy(c.answered_by, c.surface);
       if (by) head.append(el('span', 'card-by', by));
       const list = el('ul', 'proposal-list');
@@ -403,7 +405,9 @@
         }
         card.append(rows);
       }
-      if (c.result) card.append(el('div', 'proposal-status', plain(c.result, 140)));
+      // The title already says the outcome: the line under the rows says why, once.
+      const why = OUTCOME[c.outcome] ? String(c.result || '').replace(/^(?:Not|Partly) done: /, '') : c.result;
+      if (why) card.append(el('div', 'proposal-status', plain(why, 140)));
       card.dataset.sig = JSON.stringify([c.state, (c.rows || []).map(r => r.state)]);
       return card;
     }
@@ -512,7 +516,7 @@
     function agentStage(row, card) {
       const run = row.run_id && runOf(row.run_id);
       const title = (run && run.title) || row.title || 'the agent';
-      if (row.state === 'failed' || row.state === 'not_sent') return { stage: 'failed', text: row.action === 'start' ? `Could not start ${title}${row.message && /Not started: ([^\n]*)/.test(row.message) ? ': ' + plain(/Not started: ([^\n]*)/.exec(row.message)[1]) : ''}` : `Not sent to ${title}`, run: row.run_id };
+      if (row.state === 'failed' || row.state === 'not_sent') return { stage: 'failed', reported: true, text: row.action === 'start' ? `Could not start ${title}${row.message && /Not started: ([^\n]*)/.test(row.message) ? ': ' + plain(/Not started: ([^\n]*)/.exec(row.message)[1]) : ''}` : `Not sent to ${title}`, run: row.run_id };
       if (row.state === 'cancelled') return { stage: 'done', text: `Cancelled for ${title}`, run: row.run_id };
       if (!run) return row.action === 'start' ? { stage: 'starting', text: `Starting ${title}`, run: row.run_id } : { stage: 'done', text: `Sent to ${title}`, run: row.run_id };
       const act = activity[run.id];
@@ -542,10 +546,11 @@
       if (c.state === 'no') return { stage: 'done', text: 'Declined: nothing was done' };
       if (c.state === 'cancelled') return { stage: 'done', text: 'Cancelled: nothing was sent' };
       if (closed(c)) return { stage: 'done', text: plain(c.result) };
-      if (c.state === 'stale' || c.state === 'not_done') return { stage: 'failed', text: plain(c.result) || 'Not done' };
-      if (c.state === 'failed' || c.state === 'refused') return { stage: 'failed', text: plain(c.result) || 'It did not work' };
+      // What the card itself reports as not done is never said again under the owner's words.
+      if (c.state === 'stale' || c.state === 'not_done') return { stage: 'failed', reported: true, text: plain(c.result) || 'Not done' };
+      if (c.state === 'failed' || c.state === 'refused') return { stage: 'failed', reported: true, text: plain(c.result) || 'It did not work' };
       const rows = (c.rows || []).filter(r => r.action !== 'swarm');
-      if (!rows.length) return { stage: /did not work/.test(plain(c.result)) ? 'failed' : 'done', text: plain(c.result) || 'Done' };
+      if (!rows.length) { const failed = /did not work/.test(plain(c.result)); return { stage: failed ? 'failed' : 'done', reported: failed, text: plain(c.result) || 'Done' }; }
       const each = rows.map(r => agentStage(r, c));
       each.sort((a, b) => ORDER.indexOf(a.stage) - ORDER.indexOf(b.stage));
       const s = each[0];
@@ -673,7 +678,7 @@
         const s = stageOf(o, groups.get(o.id), i === all.length - 1);
         stages.set(o.id, s);
         if (o.voice && !shown.has(o.id)) { const e = voiceRow(o.voice); shown.set(o.id, e); place(e); }
-        showStage(shown.get(o.id), s);
+        showStage(shown.get(o.id), s && s.reported ? null : s);
         if (s && (s.stage === 'working' || s.stage === 'thinking' || s.stage === 'starting' || s.stage === 'sending')) any = true;
         if (s) last = s;
       });
@@ -682,7 +687,7 @@
       // (B8). A failure stays a few minutes so it is seen.
       const LIVE = ['thinking', 'sending', 'waiting', 'starting', 'working', 'stuck'];
       const lastAt = (all[all.length - 1] || {}).ts || 0;
-      if (last && (LIVE.includes(last.stage) || (last.stage === 'failed' && Date.now() - lastAt < 10 * 60000))) {
+      if (last && (LIVE.includes(last.stage) || (last.stage === 'failed' && !last.reported && Date.now() - lastAt < 10 * 60000))) {
         const text = last.stage === 'working' ? `${last.text} · ${elapsed(Date.now() - (last.since || Date.now()))}${last.detail ? ' · ' + last.detail : ''}` : last.text;
         progress.hidden = false; progress.dataset.stage = last.stage;
         progress.replaceChildren(ui.icon(STAGE_ICON[last.stage] || 'info', 'sm'), el('span', null, text));
