@@ -223,7 +223,8 @@ const { initialSettings, runSettings } = require('./settings-qualification');
     check('Start fresh is an icon in the header and the level has no footer row (it is in the message box\'s … menu)', foot.freshInHead && /fresh/i.test(foot.freshLabel) && !foot.levelRow, foot);
     await s.screenshot('home-level-and-fresh');
     const more = `document.querySelector('.view-composer:not([hidden]) [data-action="composer-more"]') || document.querySelector('[data-action="composer-more"]')`;
-    await tabTo(home, `document.activeElement === (${more})`, { back: true, max: 200 });
+    // The header is before the message box in the Tab order: forward to its … menu, back to Start fresh.
+    await tabTo(home, `document.activeElement === (${more})`, { max: 200 });
     await cdp.key('Enter');
     await home.waitFor(`document.getElementById('home-level-auto')?.textContent.includes('confirmations still wait')`);
     await home.eval(`document.getElementById('home-level-auto').click()`);
@@ -234,7 +235,7 @@ const { initialSettings, runSettings } = require('./settings-qualification');
     await s.screenshot('home-auto-level');
     await home.eval(`document.getElementById('home-level-ask-first').click()`);
     await until(() => s.ctl('overseer.level').level, l => l === 'ask_first', 10000, 200);
-    await tabTo(home, focused('#home-fresh'));
+    await tabTo(home, focused('#home-fresh'), { back: true, max: 200 });
     await cdp.key('Enter');
     await home.waitFor(`document.querySelectorAll('#home-conv .home-msg, #home-conv .card').length === 0`, 20000);
     const holds = s.ctl('agent.holds').holds;
