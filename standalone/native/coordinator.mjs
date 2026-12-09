@@ -364,6 +364,9 @@ const ACCOUNTS_FILL_CSS = `
 .monaco-workbench .part.sidebar .monaco-pane-view .split-view-view:last-child:not(:first-child) > .pane { height: calc(100% + 35px) !important; }
 .monaco-workbench .part.sidebar .monaco-pane-view .split-view-view:last-child:not(:first-child) > .pane > .pane-body .tree-explorer-viewlet-tree-view > .message.hide { margin-top: -57px !important; }
 `;
+// The main window's status bar: Overseer's own items, messages, progress and the bell. The File window keeps its editor's items.
+const STATUS_BAR_CSS = `:root:not([data-overseer-tabs]) .monaco-workbench .part.statusbar .statusbar-item:not([id^="beelol.overseer"]):not([id="status.message"]):not([id="status.progress"]):not([id="status.notifications"]) { display: none !important; }
+`;
 // Editor tab rows stay hidden in every window except the File window, whose document root the
 // file-window-tabs patchset marks with data-overseer-tabs.
 const CHROME_CSS = `
@@ -388,7 +391,7 @@ ${ACCOUNTS_FILL_CSS}.monaco-workbench .part.sidebar .monaco-pane-view .pane > .p
 .monaco-workbench .part.editor .breadcrumbs-below-tabs,
 .monaco-workbench .part.editor .editor-group-watermark { display: none !important; }
 .monaco-workbench .part.editor .drop-overlay, .monaco-workbench .part.editor .editor-group-overlay-indicator { display: none !important; }
-`;
+${STATUS_BAR_CSS}`;
 function overseerChrome(win) {
   const wc = win.webContents;
   const apply = () => {
@@ -563,17 +566,64 @@ if (fs.existsSync(socket)) {
   const probe = net.createConnection(socket); probe.on('connect', () => probe.end());
   probe.on('error', error => { if (error.code === 'ECONNREFUSED' || error.code === 'ENOENT') { fs.rmSync(socket, { force: true }); listen(); } });
 } else listen();
+// The app menu keeps Overseer's own items, standard editing and window items, and what the File
+// window uses. Code OSS's items carry no ids, so they are matched by label; any other is hidden.
+const MENU_KEEP = {
+  app: [/^About /, 'Preferences', 'Services', /^Hide /, 'Hide Others', 'Show All', /^Quit /],
+  Preferences: ['Settings', 'Extensions', 'Keyboard Shortcuts', 'Themes'],
+  Themes: ['Color Theme'],
+  File: ['New Text File', 'Open...', 'Save', 'Save As...', 'Save All', 'Auto Save', 'Revert File', 'Close Editor', 'Close Window'],
+  Edit: ['Undo', 'Redo', 'Cut', 'Copy', 'Paste', 'Find', 'Replace', 'Toggle Line Comment', 'Toggle Block Comment'],
+  Selection: true,
+  View: ['Command Palette...', 'Appearance', 'Extensions', 'Terminal', 'Word Wrap'],
+  Appearance: ['Full Screen', 'Zoom In', 'Zoom Out', 'Reset Zoom'],
+  Go: ['Back', 'Forward', 'Last Edit Location', 'Go to Symbol in Editor...', 'Go to Definition', 'Go to Declaration', 'Go to Type Definition',
+    'Go to Implementations', 'Go to References', 'Go to Line/Column...', 'Go to Bracket', 'Next Problem', 'Previous Problem', 'Next Change', 'Previous Change'],
+  Window: ['Minimize', 'Zoom', 'Bring All to Front'],
+  Help: ['Show All Commands', 'Documentation', 'Search Feature Requests', 'Toggle Developer Tools', 'Open Process Explorer'],
+};
+const menuLabel = item => String(item.label || '').replace(/&/g, '');
+const shownItems = items => items.filter(item => item.visible && item.type !== 'separator');
+function tidySeparators(items) {
+  let last;
+  for (const item of items) {
+    if (!item.visible) continue;
+    if (item.type === 'separator' && (!last || last.type === 'separator')) { item.visible = false; continue; }
+    last = item;
+  }
+  if (last?.type === 'separator') last.visible = false;
+}
+function pruneMenuItems(items, keep) {
+  if (keep === true) return;
+  for (const item of items) {
+    if (item.type === 'separator') continue;
+    const label = menuLabel(item);
+    const kept = Boolean(item.role) || keep.some(entry => typeof entry === 'string' ? entry === label : entry.test(label));
+    if (!kept) { item.visible = false; continue; }
+    if (!item.submenu || item.role) continue;
+    pruneMenuItems(item.submenu.items, MENU_KEEP[label] || []);
+    if (!shownItems(item.submenu.items).length) item.visible = false;
+  }
+  tidySeparators(items);
+}
+/** One pass per menu Code OSS builds; true when this call changed it. */
+function pruneAppMenu(menu, platform = process.platform) {
+  if (menu.overseerPruned) return false;
+  menu.overseerPruned = true;
+  menu.items.forEach((item, index) => {
+    const keep = MENU_KEEP[platform === 'darwin' && index === 0 ? 'app' : menuLabel(item)];
+    if (!keep || !item.submenu) { item.visible = false; return; }
+    pruneMenuItems(item.submenu.items, keep);
+  });
+  return true;
+}
 app.whenReady().then(() => {
   trace('app ready');
   for (const event of ['display-removed', 'display-metrics-changed', 'display-added']) screen.on(event, repair);
   // Append to Code OSS's menu, retaining the editor's own menu roles and keyboard commands.
-  const augment = () => {
-    trace('menu augmentation started');
-    const menu = Menu.getApplicationMenu(); if (!menu) return;
-    trace('application menu read');
-    jumpMenu(menu);
+  const windowItems = menu => {
     const windowMenu = menu.items.find(item => item.role === 'windowmenu' || item.label?.replace(/&/g, '') === 'Window')?.submenu;
-    if (!windowMenu || windowMenu.items.some(item => item.id === 'overseer-window-reset')) return;
+    if (!windowMenu || windowMenu.items.some(item => item.id === 'overseer-window-reset')) return false;
     trace('window menu found');
     const invoke = action => {
       // Workbench URI routing reaches the same extension command; no webview bridge is introduced.
@@ -591,6 +641,7 @@ app.whenReady().then(() => {
     windowMenu.append(new MenuItemCompat({ label: 'Close Agent View', click: () => runCommand('overseer.closeAgentView') }));
     windowMenu.append(new MenuItemCompat({ id: 'overseer-window-reset', label: 'Reset Windows to Main Screen', click: () => invoke('reset') }));
     trace('menu augmentation complete');
+    return true;
   };
   // AC-66: Overseer › Jump To › each piece of Overseer, in place of
   // the "Where am I" pin. The keys are the workbench's own; the items run its commands in the window
@@ -606,7 +657,7 @@ app.whenReady().then(() => {
   ];
   const jumpMenu = menu => {
     const appMenu = menu.items.find(item => item.role === 'appmenu')?.submenu || (process.platform === 'darwin' ? menu.items[0]?.submenu : undefined);
-    if (!appMenu || appMenu.items.some(item => item.id === 'overseer-jump')) return;
+    if (!appMenu || appMenu.items.some(item => item.id === 'overseer-jump')) return false;
     const submenu = Menu.buildFromTemplate([
       ...JUMP.map(([piece, label, accelerator]) => ({ id: `overseer-jump-${piece}`, label, ...(accelerator ? { accelerator } : {}), click: () => runCommand('overseer.jumpTo', piece) })),
       { type: 'separator' },
@@ -616,11 +667,19 @@ app.whenReady().then(() => {
     const at = appMenu.items.findIndex(item => item.type === 'separator');
     appMenu.insert(at < 0 ? appMenu.items.length : at + 1, new MenuItemCompat({ id: 'overseer-jump', label: 'Jump To', submenu }));
     appMenu.insert(at < 0 ? appMenu.items.length : at + 2, new MenuItemCompat({ type: 'separator' }));
-    // An inserted item reaches the native menu only when the menu is set again.
-    Menu.setApplicationMenu(menu);
     trace('jump menu added');
+    return true;
   };
-  // Code OSS installs its menu after app ready and can rebuild it after settings/localization.
+  const own = menu => [pruneAppMenu(menu), jumpMenu(menu), windowItems(menu)].some(Boolean);
+  // Code OSS builds a new menu on every change: each one is made Overseer's before it is shown.
+  const setMenu = Menu.setApplicationMenu;
+  Menu.setApplicationMenu = menu => {
+    try { if (menu) own(menu); } catch (error) { console.error('Overseer menu:', error.message); }
+    return setMenu.call(Menu, menu);
+  };
+  // A changed menu reaches the native menu only when it is set again.
+  const augment = () => { const menu = Menu.getApplicationMenu(); if (menu && own(menu)) setMenu.call(Menu, menu); };
+  // A menu installed before this point, or by another path, is caught here.
   const timer = setInterval(augment, 2500); timer.unref(); augment();
 });
 // Electron MenuItem is kept out of all renderer/extension code.
