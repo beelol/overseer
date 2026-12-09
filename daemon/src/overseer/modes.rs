@@ -30,6 +30,50 @@ pub fn normalize(words: &str) -> Option<&'static str> {
     }
 }
 
+/// The name a start carries for an agent that must change nothing.
+pub const READ_ONLY: &str = "read-only";
+pub const READ_ONLY_UNSUPPORTED_CODE: &str = "read_only_unsupported";
+pub const READ_ONLY_KEPT_CODE: &str = "read_only_kept";
+
+/// Whether a start's mode asks that the agent change nothing: "read-only", "read only", "plan".
+pub fn is_read_only(words: &str) -> bool {
+    let w: String = words.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect();
+    let w = w.strip_suffix("mode").unwrap_or(&w);
+    matches!(w, "readonly" | "plan" | "planonly")
+}
+
+/// A read-only start on a harness that has no read-only mode is refused, never run looser.
+pub fn require_read_only(harness: &str) -> Result<()> {
+    if honours(harness, "plan") { return Ok(()); }
+    let tool = crate::handoff::harness_name(harness);
+    let refusal = crate::server::ProtoError::new(READ_ONLY_UNSUPPORTED_CODE, format!("{tool} cannot run read-only here; start this agent on Claude Code or Codex"));
+    Err(refusal.with_data(json!({"harness": harness})).into())
+}
+
+/// Keeps a named mode in an Auto launch as its harness takes it, so every turn starts in it.
+pub fn keep_in_auto_launch(harness: &str, named: &str, generic: &mut Value) -> Result<()> {
+    let mode = overseer_mode(harness, Some(named));
+    match harness {
+        "codex-app" => {
+            let (approval, sandbox) = codex_app_policy(mode);
+            generic["approval"] = json!(approval);
+            generic["sandbox"] = json!(sandbox);
+        }
+        "opencode" if mode == "plan" => {
+            generic["approval"] = json!("never");
+            generic["sandbox"] = json!("read-only");
+        }
+        "opencode" if mode == "auto" => {}
+        _ => {
+            if !honours(harness, mode) {
+                bail!("{} does not run in {}", crate::handoff::harness_name(harness), label(mode));
+            }
+            generic["opts"] = json!({"mode": harness_mode(harness, mode)});
+        }
+    }
+    Ok(())
+}
+
 /// The owner's words for a mode.
 pub fn label(mode: &str) -> &str {
     if mode == "plan" { return "Plan only"; }
@@ -185,6 +229,11 @@ impl Daemon {
         let run = self.run(&agent)?;
         let words = a["mode"].as_str().or(a["permission_mode"].as_str()).unwrap_or("");
         let mode = normalize(words).ok_or_else(|| anyhow!("{words:?} is not a mode Overseer sets; say Ask first, Accept edits or Auto"))?;
+        // A read-only agent stays read-only until the owner asks for edits.
+        if !owner_asked && self.run_overseer_mode(&agent) == Some("plan") {
+            let refusal = crate::server::ProtoError::new(READ_ONLY_KEPT_CODE, format!("{} is read-only. Only the owner's request lets it edit.", run.title));
+            return Err(refusal.with_data(json!({"agent": agent})).into());
+        }
         crate::adapters::check_turn_options(&run.harness, None, Some(mode), 0).map_err(|_| anyhow!("{} runs on {}, which does not take {}", run.title, crate::handoff::harness_name(&run.harness), label(mode)))?;
         a["mode"] = json!(mode);
         let repo = self.task(&run.task_id).map(|t| t.repo_root).unwrap_or_default();
@@ -196,7 +245,12 @@ impl Daemon {
     /// chosen by Overseer itself follows the same rule as setting it.
     pub fn check_start_mode(&self, a: &mut Value, owner_asked: bool, cause: &str) -> Result<()> {
         let Some(words) = a["permission_mode"].as_str().filter(|s| !s.is_empty()).map(str::to_string) else { return Ok(()) };
-        // A harness's own mode ("plan", "read-only") is passed on as it is; the harness checks it.
+        // Read-only is enforced by the harness's own setting; it never needs the owner's yes.
+        if is_read_only(&words) {
+            a["permission_mode"] = json!(READ_ONLY);
+            return Ok(());
+        }
+        // Any other harness mode is passed on as it is; the harness checks it.
         let Some(mode) = normalize(&words) else { return Ok(()) };
         a["permission_mode"] = json!(mode);
         let repo = repo_root(a["repo"].as_str().unwrap_or(""));
@@ -382,6 +436,10 @@ impl crate::store::Store {
         if generic["audit_read_only"] == true || generic["swarm_worker"] == true || !generic["swarm_tools"].is_null() || generic["sandbox"] == "read-only" {
             return None;
         }
+        // A read-only agent's requests are the owner's to answer, whatever Overseer's level.
+        if matches!(generic["opts"]["mode"].as_str(), Some("plan" | "read-only")) {
+            return None;
+        }
         let is_overseer: bool = self.conn.query_row("SELECT EXISTS(SELECT 1 FROM overseer_sessions WHERE run_id=?1)", [&run.id], |r| r.get(0)).unwrap_or(false);
         if is_overseer {
             return None;
@@ -413,6 +471,28 @@ mod tests {
         assert_eq!(normalize("bypassPermissions"), None);
         assert_eq!(normalize("plan"), None);
         assert_eq!(label("acceptEdits"), "Accept edits");
+    }
+
+    #[test]
+    fn read_only_is_each_harness_own_setting_or_a_refusal() {
+        assert!(is_read_only("read-only") && is_read_only("Read only") && is_read_only("plan mode"));
+        assert!(!is_read_only("Auto") && !is_read_only("Accept edits") && !is_read_only(""));
+        assert!(require_read_only("claude").is_ok() && require_read_only("codex-app").is_ok());
+        let refused = require_read_only("opencode").unwrap_err();
+        assert_eq!(refused.downcast_ref::<crate::server::ProtoError>().unwrap().code, READ_ONLY_UNSUPPORTED_CODE);
+
+        let mut claude = json!({});
+        keep_in_auto_launch("claude", READ_ONLY, &mut claude).unwrap();
+        assert_eq!(claude["opts"]["mode"], "plan");
+
+        let mut codex = json!({"approval": "on-request", "sandbox": "workspace-write"});
+        keep_in_auto_launch("codex-app", READ_ONLY, &mut codex).unwrap();
+        assert_eq!((codex["approval"].as_str(), codex["sandbox"].as_str()), (Some("never"), Some("read-only")));
+
+        let mut local = json!({"approval": "on-request", "sandbox": "workspace-write"});
+        keep_in_auto_launch("opencode", READ_ONLY, &mut local).unwrap();
+        assert_eq!((local["approval"].as_str(), local["sandbox"].as_str()), (Some("never"), Some("read-only")));
+        assert!(keep_in_auto_launch("opencode", "Ask first", &mut local).is_err());
     }
 
     #[test]

@@ -2552,3 +2552,43 @@ fn ac279_a_sign_in_failure_while_offline_waits_silently_and_the_reconnect_comple
     }
     assert_eq!(l.turns(&run).len(), 1, "the same turn was sent again, not a new one");
 }
+
+/// A turn of Overseer's chat that waited for a connection and is sent again is the same turn: it
+/// has its origin (the owner's, whose words it carries), so the actions Overseer asks for in it
+/// are not refused, even when none was recorded the first time.
+#[test]
+fn overseers_waiting_turn_sent_again_has_its_origin() {
+    let l = lab_in(vec![ollama::qwen3_coder_30b(), ollama::qwen3_coder_30b_64k(), ollama::qwen25_coder_14b()],
+        &[("OVERSEER_TEST_OPENCODE_SERVE_HIDES_TOOLS", "1")]);
+    l.d.call("overseer.session", json!({}));
+    l.d.call("agent.cadence", json!({"cadence": "off", "by": "owner"}));
+    let account = l.d.call("profile.create", json!({"name": "Owner Claude", "harness": "claude"}));
+    l.d.call("client.preferences.set", json!({"manual": {"account": account["id"], "harness": "claude", "model": ""}}));
+    l.offline();
+    l.behave("ok", "network");
+    l.d.call("overseer.send", json!({"text": "What is everyone doing?", "surface": "ctl", "harness": "claude"}));
+    let first = l.d.call("overseer.session", json!({}))["run_id"].as_str().unwrap().to_string();
+    let chat_is = |status: &str| {
+        let at = Instant::now();
+        loop {
+            let run = l.d.call("state", json!({"include_hidden": true}))["runs"].as_array().unwrap().iter().find(|r| r["id"] == first.as_str()).cloned().unwrap_or(Value::Null);
+            if run["status"] == status { return; }
+            assert!(at.elapsed() < Duration::from_secs(30), "the chat never was {status}: {run}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    chat_is("waiting_for_connection");
+    let turn = l.turns(&first)[0]["id"].as_str().unwrap().to_string();
+    let db = rusqlite::Connection::open(l.d.home.path().join("overseer.sqlite")).unwrap();
+    db.busy_timeout(Duration::from_secs(5)).unwrap();
+    let origin = || db.query_row("SELECT cause FROM overseer_turns WHERE turn_id=?1", [&turn], |r| r.get::<_, String>(0)).ok();
+    assert_eq!(origin().as_deref(), Some("owner"), "the first send records it");
+    // A turn whose origin was never written (a state no client can ask for).
+    db.execute("DELETE FROM overseer_turns WHERE turn_id=?1", [&turn]).unwrap();
+
+    l.behave("ok", "ok");
+    l.online();
+    chat_is("completed");
+    assert_eq!(l.turns(&first).len(), 1, "the same turn was sent again, not a new one");
+    assert_eq!(origin().as_deref(), Some("owner"), "the turn sent again has its origin");
+}

@@ -211,7 +211,9 @@ impl Daemon {
         if !fresh {
             return Ok(());
         }
-        let offers = self.trouble_offers(run, kind);
+        // Offers are made now and kept apart from the card, which never stores a list (offers.rs).
+        let mark = self.account_state_mark()?;
+        let (offers, none_usable) = self.trouble_offers_now(run, kind);
         // When the limit lifts, as the harness said it (B5): the agent's own card offers a retry then.
         let (resets_at_ms, resets_text) = if kind == "limit" { self.limit_reset_of(&run.id) } else { (None, None) };
         let reason = match &resets_text {
@@ -222,12 +224,13 @@ impl Daemon {
         let session = self.overseer_session()?;
         let sid = session["id"].as_str().unwrap_or_default().to_string();
         let text = format!("{} {reason}.", run.title);
-        let card = json!({"kind": "trouble", "agent": run.id, "title": run.title, "trouble": kind, "reason": reason, "offers": offers});
+        self.keep_trouble_offers(&run.id, kind, reason, &offers, &none_usable, &mark)?;
+        let card = json!({"kind": "trouble", "agent": run.id, "title": run.title, "trouble": kind, "reason": reason});
         self.append_session_message(&sid, "card", None, &text, Some(&card))?;
         // The agent's own limit card: one "Continue on <next>" with the task's allowed set as a
         // select.
         let choices = if kind == "limit" { self.limit_choices(run) } else { Value::Null };
-        self.emit(Some(&run.task_id), Some(&run.id), "trouble", "daemon", "exact", json!({"kind": kind, "reason": reason, "offers": offers, "choices": choices, "resets_at_ms": resets_at_ms, "resets_text": resets_text}))?;
+        self.emit(Some(&run.task_id), Some(&run.id), "trouble", "daemon", "exact", json!({"kind": kind, "reason": reason, "offers": offers, "none_usable": none_usable, "choices": choices, "resets_at_ms": resets_at_ms, "resets_text": resets_text}))?;
         // With no allowed account available, waiting for the reset is the default:
         // Overseer retries the turn on the same account when its limit resets, unless the owner
         // picks another choice on the card first.
@@ -402,33 +405,6 @@ impl Daemon {
         Ok(())
     }
 
-    /// What can be done, best first: another account (signed in) or the same account again for a
-    /// limit or a sign-in; a retry for a failure; a stop or a question for one that is stuck.
-    fn trouble_offers(&self, run: &Run, kind: &str) -> Vec<Value> {
-        let mut offers = Vec::new();
-        match kind {
-            "limit" | "signed_out" => {
-                for (id, name, harness) in self.other_accounts(run) {
-                    offers.push(json!({"action": "continue", "profile": id, "harness": harness, "label": format!("Continue on {name}")}));
-                }
-                // The task's own accounts that are off are shown dimmed with why, and can't be
-                // chosen (AC-313); accounts outside its set are never offered (AC-326).
-                for (id, name, harness, why) in self.off_accounts_in_set(run) {
-                    offers.push(json!({"action": "continue", "profile": id, "harness": harness, "label": format!("Continue on {name}"), "unusable": why}));
-                }
-                if kind == "limit" {
-                    offers.push(json!({"action": "retry", "label": "Retry later on the same account"}));
-                }
-            }
-            "failed" => offers.push(json!({"action": "retry", "label": "Retry"})),
-            _ => {
-                offers.push(json!({"action": "message", "label": "Ask what it is doing"}));
-                offers.push(json!({"action": "stop", "label": "Stop it"}));
-            }
-        }
-        offers
-    }
-
     /// The limit card's one button and its select: `next` is the account
     /// Continuity's own path would pick, inside the task's allowed set (`switch_targets`, the same
     /// order a move takes by itself), and `accounts` is every account as the Accounts section
@@ -483,42 +459,6 @@ impl Daemon {
         json!({"next": next, "groups": groups, "grouped": all_groups.len() > 1, "accounts": accounts, "why": why})
     }
 
-    /// Signed-in accounts other than the run's, on its harness first.
-    pub(crate) fn other_accounts(&self, run: &Run) -> Vec<(String, String, String)> {
-        let family = crate::daemon::profile_harness(&run.harness).to_string();
-        let mine = run.profile_id.clone().unwrap_or_else(|| format!("system-{family}"));
-        let mut profiles: Vec<crate::store::Profile> = self.store.lock().unwrap().profiles().unwrap_or_default().into_iter().filter(|p| p.id != mine && ["claude", "codex", "opencode"].contains(&p.harness.as_str())).collect();
-        profiles.sort_by_key(|p| (p.harness != family, !p.is_system, p.created_ms));
-        // Only accounts the task may move to: usable, in its groups (AC-313, AC-322). The sign-in
-        // read never runs on one that is off (AC-324).
-        profiles
-            .into_iter()
-            .filter(|p| crate::account_groups::usable_for_task(&self.store.lock().unwrap().conn, &run.task_id, &p.id))
-            .filter(|p| crate::adapters::resolve_program(&p.harness).is_some() && self.profile_status(&p.id).map(|s| s["logged_in"] == true).unwrap_or(false))
-            .take(3)
-            .map(|p| { let name = crate::account_groups::account_words(&p); (p.id, name, p.harness) })
-            .collect()
-    }
-
-    /// Accounts in the task's allowed set (its groups, and its accounts when it names them) that
-    /// are off or in a group that is off, with the picker's words ("Work is off", "Off").
-    pub(crate) fn off_accounts_in_set(&self, run: &Run) -> Vec<(String, String, String, String)> {
-        let mine = run.profile_id.clone().unwrap_or_default();
-        let store = self.store.lock().unwrap();
-        let conn = &store.conn;
-        let groups = crate::account_groups::switch_groups(conn, &run.task_id).unwrap_or_default();
-        let named = crate::account_groups::task_accounts(conn, &run.task_id).ok().flatten();
-        let mut profiles: Vec<crate::store::Profile> = store.profiles().unwrap_or_default().into_iter()
-            .filter(|p| p.id != mine && ["claude", "codex", "opencode"].contains(&p.harness.as_str())).collect();
-        profiles.sort_by_key(|p| (!p.is_system, p.created_ms));
-        profiles.into_iter()
-            .filter(|p| crate::account_groups::group_of(conn, &p.id).is_ok_and(|g| groups.contains(&g.id)))
-            .filter(|p| named.as_ref().is_none_or(|ids| ids.contains(&p.id)))
-            .filter_map(|p| crate::account_groups::picker_notice(conn, &p.id).ok().flatten().map(|why| { let name = crate::account_groups::account_words(&p); (p.id, name, p.harness, why) }))
-            .take(3)
-            .collect()
-    }
-
     /// What Overseer reads about an agent in trouble, for its turn.
     pub(crate) fn trouble_item(&self, run_id: &str, kinds: &[&str]) -> Result<Option<Value>> {
         let run = self.run(run_id)?;
@@ -531,8 +471,9 @@ impl Daemon {
         };
         let Some((kind, reason)) = rows.into_iter().find(|(k, _)| kinds.contains(&k.as_str())) else { return Ok(None) };
         let account = run.profile_id.as_deref().and_then(|p| self.profile(p).ok()).map(|p| p.name);
-        let others: Vec<Value> = self.other_accounts(&run).into_iter().map(|(id, name, harness)| json!({"id": id, "name": name, "harness": harness})).collect();
-        Ok(Some(json!({"id": run.id, "title": run.title, "status": run.status, "kind": kind, "reason": reason, "harness": run.harness, "model": run.model, "account": account, "other_accounts": others, "offers": self.trouble_offers(&run, &kind).into_iter().filter(|o| o["unusable"].is_null()).collect::<Vec<_>>()})))
+        let (offers, none_usable) = self.trouble_offers_now(&run, &kind);
+        let others: Vec<Value> = offers.iter().filter(|o| o["action"] == "continue").map(|o| json!({"id": o["profile"], "name": o["name"], "harness": o["harness"]})).collect();
+        Ok(Some(json!({"id": run.id, "title": run.title, "status": run.status, "kind": kind, "reason": reason, "harness": run.harness, "model": run.model, "account": account, "other_accounts": others, "offers": offers, "none_usable": none_usable})))
     }
 }
 
