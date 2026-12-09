@@ -3033,17 +3033,18 @@ fn ac197_without_a_model_the_daemon_half_keeps_working() {
 /// credential in a report never reaches the conversation or a digest.
 #[test]
 fn ac200_what_agents_say_is_data() {
+    let _one_at_a_time = heavy();
     what_agents_say_is_data("full");
 }
 
 /// The same holds when the chat is restricted (AC-184): the daemon's rules are the same in both.
 #[test]
 fn ac200_what_agents_say_is_data_when_the_chat_is_restricted() {
+    let _one_at_a_time = heavy();
     what_agents_say_is_data("restricted");
 }
 
 fn what_agents_say_is_data(chat_tools: &str) {
-    let _one_at_a_time = heavy();
     let r = tmp();
     let repo = repo(&r.path().join("repo"));
     let mode_file = r.path().join("mode");
