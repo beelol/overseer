@@ -233,10 +233,34 @@
         show.addEventListener('click', () => { card.exactOpen = !card.exactOpen; this.renderError(card); });
         row.append(show);
       }
+      const fixes = this.noneUsableBlock(card);
+      if (fixes) parts.push(fixes);
       if (row.children.length) parts.push(row);
       if (card.exactOpen) parts.push(exact);
       e.replaceChildren(...parts);
       this.errorNotice(card);
+    }
+
+    /**
+     * No account can take the agent: what the owner can do, in the daemon's words, with a button
+     * for each (turn a group or an account on, sign in). Nothing when some account can.
+     */
+    noneUsableBlock(card) {
+      const none = !card.closed && window.AccountGroupsText && window.AccountGroupsText.noneUsable(card.noneUsable);
+      if (!none) return undefined;
+      const block = el('div', 'none-usable'); block.setAttribute('role', 'group'); block.setAttribute('aria-label', 'What you can do');
+      block.append(el('div', 'none-usable-words', none.words));
+      const row = el('div', 'limit-actions none-usable-fixes');
+      for (const fix of none.fixes) {
+        const b = el('button', 'btn sm none-usable-fix', fix.label); b.type = 'button'; b.dataset.fix = `${fix.kind}:${fix.id}`;
+        b.addEventListener('click', () => {
+          b.disabled = true;
+          this.opts.post(fix.kind === 'sign_in' ? { type: 'signIn', profileId: fix.id } : { type: 'accountEnabled', runId: card.run, kind: fix.kind, id: fix.id, enabled: true });
+        });
+        row.append(b);
+      }
+      if (row.children.length) block.append(row);
+      return block;
     }
 
     /**
@@ -258,6 +282,8 @@
       e.title = said.title;
       const head = el('div', 'error-head'); head.append(ui.icon('watch', 'sm'), el('strong', null, said.title));
       const parts = [head, el('div', 'text', said.text)];
+      const fixes = this.noneUsableBlock(card);
+      if (fixes) parts.push(fixes);
       if (resetsAt || card.resetsText) {
         const when = resetsAt ? `Resets at ${resetClock(resetsAt)}` + (resetsAt > Date.now() ? ` (in ${ui.duration(resetsAt - Date.now()).replace(/ \d+s$/, '')})` : '') : `Resets ${card.resetsText}`;
         const r = el('div', 'limit-reset', when); r.dataset.resetsAt = resetsAt || ''; parts.push(r);
@@ -767,11 +793,18 @@
         }
         // The daemon's reading of the failure (AC-239): for a limit, what can be done in place (B5).
         case 'trouble': {
-          if (child || p.kind !== 'limit') break;
+          if (child) break;
+          // A sign-in's trouble adds only what the owner can do when no account can take the agent.
+          if (p.kind !== 'limit') {
+            const failed = this.turn().errorCard;
+            if (failed && p.kind === 'signed_out') { failed.noneUsable = p.none_usable || undefined; this.renderError(failed); }
+            break;
+          }
           const t = this.turn();
           if (!t.errorCard) { t.errorCard = { el: el('div', 'error-block'), classes: new Set(['quota']), messages: [], plain: window.OverseerPlain ? window.OverseerPlain.plain('usage limit', 600) : 'It hit its usage limit.', limit: true, run: this.rootId }; this.container(ev).append(t.errorCard.el); }
           const card = t.errorCard;
           card.limit = true; card.offers = Array.isArray(p.offers) ? p.offers : []; card.choices = p.choices || undefined;
+          card.noneUsable = p.none_usable || undefined;
           if (Number.isFinite(p.resets_at_ms)) card.resetsAt = p.resets_at_ms;
           if (p.resets_text) card.resetsText = String(p.resets_text);
           this.limitCard = card;

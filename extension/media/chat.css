@@ -185,6 +185,9 @@ pre.code.error { color: var(--ov-failed); }
 .split-btn > .btn:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .split-btn > .btn + .btn { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: 1px solid var(--ov-border); padding: 0 6px; }
 .limit-none { color: var(--ov-muted); font-size: var(--ov-font-sm); }
+/* No account can take the agent: what the owner can do, and a button for each. */
+.none-usable { display: flex; flex-direction: column; gap: var(--ov-space-1); }
+.none-usable-words { color: var(--ov-text); }
 .limit-scheduled { font-size: var(--ov-font-sm); color: var(--ov-muted); }
 /* A new worktree's setup (its files from .worktreeinclude, then the repository's setup command). */
 .sys.worktree-setup .setup-head { display: flex; align-items: flex-start; gap: 6px; min-width: 0; }

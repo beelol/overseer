@@ -206,6 +206,8 @@ body[data-voice="on"] .view-composer .hero-mark, body[data-voice="on"] .view-com
 /* A started card's actions: "Ask Overseer instead" on the left, View at the bottom right. */
 .home-card .card-actions { display: flex; align-items: center; justify-content: space-between; gap: var(--ov-space-2); margin-top: 4px; }
 .home-card .card-actions .link { margin-top: 0; }
+.home-card .none-usable-words { color: var(--ov-text); }
+.home-card .none-usable-fixes { justify-content: flex-start; flex-wrap: wrap; }
 .home-card .card-view { margin-left: auto; flex: none; }
 .home-card .sign-in-again { margin-top: var(--ov-space-2, 6px); align-self: flex-start; }
 .req-stage-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

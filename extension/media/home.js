@@ -271,6 +271,7 @@
         const actions = el('div', 'card-actions'); actions.append(b, view);
         r.append(actions);
       }
+      if (kind === 'trouble') noneUsable(r, c);
       if (kind === 'conflict') ui.conflictActions(r, c, post);
       // Overseer's account can't be used (AC-323): a link to its setting, and Retry once it can.
       if (kind === 'account_refused') {
@@ -294,6 +295,24 @@
         r.append(b);
       }
       return r;
+    }
+
+    /** An agent in trouble that no account can take: what the owner can do, and a button for each. */
+    function noneUsable(r, c) {
+      const none = window.AccountGroupsText && window.AccountGroupsText.noneUsable(c.none_usable);
+      if (!none) return;
+      r.classList.add('none-usable');
+      r.append(el('div', 'card-detail none-usable-words', none.words));
+      const actions = el('div', 'card-actions none-usable-fixes'); actions.setAttribute('role', 'group'); actions.setAttribute('aria-label', 'What you can do');
+      for (const fix of none.fixes) {
+        const b = el('button', 'btn sm none-usable-fix', fix.label); b.type = 'button'; b.dataset.fix = `${fix.kind}:${fix.id}`;
+        b.addEventListener('click', e => {
+          e.stopPropagation(); b.disabled = true;
+          post(fix.kind === 'sign_in' ? { type: 'overseerSignIn', profileId: fix.id } : { type: 'accountEnabled', kind: fix.kind, id: fix.id, enabled: true });
+        });
+        actions.append(b);
+      }
+      if (actions.children.length) r.append(actions);
     }
 
     function noticeCard(c, kind) {

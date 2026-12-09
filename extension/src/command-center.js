@@ -52,7 +52,8 @@ class CommandCenter {
       // Home's conversation (AC-182): what the daemon's session gained.
       if (['overseer_message', 'proposal', 'proposal_answered', 'overseer_level', 'overseer_session', 'client_preferences'].includes(event.kind)) this.pushOverseer();
       // A card's rows advance on its agents' turns, and a request's stage on their status (AC-228).
-      else if (['turn_started', 'turn_done', 'queued', 'status', 'permission', 'permission_answered', 'task_created', 'pending_request', 'pending_request_changed'].includes(event.kind)) this.pushOverseerSoon();
+      // A trouble card's offers are made again when the accounts change (`trouble`).
+      else if (['turn_started', 'turn_done', 'queued', 'status', 'permission', 'permission_answered', 'task_created', 'pending_request', 'pending_request_changed', 'trouble'].includes(event.kind)) this.pushOverseerSoon();
     });
     // Overseer's reply while it is written (three dots, then the words as they come).
     this.client.on('overseer_partial', partial => this.panel?.webview.postMessage({ type: 'overseerPartial', partial }));
@@ -226,6 +227,12 @@ class CommandCenter {
       if (m.type === 'agentSurfaces') { await this.handlers.surfaces?.show(this.panel, m.runIds, m.states); return; }
       if (m.type === 'agentSurfaceRetry') { await this.handlers.surfaces?.retry(m); return; }
       if (m.type === 'agentSurfaceAction') { await this.handlers.surfaces?.receive(m); return; }
+    }
+    // A trouble card's "Turn on" in Overseer chat (an agent's own chat names its run): the Accounts view's switch.
+    if (m.type === 'accountEnabled' && !m.runId) {
+      if (restricted()) throw new Error('Trust this workspace to change accounts.');
+      await this.client.request(m.kind === 'group' ? 'account_group.set_enabled' : 'account.set_enabled', { id: String(m.id || ''), enabled: m.enabled === true });
+      await this.model.refresh(); await this.pushOverseer(); return;
     }
     switch (m.type) {
       // Opening home is a visit: what happened while the owner was away leads (AC-253).

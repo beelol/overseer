@@ -329,7 +329,9 @@ async function handleRunMessage({ client, model, steering }, runId, message, rep
     case 'raw': reply({ type: 'raw', raw: await client.request('run.raw_output', { run_id: runId, max_bytes: 512 * 1024 }) }); return true;
     case 'signIn': {
       const run = model.rootRun(model.run(runId) || {}) || model.run(runId);
-      const profile = run?.profile_id && model.profile(run.profile_id);
+      // An account the card names (no account can take the agent), else the agent's own.
+      const named = typeof message.profileId === 'string' && message.profileId ? model.profile(message.profileId) : undefined;
+      const profile = named || (run?.profile_id && model.profile(run.profile_id));
       if (!profile) throw new Error('This agent has no account to sign in.');
       await vscode.commands.executeCommand('overseer.signIn', { profile });
       return true;

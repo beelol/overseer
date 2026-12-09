@@ -215,6 +215,18 @@
     };
   }
   /**
+   * No account can take an agent (the daemon's `none_usable`): its words, and one button for each
+   * thing the owner can do about it (turn a group or an account on, sign in).
+   */
+  function noneUsable(none) {
+    if (!none || typeof none !== 'object') return undefined;
+    const known = { turn_on_group: 'group', turn_on_account: 'account', sign_in: 'sign_in' };
+    const fixes = (Array.isArray(none.fixes) ? none.fixes : [])
+      .filter(f => f && known[f.fix] && f.name && (f.group_id || f.profile_id))
+      .map(f => ({ kind: known[f.fix], id: String(f.group_id || f.profile_id), label: f.fix === 'sign_in' ? `Sign in to ${f.name}` : `Turn on ${f.name}` }));
+    return { words: String(none.words || 'No other account can take this agent right now.'), fixes };
+  }
+  /**
    * An agent's account picker (AC-315), from its account menu (run-feed.js accountMenuFor): one
    * list, every group and account as the Accounts view lists them. A checkbox is the group's or
    * the account's own switch; an account that is on and signed in can be picked, and any other
@@ -249,11 +261,13 @@
       case 'account_group_off': return d.group ? `${d.group} is off` : 'Its group is off';
       case 'account_off': return d.account ? `${d.account} is turned off` : 'That account is turned off';
       case 'account_signed_out': return d.account ? `${d.account} is not signed in` : NOT_SIGNED_IN;
+      case 'agent_tool_not_installed': return d.account ? `${d.account}'s tool is not installed on this Mac` : 'Its tool is not installed on this Mac';
+      case 'account_other_group': return d.account && d.group ? `${d.account} is in ${d.group}, another group than this agent's. Ask for it yourself to move the agent there.` : 'That account is in another group than this agent\'s';
       case 'account_unavailable': return 'That account was removed from Overseer';
       case 'agent_working': return 'This agent is still working. Stop it first.';
       case 'not_your_agent': return 'This agent\'s account can\'t be changed here';
       default: return 'Overseer could not switch this agent\'s account';
     }
   }
-  return { NOT_SIGNED_IN, tree, treeRows, switcherRows, switched, switchRefusal, accountDescription, limitChoices, noneFreeWords, PROVIDER_SHORT, shown, prefixed, startedOn, useLabel, useMenuRows, moveConfirm, statusItem, statusLine, unusable, groupOf, taskLabel, nameProblem, notDeletable, nothingUsable };
+  return { NOT_SIGNED_IN, tree, treeRows, switcherRows, switched, switchRefusal, accountDescription, limitChoices, noneFreeWords, noneUsable, PROVIDER_SHORT, shown, prefixed, startedOn, useLabel, useMenuRows, moveConfirm, statusItem, statusLine, unusable, groupOf, taskLabel, nameProblem, notDeletable, nothingUsable };
 });
