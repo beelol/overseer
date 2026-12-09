@@ -11,8 +11,10 @@ const path = require('path');
 
 const root = path.resolve(__dirname, '../..');
 const FOLDERS = ['extension/src', 'extension/media', 'extension/branch-diff'];
+// Not the app's sources: vendored code, installed packages and build output.
+const SKIPPED = new Set(['vendor', 'node_modules', 'dist']);
 const walk = dir => fs.readdirSync(dir, { withFileTypes: true }).flatMap(e => e.isDirectory()
-  ? (e.name === 'vendor' ? [] : walk(path.join(dir, e.name))) : e.name.endsWith('.js') ? [path.join(dir, e.name)] : []);
+  ? (SKIPPED.has(e.name) ? [] : walk(path.join(dir, e.name))) : e.name.endsWith('.js') ? [path.join(dir, e.name)] : []);
 
 /** { "<file> <api>[ modal]": count } for every call in the app's sources. */
 function calls() {
