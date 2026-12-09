@@ -75,8 +75,7 @@ if (args[0] === 'auth') {
       fs.writeFileSync(file, JSON.stringify({ email: a.email, plan: a.plan }));
       console.log(`Login successful (fixture account ${a.name}).`);
     };
-    // $FIXTURE_CLAUDE_LOGIN_WAITS: the sign-in waits at its prompt, as Claude Code's does while the
-    // person signs in on its browser page (its own words, with a made-up link), until a code is pasted.
+    // $FIXTURE_CLAUDE_LOGIN_WAITS: the four lines Claude Code's `auth login` prints while it waits (copied from the real tool on the owner's Mac; the link is an example).
     if (process.env.FIXTURE_CLAUDE_LOGIN_WAITS) {
       process.stdout.write("Opening browser to sign in…\nIf the browser didn't open, visit:\nhttps://claude.example.invalid/oauth/authorize?code=true\nPaste code here if prompted > ");
       require('readline').createInterface({ input: process.stdin }).once('line', () => { signIn(); process.exit(0); });
