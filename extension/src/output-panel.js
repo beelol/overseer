@@ -25,7 +25,8 @@ class OutputPanels {
     const msg = runMessage(this.model, runId, this.steering);
     if (!msg) return;
     entry.feed.refreshDescendants();
-    entry.panel.title = msg.run.title.slice(0, 40) || 'Agent';
+    // The Agent view keeps its own title when it shows the chat under a banner.
+    if (!entry.keepsTitle) entry.panel.title = msg.run.title.slice(0, 40) || 'Agent';
     entry.panel.webview.postMessage({ type: 'run', ...msg });
   }
 
@@ -91,7 +92,7 @@ class OutputPanels {
   /** The agent's chat in `panel`, under `banner` when given. The entry's dispose() takes the chat out again. */
   async attach(runId, panel, { banner } = {}) {
     const feed = new RunFeed(this.client, this.model, m => panel.webview.postMessage(m), { thread: true });
-    const entry = { panel, feed };
+    const entry = { panel, feed, keepsTitle: !!banner };
     this.panels.set(runId, entry);
     // A panel view (Talk to Overseer) has no tab icon.
     if (!('onDidChangeVisibility' in panel)) panel.iconPath = vscode.Uri.joinPath(this.context.extensionUri, 'media', 'overseer-logo.png');

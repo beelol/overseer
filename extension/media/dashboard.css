@@ -332,6 +332,8 @@ body:not([data-conversation="1"]) .home-foot-tools { display: none; }
 .agent-grid-tile-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto auto; grid-template-areas: "mark name voice expand pin" ". detail detail detail detail"; align-items: center; flex: none; column-gap: var(--ov-space-2); row-gap: var(--ov-space-1); padding: var(--ov-space-1) var(--ov-space-2); border-bottom: 1px solid var(--ov-border); }
 .agent-grid-harness { grid-area: mark; display: flex; align-items: center; }
 .agent-grid-tile-head strong { grid-area: name; min-width: 0; }
+/* A plain problem is said in full. */
+.agent-grid-tile[data-problem="plain"] .agent-grid-detail { white-space: normal; }
 .agent-grid-tile-head .tile-voice { grid-area: voice; }
 .agent-grid-expand { grid-area: expand; }
 .agent-grid-pin { grid-area: pin; }
