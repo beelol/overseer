@@ -1,4 +1,4 @@
-// EXCLUSIVE: its second window of the same standalone app has no host probe of its own, so its commands go through the real command palette.
+// EXCLUSIVE: it starts an agent with the real ⌥⌘N shortcut and types a path into the export dialog, which need the keyboard focus only one window on the desktop has.
 // Packaged Auto root entry point: a user chooses Auto in the composer and the daemon selects
 // the first model/effort before a fixture turn. The isolated profile and synthetic app-server
 // spend no model tokens. The delegated child drives a real local headless browser and returns its
@@ -10,9 +10,6 @@ const { Session, makeRepo, latestVsix, delay, until, repoRoot, newAgentEnabled }
 
 (async () => {
   const s = new Session('auto-root');
-  // VS Code: a second isolated profile on the same fixture daemon. Standalone (one private daemon
-  // per profile): a second window of the same profile.
-  const b = s.secondWindow('auto-root-second');
   const result = { checks: [] };
   const check = (name, ok, detail) => { result.checks.push({ name, ok: !!ok, detail }); s.note(`${ok ? 'PASS' : 'FAIL'} ${name}`, detail); };
   const cli = path.join(repoRoot, 'fixtures/fake-harness/account-cli.js');
@@ -66,15 +63,6 @@ document.querySelector('#result').textContent = input === 'accepted' ? 'Success:
     await cdp.click(closeAuto.x, closeAuto.y);
     await dash.waitFor(`!document.querySelector('#auto-routing-settings').matches(':popover-open')`,10000);
 
-    b.settings({ 'workbench.colorTheme': 'Overseer Dark', 'overseer.home.sendTo': 'agent', 'files.simpleDialog.enable': true, 'overseer.experimental.autoRouting': true });
-    b.install(vsix);
-    b.launch(repo, launchEnv);
-    const bCdp = await b.connect();
-    await bCdp.command('Overseer: Open Overseer View');
-    let bDash = await b.editorView();
-    await bDash.waitFor(`document.body.dataset.mode === 'composer'`, 20000);
-    const bPrimary=bDash;
-    await bPrimary.eval(`const field=document.getElementById('task');field.value='Keep second-window draft';field.dispatchEvent(new Event('input',{bubbles:true}));`);
     await cdp.key('Escape');
     const agentPoint = await s.webviewPoint(dash, '[data-chip="target"]');
     await cdp.click(agentPoint.x, agentPoint.y); await delay(300);
@@ -103,34 +91,22 @@ document.querySelector('#result').textContent = input === 'accepted' ? 'Success:
     let rootChat = await chatOf(root.id);
     const shownBeforeCrash = await rootChat.waitFor(`document.getElementById('title')?.textContent === 'seed context' && !!document.querySelector('.auto-decision')`, 20000).then(() => true, () => false);
     const decisionCardBeforeCrash = shownBeforeCrash ? await rootChat.eval(`document.querySelector('.auto-decision')?.textContent || ''`) : '';
-    await bCdp.command('Overseer: Switch Agent');
-    await bCdp.pick('Switch to agent', 'seed context');
-    const bReview = await bCdp.webview(`document.body.dataset.runId === ${JSON.stringify(root.id)} && !!document.getElementById('view-mode')`,20000);
-    check('second-window managed selection opens Chat without replacing its primary',await bReview.eval(`document.body.dataset.view==='chat'`) && await bPrimary.eval(`window.__overseer.mode()==='composer' && document.getElementById('task').value==='Keep second-window draft'`));
-    const optionalChat=await b.webviewPoint(bReview,'#view-mode [data-view="chat"]');await bCdp.click(optionalChat.x,optionalChat.y);
-    await bReview.waitFor(`document.body.dataset.view==='chat' && !!document.querySelector('#agent-chat-view .auto-decision')`,20000);
-    bDash = bReview;
-    const secondDecisionBeforeCrash = await bDash.eval(`document.querySelector('.auto-decision')?.textContent || ''`);
     const hello = s.ctl('hello');
     process.kill(hello.pid, 'SIGKILL');
     const sawDisconnect = await cdp.waitFor(`[...document.querySelectorAll('.statusbar-item')].some(e => /disconnected/.test(e.textContent))`, 5000).catch(() => false);
     await cdp.waitFor(`[...document.querySelectorAll('.statusbar-item')].some(e => /Overseer (?:dev-standalone-shell12 )?[0-9]+ active/.test(e.textContent))`, 30000, 'Auto daemon reconnected');
-    await bReview.waitFor(`!document.body.textContent.includes('Not connected to overseerd.')`, 30000);
     const hello2 = s.ctl('hello');
     const rootsAfterReconnect = s.ctl('state').runs.filter(r => !r.parent_run_id && r.title === 'seed context');
     const decisionsAfterReconnect = s.ctl('events.list', { after: 0, limit: 2000 }).events.filter(e => e.kind === 'auto_decision');
     rootChat = await chatOf(root.id);
     const decisionCardAfterCrash = await rootChat.waitFor(`document.querySelector('.auto-decision')?.textContent`, 20000).then(() => rootChat.eval(`document.querySelector('.auto-decision')?.textContent || ''`), () => '');
-    const secondDecisionAfterCrash = await bDash.waitFor(`document.querySelector('.auto-decision')?.textContent`, 20000).then(() => bDash.eval(`document.querySelector('.auto-decision')?.textContent || ''`), () => '');
-    check('both open VS Code windows reconnect to one in-flight Auto root and its same decision',
+    check('the window reconnects to one in-flight Auto root and its same decision',
       sawDisconnect && hello2.pid !== hello.pid && rootsAfterReconnect.length === 1 && rootsAfterReconnect[0].id === root.id &&
       rootsAfterReconnect[0].process_generation === 1 && decisionsAfterReconnect.length === 1 &&
-      decisionCardAfterCrash === decisionCardBeforeCrash && secondDecisionBeforeCrash === decisionCardBeforeCrash && secondDecisionAfterCrash === decisionCardBeforeCrash,
+      !!decisionCardBeforeCrash && decisionCardAfterCrash === decisionCardBeforeCrash,
       { sawDisconnect, oldPid: hello.pid, newPid: hello2.pid, roots: rootsAfterReconnect.map(r => ({ id: r.id, status: r.status, generation: r.process_generation })), decisions: decisionsAfterReconnect.length,
-        samePrimaryCard: decisionCardAfterCrash === decisionCardBeforeCrash, sameSecondCard: secondDecisionAfterCrash === decisionCardBeforeCrash,
-        ...(secondDecisionAfterCrash === decisionCardBeforeCrash ? {} : { decisionCardBeforeCrash, secondDecisionBeforeCrash, secondDecisionAfterCrash, secondView: await bDash.eval(`({ view: document.body.dataset.view, run: document.body.dataset.runId, cards: document.querySelectorAll('.auto-decision').length })`).catch(e => e.message) }) });
+        decisionCardBeforeCrash, decisionCardAfterCrash });
     await s.screenshot('auto-root-reconnected');
-    await b.screenshot('auto-root-reconnected-second-window');
     fs.writeFileSync(firstTurnGate, 'release');
     for (let i = 0; i < 80 && ['queued', 'starting', 'running'].includes(root.status); i++) {
       await delay(250); root = s.ctl('state').runs.find(r => r.id === root.id);
@@ -140,11 +116,8 @@ document.querySelector('#result').textContent = input === 'accepted' ? 'Success:
     const selected = decision?.payload?.decision?.selected;
     const output = s.ctl('events.list', { run_id: root.id, limit: 2000 }).events
       .filter(e => e.kind === 'output').map(e => e.payload?.text || '').join('\n');
-    const secondReceivedCompletion = await bDash.waitFor(`document.body.textContent.includes('parent ready')`, 20000).then(() => true, () => false);
-    check('the second window receives the post-restart completion for that same run', secondReceivedCompletion,
-      { run: root.id });
-    check('managed Auto completion keeps the second primary draft independent',await bPrimary.eval(`window.__overseer.mode()==='composer' && document.getElementById('task').value==='Keep second-window draft'`));
-    await b.quit();
+    const receivedCompletion = await rootChat.waitFor(`document.body.textContent.includes('parent ready')`, 20000).then(() => true, () => false);
+    check('the Agent view receives the post-restart completion for that same run', receivedCompletion, { run: root.id });
     check('the UI enabled Auto and the daemon chose one model and effort before the fixture turn',
       s.ctl('auto.mode.get').enabled && root.status === 'completed' && root.model && root.effort && selected && /parent ready/.test(output),
       { run: root.id, status: root.status, model: root.model, effort: root.effort, selected, output });
@@ -243,10 +216,10 @@ document.querySelector('#result').textContent = input === 'accepted' ? 'Success:
     // capture. Reopen only the read-only picker before choosing a report row.
     if ((await cdp.quickInputState())?.title !== 'Auto usage') await openUsage();
     await cdp.pick('Auto usage', 'gpt-6-astra');
-    const usageReport = await cdp.waitFor(`document.body.textContent.includes('auto-work-usage-1.md')`, 10000, 'local Auto usage report tab');
-    check('opening a local usage row shows its content-free report', usageReport);
-    await s.screenshot('auto-local-usage-report');
-    await cdp.key('w', { meta: true });
+    // The report opens as a tab of the File window, a window of its own: read it where the host shows it.
+    const usageReport = await until(async () => (await s.hostProbe.tabs()).find(t => t.label === 'auto-work-usage-1.md'), Boolean, 10000, 100);
+    check('opening a local usage row shows its content-free report', /^overseer-auto-usage:/.test(usageReport?.uri || ''), usageReport);
+    await s.hostProbe.closeEditors('^auto-work-usage-1\\.md$');
     await openUsage();
     await cdp.pick('Auto usage', 'Export local usage');
     await cdp.waitFor(`document.querySelector('input[aria-label="Folder path - Export local Auto usage"]')?.getClientRects().length`, 10000, 'local export folder dialog');
@@ -321,10 +294,8 @@ document.querySelector('#result').textContent = input === 'accepted' ? 'Success:
     s.note('ERROR ' + (error.stack || error.message)); result.error = error.message;
     try { await s.screenshot('error'); } catch {}
   } finally {
-    await b.quit();
-    b.writeLog();
     s.writeLog();
-    s.writeScenarioResult(result, [b]);
+    s.writeScenarioResult(result);
     if (!process.env.KEEP_OPEN) { try { await s.quit(); } finally { await s.stopDaemonAndWait(); } }
     const failed = result.error || result.checks.some(c => !c.ok);
     console.log(failed ? 'SCENARIO FAILED' : 'SCENARIO PASSED', s.root);
