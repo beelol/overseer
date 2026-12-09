@@ -152,9 +152,9 @@ const AUDIT = `(() => { const bad = []; for (const e of document.querySelectorAl
 
     // Open Agent Chat explicitly, then use Enter to send a follow-up.
     fs.writeFileSync(modeFile, 'echo');
-    // Leave the webview by keyboard before invoking the workbench palette.
+    // Leave the webview by keyboard before invoking the workbench palette. Tab, never Shift+Tab: in an agent's reply box that is the permission-mode key.
     const inWorkbench = () => cdp.evalWorkbench("!!document.activeElement && !['IFRAME', 'BODY'].includes(document.activeElement.tagName)");
-    for (let i = 0; i < 120 && !await inWorkbench(); i++) await cdp.key('Tab', { shift: true });
+    for (let i = 0; i < 120 && !await inWorkbench(); i++) await cdp.key('Tab');
     if (!await inWorkbench()) throw new Error('Keyboard focus did not return to the VS Code workbench');
     await palette('Overseer: Switch Agent');
     await cdp.waitQuickTitle('Switch to agent');
@@ -166,9 +166,9 @@ const AUDIT = `(() => { const bad = []; for (const e of document.querySelectorAl
     const chat = await cdp.webview(`document.body.dataset.embedded !== 'true' &&
       document.body.dataset.runId === ${JSON.stringify(created.id)} &&
       document.body.dataset.rendererState === 'ready' && document.body.dataset.view === 'chat'`, 20000);
-    const tabTo = async (predicate, label, { reverse = false } = {}) => {
+    const tabTo = async (predicate, label) => {
       const trail = [];
-      for (let i = 0; i < 30; i++) {
+      for (let i = 0; i < 120; i++) {
         // `tab`: the view's own tab button. The page's body carries data-view too (the open view, Chat
         // since 5b7519330), so the body must not count as the Chat tab.
         const focus = await chat.eval(`({ id: document.activeElement?.id, view: document.activeElement?.dataset.view, tab: !!document.activeElement?.closest('#view-mode'), hasFocus: document.hasFocus() })`);
@@ -178,7 +178,7 @@ const AUDIT = `(() => { const bad = []; for (const e of document.querySelectorAl
           group: document.activeElement?.closest('.editor-group-container')?.getAttribute('aria-label'),
         })`);
         trail.push({ focus, workbench });
-        await cdp.key('Tab', { shift: reverse });
+        await cdp.key('Tab');
       }
       throw new Error('Keyboard focus did not reach ' + label + ': ' + JSON.stringify(trail));
     };
@@ -193,7 +193,8 @@ const AUDIT = `(() => { const bad = []; for (const e of document.querySelectorAl
         await palette('View: Focus Active Editor Group');
       }
     }
-    await tabTo(focus => focus.tab && focus.view === 'chat', 'Agent Chat tab', { reverse: true });
+    // Forward from the reply box: Tab goes on through the window and comes round to the view's tabs.
+    await tabTo(focus => focus.tab && focus.view === 'chat', 'Agent Chat tab');
     await cdp.key('Enter');
     await chat.waitFor("document.body.dataset.view === 'chat'", 5000, 'Agent Chat opened by keyboard');
     await tabTo(focus => focus.id === 'prompt', 'Agent Chat composer');
