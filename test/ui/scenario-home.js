@@ -151,18 +151,17 @@ const { initialSettings, runSettings } = require('./settings-qualification');
     if (!answered(settled)) throw Error('Overseer did not answer the named-agent message');
     for (const p of settled.proposals) s.ctl('overseer.answer', { id: p.id, yes: false, surface: 'ctl', by: 'owner' });
 
-    // Corrections: Start as an agent from an owner message; Ask Overseer instead from a started card.
-    const lastOwner = s.ctl('overseer.session').messages.filter(m => m.source === 'owner').pop();
-    await home.eval(`document.querySelector('#home-conv [data-id="${lastOwner.id}"]')?.scrollIntoView({ block: 'center' })`); await delay(300);
+    // Nothing under the owner's words starts an agent from them; a second agent for the card rows below.
+    const links = await home.eval(`[...document.querySelectorAll('#home-conv .home-msg.from-owner button')].filter(b => !b.hidden).map(b => b.textContent.trim())`);
+    check("the owner's messages carry no link under them", !links.length && !/Start as an agent/.test(await home.eval(`document.querySelector('#home-conv').innerText`)), links);
     fs.writeFileSync(modeFile, 'echo');
-    const before = runs().length;
     await focusTask();
-    await tabTo(home, `a.dataset.action === 'start-as-agent' && a.closest('[data-id]')?.dataset.id === ${JSON.stringify(lastOwner.id)}`, { back: true });
-    await cdp.key('Enter');
+    await cdp.type('add a changelog for the docs'); await delay(200); await cdp.key('Enter');
     let corrected;
     for (let i = 0; i < 60 && !(corrected = runs().find(r => /add a changelog/.test(r.title))); i++) await delay(250);
-    check('*Start as an agent* starts one from a message sent to Overseer', !!corrected && runs().length === before + 1, { corrected: corrected?.id });
-    for (let i = 0; i < 60 && corrected && runs().find(r => r.id === corrected.id).status !== 'completed'; i++) await delay(250);
+    if (!corrected) throw Error('the changelog agent did not start');
+    for (let i = 0; i < 60 && runs().find(r => r.id === corrected.id).status !== 'completed'; i++) await delay(250);
+    await s.agentView(corrected.id);
     await goHome();
     // An agent started by mistake: Ask Overseer instead stops it, removes its untouched worktree, and puts the words back for Overseer.
     await focusTask();

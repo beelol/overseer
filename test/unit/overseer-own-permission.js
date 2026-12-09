@@ -1,5 +1,5 @@
 // The owner's report, as home renders it (no VS Code, no daemon): Overseer's own run
-// asked to use Glob outside its scratch folder and the chat said "Overseer is still thinking" with
+// asked to use Glob outside its scratch folder and the chat showed only
 // the typing dots for 19 minutes, with no card to answer.
 //   - a permission Overseer's run waits on is a card with the agents' choices (Allow, Allow for
 //     this session when offered, Deny), answered through the same path;
@@ -21,9 +21,9 @@ try {
   const base = { id: 'os-1', run_id: 'r-ov', level: 'ask_first', proposals: [], cards: [], messages: [owner] };
   const stage = () => $('.home-msg[data-id="m-1"] .req-stage');
 
-  // Working: thinking, with the dots.
+  // Working: the dots, and no line under the request.
   home.session({ ...base, run_status: 'running', waiting_on: null, quiet: null });
-  assert.equal(stage().dataset.stage, 'thinking');
+  assert.equal(stage().hidden, true);
   assert.ok($('.home-typing'), 'the dots while Overseer works');
 
   // Its run asks to use Glob outside its folder (a typed native request).
@@ -32,7 +32,6 @@ try {
   home.session({ ...base, run_status: 'waiting_for_user', waiting_on, quiet: null });
   assert.equal(stage().textContent, 'Waiting for your permission: Glob */package.json', 'says what it waits on');
   assert.equal(stage().dataset.stage, 'waiting');
-  assert.notEqual(stage().textContent, 'Overseer is still thinking');
   assert.equal($('.home-typing'), null, 'the dots stop');
   assert.match($('#home-progress').textContent, /Waiting for your permission: Glob \*\/package\.json/);
   const card = $('.home-own-request');
@@ -46,7 +45,8 @@ try {
   // Answered: the card goes and Overseer works again.
   home.session({ ...base, run_status: 'running', waiting_on: null, quiet: null });
   assert.equal($('.home-own-request'), null, 'the card goes once answered');
-  assert.equal(stage().dataset.stage, 'thinking');
+  assert.equal(stage().hidden, true);
+  assert.ok($('.home-typing'), 'the dots again');
 
   // The boolean transport: the agents' Allow once / Allow for this session / Deny buttons.
   home.session({ ...base, run_status: 'waiting_for_user', quiet: null, waiting_on: { kind: 'permission', typed: false, run_id: 'r-ov', request_id: 'perm-9', tool: 'Bash', target: 'ls ~/projects', always: { label: 'ls' } } });

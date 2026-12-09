@@ -28,7 +28,7 @@
 
   function create(host, { post, agents = () => [], draft = '', onDraft = () => {}, targetState, onTarget = () => {} }) {
     // AC-236: home talks to Overseer first. `remembered` is the owner's choice (overseer.home.sendTo);
-    // New Agent and "Start as an agent" send one task straight to a new agent without changing it.
+    // New Agent sends one task straight to a new agent without changing it.
     let data, form = {}, starting = false, requested = false, remembered = 'overseer', target = 'overseer', explicit = false;
     // A restored draft keeps its destination; legacy drafts use the first configured default.
     let targetInitialized = !!targetState && ['agent', 'overseer'].includes(targetState.target) && typeof targetState.explicit === 'boolean';
@@ -800,8 +800,6 @@
       } },
       mentionFiles(m) { tools.files(m); },
       slashCommands(m) { slash.setDescribed(m); },
-      /** Starts an agent from words that went to Overseer by mistake (AC-182's correction). */
-      startWith(text) { targetInitialized = true; target = 'agent'; task.value = text; grow(); render(); go(); },
       /** Where Enter sends this time (New Agent: straight to a new agent), not remembered. */
       setTarget(t) { explicit = true; setTarget(t); requestFocus(); },
       /** Puts words back in the composer for Overseer (after an agent was started by mistake).

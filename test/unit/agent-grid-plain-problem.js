@@ -8,7 +8,7 @@ w.crossOriginIsolated = false;
 let saved = {};
 w.acquireVsCodeApi = () => ({ getState: () => saved, setState: value => { saved = { ...value }; }, postMessage() {} });
 w.OverseerChat = class { constructor() { this.prompt = w.document.createElement('textarea'); } state() { return {}; } };
-w.OverseerComposer = { create: () => ({ open() {}, onState() {}, startWith() {} }) };
+w.OverseerComposer = { create: () => ({ open() {}, onState() {} }) };
 w.OverseerHome = { create: () => ({ current: {}, state() {} }) };
 for (const file of ['ui.js', 'agent-grid-state.js', 'agent-grid.js', 'dashboard.js']) w.eval(fs.readFileSync(path.join(__dirname, '../../extension/media', file), 'utf8'));
 const send = data => w.dispatchEvent(new w.MessageEvent('message', { data }));
