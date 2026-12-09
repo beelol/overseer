@@ -25,7 +25,8 @@ const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
     await s.openOverseerView();
     // The Accounts side bar is the one accounts tree, a webview view.
     const af = await s.accountsView(30000);
-    const accountRow = name => af.eval(`(() => { const r = [...document.querySelectorAll('#accounts .atree-row.atree-account')].find(r => (r.querySelector('.atree-label')?.textContent || '').trim() === ${JSON.stringify(name)}); return r ? (r.querySelector('.atree-desc')?.textContent || '') : null; })()`);
+    // What the account's row says after its label: its plan chip, its words, its email.
+    const accountRow = name => af.eval(`(() => { const r = [...document.querySelectorAll('#accounts .atree-row.atree-account')].find(r => (r.querySelector('.atree-label')?.textContent || '').trim() === ${JSON.stringify(name)}); return r ? ['.plan-tag', '.atree-desc', '.account-email'].map(q => (r.querySelector(q)?.textContent || '').trim()).filter(Boolean).join(' ') : null; })()`);
     // Adding an account and its sign-in window closing both refresh Accounts themselves. Observe
     // that real flow instead of opening a command palette over the full form on every poll.
     const refreshUntil = async (name, re) => { let last; for (let i = 0; i < 20; i++) { last = await accountRow(name); if (re.test(last || '')) return last; await delay(1000); } return last; };
@@ -50,8 +51,8 @@ const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
     fs.writeFileSync(next, 'claudia:max');
     await cdp.command('Overseer: Sign In');
     await cdp.pick('', 'Claude work');
-    const signed = await refreshUntil('Claude work', /^Max · cla…@example\.invalid/);
-    check('sign in through the UI', /^Max · cla…@example\.invalid/.test(signed || ''), signed);
+    const signed = await refreshUntil('Claude work', /^Max cla…@example\.invalid/);
+    check('sign in through the UI', /^Max cla…@example\.invalid/.test(signed || ''), signed);
     const profile = s.ctl('profile.list').find(p => p.name === 'Claude work');
     const created = s.ctl('task.create', { repo, harness: 'claude', profile_id: profile.id, prompt: 'say hello', title: 'signin run' });
     const runState = id => s.ctl('state').runs.find(r => r.id === id);
@@ -78,11 +79,11 @@ const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
     fs.writeFileSync(next, 'claudia-again:max');
     await conv.eval(`document.querySelector('#agent-chat-view #conv .sign-in-again').id = 'again'`);
     const p = await s.webviewPoint(conv, '#agent-chat-view #again'); await cdp.click(p.x, p.y);
-    const again = await refreshUntil('Claude work', /^Max · cla…@example\.invalid/);
+    const again = await refreshUntil('Claude work', /^Max cla…@example\.invalid/);
     s.ctl('run.follow_up', { run_id: created.run.id, prompt: 'after re-sign-in' });
     const ok = await waitDone(created.run.id);
     const hello = s.ctl('events.list', { run_id: created.run.id, limit: 5000 }).events.filter(e => e.kind === 'output' && /hello from/.test(e.payload.text || '')).map(e => e.payload.text);
-    check('"Sign in again" reauthenticates only that account and the follow-up then succeeds', /^Max · cla…@example\.invalid/.test(again || '') && ok.status === 'completed' && hello.some(t => t.includes('claudia-again')), { again, status: ok.status, hello });
+    check('"Sign in again" reauthenticates only that account and the follow-up then succeeds', /^Max cla…@example\.invalid/.test(again || '') && ok.status === 'completed' && hello.some(t => t.includes('claudia-again')), { again, status: ok.status, hello });
     await s.screenshot('after-resign-in');
   } catch (error) {
     s.note('ERROR ' + (error.stack || error.message)); result.error = error.message;

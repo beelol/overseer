@@ -15,7 +15,7 @@ const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
   const result = { checks: [] };
   const check = (name, ok, detail) => { result.checks.push({ name, ok: !!ok, detail }); s.note(`${ok ? 'PASS' : 'FAIL'} ${name}`, detail); };
   const cli = path.join(repoRoot, 'fixtures/fake-harness/account-cli.js');
-  // Signed-in accounts show their plan and their shortened email ("Team · wor…@example.invalid", AC-235).
+  // Signed-in accounts show their plan as a chip, then their shortened email ("Team", "wor…@example.invalid", AC-235).
   const SIGNED_IN = /…?@example\.invalid/;
   const sys = path.join(s.root, 'desktop-home');
   const next = path.join(s.root, 'next-login');
@@ -39,11 +39,11 @@ const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
     // The Accounts side bar is the one accounts tree, a webview view.
     const af = await s.accountsView(30000);
     const rows = () => af.eval(`[...document.querySelectorAll('#accounts .atree-row')].map(r => (r.querySelector('.atree-label')?.textContent || '').trim() + ' ' + (r.querySelector('.atree-desc')?.textContent || '').trim())`);
-    // An account row by name, optionally within a provider (both of this computer's sign-ins read DESK).
-    const accountRowProbe = (name, group) => `(() => { let g = ''; for (const r of document.querySelectorAll('#accounts .atree-row')) { const l = (r.querySelector('.atree-label')?.textContent || '').trim(); if (r.classList.contains('atree-provider')) g = l; else if (r.classList.contains('atree-account') && l === ${JSON.stringify(name)} && (!${JSON.stringify(group || '')} || g === ${JSON.stringify(group || '')})) return r.querySelector('.atree-desc')?.textContent || ''; } return null; })()`;
+    // What an account row says after its label (plan chip, words, email), by name, optionally within a provider (both of this computer's sign-ins read DESK).
+    const accountRowProbe = (name, group) => `(() => { let g = ''; for (const r of document.querySelectorAll('#accounts .atree-row')) { const l = (r.querySelector('.atree-label')?.textContent || '').trim(); if (r.classList.contains('atree-provider')) g = l; else if (r.classList.contains('atree-account') && l === ${JSON.stringify(name)} && (!${JSON.stringify(group || '')} || g === ${JSON.stringify(group || '')})) return ['.plan-tag', '.atree-desc', '.account-email'].map(q => (r.querySelector(q)?.textContent || '').trim()).filter(Boolean).join(' '); } return null; })()`;
     const accountRow = (name, group) => af.eval(accountRowProbe(name, group));
     // An account row's tooltip, the same way (the row's own title, or its label's).
-    const accountTitle = (name, group) => af.eval(accountRowProbe(name, group).replace("return r.querySelector('.atree-desc')?.textContent || '';", "return r.title || r.querySelector('.atree-label')?.title || '';"));
+    const accountTitle = (name, group) => af.eval(accountRowProbe(name, group).replace(/return \[.*?\.join\(' '\);/, "return r.title || r.querySelector('.atree-label')?.title || '';"));
     const refresh = () => cdp.command('Overseer: Refresh Account Status');
     const waitAccount = (name, pattern, group) => af.waitFor(`(() => {
       const description = ${accountRowProbe(name, group)};
@@ -102,7 +102,7 @@ const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
     const methods = await (await signInChoice()).eval(`[...document.querySelectorAll('#sign-in-actions button')].map(b => b.textContent)`);
     await choose('/device code/');
     const work1 = await waitAccount('Work ChatGPT', SIGNED_IN);
-    check('OpenAI account added and signed in via the device-code flow (browser flow also offered)', methods.some(m => /browser/.test(m)) && methods.some(m => /device code/.test(m)) && /^Team · wor…@example\.invalid/.test(work1 || ''), { methods, work1 });
+    check('OpenAI account added and signed in via the device-code flow (browser flow also offered)', methods.some(m => /browser/.test(m)) && methods.some(m => /device code/.test(m)) && /^Team wor…@example\.invalid/.test(work1 || ''), { methods, work1 });
     // Anthropic account through the UI.
     fs.writeFileSync(next, 'claudia:max');
     await cdp.command('Overseer: Add Account');
@@ -110,7 +110,7 @@ const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
     await cdp.input('Label for the Anthropic', 'Claude fixed');
     await toastButton('/Created Claude fixed/', 'Sign In');
     const claude1 = await waitAccount('Claude fixed', SIGNED_IN);
-    check('Anthropic account added and signed in through its own flow', /^Max · cla…@example\.invalid/.test(claude1 || ''), claude1);
+    check('Anthropic account added and signed in through its own flow', /^Max cla…@example\.invalid/.test(claude1 || ''), claude1);
     const desk1 = await accountRow(DESK, 'ChatGPT');
     const tips = { codex: await accountTitle(DESK, 'ChatGPT'), claude: await accountTitle(DESK, 'Claude'), work: await accountTitle('Work ChatGPT') };
     check('this computer\'s sign-ins say so in their tooltip; fixed accounts do not', /This computer's sign-in/.test(tips.codex || '') && /This computer's sign-in/.test(tips.claude || '') && !/This computer's sign-in/.test(tips.work || ''), { desk1, work1, tips });
@@ -153,7 +153,7 @@ const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
     await cdp.pick('', 'Work ChatGPT');
     await choose('/browser/');
     const resigned = await waitAccount('Work ChatGPT', SIGNED_IN);
-    check('sign-out and re-sign-in affect only that account', /Not signed in/.test(signedOut || '') && othersAfterOut[0] === claude1 && othersAfterOut[1] === desk2 && /^Plus · wor…@example\.invalid/.test(resigned || '') && resigned !== work1 &&
+    check('sign-out and re-sign-in affect only that account', /Not signed in/.test(signedOut || '') && othersAfterOut[0] === claude1 && othersAfterOut[1] === desk2 && /^Plus wor…@example\.invalid/.test(resigned || '') && resigned !== work1 &&
       (await accountRow('Claude fixed')) === claude1 && (await accountRow(DESK, 'ChatGPT')) === desk2, { signedOut, resigned, othersAfterOut });
 
     // Removal affects only that account.
