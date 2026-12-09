@@ -10,13 +10,14 @@
 //! docs/rfcs/account-groups.md written once:
 //! - start: which account x who starts it (the owner, or Overseer with "Use:" on that group, both
 //!   groups, that single account, or the other group) x group on/off x account on/off;
-//! - loss: an account or its group turned off after a turn x the other group on or off x only the
-//!   other harness's account left on or not x each starting account: the next message moves to an
-//!   account that is on (same provider first, else Codex<->Claude) and the conversation goes on
-//!   there, or fails with the reason and nothing starts;
-//! - limit: a usage limit x who started the task x Continuity x the starting harness x its
-//!   agent's other account on or off: with Continuity on it moves to another account of the same
-//!   agent that is on (never another agent), else it waits;
+//! - loss: an account or its group turned off after a turn x the other group on or off x its own
+//!   group's other account on or off x each starting account: the next message moves to an account
+//!   of its own group that is on (same provider first, else Codex<->Claude) and the conversation
+//!   goes on there; with none in its group it fails with the reason and nothing starts, whatever
+//!   the other group has on;
+//! - limit: a usage limit x who started the task x Continuity x the starting harness x a second
+//!   account of its agent in its own group on or off: with Continuity on it moves to that account
+//!   (never another agent, never another group), else it waits;
 //! - Overseer's own reply: its account x its group on/off x Continuity on/off.
 
 mod common;
@@ -59,16 +60,17 @@ enum Pre { None, GroupOff, AccountOff }
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Loss { AccountOff, GroupOff }
 
-/// The rule, once: a task may use every account that is on, in a group that is on.
+/// The rules, once: an account can be used when it and its group are on, and a move nobody asked
+/// for stays in the group of the account the agent is on.
 struct Oracle { group_on: BTreeMap<bool, bool>, account_on: BTreeMap<Acct, bool> }
 impl Oracle {
     fn all_on() -> Oracle { Oracle { group_on: [(true, true), (false, true)].into(), account_on: ALL.iter().map(|a| (*a, true)).collect() } }
     fn usable(&self, a: Acct) -> bool { self.group_on[&a.work()] && self.account_on[&a] }
-    /// Where a task that lost `from` goes on: same provider first, then the other harness, on
-    /// accounts that are on; empty when none is. The mode is Overseer's on every harness
-    /// (AC-328), so a move never loosens how the task asks and is never held back for it.
+    /// Where a task that lost `from` goes on by itself: same provider first, then the other
+    /// harness, on accounts of its own group that are on; empty when none is. The mode is
+    /// Overseer's on every harness (AC-328), so a move never loosens how the task asks.
     fn next(&self, from: Acct) -> Vec<Acct> {
-        let ok: Vec<Acct> = ALL.iter().copied().filter(|a| *a != from && self.usable(*a)).collect();
+        let ok: Vec<Acct> = ALL.iter().copied().filter(|a| *a != from && a.work() == from.work() && self.usable(*a)).collect();
         let same: Vec<Acct> = ok.iter().copied().filter(|a| a.claude() == from.claude()).collect();
         if same.is_empty() { ok } else { same }
     }
@@ -203,6 +205,15 @@ impl Lab {
             .filter(|e| e["account"] == a.recording()).last().unwrap_or(Value::Null)
     }
     fn mode(&self, a: Acct, mode: &str) { std::fs::write(self.homes[&a].join("mode"), mode).unwrap(); }
+    /// A second account of `a`'s agent in `a`'s own group, answering from the same recording.
+    fn sibling(&self, a: Acct) -> String {
+        let created = self.d.call("account.create", json!({"provider": a.provider(), "name": format!("{} 2", a.label()), "group_id": self.group_id(a.work())}));
+        let home = PathBuf::from(created["account"]["home"].as_str().unwrap()).join(a.folder());
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join("recorded-account.json"), json!({"recording": a.recording()}).to_string()).unwrap();
+        std::fs::write(home.join("mode"), "ok").unwrap();
+        created["account"]["id"].as_str().unwrap().to_string()
+    }
     /// Everything on, every account answering, the settings at their defaults.
     fn reset(&self, continuity: bool) {
         for g in [self.work.as_str(), "personal"] { self.d.call("account_group.set_enabled", json!({"id": g, "enabled": true})); }
@@ -235,6 +246,11 @@ impl Lab {
     fn settled(&self, run: &str) -> Value { self.d.wait_status(run, |s| !["queued", "starting", "running"].contains(&s), 30) }
     fn said(&self, run: &str) -> Vec<String> {
         self.d.events(run).iter().filter(|e| e["kind"] == "output" && e["payload"]["role"] == "assistant").filter_map(|e| e["payload"]["text"].as_str().map(str::to_string)).collect()
+    }
+    /// The last things that happened to a run, for a failed case's line.
+    fn trail(&self, run: &str) -> Vec<String> {
+        let events = self.d.events(run);
+        events.iter().rev().take(8).rev().map(|e| format!("{}:{}", e["kind"].as_str().unwrap_or(""), e["payload"].to_string().chars().take(90).collect::<String>())).collect()
     }
     fn task_runs(&self, task: &Value) -> Vec<Value> { self.d.runs().into_iter().filter(|r| &r["task_id"] == task).collect() }
     /// The run that has the task's work now.
@@ -341,11 +357,11 @@ fn matrix_modes_start_each_harness_with_the_modes_flags() {
     r.finish("mode matrix");
 }
 
-/// Loss: an account or its group off after a turn x the other group on or off x only the other
-/// harness's account left on or not x Continuity x each starting account, in the default mode; and
-/// in every other mode, the move to the other harness (the only account left on) and back. The
-/// next message moves to an account that is on by itself, keeps the mode, and the conversation goes
-/// on there; or it fails with the reason and nothing starts.
+/// Loss: an account or its group off after a turn x the other group on or off x its own group's
+/// other account on or off x Continuity x each starting account, in the default mode; and in every
+/// other mode, the move to the other harness in its group and back. The next message moves to an
+/// account of its own group that is on by itself, keeps the mode, and the conversation goes on
+/// there; with none in its group it fails with the reason and nothing starts.
 #[test]
 fn matrix_loss_work_chatgpt() { loss_for(WorkChatgpt, false) }
 #[test]
@@ -370,29 +386,26 @@ fn loss_for(a: Acct, modes: bool) {
     let mut r = Report::new();
     let mut cases: Vec<(Mode, bool, Loss, bool, bool)> = Vec::new();
     if !modes {
-        for continuity in [false, true] { for loss in [Loss::AccountOff, Loss::GroupOff] { for other_group_on in [false, true] { for only_other_harness in [false, true] {
-            cases.push((Mode::Default, continuity, loss, other_group_on, only_other_harness));
+        for continuity in [false, true] { for loss in [Loss::AccountOff, Loss::GroupOff] { for other_group_on in [false, true] { for own_group_other_on in [false, true] {
+            cases.push((Mode::Default, continuity, loss, other_group_on, own_group_other_on));
         } } } }
     } else {
         for mode in [Mode::Auto, Mode::AcceptEdits, Mode::Asks, Mode::Plan] { for continuity in [false, true] { for loss in [Loss::AccountOff, Loss::GroupOff] {
             cases.push((mode, continuity, loss, true, true));
         } } }
     }
-    for (mode, continuity, loss, other_group_on, only_other_harness) in cases {
+    for (mode, continuity, loss, other_group_on, own_group_other_on) in cases {
         r.cases += 1;
-        let case = format!("{a:?} ({mode:?}) loses {loss:?}, the other group on {other_group_on}, only the other harness left {only_other_harness}, Continuity {continuity}");
+        let case = format!("{a:?} ({mode:?}) loses {loss:?}, the other group on {other_group_on}, its group's other account on {own_group_other_on}, Continuity {continuity}");
         l.reset(continuity);
         let got = l.start_in(a, Starter::Owner, mode);
         let Some(run) = got["result"]["run"]["id"].as_str().map(str::to_string) else { r.check(&case, false, format!("{got}")); continue };
         let task = got["result"]["task"]["id"].clone();
         l.settled(&run);
-        // What is on beside it: the other group or not, and every account or only the other
-        // harness's account in the other group (so the only way on is the other harness).
+        // What is on beside it: the other group or not, and its own group's other account or not.
         let mut o = Oracle::all_on();
         if !other_group_on { o.group_on.insert(!a.work(), false); }
-        if only_other_harness {
-            for x in ALL { if x != a && x != a.mirror().twin() { o.account_on.insert(x, false); } }
-        }
+        if !own_group_other_on { o.account_on.insert(a.twin(), false); }
         l.apply(&o);
         // Then the loss.
         match loss { Loss::AccountOff => { o.account_on.insert(a, false); } Loss::GroupOff => { o.group_on.insert(a.work(), false); } }
@@ -409,7 +422,7 @@ fn loss_for(a: Acct, modes: bool) {
             let why = said["why"].as_str().unwrap_or("");
             r.check(&case, why.starts_with("No other account this task may use") && said["offer"].is_null(), format!("why {why:?}"));
             std::thread::sleep(Duration::from_millis(200));
-            r.check(&case, l.started() == before, "a harness started with no account on".into());
+            r.check(&case, l.started() == before, "a harness started with no account of its group on".into());
             continue;
         }
         // The run stays (one thread), inside one agent and to another agent's
@@ -444,11 +457,12 @@ fn loss_for(a: Acct, modes: bool) {
     r.finish(&format!("loss matrix, {a:?}{}", if modes { " modes" } else { "" }));
 }
 
-/// Limit: a usage limit x who started it x Continuity x its agent's other account on or off, in
-/// the default mode; and in every other mode, Continuity on. With Continuity on, Overseer sends the
-/// task's next turn to another account of the same agent that is on, in the same mode, never to
-/// another agent; with Continuity off, or none of that agent on, it waits (Codex) or stays on its
-/// limit card (Claude Code).
+/// Limit: a usage limit x who started it x Continuity x a second account of its agent in its own
+/// group on or off, in the default mode; and in every other mode, Continuity on. With Continuity
+/// on, Overseer sends the task's next turn to that account, in the same mode, never to another
+/// agent and never to the other group (whose account of the same agent stays on throughout); with
+/// Continuity off, or none of that agent on in its group, it waits (Codex) or stays on its limit
+/// card (Claude Code).
 #[test]
 fn matrix_limit_work_chatgpt() { limit_for(WorkChatgpt) }
 #[test]
@@ -460,47 +474,48 @@ fn matrix_limit_personal_claude() { limit_for(PersonalClaude) }
 
 fn limit_for(a: Acct) {
     let l = lab();
+    let sibling = l.sibling(a);
     let mut r = Report::new();
     let mut cases: Vec<(Mode, Starter, bool, bool)> = Vec::new();
-    for starter in [Starter::Owner, Starter::UseBoth] { for continuity in [false, true] { for same_agent_off in [false, true] {
-        cases.push((Mode::Default, starter, continuity, same_agent_off));
+    for starter in [Starter::Owner, Starter::UseBoth] { for continuity in [false, true] { for sibling_off in [false, true] {
+        cases.push((Mode::Default, starter, continuity, sibling_off));
     } } }
-    for mode in [Mode::Auto, Mode::AcceptEdits, Mode::Asks, Mode::Plan] { for same_agent_off in [false, true] {
-        cases.push((mode, Starter::Owner, true, same_agent_off));
+    for mode in [Mode::Auto, Mode::AcceptEdits, Mode::Asks, Mode::Plan] { for sibling_off in [false, true] {
+        cases.push((mode, Starter::Owner, true, sibling_off));
     } }
-    for (mode, starter, continuity, same_agent_off) in cases {
+    for (mode, starter, continuity, sibling_off) in cases {
         r.cases += 1;
-        let case = format!("{a:?} ({mode:?}) by {starter:?} hits its limit; Continuity {continuity}, its agent's other account off {same_agent_off}");
+        let case = format!("{a:?} ({mode:?}) by {starter:?} hits its limit; Continuity {continuity}, its group's other account of the same agent off {sibling_off}");
         l.reset(continuity);
         l.set_use(starter, a);
         let got = l.start_in(a, starter, mode);
         let Some(run) = got["result"]["run"]["id"].as_str().map(str::to_string) else { r.check(&case, false, format!("{got}")); continue };
         let task = got["result"]["task"]["id"].clone();
         l.settled(&run);
-        // Its agent's other account off: only the other agent's accounts are left on.
-        let mut o = Oracle::all_on();
-        if same_agent_off { o.account_on.insert(a.mirror(), false); }
-        l.apply(&o);
+        // The other group's account of the same agent stays on: nothing moves there by itself.
+        l.d.call("account.set_enabled", json!({"id": sibling, "enabled": !sibling_off}));
         l.mode(a, "limit");
         let before = l.started();
         let _ = reply(&l.d, "run.follow_up", json!({"run_id": run, "prompt": "Reply OK again"}));
-        // The owner: with Continuity on, Overseer sends any task's next turn to another
-        // account of the same agent that is on; never another agent; none on, the card.
-        let others: Vec<Acct> = ALL.iter().copied().filter(|x| *x != a && o.usable(*x) && x.claude() == a.claude()).collect();
-        let may = continuity && !others.is_empty();
-        let twin_before = l.last_launch(a.twin());
+        // The owner: with Continuity on, Overseer sends any task's next turn to another account
+        // of the same agent in its group; never another agent or group; none on there, the card.
+        let may = continuity && !sibling_off;
+        let (twin_before, mirror_before) = (l.last_launch(a.twin()), l.last_launch(a.mirror()));
         if may {
             // The same run on the other account (one thread), its turn sent again there.
             let moved = l.wait("moved", 25, || { let c = l.current(&task); (c["profile_id"] != l.id(a) && c["status"] == "completed").then_some(c) });
             // The Codex app server (Ask first, Accept edits) keeps a managed account per run: a successor there.
             r.check(&case, moved.as_ref().is_some_and(|m| m["harness"] == "codex-app" || (m["id"] == run.as_str() && l.task_runs(&task).len() == 1)), format!("not the same run: {:?}", l.task_runs(&task).iter().map(|x| (x["id"].clone(), x["harness"].clone())).collect::<Vec<_>>()));
-            let to = moved.as_ref().and_then(|m| m["profile_id"].as_str()).and_then(|id| l.acct(id));
-            r.check(&case, to.is_some_and(|t| others.contains(&t)), format!("moved to {to:?}, on {others:?}; now {}", l.current(&task)));
-            if let Some(t) = to { r.check(&case, flags_mean(&l.last_launch(t), mode.effective()), format!("the move did not keep {mode:?}: {}", l.last_launch(t)["flags"])); }
+            let to = moved.as_ref().and_then(|m| m["profile_id"].as_str()).unwrap_or_default().to_string();
+            r.check(&case, to == sibling, format!("moved to {to:?}, expected its group's other account {sibling}; now {} on {}: {:?}", l.current(&task)["status"], l.current(&task)["profile_id"], l.trail(&run)));
+            // The second account answers from the same recording: its launch is the last one logged.
+            let launch = l.last_launch(a);
+            r.check(&case, launch["mode"] == "ok" && flags_mean(&launch, mode.effective()), format!("the move did not keep {mode:?}: {launch}"));
             r.check(&case, l.last_launch(a.twin()) == twin_before, "another agent was started".into());
+            r.check(&case, l.last_launch(a.mirror()) == mirror_before, "an account of the other group was started".into());
         } else {
             let waited = l.wait("waiting", 15, || { let c = l.current(&task); (c["id"] == run.as_str() && ["waiting_for_connection", "failed"].contains(&c["status"].as_str().unwrap_or(""))).then_some(c) });
-            r.check(&case, waited.is_some(), format!("did not wait: {}", l.current(&task)));
+            r.check(&case, waited.is_some(), format!("did not wait: {} on {}: {:?}", l.current(&task)["status"], l.current(&task)["profile_id"], l.trail(&run)));
             // The decision is made when the turn ends, before the run waits or fails: from then on
             // the task's runs and the harness's own start log say whether anything moved. Only `a`
             // answers with its limit, so every start since the follow-up is `a`'s (its own retries).
@@ -680,10 +695,12 @@ fn matrix_modes_opencode_serve_starts_with_the_modes_rules() {
     r.finish("OpenCode serve mode matrix");
 }
 
-/// Loss (AC-315) on Gemini, in every mode: the account or its group off after a turn. With every
-/// account on it moves to the other Gemini account (same provider first) in the same mode; with
-/// only the Claude account of the other group on (`narrowed`), it moves there carrying what Gemini ran (Auto ran as Accept
-/// edits: never looser), and back to Gemini in that mode. The conversation goes on each time.
+/// Loss (AC-315) on Gemini, in every mode: the account or its group off after a turn. With its
+/// account off it moves to an account of its own group; with only that group's Claude account on
+/// (`narrowed`), it moves there carrying what Gemini ran (Auto ran as Accept edits: never looser),
+/// and the owner moves it back to Gemini in that mode. The conversation goes on each time. With
+/// its group off nothing of its group is left: the message fails and nothing starts, though the
+/// other group's Gemini account is on.
 #[test]
 fn matrix_loss_modes_work_gemini() { loss_gemini(true) }
 #[test]
@@ -692,7 +709,7 @@ fn matrix_loss_modes_personal_gemini() { loss_gemini(false) }
 fn loss_gemini(work: bool) {
     let l = lab_gemini();
     let mut r = Report::new();
-    let claude = if work { PersonalClaude } else { WorkClaude };
+    let claude = if work { WorkClaude } else { PersonalClaude };
     for mode in MODES { for loss in [Loss::AccountOff, Loss::GroupOff] { for narrowed in [false, true] {
         r.cases += 1;
         let continuity = narrowed;
@@ -712,7 +729,17 @@ fn loss_gemini(work: bool) {
             Loss::AccountOff => { l.d.call("account.set_enabled", json!({"id": l.gemini_id(work), "enabled": false})); }
             Loss::GroupOff => { l.d.call("account_group.set_enabled", json!({"id": l.group_id(work), "enabled": false})); }
         }
+        let before = l.started();
         let _ = reply(&l.d, "run.follow_up", json!({"run_id": run, "prompt": "say OK again"}));
+        if loss == Loss::GroupOff {
+            // Nothing of its group is on: it stops there, whatever the other group has on.
+            let failed = l.wait("failed", 15, || { let c = l.current(&task); (c["status"] == "failed").then_some(c) });
+            let words = failed.as_ref().and_then(|f| f["exit_reason"].as_str().map(str::to_string)).unwrap_or_default();
+            r.check(&case, words.starts_with("Not allowed to use this account: "), format!("did not stop with the reason: {}", l.current(&task)));
+            std::thread::sleep(Duration::from_millis(200));
+            r.check(&case, l.task_runs(&task).len() == 1 && l.started() == before, "something started in another group".into());
+            continue;
+        }
         let moved = l.wait("moved", 20, || { let c = l.current(&task); (c["profile_id"] != l.gemini_id(work) && c["status"] == "completed").then_some(c) });
         let Some(m) = moved else { r.check(&case, false, format!("did not move: {}", l.current(&task))); continue };
         let to = m["profile_id"].as_str().unwrap_or("").to_string();
@@ -721,8 +748,7 @@ fn loss_gemini(work: bool) {
             let carried = off_gemini(mode.effective());
             r.check(&case, flags_mean(&l.last_launch(claude), carried), format!("the move to Claude did not carry {carried}: {}", l.last_launch(claude)["flags"]));
         } else {
-            r.check(&case, to == l.gemini_id(!work), format!("moved to {to}, expected the other Gemini account"));
-            r.check(&case, l.gemini_ran_in(!work, mode.effective()), format!("the other Gemini was set to {:?}", l.gemini_last_mode(!work)));
+            r.check(&case, l.acct(&to).is_some_and(|t| t.work() == work), format!("moved to {to}, expected an account of its own group"));
         }
         let line = l.d.events(m["id"].as_str().unwrap()).into_iter().chain(l.d.events(&run)).find(|e| e["kind"] == "account_switch");
         r.check(&case, line.is_some(), "no line in the chat says where it went".into());
@@ -750,10 +776,10 @@ fn loss_gemini(work: bool) {
     r.finish(&format!("Gemini loss matrix, {}", if work { "Work" } else { "Personal" }));
 }
 
-/// Moves (AC-328) on OpenCode's server, in every mode: its local account, or that account's group,
-/// off after a turn; with only one Claude account on, the task moves there in the same mode, and the
-/// conversation goes on; then "Use a local model now" moves it back to OpenCode's server in that
-/// mode.
+/// Moves (AC-328) on OpenCode's server, in every mode: its local account off after a turn, with
+/// only its group's Claude account on: the task moves there in the same mode, and the conversation
+/// goes on; then "Use a local model now" moves it back to OpenCode's server in that mode. With its
+/// group off nothing of its group is left: the message fails and nothing starts.
 #[test]
 fn matrix_loss_modes_opencode_serve() {
     let l = lab_local();
@@ -768,8 +794,8 @@ fn matrix_loss_modes_opencode_serve() {
         let first = l.settled(&run);
         r.check(&case, first["status"] == "completed" && l.opencode_ran_in(mode.effective()), format!("started {} with {:?}", first["status"], l.opencode_last()));
         let local_group = l.d.call("account.list", json!({}))["accounts"].as_array().unwrap().iter().find(|a| a["id"] == LOCAL).and_then(|a| a["group_id"].as_str().map(str::to_string)).unwrap_or_else(|| "personal".into());
-        // Claude in the group the local account is not in, so a group off leaves it on.
-        let claude = if local_group == l.work { PersonalClaude } else { WorkClaude };
+        // Claude in the local account's own group: the only place a move by itself may go.
+        let claude = if local_group == l.work { WorkClaude } else { PersonalClaude };
         let mut o = Oracle::all_on();
         for x in ALL { if x != claude { o.account_on.insert(x, false); } }
         l.apply(&o);
@@ -778,6 +804,13 @@ fn matrix_loss_modes_opencode_serve() {
             Loss::GroupOff => { l.d.call("account_group.set_enabled", json!({"id": local_group, "enabled": false})); }
         }
         let _ = reply(&l.d, "run.follow_up", json!({"run_id": run, "prompt": "say OK again"}));
+        if loss == Loss::GroupOff {
+            let failed = l.wait("failed", 15, || { let c = l.current(&task); (c["status"] == "failed").then_some(c) });
+            let words = failed.as_ref().and_then(|f| f["exit_reason"].as_str().map(str::to_string)).unwrap_or_default();
+            r.check(&case, words.starts_with("Not allowed to use this account: ") && l.task_runs(&task).len() == 1, format!("did not stop with the reason: {:?}", l.task_runs(&task).iter().map(|x| (x["harness"].clone(), x["status"].clone(), x["exit_reason"].clone())).collect::<Vec<_>>()));
+            for run in l.task_runs(&task) { let _ = reply(&l.d, "run.interrupt", json!({"run_id": run["id"]})); }
+            continue;
+        }
         let moved = l.wait("moved", 20, || { let c = l.current(&task); (c["id"] != run.as_str() && c["status"] == "completed").then_some(c) });
         let Some(m) = moved else { r.check(&case, false, format!("did not move: {:?}", l.task_runs(&task).iter().map(|x| (x["harness"].clone(), x["status"].clone(), x["exit_reason"].clone())).collect::<Vec<_>>())); continue };
         r.check(&case, m["profile_id"] == l.id(claude), format!("moved to {}, expected {claude:?}", m["profile_id"]));

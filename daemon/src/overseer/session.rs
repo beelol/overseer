@@ -1718,6 +1718,9 @@ impl Daemon {
                 // One try per usable account for one stop, whoever asked (offers.rs).
                 if kind == "continue" {
                     self.check_continue(&a, &run)?;
+                    // Another group only when the owner's message asked (AC-322); never the model's word.
+                    a["owner_asked"] = json!(owner_asked);
+                    if !owner_asked { self.check_continue_group(&a, &run)?; }
                 }
                 // One try by itself (AC-239): a second retry or move of the same agent that
                 // Overseer starts without the owner waits for their yes, at every level, so a
@@ -2625,11 +2628,13 @@ impl Daemon {
         !by.starts_with("the ") && !matches!(by, "overseer" | "daemon" | "auto")
     }
 
-    /// `by_owner`: the owner's own choice, which may move the task to any account that is on;
-    /// otherwise Overseer's, which needs Continuity on too.
+    /// `by_owner`: the owner's own choice, which may move the task to any account that is on, in
+    /// any group; so may Overseer when the owner's message asked (`owner_asked`, set by the check).
+    /// Otherwise Overseer's, which needs Continuity on and stays in the agent's group (AC-322).
     pub(crate) fn continue_run(self: &Arc<Self>, a: &Value, title: &str, by_owner: bool) -> Result<(crate::store::Run, String)> {
         let agent = a["agent"].as_str().unwrap_or("");
         let run = self.run(agent)?;
+        let asked = by_owner || a["owner_asked"] == true;
         let profile = match a["profile"].as_str().or(a["profile_id"].as_str()).filter(|p| !p.is_empty()) {
             Some(p) => Some(self.store.lock().unwrap().profiles()?.into_iter().find(|x| x.id == p || x.name.eq_ignore_ascii_case(p)).ok_or_else(|| anyhow!("there is no account named {p}"))?),
             None => None,
@@ -2637,8 +2642,11 @@ impl Daemon {
         // An account that is off is refused first, with the check's own words (AC-312).
         if let Some(p) = &profile {
             let store = self.store.lock().unwrap();
-            if by_owner { crate::account_groups::require_usable(&store.conn, &p.id)?; }
-            else { crate::account_groups::require_switch_allowed(&store.conn, &p.id)?; }
+            if asked { crate::account_groups::require_usable(&store.conn, &p.id)?; }
+            else {
+                crate::account_groups::require_switch_allowed(&store.conn, &p.id)?;
+                crate::account_groups::require_own_group(&store.conn, &run, &p.id)?;
+            }
         }
         // A turn Continuity holds (a usage limit, a lost connection) is not working: its turn goes
         // again on the account chosen (the limit card's choices).
@@ -2658,19 +2666,23 @@ impl Daemon {
             if crate::daemon::profile_harness(&harness) != p.harness {
                 bail!("the account {} is a {} account, not {}", p.name, p.harness, crate::handoff::harness_name(&harness));
             }
-            if self.profile_status(&p.id)?["logged_in"] == false {
-                return Err(crate::server::ProtoError::new("account_signed_out", format!("the account {} is signed out", p.name))
-                    .with_data(json!({"profile_id": p.id, "account": p.name})).into());
+            // The one "usable right now" check, the same an offer is made with (offers.rs).
+            if let Some(refusal) = self.account_refusal_now(p) {
+                return Err(refusal.into());
             }
         }
         let model = a["model"].as_str().filter(|m| !m.is_empty()).map(str::to_string);
         if let Some(p) = &profile {
             // Refused before anything starts, with the check's own words (AC-312).
             let store = self.store.lock().unwrap();
-            if by_owner { crate::account_groups::require_usable(&store.conn, &p.id)?; }
+            if asked { crate::account_groups::require_usable(&store.conn, &p.id)?; }
             else { crate::account_groups::require_switch_allowed(&store.conn, &p.id)?; }
         }
         let target = crate::handoff::overseer_target(self, &run, &harness, profile.map(|p| p.id), model)?;
+        // The account the target resolved to, when none was named, stays in the group too.
+        if let Some(pid) = target.profile_id.as_deref().filter(|pid| !asked && run.profile_id.as_deref() != Some(*pid)) {
+            crate::account_groups::require_own_group(&self.store.lock().unwrap().conn, &run, pid)?;
+        }
         let label = target.label.clone();
         let successor = crate::handoff::account_switch(|| if by_owner {
             crate::handoff::handoff_by_owner(self, &run, &target, "user")
@@ -2696,6 +2708,13 @@ impl Daemon {
         Ok((turn, prompt))
     }
 
+    /// Says that Overseer acted on an agent, for a surface that follows Overseer's agents.
+    fn acted_on(&self, run_id: &str, action: &str, proposal: &str, by: &str) -> Result<()> {
+        let task = self.run(run_id).ok().map(|run| run.task_id);
+        self.emit(task.as_deref(), Some(run_id), "overseer_action", "overseer", "exact", json!({"action": action, "proposal": proposal, "by": by}))?;
+        Ok(())
+    }
+
     fn perform(self: &Arc<Self>, a: &Value, proposal: &str, by: &str) -> Result<String> {
         let title = a["title"].as_str().unwrap_or("").to_string();
         let kind = a["action"].as_str().unwrap_or("");
@@ -2719,6 +2738,7 @@ impl Daemon {
                 // harness's answer path, never queued behind the open question.
                 if let Some(told) = self.answer_question_for_owner(agent, &text, proposal)? {
                     self.dispatch_record(proposal, agent, "message", "answer", &text, a["why"].as_str().unwrap_or("named"), "delivered")?;
+                    self.acted_on(agent, "answer", proposal, by)?;
                     return Ok(told);
                 }
                 // The row must exist before queueing can synchronously start a fast replacement
@@ -2910,7 +2930,13 @@ impl Daemon {
                 Ok(format!("pinned {title}"))
             }
             "focus" | "open_review" | "open_file" | "open_worktree" | "show_work" => self.navigate(kind, a, proposal, by, &title),
-            "answer" => self.answer_ask(a["ask"].as_str().unwrap_or(""), a["text"].as_str().unwrap_or(""), proposal, by),
+            "answer" => {
+                let ask = a["ask"].as_str().unwrap_or("");
+                let told = self.answer_ask(ask, a["text"].as_str().unwrap_or(""), proposal, by)?;
+                let asker: Option<String> = self.store.lock().unwrap().conn.query_row("SELECT run_id FROM agent_messages WHERE id=?1", [ask], |r| r.get(0)).ok();
+                if let Some(agent) = asker { self.acted_on(&agent, "answer", proposal, by)?; }
+                Ok(told)
+            }
             "report" => {
                 let agent = a["agent"].as_str().unwrap_or("");
                 let msg = "Report, with your report tool: what you are doing, what you have changed, what you need, what blocks you.".to_string();
@@ -2950,6 +2976,7 @@ impl Daemon {
 
                 let (successor, label) = moved?;
                 self.dispatch_record(proposal, &successor.id, "continue", "continue", "", a["why"].as_str().unwrap_or("named"), "delivered")?;
+                self.acted_on(&successor.id, "continue", proposal, by)?;
                 Ok(format!("continued {title} on {label}"))
             }
             "retry" => {
@@ -2957,6 +2984,7 @@ impl Daemon {
                 let (turn, prompt) = self.retry_run(agent, &title, Self::by_owner(by))?;
                 self.store.lock().unwrap().conn.execute("INSERT OR REPLACE INTO turn_sources(turn_id, source, detail) VALUES(?1, 'overseer', ?2)", rusqlite::params![turn.id, json!({"proposal": proposal, "by": by, "retry": true}).to_string()])?;
                 self.dispatch_record(proposal, agent, "retry", "retry", &prompt, a["why"].as_str().unwrap_or("named"), "delivered")?;
+                self.acted_on(agent, "retry", proposal, by)?;
                 Ok(format!("retried {title}"))
             }
             "start" => {
@@ -3408,7 +3436,6 @@ fn why_words(why: &str, group: &str) -> String {
         "group_off" if !group.is_empty() => format!("is in {group}, which is off"),
         "group_off" => "is in a group that is off".to_string(),
         "continuity_off" => "is turned off for Continuity and Auto".to_string(),
-        "not_allowed" => "is not allowed here".to_string(),
         _ => "can't be used now".to_string(),
     }
 }

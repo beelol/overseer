@@ -29,6 +29,8 @@ pub const ACCOUNT_OFF_CODE: &str = "account_off";
 pub const NOT_ALLOWED_CODE: &str = "account_group_not_allowed";
 /// The refusal when no allowed account can take the work (AC-322, AC-323).
 pub const UNAVAILABLE_CODE: &str = "account_unavailable";
+/// A move nobody asked for would leave the agent's group.
+pub const OTHER_GROUP_CODE: &str = "account_other_group";
 
 pub fn migrate(conn: &Connection) -> Result<()> {
     conn.execute_batch(
@@ -279,6 +281,48 @@ pub fn usable_in(conn: &Connection, profile_id: &str, allowed: Option<&[String]>
         None => true,
         Some(ids) => group_of(conn, profile_id).is_ok_and(|g| ids.contains(&g.id)),
     }
+}
+
+/// The account a run is on: its own, else this computer's sign-in for its harness.
+pub fn run_account(run: &crate::store::Run) -> String {
+    let family = crate::daemon::profile_harness(&run.harness);
+    run.profile_id.clone().unwrap_or_else(|| format!("system-{family}"))
+}
+
+/// Whether two accounts are in the same group.
+pub fn same_group(conn: &Connection, one: &str, other: &str) -> bool {
+    match (group_of(conn, one), group_of(conn, other)) {
+        (Ok(a), Ok(b)) => a.id == b.id,
+        _ => false,
+    }
+}
+
+/// The group a move nobody asked for stays in: the group of the account the agent is on.
+/// `None` for Overseer's own chat (AC-323) and for a task whose accounts Auto froze for it.
+pub fn group_to_stay_in(conn: &Connection, run: &crate::store::Run) -> Option<Group> {
+    if is_overseer_run(conn, &run.id) {
+        return None;
+    }
+    let frozen = crate::account_selection::allowed_profiles(conn, &run.task_id).ok().flatten();
+    if frozen.is_some() {
+        return None;
+    }
+    group_of(conn, &run_account(run)).ok()
+}
+
+/// A move nobody asked for stays in the agent's group (AC-322): the typed refusal otherwise.
+pub fn require_own_group(conn: &Connection, run: &crate::store::Run, to_profile: &str) -> Result<()> {
+    let Some(own) = group_to_stay_in(conn, run) else { return Ok(()) };
+    let other = group_of(conn, to_profile)?;
+    if other.id == own.id {
+        return Ok(());
+    }
+    let name = words_for(conn, canonical(to_profile));
+    let message = format!("{name} is in {}, and this agent is on an account in {}. Overseer moves an agent to another group only when you ask.", other.name, own.name);
+    Err(ProtoError::new(OTHER_GROUP_CODE, message)
+        .with_data(json!({"group_id": other.id, "group": other.name, "own_group_id": own.id, "own_group": own.name,
+            "profile_id": to_profile, "account": name, "reason": "other_group"}))
+        .into())
 }
 
 pub(crate) fn is_overseer_run(conn: &Connection, run_id: &str) -> bool {

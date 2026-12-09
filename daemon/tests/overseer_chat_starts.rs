@@ -302,6 +302,49 @@ fn a_continue_is_tried_once_per_account_and_never_where_it_cannot_run() {
     until("the agent went on on Claude E", 30, || d.runs().into_iter().find(|x| x["task_id"] == d.run(&limited)["task_id"] && x["profile_id"] == spare.as_str()));
 }
 
+// ---------------------------------------------------------------------- groups stay separate
+
+/// Offers list usable accounts of other groups too, the agent's own group first and each marked.
+/// Overseer continues an agent in another group only when the owner's own message asked for it.
+#[test]
+fn overseer_continues_an_agent_in_another_group_only_when_the_owner_asked() {
+    let r = tmp();
+    let checkout = repo(&r.path().join("repo"));
+    let mode_file = r.path().join("mode");
+    let d = daemon(&mode_file, &[]);
+    let work = group(&d, "Work");
+    let (elsewhere, _) = account(&d, "Claude B", &work);
+    let (same, _) = account(&d, "Claude C", "personal");
+    first_reply(&d);
+    let limited = limited_agent(&d, &checkout, &mode_file);
+
+    let card = trouble_card(&d, &limited);
+    let offers: Vec<Value> = card["card"]["offers"].as_array().unwrap().iter().filter(|o| o["action"] == "continue")
+        .map(|o| json!([o["profile"], o["group"], o["own_group"], o["label"]])).collect();
+    assert_eq!(offers, vec![json!([same, "Personal", true, "Continue on Claude C"]), json!([elsewhere, "Work", false, "Continue on Claude B (in Work)"])], "{card}");
+
+    // Overseer's own turn about the trouble: the other group's account is refused and not tried.
+    last_turn_was(&d, "trouble");
+    let other = json!({"action": "continue", "agent": limited, "profile": elsewhere});
+    let refused = reply(&d, "overseer.propose", json!({"actions": [other.clone()], "source": "ctl"}));
+    assert_eq!(refused["error"]["code"], "account_other_group", "{refused}");
+    assert_eq!((refused["error"]["data"]["group"].as_str(), refused["error"]["data"]["own_group"].as_str()), (Some("Work"), Some("Personal")), "{refused}");
+    assert!(refused["error"]["message"].as_str().unwrap().contains("It was not tried."), "{refused}");
+    let tried: i64 = db(&d).query_row("SELECT COUNT(*) FROM overseer_continue_attempts WHERE run_id=?1", [&limited], |r| r.get(0)).unwrap();
+    assert_eq!(tried, 0, "a refused group counted as a try");
+    assert_eq!(d.runs().iter().filter(|x| x["task_id"] == d.run(&limited)["task_id"]).count(), 1, "nothing started");
+
+    // The owner asks for it: Overseer continues the agent there.
+    std::fs::write(&mode_file, "echo").unwrap();
+    let asked = ask_continue(&d, other);
+    let answered = yes(&d, &asked["result"]["proposal"]);
+    assert!(answered["result"].as_str().unwrap().contains("continued Limited on Claude Code (account Claude B)"), "{answered}");
+    let successor = until("the agent went on on Claude B", 30, || d.runs().into_iter().find(|x| x["task_id"] == d.run(&limited)["task_id"] && x["profile_id"] == elsewhere.as_str()));
+    // Overseer acted on the agent: the windows that follow it are told which run.
+    let told = until("the act is told", 15, || d.events(successor["id"].as_str().unwrap()).into_iter().find(|e| e["kind"] == "overseer_action"));
+    assert_eq!(told["payload"]["action"], "continue", "{told}");
+}
+
 // ---------------------------------------------------------------------- the turn's origin
 
 /// A turn of the chat that failed and is sent again is the same turn: it has its origin (the

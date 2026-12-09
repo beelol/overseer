@@ -419,8 +419,9 @@ impl Daemon {
         let Some((kind, reason)) = rows.into_iter().find(|(k, _)| kinds.contains(&k.as_str())) else { return Ok(None) };
         let account = run.profile_id.as_deref().and_then(|p| self.profile(p).ok()).map(|p| p.name);
         let (offers, none_usable) = self.trouble_offers_now(&run, &kind);
-        let others: Vec<Value> = offers.iter().filter(|o| o["action"] == "continue").map(|o| json!({"id": o["profile"], "name": o["name"], "harness": o["harness"]})).collect();
-        Ok(Some(json!({"id": run.id, "title": run.title, "status": run.status, "kind": kind, "reason": reason, "harness": run.harness, "model": run.model, "account": account, "other_accounts": others, "offers": offers, "none_usable": none_usable})))
+        let others: Vec<Value> = offers.iter().filter(|o| o["action"] == "continue").map(|o| json!({"id": o["profile"], "name": o["name"], "harness": o["harness"], "group": o["group"], "own_group": o["own_group"]})).collect();
+        let group = crate::account_groups::group_of(&self.store.lock().unwrap().conn, &crate::account_groups::run_account(&run)).map(|g| g.name).unwrap_or_default();
+        Ok(Some(json!({"id": run.id, "title": run.title, "status": run.status, "kind": kind, "reason": reason, "harness": run.harness, "model": run.model, "account": account, "group": group, "other_accounts": others, "offers": offers, "none_usable": none_usable})))
     }
 }
 

@@ -658,9 +658,11 @@ fn targets_in_order(d: &Daemon, run: &Run, status: Option<&Status>, same_provide
     let failing = provider_for_run(run);
     let settings = continuity::settings();
     let mut found = Vec::new();
-    let (runs, exhausted_profiles) = {
+    let (runs, exhausted_profiles, stay) = {
         let store = d.store.lock().unwrap();
-        (store.runs().unwrap_or_default(), left_accounts(&store.conn, run))
+        // The owner choosing (`offer_gemini`) may leave the agent's group; Overseer by itself never.
+        let stay = if offer_gemini { None } else { crate::account_groups::group_to_stay_in(&store.conn, run) };
+        (store.runs().unwrap_or_default(), left_accounts(&store.conn, run), stay.map(|g| g.id))
     };
     let mut order = provider_order(&settings.provider_order, failing);
     if same_provider {
@@ -708,7 +710,7 @@ fn targets_in_order(d: &Daemon, run: &Run, status: Option<&Status>, same_provide
             if run.profile_id.as_deref() == Some(p.id.as_str()) {
                 continue;
             }
-            if why_not(d, &p.id, &settings, &exhausted_profiles).is_none() {
+            if why_not(d, &p.id, &settings, &exhausted_profiles, stay.as_deref()).is_none() {
                 let usage = d.account_usage(&p.id).unwrap_or(Value::Null);
                 let used = usage["windows"].as_array().map(|w| {
                     w.iter()
@@ -823,8 +825,9 @@ fn left_accounts(conn: &rusqlite::Connection, run: &Run) -> std::collections::Ha
 /// - `out_of_usage` / `signed_out`: the run already left it for that, and it has not come back
 ///   (`left_accounts`);
 /// - `account_off` / `group_off`: it, or its group, is off (AC-312, AC-324);
+/// - `other_group`: outside `stay`, the group a move nobody asked for stays in (AC-322);
 /// - `signed_out`: its harness says it is not signed in. An off account's sign-in is not read.
-fn why_not(d: &Daemon, profile_id: &str, settings: &continuity::Settings, left: &std::collections::HashMap<String, &'static str>) -> Option<&'static str> {
+fn why_not(d: &Daemon, profile_id: &str, settings: &continuity::Settings, left: &std::collections::HashMap<String, &'static str>, stay: Option<&str>) -> Option<&'static str> {
     if !settings.allows_profile(profile_id) {
         return Some("continuity_off");
     }
@@ -837,6 +840,10 @@ fn why_not(d: &Daemon, profile_id: &str, settings: &continuity::Settings, left: 
         let store = d.store.lock().unwrap();
         if let Ok(Some(refused)) = crate::account_groups::refusal(&store.conn, profile_id) {
             return Some(if refused.data["reason"] == "account_off" { "account_off" } else { "group_off" });
+        }
+        let group = crate::account_groups::group_of(&store.conn, profile_id).ok();
+        if stay.is_some_and(|own| group.is_none_or(|g| g.id != own)) {
+            return Some("other_group");
         }
     }
     if !d.profile_status(profile_id).map(|s| s["logged_in"] == true).unwrap_or(false) {
@@ -865,7 +872,7 @@ pub fn unavailable_accounts(d: &Daemon, run: &Run) -> Vec<Value> {
             }
             // Every check passed and still no target: its harness can't keep the chat's mode, or
             // its provider can't be reached (Continuity's own check). Neither is the account's.
-            let Some(why) = why_not(d, &p.id, &settings, &left) else { continue };
+            let Some(why) = why_not(d, &p.id, &settings, &left, None) else { continue };
             let label = crate::account_groups::words_for(&d.store.lock().unwrap().conn, &p.id);
             out.push(json!({"profile_id": p.id, "account": label, "harness": harness, "why": why}));
         }
@@ -1201,6 +1208,16 @@ fn account_words(d: &Daemon, t: &Target) -> String {
     t.account.clone()
         .or_else(|| t.profile_id.as_deref().and_then(|p| d.profile(p).ok()).map(|p| p.name))
         .unwrap_or_else(|| t.label.clone())
+}
+
+/// A local model taking over by itself: only local models in the agent's own group (AC-322).
+fn own_local_target(d: &Arc<Daemon>, run: &Run) -> Result<Target> {
+    {
+        let store = d.store.lock().unwrap();
+        crate::account_groups::require_own_group(&store.conn, run, opencode_bridge::LOCAL_PROFILE)
+            .map_err(|e| anyhow!("local models can't take over: {e}"))?;
+    }
+    local_target(d, run)
 }
 
 /// The local model that would take the work, or why none can.
@@ -1647,6 +1664,10 @@ fn switch_in_place(d: &Arc<Daemon>, run: &Run, target: &Target, reason: &str, by
         if !(owner || reason == "account_group_off") {
             crate::account_groups::require_switch_allowed(&store.conn, to)?;
         }
+        // A move nobody asked for stays in the agent's group (AC-322).
+        if !owner {
+            crate::account_groups::require_own_group(&store.conn, &run, to)?;
+        }
         crate::account_groups::require_usable(&store.conn, to)?;
         crate::account_selection::require_profile(&store.conn, &run.task_id, Some(to))?;
         crate::overseer::goals::require_handoff_ready(&store, &run.id)?;
@@ -1753,6 +1774,11 @@ fn handoff_checked(
                 // Overseer's own move needs Continuity on; the owner's choice, a return to its own
                 // account and a lost account's move (AC-314) need only the switches.
                 crate::account_groups::require_switch_allowed(&store.conn, pid)?;
+            }
+            // A move nobody asked for stays in the agent's group (AC-322). Overseer's own
+            // continue ("overseer") is checked where it knows whether the owner asked.
+            if !overseer && !owner && switching && !matches!(reason, "overseer" | "back_online") {
+                crate::account_groups::require_own_group(&store.conn, predecessor, pid)?;
             }
             // And the account it moves to must be usable (AC-312).
             crate::account_groups::require_usable(&store.conn, pid)?;
@@ -2793,9 +2819,9 @@ fn pass(d: &Arc<Daemon>) -> Result<()> {
         let local = if automatic.is_some() || elsewhere.is_some() || signed_out {
             None
         } else if quota {
-            if settings.local_fallback_enabled { local_target(d, &run).ok().map(Ok) } else { None }
+            if settings.local_fallback_enabled { own_local_target(d, &run).ok().map(Ok) } else { None }
         } else if status.state == Conn::Offline || status.acts_offline {
-            Some(local_target(d, &run))
+            Some(own_local_target(d, &run))
         } else {
             None
         };

@@ -277,13 +277,12 @@ fn ac324_no_background_read_runs_on_an_account_that_is_off() {
 }
 
 #[test]
-fn ac314_a_lost_account_moves_the_next_turn_to_an_account_that_is_on() {
+fn ac314_a_lost_account_moves_the_next_turn_to_an_account_of_its_group_that_is_on() {
     let l = lab();
     let d = &l.d;
     let (work, a) = l.work_account();
     let b = l.account(&work, "Claude B");
-    // This computer's own sign-in is off, so Claude B is the only other account that is on.
-    d.call("account.set_enabled", json!({"id": "system-claude", "enabled": false}));
+    // This computer's own sign-in (Personal) stays on: the move still stays in Work (AC-322).
     let created = l.start(&a, "busy: 3");
     let run = run_id(&created["result"]);
     d.wait_status(&run, |s| s == "running", 20);
@@ -329,16 +328,15 @@ fn ac314_a_lost_account_moves_the_next_turn_to_an_account_that_is_on() {
 }
 
 #[test]
-fn ac314_ac319_with_no_other_account_on_the_message_fails_and_nothing_restarts_by_itself() {
+fn ac314_ac319_with_no_other_account_on_in_its_group_the_message_fails_and_nothing_restarts_by_itself() {
     let l = lab();
     let d = &l.d;
     let (work, a) = l.work_account();
-    d.call("account.set_enabled", json!({"id": "system-claude", "enabled": false}));
     let created = l.start(&a, "busy: 3");
     let run = run_id(&created["result"]);
     d.wait_status(&run, |s| s == "running", 20);
     assert_eq!(d.call("run.queue", json!({"run_id": run, "text": "say again"}))["delivery"], "queued");
-    // Off mid-turn, and no other account is on (this computer's own sign-in is off too).
+    // Off mid-turn, and no other account of Work is on. Personal's sign-in is on and is not taken.
     d.call("account_group.set_enabled", json!({"id": work, "enabled": false}));
     until("the running turn finished", 30, || d.events(&run).iter().any(|e| e["kind"] == "turn_done"));
     let failed = d.wait_status(&run, |s| s == "failed", 30);
@@ -443,8 +441,15 @@ fn ac322_overseer_switches_any_task_to_an_account_that_is_on_only_with_continuit
     assert_eq!(refused["error"]["code"], "account_off", "{refused}");
     std::thread::sleep(Duration::from_millis(500));
     assert_eq!((d.runs().len(), l.started()), (runs, procs), "no successor and no process");
-    // An account of another group that is on: the task started in Work and goes on in Personal.
-    let moved = by_overseer(&orun, "system-claude");
+    // An account of another group that is on: Overseer by itself never takes it, and nothing starts.
+    let (runs, procs) = (d.runs().len(), l.started());
+    let refused = by_overseer(&orun, "system-claude");
+    assert_eq!((refused["error"]["code"].as_str(), refused["error"]["data"]["group"].as_str(), refused["error"]["data"]["own_group"].as_str()),
+        (Some("account_other_group"), Some("Personal"), Some("Work")), "{refused}");
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!((d.runs().len(), l.started()), (runs, procs), "no successor and no process");
+    // The owner's own pick may: the task started in Work and goes on in Personal.
+    let moved = reply(d, "run.limit_action", json!({"run_id": orun, "action": "continue", "by": "owner", "profile": "system-claude"}));
     let next = moved["result"]["successor"].as_str().unwrap_or_else(|| panic!("{moved}")).to_string();
     assert_eq!(settled(d, &next)["profile_id"], "system-claude");
     // A task Overseer started: the same rule. "Use:" chose where it started and nothing more.
@@ -456,9 +461,14 @@ fn ac322_overseer_switches_any_task_to_an_account_that_is_on_only_with_continuit
     let task = l.task(&started["result"]["task"]["id"]);
     assert!(task["account"]["group"] == "Work", "it started on an account Use allows: {task}");
     assert!(task.get("account_switch").is_none(), "it keeps no set of its own: {task}");
-    let moved = by_overseer(&srun, "system-claude");
+    let refused = by_overseer(&srun, "system-claude");
+    assert_eq!(refused["error"]["code"], "account_other_group", "{refused}");
+    // Inside its group Overseer may: Claude B is in Work and on.
+    let on = d.runs().into_iter().find(|r| r["id"] == srun.as_str()).unwrap()["profile_id"].as_str().unwrap_or("").to_string();
+    let other = if on == b { a.clone() } else { b.clone() };
+    let moved = by_overseer(&srun, &other);
     let next = moved["result"]["successor"].as_str().unwrap_or_else(|| panic!("{moved}")).to_string();
-    assert_eq!(settled(d, &next)["profile_id"], "system-claude");
+    assert_eq!(settled(d, &next)["profile_id"], other.as_str());
 }
 
 #[test]
@@ -776,8 +786,6 @@ fn ac313_the_limit_card_names_the_next_account_and_lists_every_account() {
     let client = d.call("account_group.add", json!({"name": "Client"}))["group"]["id"].as_str().unwrap().to_string();
     let e = l.account(&client, "Claude E");
     d.call("account_group.set_enabled", json!({"id": client, "enabled": false}));
-    // This computer's own sign-in is off, so Claude B is the only other account that is on.
-    d.call("account.set_enabled", json!({"id": "system-claude", "enabled": false}));
     std::fs::write(&l.mode, "ratelimit-reset").unwrap();
     let created = l.start(&a, "write the API");
     let run = run_id(&created["result"]);
@@ -809,17 +817,21 @@ fn ac313_the_limit_card_names_the_next_account_and_lists_every_account() {
     assert_eq!(listed, want, "C off, E in a group that is off, A the one that hit its limit");
     assert_eq!(all.iter().find(|x| x["id"] == e.as_str()).unwrap()["signed_in"], false, "an account in a group that is off is not read");
     assert!(choices["why"].is_null());
-    // Nothing else on: no next, and the card's words say so.
+    // Nothing else of Work on (Personal's sign-in is, and is another group): no next, and the card's words say so.
     d.call("account.set_enabled", json!({"id": b, "enabled": false}));
     d.call("run.follow_up", json!({"run_id": run, "prompt": "again"}));
-    let second = trouble(1);
-    assert!(second["payload"]["choices"]["next"].is_null(), "{second}");
-    assert_eq!(second["payload"]["choices"]["why"], "No other account this task may use is on.");
+    // The card is made again when the accounts change: the newest one is read.
+    let mut second = json!(null);
+    until("the card with no next account", 30, || {
+        second = d.events(&run).into_iter().filter(|e| e["kind"] == "trouble" && e["payload"]["kind"] == "limit").last().unwrap_or_default();
+        second["payload"]["choices"]["next"].is_null() && !second["payload"]["choices"]["why"].is_null()
+    });
+    assert_eq!(second["payload"]["choices"]["why"], "No other account this task may use is on.", "{second}");
 }
 
 /// AC-321: the "Use" chip in the Overseer chat chooses where the tasks Overseer starts from now on
 /// begin. It is not a set a task keeps: a task started with Use on Work stays where it is when the
-/// chip changes, and may go on on any account that is on.
+/// chip changes, and the owner may send it on to any account that is on.
 #[test]
 fn ac321_the_use_chip_chooses_where_a_task_starts_and_nothing_more() {
     let l = lab();
@@ -840,9 +852,11 @@ fn ac321_the_use_chip_chooses_where_a_task_starts_and_nothing_more() {
     d.call("account_group.overseer_use.set", json!({"groups": ["personal"]}));
     assert_eq!(d.call("account_group.overseer_use", json!({}))["groups"], json!(["personal"]));
     assert_eq!(d.run(&run)["profile_id"], a.as_str());
-    // With Continuity on Overseer may send its next turn to a Personal account, which is on.
+    // Personal is another group than the agent's: nobody but the owner sends its next turn there.
     d.call("settings.set", json!({"values": {"enabled": true}}));
-    let moved = reply(d, "run.limit_action", json!({"run_id": run, "action": "continue", "by": "the auto level", "profile": personal}));
+    let kept = reply(d, "run.limit_action", json!({"run_id": run, "action": "continue", "by": "the auto level", "profile": personal}));
+    assert_eq!(kept["error"]["code"], "account_other_group", "{kept}");
+    let moved = reply(d, "run.limit_action", json!({"run_id": run, "action": "continue", "by": "owner", "profile": personal}));
     let next = moved["result"]["successor"].as_str().unwrap_or_else(|| panic!("{moved}")).to_string();
     assert_eq!(settled(d, &next)["profile_id"], personal.as_str());
     // A task Overseer starts now begins where the chip says: Personal, and Work is refused.
@@ -864,8 +878,6 @@ fn ac315_continuity_sends_an_owner_task_to_a_same_agent_account_or_shows_the_car
     d.call("settings.set", json!({"values": {"enabled": true}}));
     let (work, a) = l.work_account();
     let b = l.account(&work, "Claude B");
-    // This computer's own sign-in is off, so Claude B is the only other account of the agent.
-    d.call("account.set_enabled", json!({"id": "system-claude", "enabled": false}));
     let limit_card = |run: &str| d.events(run).into_iter().any(|e| e["kind"] == "trouble" && e["payload"]["kind"] == "limit");
     // Continuity on, Claude B available: the next turn goes to Claude B by itself, no card.
     let one = l.start(&a, "write the API");
@@ -881,7 +893,7 @@ fn ac315_continuity_sends_an_owner_task_to_a_same_agent_account_or_shows_the_car
     until("the switch line", 15, || { line = d.events(&run).into_iter().find(|e| e["kind"] == "account_switch").map(|e| e["payload"]["line"].as_str().unwrap_or("").to_string()).unwrap_or_default(); !line.is_empty() });
     assert!(line.starts_with("Continued on Work · Claude B") && line.ends_with("its account reached its usage limit"), "{line}");
     for r in d.runs() { let _ = reply(d, "run.interrupt", json!({"run_id": r["id"]})); }
-    // No other account of the agent available (Claude B off): the card, and nothing moves.
+    // No other account of its group available (Claude B off; Personal's sign-in is on): the card, and nothing moves.
     std::fs::write(&l.mode, "menubar").unwrap();
     d.call("account.set_enabled", json!({"id": b, "enabled": false}));
     let two = l.start(&a, "write the docs");

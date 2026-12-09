@@ -87,7 +87,9 @@ impl Fixes {
 }
 
 impl Daemon {
-    /// Why an account can't take work right now, typed. An off account's sign-in is never read.
+    /// THE check of "usable right now", typed: on, its group on, its tool installed, not signed out.
+    /// Offers, a continue and the picker's switch all ask it. An off account's sign-in is never
+    /// read, and a sign-in not read yet refuses nothing.
     pub(crate) fn account_refusal_now(&self, profile: &Profile) -> Option<ProtoError> {
         let off = crate::account_groups::refusal(&self.store.lock().unwrap().conn, &profile.id);
         match off {
@@ -102,21 +104,26 @@ impl Daemon {
             return Some(refusal.with_data(json!({"profile_id": profile.id, "account": profile.name, "reason": "not_installed"})));
         }
 
-        let signed_in = self.profile_status(&profile.id).map(|s| s["logged_in"] == true).unwrap_or(false);
-        if !signed_in {
+        let signed_out = self.profile_status(&profile.id).map(|s| s["logged_in"] == false).unwrap_or(true);
+        if signed_out {
             let refusal = ProtoError::new(SIGNED_OUT_CODE, format!("{} is signed out", profile.name));
             return Some(refusal.with_data(json!({"profile_id": profile.id, "account": profile.name, "reason": "signed_out"})));
         }
         None
     }
 
-    /// The accounts this agent can continue on now, and the owner's fixes for the others.
+    /// The accounts this agent can continue on now, its own group's first, and the owner's fixes
+    /// for the others.
     fn accounts_for(&self, run: &Run) -> (Vec<Profile>, Fixes) {
         let family = crate::daemon::profile_harness(&run.harness).to_string();
-        let mine = run.profile_id.clone().unwrap_or_else(|| format!("system-{family}"));
+        let mine = crate::account_groups::run_account(run);
         let mut others: Vec<Profile> = self.store.lock().unwrap().profiles().unwrap_or_default();
         others.retain(|p| p.id != mine && is_agent_account(p));
-        others.sort_by_key(|p| (p.harness != family, !p.is_system, p.created_ms));
+        {
+            let store = self.store.lock().unwrap();
+            let elsewhere = |p: &Profile| !crate::account_groups::same_group(&store.conn, &mine, &p.id);
+            others.sort_by_key(|p| (elsewhere(p), p.harness != family, !p.is_system, p.created_ms));
+        }
 
         let mut usable = Vec::new();
         let mut fixes = Fixes::default();
@@ -140,9 +147,17 @@ impl Daemon {
             "limit" | "signed_out" => {
                 let (usable, fixes) = self.accounts_for(run);
                 if usable.is_empty() { none = fixes.typed(); }
+                let mine = crate::account_groups::run_account(run);
                 for p in usable {
                     let name = crate::account_groups::account_words(&p);
-                    offers.push(json!({"action": "continue", "profile": p.id, "harness": p.harness, "name": name, "label": format!("Continue on {name}")}));
+                    let (group, own) = {
+                        let store = self.store.lock().unwrap();
+                        let group = crate::account_groups::group_of(&store.conn, &p.id).map(|g| g.name).unwrap_or_default();
+                        (group, crate::account_groups::same_group(&store.conn, &mine, &p.id))
+                    };
+                    // Another group's account is the owner's to pick: Overseer never takes it by itself.
+                    let label = if own { format!("Continue on {name}") } else { format!("Continue on {name} (in {group})") };
+                    offers.push(json!({"action": "continue", "profile": p.id, "harness": p.harness, "name": name, "group": group, "own_group": own, "label": label}));
                 }
                 if kind == "limit" {
                     offers.push(json!({"action": "retry", "label": "Retry later on the same account"}));
@@ -307,6 +322,17 @@ impl Daemon {
             return Err(ProtoError::new(ALREADY_TRIED_CODE, message).with_data(json!({"agent": run.id, "account": account, "outcome": outcome})).into());
         }
         Ok(account)
+    }
+
+    /// Overseer acting with no word from the owner keeps the agent in its group (AC-322).
+    pub(crate) fn check_continue_group(&self, a: &Value, run: &Run) -> Result<()> {
+        let (profile, _) = self.continue_account(a)?;
+        let Some(profile) = profile else { return Ok(()) };
+        let refused = crate::account_groups::require_own_group(&self.store.lock().unwrap().conn, run, &profile.id);
+        let Err(error) = refused else { return Ok(()) };
+        let Some(typed) = error.downcast_ref::<ProtoError>() else { return Err(error) };
+        let fix = "It was not tried. Tell the owner it is there, or choose an account in the agent's own group.";
+        Err(ProtoError::new(typed.code, format!("{} {fix}", typed.message)).with_data(typed.data.clone()).into())
     }
 
     /// Takes this account's one try for this stop. A refused try returns when the accounts change.
