@@ -181,3 +181,35 @@ fn codexs_turn_policy_follows_the_mode_from_the_next_turn() {
     let asks = asked_of_codex(&c.d, &run);
     assert_eq!((asks["chat_policy"]["approval"].as_str(), asks["chat_policy"]["sandbox"].as_str()), (Some("on-request"), Some("read-only")), "{asks}");
 }
+
+/// A turn that is refused after a switch told the model nothing: the next turn still carries the
+/// new mode's instructions.
+#[test]
+fn a_refused_turn_after_a_switch_leaves_the_instructions_for_the_next_turn() {
+    let dir = tmp();
+    let project = repo(&std::fs::canonicalize(dir.path()).unwrap().join("shop-api"));
+    let fixture = repo_root().join("fixtures/fake-harness/continuity-harness.js");
+    let tool = dir.path().join("claude");
+    std::os::unix::fs::symlink(&fixture, &tool).unwrap();
+    let d = Daemon::start(&[("OVERSEER_CLAUDE_PATH", tool.to_str().unwrap()), ("OVERSEER_TEST_AUTO_DISABLED", "1")]);
+    d.call("agent.cadence", json!({"cadence": "off", "by": "owner"}));
+    d.call("repo.add", json!({"path": project}));
+
+    let run = say(&d, "claude", "What is everyone doing?");
+    assert!(last_prompt(&d, &run).contains(ONLY_FULL));
+
+    // The tool is gone for one message: its turn is refused or fails before the model reads it.
+    d.call("overseer.chat_tools", json!({"mode": "restricted"}));
+    std::fs::remove_file(&tool).unwrap();
+    let kept = d.call("overseer.send", json!({"text": "And now?", "surface": "ctl", "harness": "claude"}));
+    assert_eq!(kept["retrying"], "claude executable not found", "{kept}");
+    let failed: String = db(&d).query_row("SELECT status FROM turns WHERE run_id=?1 ORDER BY n DESC LIMIT 1", [&run], |r| r.get(0)).unwrap();
+    assert_eq!(failed, "failed", "nothing was launched");
+
+    std::os::unix::fs::symlink(&fixture, &tool).unwrap();
+    say(&d, "claude", "And again?");
+    let told = last_prompt(&d, &run);
+    assert!(told.ends_with("And now?\n\nAnd again?"), "both messages go out together: {told}");
+    assert!(told.contains(ONLY_RESTRICTED) && !told.contains(ONLY_FULL), "the restricted instructions reach the first turn that starts: {told}");
+    assert_eq!(flag(&launched(&d, &run), "--disallowedTools").as_deref(), Some(DENIED));
+}

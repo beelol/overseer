@@ -954,6 +954,9 @@ impl Daemon {
             self.start_turn(&run_id, &prompt, !fresh, &opts)?;
             run_id
         };
+        if first || fresh || retold {
+            self.chat_mode_told(&sid)?;
+        }
         let cursor = self.store.lock().unwrap().max_seq()?;
         let turn = self.store.lock().unwrap().turns(&run_id)?.last().map(|t| t.id.clone());
         fixture_native_publication("before_origin")?;
@@ -974,7 +977,9 @@ impl Daemon {
         let run_id = if first {
             let prompt = self.compose_turn(session, &joined, true)?;
             let effort = self.overseer_effort(&preferences, harness, profile_id, model);
-            self.ensure_overseer_run(session, harness, profile_id, model, effort.as_deref(), &prompt)?
+            let run_id = self.ensure_overseer_run(session, harness, profile_id, model, effort.as_deref(), &prompt)?;
+            self.chat_mode_told(&sid)?;
+            run_id
         } else {
             let run_id = session["run_id"].as_str().unwrap().to_string();
             let opts = self.overseer_turn_opts(&preferences, &run_id, model)?;
@@ -1445,7 +1450,9 @@ impl Daemon {
     /// (the Continuity card, `overseer_handed_off`).
     pub(crate) fn send_owner_words(self: &Arc<Self>, session: &Value, run_id: &str, words: &str, follow_up: bool, opts: &TurnOpts) -> Result<crate::store::Turn> {
         let prompt = self.compose_turn(session, words, !follow_up)?;
-        self.start_turn(run_id, &prompt, follow_up, opts)
+        let turn = self.start_turn(run_id, &prompt, follow_up, opts)?;
+        self.chat_mode_told(session["id"].as_str().unwrap_or_default())?;
+        Ok(turn)
     }
 
     /// The owner's words a moved chat sends on its new account (AC-197): every owner message not

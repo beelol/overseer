@@ -74,18 +74,19 @@ impl Daemon {
         projects.iter().filter_map(|p| p["folder"].as_str().map(str::to_string)).collect()
     }
 
-    /// True when this session's model last got another mode's instructions; records the mode now.
+    /// True when this session's model last got another mode's instructions.
     pub(crate) fn chat_mode_changed(&self, session: &str, first: bool) -> Result<bool> {
         let store = self.store.lock().unwrap();
         let now = format!("{session}:{}", mode(&store.conn));
-        let told = store.meta_get(TOLD_KEY)?;
-        if told.as_deref() == Some(now.as_str()) {
-            return Ok(false);
-        }
-        store.meta_set(TOLD_KEY, &now)?;
         // A session told nothing yet started restricted, before there were two modes.
-        let was = told.filter(|t| t.starts_with(&format!("{session}:"))).unwrap_or_else(|| format!("{session}:{RESTRICTED}"));
+        let was = store.meta_get(TOLD_KEY)?.filter(|t| t.starts_with(&format!("{session}:"))).unwrap_or_else(|| format!("{session}:{RESTRICTED}"));
         Ok(!first && was != now)
+    }
+
+    /// Records the mode this session's model has the instructions of: only once a turn carrying them started.
+    pub(crate) fn chat_mode_told(&self, session: &str) -> Result<()> {
+        let store = self.store.lock().unwrap();
+        store.meta_set(TOLD_KEY, &format!("{session}:{}", mode(&store.conn)))
     }
 }
 
