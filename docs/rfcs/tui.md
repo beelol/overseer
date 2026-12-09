@@ -387,8 +387,6 @@ Rows marked **Standalone candidate** remain parity targets and are not commands 
 | `overseer.searchAgents` | Search Agents | `/` | |
 | `overseer.filterAgents` | Filter Agents… | `f` | |
 | `overseer.clearAgentSearch` | Clear Search | `/` | |
-| `overseer.showArchived` | Show Archived Agents | `f` | |
-| `overseer.hideArchived` | Show Active Agents | `f` | |
 | `overseer.archiveAgent` | Archive | `E` | |
 | `overseer.restoreAgent` | Restore | `E` | |
 | `overseer.pinAgent` | Pin to Grid | | The terminal's grid shows every agent, newest first, up to 16 on a screen (T-37): nothing needs pinning |
@@ -473,6 +471,15 @@ Rows marked **Standalone candidate** remain parity targets and are not commands 
 | `overseer.windows.cycle` | Cycle Overseer Windows | | Native editor windows, groups and sidebar layout only. The terminal has no VS Code editor parts to detach, gather or reset. |
 | `overseer.windows.reset` | Reset Windows to Main Screen | | Native editor windows, groups and sidebar layout only. The terminal has no VS Code editor parts to detach, gather or reset. |
 | `overseer.resetLayout` | Reset Overseer Layout | | Native editor windows, groups and sidebar layout only. The terminal has no VS Code editor parts to detach, gather or reset. |
+| `overseer.showAllAgents` | Show All Agents | `f` |  |
+| `overseer.collapseAgents` | Collapse All |  | Folds the groups of the desktop's agents tree. The terminal's list has no groups to fold. |
+| `overseer.extensions` | Extensions… |  | Lists the standalone app's editor extensions. Terminal workflows do not host editor extensions. |
+| `overseer.findFile` | Find File… |  | The desktop's File window and its file finder only. The terminal has no editor part; a file opens in your own editor. |
+| `overseer.findFileEverywhere` | Find File in Every Agent… |  | The desktop's File window and its file finder only. The terminal has no editor part; a file opens in your own editor. |
+| `overseer.findFile.chooseAgent` | Choose Which Agent's File |  | The desktop's File window and its file finder only. The terminal has no editor part; a file opens in your own editor. |
+| `overseer.files.open` | Open File in the File Window… |  | The desktop's File window and its file finder only. The terminal has no editor part; a file opens in your own editor. |
+| `overseer.files.openBeside` | Open Beside, in the File Window |  | The desktop's File window and its file finder only. The terminal has no editor part; a file opens in your own editor. |
+| `overseer.files.newUntitled` | New Text File in a Window of Its Own |  | The desktop's File window and its file finder only. The terminal has no editor part; a file opens in your own editor. |
 
 ### Criteria
 
