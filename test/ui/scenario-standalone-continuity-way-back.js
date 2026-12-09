@@ -72,8 +72,9 @@ const writeWhole = (file, text) => { const tmp = `${file}.${process.pid}.tmp`; f
     await h.waitFor('window.__overseer.state().loaded === true', 30000);
     s.ctl('settings.set', { values: { enabled: true } });
     s.ctl('account.set_enabled', { id: 'system-codex', enabled: false });
-    const work = s.ctl('account_group.add', { name: 'Work' }).group.id;
-    const make = name => { const a = s.ctl('account.create', { provider: 'openai', name, group_id: work }).account; const home = path.join(a.home, 'codex'); fs.mkdirSync(home, { recursive: true }); return { ...a, folder: home }; };
+    // Two groups, so lines name the group; both accounts sit with the local models, which take over only in the agent's own group (AC-325).
+    s.ctl('account_group.add', { name: 'Work' });
+    const make = name => { const a = s.ctl('account.create', { provider: 'openai', name, group_id: 'personal' }).account; const home = path.join(a.home, 'codex'); fs.mkdirSync(home, { recursive: true }); return { ...a, folder: home }; };
     const A = make('ChatGPT A'), B = make('ChatGPT B');
     // Only A answers with its usage limit (it resets 5 seconds later); everything else works.
     const limited = () => { const homes = {}; for (const p of [A.folder, fs.realpathSync(A.folder)]) homes[p] = 'quota-reset'; writeWhole(control, JSON.stringify({ codex: 'ok', claude: 'ok', homes })); };
@@ -143,8 +144,8 @@ const writeWhole = (file, text) => { const tmp = `${file}.${process.pid}.tmp`; f
       // switch before the one to Local models.
       const toLocal = lines.map(l => /Local models/.test(l)).lastIndexOf(true);
       const left = toLocal > 0 ? (/ChatGPT A$/.test(lines[toLocal - 1]) ? { ...A, name: 'ChatGPT A' } : /ChatGPT B$/.test(lines[toLocal - 1]) ? { ...B, name: 'ChatGPT B' } : null) : { ...B, name: 'ChatGPT B' };
-      const leftLine = left && new RegExp(`^Switched this agent to\\s*Work · ${left.name}$`);
-      check(`(${label}) Overseer switched the agent to Codex on the account it left: the Continuity card "Switched this agent to Work · ${left ? left.name : '?'}", the account-switch card, no buttons`,
+      const leftLine = left && new RegExp(`^Switched this agent to\\s*Personal · ${left.name}$`);
+      check(`(${label}) Overseer switched the agent to Codex on the account it left: the Continuity card "Switched this agent to Personal · ${left ? left.name : '?'}", the account-switch card, no buttons`,
         !!c && !!left && c.style && c.mark && c.continuity === 'Continuity' && leftLine.test(c.line || '') && c.buttons === 0 && !old && runOf(back).profile_id === left.id && runOf(back).harness === 'codex-app',
         { card: c, old, left: left && left.name, run: runOf(back) && { harness: runOf(back).harness, profile: runOf(back).profile_id } });
       // One thread like an account switch: the whole history, only the cards between the runs.

@@ -70,7 +70,7 @@ const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
       await cdp.type(text); await delay(200);
       const before = s.ctl('state').runs.length;
       await key('Enter');
-      let run; for (let i = 0; i < 40 && !run; i++) { await delay(300); run = s.ctl('state').runs.find((r, j) => j >= before && !r.parent_run_id && r.harness === harness); }
+      let run; for (let i = 0; i < 40 && !run; i++) { await delay(300); run = s.ctl('state').runs.find((r, j) => j >= before && !r.parent_run_id && [harness, `${harness}-app`].includes(r.harness)); }
       if (!run) return { run: null, note: await note(), chip: await chip('agent'), program: await dash.eval(`document.querySelector('.view-composer:not([hidden]) #program')?.value`) };
       // The started agent opens in the Agent view; Overseer chat stays as it is.
       const chat = await s.agentView(run.id, { view: 'chat', ms: 20000 }).catch(() => null);
