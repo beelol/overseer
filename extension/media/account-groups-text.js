@@ -153,9 +153,10 @@
    * out", "not installed", "reached its usage limit", and "Work is off" on an account whose group
    * is off. A checkbox is the group's or the account's own on/off; `pick(account)` says whether an
    * account can be picked and whether it is the one the button picks; `detail(account)` its status
-   * words; `offWord` is said on an account that is turned off (nothing by default).
+   * words; `offWord` is said on an account that is turned off (nothing by default), after
+   * `ownWord(account)` when it has one (the agent's own account).
    */
-  function treeRows(rows, { pick, detail, offWord = '' } = {}) {
+  function treeRows(rows, { pick, detail, offWord = '', ownWord } = {}) {
     const conv = r => {
       const kids = (r.children || []).map(conv);
       if (r.kind === 'group') {
@@ -167,7 +168,8 @@
       if (r.kind === 'account') {
         const a = r.account, p = pick ? pick(a, r) : {};
         const ownOff = a.enabled === false, groupOff = !r.group.enabled;
-        const words = [ownOff ? offWord : (detail ? detail(a) : a.detail || ''), !ownOff && groupOff ? `${r.group.name} is off` : ''].filter(Boolean).join(' · ');
+        const offWords = [ownWord && offWord ? ownWord(a) : '', offWord].filter(Boolean).join(' · ');
+        const words = [ownOff ? offWords : (detail ? detail(a) : a.detail || ''), !ownOff && groupOff ? `${r.group.name} is off` : ''].filter(Boolean).join(' · ');
         const usable = !ownOff && !groupOff && !p.blocked;
         const box = { checked: !ownOff, label: `${a.name}: turn ${ownOff ? 'on' : 'off'}` };
         // Its plan chip and gray email, as the Accounts side bar draws them.
@@ -242,7 +244,7 @@
       return { ...a, name: a.short || a.name, provider: a.provider || 'openai', other, detail };
     });
     const shape = tree({ groups, accounts, style, adds: false, grouped: groups.length > 1 });
-    return treeRows(shape, { offWord: 'Turned off', pick: (a, r) => ({
+    return treeRows(shape, { offWord: 'Turned off', ownWord: a => (a.current ? THIS_AGENTS_ACCOUNT : ''), pick: (a, r) => ({
       pickable: !r.off && !a.other && !a.current && !pending,
       selected: !!a.current,
       blocked: !!a.other,

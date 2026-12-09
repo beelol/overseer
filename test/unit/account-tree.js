@@ -130,6 +130,15 @@ try {
   Tree.taskMenuUpdate(menu, { owner: 'test', run: 'r2' });
   assert.ok(!box());
 
+  // The agent's own account, turned off: its row says whose it is, then that it is off.
+  const ownOff = JSON.parse(JSON.stringify(menu));
+  ownOff.accounts[0] = { ...ownOff.accounts[0], enabled: false, why: 'Off' };
+  open(ownOff);
+  assert.equal(pick('p-a').querySelector('.atree-desc').textContent, "This agent's account · Turned off");
+  assert.equal(pick('w-c').querySelector('.atree-desc').textContent, 'Turned off', 'another account that is off says only that');
+  Tree.taskMenuUpdate(undefined, { owner: 'test', run: 'r1' });
+  assert.ok(!box());
+
   // The side bar: the native tree's own rows (AccountsProvider.rows) in the same component.
   class TreeItem { constructor(label, collapsibleState) { this.label = label; this.collapsibleState = collapsibleState; } }
   class ThemeIcon { constructor(id, color) { this.id = id; this.color = color; } }
