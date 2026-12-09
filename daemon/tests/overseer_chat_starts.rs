@@ -489,15 +489,15 @@ fn routing_daemon(mode_file: &Path, repo: &Path) -> Daemon {
     d
 }
 
-/// Proposes a start as the owner's request, says yes, and returns the proposal's action and the
-/// agent it started.
+/// Proposes a read-only start as the owner's request, which goes out at once without a yes
+/// (overseer/lookups.rs), and returns the proposal's action and the agent it started.
 fn start(d: &Daemon, action: Value) -> (Value, Value) {
     let before: Vec<Value> = d.runs().iter().map(|r| r["id"].clone()).collect();
     last_turn_was(d, "owner");
     let asked = d.call("overseer.propose", json!({"actions": [action], "source": "ctl"}));
-    let proposed = proposal(d, &asked["proposal"])["actions"][0].clone();
-    let answered = yes(d, &asked["proposal"]);
-    assert!(answered["result"].as_str().unwrap().contains("started"), "{answered}");
+    assert_eq!(asked["done"], true, "{asked}");
+    assert!(asked["result"].as_str().unwrap().contains("started"), "{asked}");
+    let proposed = d.call("overseer.card", json!({"id": asked["proposal"]}))["actions"][0].clone();
     let run = until("the new agent", 20, || d.runs().into_iter().find(|r| !before.contains(&r["id"])));
     (proposed, run)
 }

@@ -3841,6 +3841,7 @@ fn dispatch_inner(d: &Arc<Daemon>, method: &str, p: &Value) -> Result<Value> {
         "overseer.propose" => d.overseer_propose(&p["actions"], p["source"].as_str().unwrap_or("api"))?,
         "overseer.answer" => d.overseer_answer(s(p, "id")?, p["yes"].as_bool().unwrap_or(false), p["surface"].as_str().unwrap_or("vscode"), p["by"].as_str().unwrap_or("owner"))?,
         "overseer.level" => d.overseer_level(p["level"].as_str())?,
+        "overseer.chat_tools" => d.chat_tools(p["mode"].as_str())?,
         "overseer.auto_repos" => d.overseer_auto_repos(p.get("repos"))?,
         "permission.task_mode" => d.task_mode(p["mode"].as_str())?,
         "permission.run_mode" => d.run_mode(s(p, "run_id")?),

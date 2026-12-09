@@ -393,12 +393,15 @@ impl Daemon {
             out.push_str(&format!("Findings from watchers. The watcher only reads; you act on its subject at your level with propose: for stop, at Ask first propose a hold and say why, at Steer hold now (a redirect is a proposal), at Auto hold and redirect; for concern, a message to the subject or nothing, as you judge; when `held` is true the daemon already holds the subject (hold on stop) and what follows is still yours. Tell the owner what you did. The level is {level}.\n\nFindings (JSON):\n{}\n\n", serde_json::to_string_pretty(&findings)?));
         }
         // Every end is reported to the owner, in one message (the owner's report).
-        let ended = self.report_items(per);
+        let (found, ended) = super::lookups::split(self.report_items(per));
+        if !found.is_empty() {
+            out.push_str(&super::lookups::section(&found)?);
+        }
         if !ended.is_empty() {
             out.push_str(&format!("Agents that ended. Tell the owner about them in ONE short message, one or two lines per agent: what it did, the result (cite the test output when there is one), and what needs the owner, or \"nothing needed\". Several agents are one message. No preamble, no repeat of a card.\n\nEnded (JSON):\n{}\n\n", serde_json::to_string_pretty(&ended)?));
         }
         out.push_str(&format!("Digests:\n{}\n{}\n", texts.join("\n\n"), super::session::CLOSE));
-        out.push_str(if !items.is_empty() { "\nCheck in on these agents." } else if !ended.is_empty() { "\nReport to the owner." } else { "\nAnswer the agents." });
+        out.push_str(if !items.is_empty() { "\nCheck in on these agents." } else if !ended.is_empty() { "\nReport to the owner." } else if !found.is_empty() { "\nAnswer the owner's question." } else { "\nAnswer the agents." });
         Ok(super::bound(&out, TURN_BYTES))
     }
 

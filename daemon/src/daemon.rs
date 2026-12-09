@@ -208,6 +208,14 @@ fn codex_turn_request(app: &Value, thread: &str) -> Value {
         Some("workspace-write") => params["sandboxPolicy"] = json!({"type": "workspaceWrite"}),
         _ => {}
     }
+    // Overseer's chat in full: this turn's own policy, and the project folders it may write in.
+    if let Some(policy) = app["chat_policy"].as_object() {
+        params["approvalPolicy"] = policy["approval"].clone();
+        params["sandboxPolicy"] = match policy["sandbox"].as_str() {
+            Some("workspace-write") => json!({"type": "workspaceWrite", "writableRoots": policy["writable_roots"]}),
+            _ => json!({"type": "readOnly"}),
+        };
+    }
     if let Some(model) = app["model"].as_str() {
         params["model"] = json!(model);
     }
@@ -2645,6 +2653,29 @@ impl Daemon {
         // Overseer's chat is never started in a plan agent or mode (tool_offer::require_chat_launch):
         // one an older Overseer kept with a chat Continuity moved is not read.
         let mode = mode.filter(|m| !(coordinating && m == "plan"));
+        // Overseer's chat on Codex: read-only when restricted; in full, each turn carries the
+        // owner's default mode as its own policy (chat_tools.rs).
+        let chat_full = coordinating && self.chat_is_full();
+        let codex_chat = coordinating && run.harness == "codex-app";
+        let mode = match (codex_chat, chat_full) {
+            (true, true) => None,
+            (true, false) => Some("read-only".to_string()),
+            _ => mode,
+        };
+        // Codex keeps a turn's policy for later turns: the first restricted turn after a full one
+        // sets the thread's own back, and later restricted turns send what they always did.
+        let chat_policy = match (codex_chat, chat_full) {
+            (true, true) => {
+                generic_meta["chat_full_turn"] = json!(true);
+                let task_mode = crate::overseer::modes::task_default(&self.store.lock().unwrap().conn);
+                Some(crate::overseer::chat_tools::codex_turn_policy(task_mode, &self.chat_folders()))
+            }
+            (true, false) if generic_meta["chat_full_turn"] == true => {
+                generic_meta["chat_full_turn"] = json!(false);
+                Some(json!({"approval": generic_meta["approval"].as_str().unwrap_or("on-request"), "sandbox": "read-only", "writable_roots": []}))
+            }
+            _ => None,
+        };
         let mode = if generic_meta["audit_read_only"] == true {
             let required = crate::swarm::audit::permission_mode(&run.harness)
                 .ok_or_else(|| anyhow!("this harness has no qualified audit boundary"))?;
@@ -2663,6 +2694,10 @@ impl Daemon {
             ordinary.then(|| crate::overseer::modes::harness_mode(&run.harness,
                 crate::overseer::modes::task_default(&self.store.lock().unwrap().conn)))
         });
+        // Overseer's chat in full runs in the owner's default mode, as its tool takes it.
+        let launch_mode = if chat_full && matches!(run.harness.as_str(), "claude" | "opencode-serve") {
+            Some(crate::overseer::modes::harness_mode(&run.harness, crate::overseer::modes::task_default(&self.store.lock().unwrap().conn)))
+        } else { launch_mode };
         adapters::check_turn_options(&run.harness, effort.as_deref(), mode.as_deref(), opts.images.len())?;
         let saved_sandbox = generic_meta["sandbox"].as_str().unwrap_or("workspace-write");
         if !matches!(saved_sandbox, "read-only" | "workspace-write") {
@@ -2891,14 +2926,16 @@ impl Daemon {
             // saves no launch arguments for it, so any an older Overseer saved are not read. A
             // harness that can't show the model its tools refuses here (tool_offer), never runs.
             if let Some(cause) = &opts.overseer_cause { self.record_carried_origin(run_id, &turn.id, cause)?; }
-            let (native_args, native_env) = self.native_overseer_launch(&run.harness, run_id, &turn.id, run.process_generation + 1)?;
+            let (native_args, native_env) = self.native_overseer_launch(&run.harness, run_id, &turn.id, run.process_generation + 1, chat_full)?;
             extra_args = native_args;
             for (key, value) in native_env {
                 // OpenCode's inline config may already hold the run's local provider: the tools join it.
                 let merged = match (key.as_str(), profile_env.get(&key).and_then(|v| serde_json::from_str::<Value>(v).ok())) {
                     ("OPENCODE_CONFIG_CONTENT", Some(mut base)) => {
                         let ours: Value = serde_json::from_str(&value)?;
-                        for part in ["mcp", "tools"] {
+                        for part in ["mcp", "tools", "permission"] {
+                            // One word for every permission already covers the folders.
+                            if base[part].is_string() { continue; }
                             for (k, v) in ours[part].as_object().cloned().unwrap_or_default() { base[part][k] = v; }
                         }
                         base.to_string()
@@ -2947,6 +2984,8 @@ impl Daemon {
         if !matches!(sandbox.as_str(), "read-only" | "workspace-write") {
             bail!("saved run sandbox is unsupported");
         }
+        let policy_of = |part: &str| chat_policy.as_ref().and_then(|policy| policy[part].as_str()).map(str::to_string);
+        let sandbox = policy_of("sandbox").unwrap_or(sandbox);
         if let Some(mods) = &mut turn_mods {
             crate::mods::transform::configure(self, &run, &turn.id, &mut mods.saved)?;
             crate::mods::skills::configure(self, &run, &turn.id, &mut mods.saved)?;
@@ -3029,7 +3068,9 @@ impl Daemon {
             None
         };
         if let Some(tools) = &overseer_tools_due {
-            if coordinating {
+            if chat_full {
+                crate::overseer::tool_offer::require_full_chat_launch(&run.harness, &launch, Path::new(&ws.path), tools)?;
+            } else if coordinating {
                 crate::overseer::tool_offer::require_chat_launch(&run.harness, &launch, Path::new(&ws.path), tools)?;
             } else {
                 crate::overseer::tool_offer::require_shown(&run.harness, &launch, Path::new(&ws.path), tools)?;
@@ -3157,8 +3198,8 @@ impl Daemon {
         };
         let app = json!({"native_skills":native_skills,"prompt": prompt, "cwd": ws.path,
             "developer_instructions": developer_instructions, "inject_instructions": inject_instructions,
-            "config": launch.thread_config, "images": images, "turn_mode": mode, "model": run.model, "effort": effort.as_deref().or(run.effort.as_deref()), "resume": resume, "approval": generic_meta["approval"].as_str().unwrap_or("on-request"),
-            "sandbox":sandbox,
+            "config": launch.thread_config, "images": images, "turn_mode": mode, "model": run.model, "effort": effort.as_deref().or(run.effort.as_deref()), "resume": resume, "approval": policy_of("approval").unwrap_or_else(|| generic_meta["approval"].as_str().unwrap_or("on-request").to_string()),
+            "sandbox":sandbox, "chat_policy": chat_policy,
             "required_tools":generic_meta["required_tools"], "auto_selected":generic_meta["auto_selected"],
             "expected_account_generation":generic_meta["expected_account_generation"]});
         external_effect_attempted = true;
@@ -5195,14 +5236,15 @@ impl Daemon {
     }
 
     pub fn reconcile(self: &Arc<Self>) -> Result<Value> {
-        match self.file_worktrees_under_repositories() {
-            Ok(0) => {}
-            Ok(moved) => crate::log(&format!("projects: {moved} worktree roots filed under their repositories")),
-            Err(error) => crate::log(&format!("projects: worktree roots not refiled: {}", redact(&error.to_string()))),
+        match self.reconcile_projects() {
+            Ok((0, 0)) => {}
+            Ok((filed, moved)) => crate::log(&format!("projects: {filed} worktree roots filed under their repositories, {moved} moved projects found again")),
+            Err(error) => crate::log(&format!("projects: not reconciled: {}", redact(&error.to_string()))),
         }
         self.store.lock().unwrap().release_stale_unstarted_auto_pool_claims()?;
         let mut report = self.store.lock().unwrap().reconcile_shared_launches_on_start()?;
         self.reconcile_overseer()?;
+        self.resume_jobs()?;
         self.overseer_global_goal_reconcile_permission_answers()?;
         let runs = self.store.lock().unwrap().runs()?;
         for run in runs.iter().filter(|r| (r.parent_run_id.is_none() || matches!(r.relation_source.as_deref(), Some("managed-delegation" | "managed-continuation"))) && (ACTIVE.contains(&r.status.as_str()) || r.status == "disconnected")) {
@@ -6127,6 +6169,30 @@ mod codex_instructions_tests {
     fn recorded(method: &str) -> Value {
         let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/codex-instructions/rpc.jsonl")).unwrap();
         text.lines().map(|l| serde_json::from_str::<Value>(l).unwrap()).find(|m| m["method"] == method).unwrap()
+    }
+
+    /// Overseer's chat on Codex (chat_tools.rs): in full a turn carries the owner's mode as its
+    /// own policy with the project folders writable; restricted sends only what it always did.
+    #[test]
+    fn a_codex_chat_turn_carries_its_policy_and_folders_only_in_full() {
+        let full = json!({"prompt": "What is everyone doing?", "chat_policy": {"approval": "never", "sandbox": "workspace-write", "writable_roots": ["/work/shop-api"]}});
+        let turn = codex_turn_request(&full, "t-1");
+        assert_eq!(turn["params"]["approvalPolicy"], "never", "{turn}");
+        assert_eq!(turn["params"]["sandboxPolicy"], json!({"type": "workspaceWrite", "writableRoots": ["/work/shop-api"]}), "{turn}");
+        conforms(&turn, "TurnStartParams");
+        // The pinned Codex's schema names the policy's own fields too.
+        let write = schema("TurnStartParams")["definitions"]["SandboxPolicy"]["oneOf"].as_array().unwrap().iter()
+            .find(|kind| kind["properties"]["type"]["enum"][0] == "workspaceWrite").cloned().expect("workspaceWrite");
+        assert!(write["properties"]["writableRoots"].is_object(), "{write}");
+
+        let asks = json!({"prompt": "What is everyone doing?", "chat_policy": {"approval": "on-request", "sandbox": "read-only", "writable_roots": ["/work/shop-api"]}});
+        let turn = codex_turn_request(&asks, "t-1");
+        assert_eq!((&turn["params"]["approvalPolicy"], &turn["params"]["sandboxPolicy"]), (&json!("on-request"), &json!({"type": "readOnly"})), "{turn}");
+
+        let restricted = json!({"prompt": "What is everyone doing?", "turn_mode": "read-only", "chat_policy": null});
+        let turn = codex_turn_request(&restricted, "t-1");
+        assert_eq!(turn["params"]["sandboxPolicy"], json!({"type": "readOnly"}), "{turn}");
+        assert!(turn["params"].get("approvalPolicy").is_none(), "{turn}");
     }
 
     #[test]

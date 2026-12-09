@@ -328,6 +328,7 @@ fn ac197_a_redirect_sent_while_waiting_arrives_once() {
 #[test]
 fn ac197_overseers_own_run_follows_continuity() {
     let l = lab();
+    l.d.call("overseer.chat_tools", json!({"mode": "restricted"}));
     l.d.call("overseer.session", json!({}));
     l.d.call("agent.cadence", json!({"cadence": "off", "by": "owner"}));
     l.openai_down();
