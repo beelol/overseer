@@ -33,6 +33,7 @@ pub const UNAVAILABLE_CODE: &str = "account_unavailable";
 pub const OTHER_GROUP_CODE: &str = "account_other_group";
 
 pub fn migrate(conn: &Connection) -> Result<()> {
+    // task_account_policy is in the owner's database (baseline 3fa8912f0): kept, never read or written.
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS account_groups(
             id TEXT PRIMARY KEY, name TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
@@ -42,6 +43,9 @@ pub fn migrate(conn: &Connection) -> Result<()> {
          CREATE TABLE IF NOT EXISTS task_started_on(
             task_id TEXT PRIMARY KEY, group_id TEXT NOT NULL, group_name TEXT NOT NULL,
             profile_id TEXT NOT NULL, account TEXT NOT NULL);
+         CREATE TABLE IF NOT EXISTS task_account_policy(
+            task_id TEXT PRIMARY KEY, may_switch INTEGER NOT NULL, allowed_groups TEXT,
+            allowed_accounts TEXT);
          CREATE TABLE IF NOT EXISTS account_group_settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
          CREATE TABLE IF NOT EXISTS account_state(
             profile_id TEXT PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 1);",
@@ -1168,14 +1172,17 @@ mod tests {
         assert_eq!(started_on(c, "t-fork").unwrap().unwrap()["label"], "Work · ChatGPT A");
     }
 
-    /// Nothing keeps a set of accounts per task: the switches are the only control.
+    /// Nothing keeps a set of accounts per task: the old table stays empty and no request sets one.
     #[test]
     fn no_per_task_account_set_is_stored() {
         let (_d, store) = store();
-        let tables: i64 = store.conn
-            .query_row("SELECT COUNT(*) FROM sqlite_master WHERE name='task_account_policy'", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(tables, 0);
+        let c = &store.conn;
+        store.insert_profile(&profile("p-a", "codex", false)).unwrap();
+        record_started_on(c, "t-1", "p-a", "ChatGPT A").unwrap();
+        copy_task(c, "t-1", "t-fork").unwrap();
+
+        let rows: i64 = c.query_row("SELECT COUNT(*) FROM task_account_policy", [], |r| r.get(0)).unwrap();
+        assert_eq!(rows, 0);
         assert!(!handles("task.account_groups.set"));
         assert!(!handles("account_group.new_tasks.set"));
     }
