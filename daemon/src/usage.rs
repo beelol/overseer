@@ -88,8 +88,9 @@ pub fn codex_app_limits(snapshot: &crate::auto_quota::QuotaSnapshot, now_ms: i64
         "windows": windows, "observed_ms": snapshot.observed_ms, "limited": limited})
 }
 
-/// Normalizes a Claude `rate_limit_info` (as recorded by the adapter).
-pub fn claude_limits(info: &Value, observed_ms: i64) -> Value {
+/// Normalizes a Claude `rate_limit_info` (as recorded by the adapter). Its limit holds until the
+/// `resetsAt` it gave.
+pub fn claude_limits(info: &Value, observed_ms: i64, now_ms: i64) -> Value {
     let mut windows = Vec::new();
     if let Some(map) = info["unifiedWindows"].as_object() {
         for (key, w) in map {
@@ -99,7 +100,8 @@ pub fn claude_limits(info: &Value, observed_ms: i64) -> Value {
             }
         }
     }
-    json!({"reported": true, "source": "Claude rate_limit_event", "windows": windows, "observed_ms": observed_ms, "status": info["status"], "limited": info["status"] != "allowed" && info["status"].is_string()})
+    json!({"reported": true, "source": "Claude rate_limit_event", "windows": windows, "observed_ms": observed_ms, "status": info["status"],
+        "limited": info["status"] != "allowed" && info["status"].is_string() && info["resetsAt"].as_i64().is_none_or(|s| s * 1000 > now_ms)})
 }
 
 impl Daemon {
@@ -123,7 +125,7 @@ impl Daemon {
                     "SELECT e.payload, e.ts FROM events e JOIN runs r ON r.id = e.run_id WHERE r.profile_id = ?1 AND e.kind = 'usage' AND e.payload LIKE '%\"claude_rate_limit\"%' ORDER BY e.seq DESC LIMIT 1",
                     [id], |r| Ok((r.get(0)?, r.get(1)?)),
                 ).ok();
-                row.and_then(|(p, ts)| serde_json::from_str::<Value>(&p).ok().map(|v| claude_limits(&v["rate_limits"]["claude_rate_limit"], ts)))
+                row.and_then(|(p, ts)| serde_json::from_str::<Value>(&p).ok().map(|v| claude_limits(&v["rate_limits"]["claude_rate_limit"], ts, crate::daemon::now())))
             }
             _ => None,
         };
@@ -180,9 +182,12 @@ mod tests {
     #[test]
     fn claude_rate_limit_info_is_normalized() {
         let info = json!({"status": "allowed", "unifiedWindows": {"five_hour": {"utilization": 0.1, "resetsAt": 1790429400}, "seven_day": {"utilization": 0.46, "resetsAt": 1790568000}}});
-        let u = claude_limits(&info, 5);
+        let u = claude_limits(&info, 5, 5);
         assert_eq!(u["windows"].as_array().unwrap().len(), 2);
         assert!(u["windows"].as_array().unwrap().iter().any(|w| w["label"] == "week" && w["used"] == 0.46));
         assert_eq!(u["limited"], false);
+        let rejected = json!({"status": "rejected", "resetsAt": 1_000});
+        assert_eq!(claude_limits(&rejected, 5, 999_000)["limited"], true, "before its reset");
+        assert_eq!(claude_limits(&rejected, 5, 1_000_000)["limited"], false, "at its reset");
     }
 }

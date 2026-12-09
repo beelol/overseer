@@ -1385,7 +1385,8 @@ fn ac295_each_usage_limit_moves_to_whichever_allowed_account_is_available_and_ne
     assert_eq!(limit_switches(&l, &three, &run), vec![(0, second), (second, third)], "the second limit moves to the third account");
 
     // 3. After One's reset has passed (no card offered it meanwhile), the third account's limit
-    // moves it to One: picked as the account that is available, not as a way back.
+    // moves it on: picked as an available account, not as a way back. The second account's limit
+    // gave no reset, so it held only for step 2 and may be tried once more here; One takes it.
     while now_ms() < resets + 1_500 {
         std::thread::sleep(Duration::from_millis(100));
     }
@@ -1394,7 +1395,10 @@ fn ac295_each_usage_limit_moves_to_whichever_allowed_account_is_available_and_ne
     three.behave(&l, ["ok", "quota", "quota"], 12);
     l.d.call("run.follow_up", json!({"run_id": run, "prompt": "write three.txt three; say done"}));
     settled(&l, &three, &run, 0);
-    assert_eq!(limit_switches(&l, &three, &run), vec![(0, second), (second, third), (third, 0)]);
+    let switches = limit_switches(&l, &three, &run);
+    let step3 = &switches[2..];
+    assert_eq!(&switches[..2], &[(0, second), (second, third)], "{switches:?}");
+    assert!(step3 == [(third, 0)] || step3 == [(third, second), (second, 0)], "each account at most once in this step: {switches:?}");
     assert!(l.handoffs().is_empty(), "one thread, no successor: {:?}", l.handoffs());
     no_way_back(&l, &run);
 }
