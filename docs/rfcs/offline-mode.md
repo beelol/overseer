@@ -503,7 +503,7 @@ transport ([compatibility](../compatibility.md)).
   fallback above remains for a machine whose OpenCode is too old to have the server, or where the
   server does not start.
 
-The local account is the existing `local` provider ("OpenCode (local models)", `daemon/src/accounts.rs`),
+The local account is the existing `local` provider ("Local models", `daemon/src/accounts.rs`),
 renamed **Local (Ollama)**, created automatically when Ollama is found, with no sign-in. Its status
 row shows the Ollama version, the number of installed models and the current budget.
 

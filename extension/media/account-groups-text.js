@@ -105,8 +105,16 @@
     if (!from || from.enabled || !to || !to.enabled) return undefined;
     return { text: `${name} is in ${from.name}, which is off. Moving it to ${to.name} lets Overseer and your agents use it again.`, yes: `Move to ${to.name}` };
   }
-  const PROVIDER_SHORT = { openai: 'ChatGPT', anthropic: 'Claude', local: 'OpenCode', google: 'Gemini', antigravity: 'Antigravity' };
-  const PROVIDERS = [{ id: 'openai', label: 'OpenAI / ChatGPT', available: true }, { id: 'anthropic', label: 'Anthropic / Claude', available: true }, { id: 'local', label: 'OpenCode (local models)', available: true }];
+  const PROVIDER_SHORT = { openai: 'ChatGPT', anthropic: 'Claude', local: 'OpenCode', antigravity: 'Antigravity' };
+  const PROVIDERS = [{ id: 'openai', label: 'OpenAI', available: true }, { id: 'anthropic', label: 'Anthropic', available: true }, { id: 'local', label: 'Local models', available: true }];
+  /** The Add account list: one line per provider, its tool in gray ("Codex", or "Codex · not installed"). */
+  function addAccountRows(providers, toolName) {
+    return (providers || []).map(provider => {
+      const tool = toolName((provider.harnesses || [])[0]);
+      const description = provider.available ? tool : `${tool} · not installed`;
+      return { label: provider.label, description, provider };
+    });
+  }
   /**
    * The Accounts section's tree (AC-310) as plain rows, for the Accounts view and for every select
    * drawn like it (the limit card's), so the two can't drift: groups at the top,
@@ -275,5 +283,5 @@
       default: return 'Overseer could not switch this agent\'s account';
     }
   }
-  return { NOT_SIGNED_IN, tree, treeRows, switcherRows, switched, switchRefusal, accountDescription, limitChoices, noneFreeWords, noneUsable, PROVIDER_SHORT, shown, prefixed, startedOn, useLabel, useMenuRows, moveConfirm, statusItem, statusLine, unusable, groupOf, taskLabel, nameProblem, notDeletable, nothingUsable };
+  return { NOT_SIGNED_IN, addAccountRows, tree, treeRows, switcherRows, switched, switchRefusal, accountDescription, limitChoices, noneFreeWords, noneUsable, PROVIDER_SHORT, shown, prefixed, startedOn, useLabel, useMenuRows, moveConfirm, statusItem, statusLine, unusable, groupOf, taskLabel, nameProblem, notDeletable, nothingUsable };
 });

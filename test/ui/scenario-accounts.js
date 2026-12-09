@@ -1,8 +1,8 @@
 // Packaged-UI scenario for AC-46 (and the AC-11 flows) with a SYNTHETIC account CLI
 // (fixtures/fake-harness/account-cli.js stands in for `codex`/`claude` login commands; no real
 // logins are touched). Adds one account per available provider through the UI and signs in
-// through each provider's own flow (browser or device code for ChatGPT), shows Devin as
-// unavailable, checks New Task only offers compatible accounts, shows desktop-linked accounts
+// through each provider's own flow (browser or device code for ChatGPT), checks Add Account
+// lists four providers, New Task only offers compatible accounts, shows desktop-linked accounts
 // following the desktop login while fixed accounts do not, and that sign-out/re-sign-in and
 // removal affect only that account.
 const fs = require('fs');
@@ -80,19 +80,20 @@ const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
     await refresh();
     await waitAccount(DESK, /^Pro\b/, 'ChatGPT');
 
-    // Providers offered by Add Account (Devin shown but unavailable).
+    // Add Account: four providers, one line each, the tool that runs each after its name.
     await cdp.command('Overseer: Add Account');
-    await cdp.waitQuickTitle('Add account: provider');
-    const providerRows = (await cdp.quickInputState()).rows;
-    check('Add Account lists providers: OpenAI/ChatGPT, Anthropic/Claude, OpenCode (local), Devin (unavailable)', ['OpenAI / ChatGPT', 'Anthropic / Claude', 'OpenCode (local models)', 'Devin'].every(p => providerRows.some(r => r.includes(p))) && providerRows.some(r => /Devin.*unavailable/.test(r)), providerRows);
-    await cdp.type('Devin'); await delay(300); await cdp.key('Enter'); await delay(800);
-    const devin = await cdp.waitFor(`[...document.querySelectorAll('.notification-toast')].map(t => t.innerText).find(t => /Devin is not available/.test(t)) || null`, 10000).catch(() => null);
-    check('Devin cannot be added (no account login; no API keys)', !!devin, devin);
+    await cdp.waitQuickTitle('Add account');
+    await delay(300);
+    const offered = await cdp.quickInputState();
+    const lines = ['OpenAI, Codex', 'Anthropic, Claude Code', 'Google, Antigravity', 'Local models, OpenCode'];
+    const asListed = (row, i) => row === lines[i] || (i > 1 && row === `${lines[i]} · not installed`);
+    check('Add Account is titled "Add account" and lists four providers, one line each', offered.title === 'Add account' && offered.rows.length === 4 && offered.rows.every(asListed), offered);
+    await cdp.key('Escape'); await delay(500);
 
     // OpenAI account through the UI, signed in with the device-code flow.
     fs.writeFileSync(next, 'work:team');
     await cdp.command('Overseer: Add Account');
-    await cdp.pick('Add account: provider', 'OpenAI');
+    await cdp.pick('Add account', 'OpenAI');
     await cdp.input('Label for the OpenAI', 'Work ChatGPT');
     await toastButton('/Created Work ChatGPT/', 'Sign In');
     await cdp.waitQuickTitle('Sign in Work ChatGPT');
@@ -104,7 +105,7 @@ const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
     // Anthropic account through the UI.
     fs.writeFileSync(next, 'claudia:max');
     await cdp.command('Overseer: Add Account');
-    await cdp.pick('Add account: provider', 'Anthropic');
+    await cdp.pick('Add account', 'Anthropic');
     await cdp.input('Label for the Anthropic', 'Claude fixed');
     await toastButton('/Created Claude fixed/', 'Sign In');
     const claude1 = await waitAccount('Claude fixed', SIGNED_IN);

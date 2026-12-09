@@ -110,7 +110,7 @@ function accounts(app: TestApp): void {
   const answers = app.connection.answers as Record<string, (params: { id: string }) => unknown>;
   answers['account.list'] = () => ({
     accounts: [{ id: 'p-work', name: 'Work', provider: 'openai', harness_family: 'codex', harnesses: ['codex'], kind: 'fixed', removable: true }],
-    providers: [{ id: 'openai', label: 'OpenAI / ChatGPT', harnesses: ['codex', 'codex-app'], available: true, sign_in: 'a device code', why: null }],
+    providers: [{ id: 'openai', label: 'OpenAI', harnesses: ['codex', 'codex-app'], available: true, why: null }],
   });
   answers['profile.status'] = ({ id }) => ({ profile_id: id, installed: true, logged_in: false, method: 'chatgpt-account' });
   answers['account.usage'] = () => ({ reported: false });

@@ -58,34 +58,31 @@ const stateWith = (...profiles: Profile[]): State => ({ ...EMPTY_STATE, profiles
 const PROVIDERS = [
   {
     id: 'openai',
-    label: 'OpenAI / ChatGPT',
+    label: 'OpenAI',
     harnesses: ['codex', 'codex-app'],
     available: true,
-    sign_in: 'ChatGPT sign-in in the browser, or a device code',
     why: null,
   },
   {
     id: 'anthropic',
-    label: 'Anthropic / Claude',
+    label: 'Anthropic',
     harnesses: ['claude'],
     available: true,
-    sign_in: 'Claude account sign-in (claude auth login)',
     why: null,
+  },
+  {
+    id: 'antigravity',
+    label: 'Google',
+    harnesses: ['antigravity'],
+    available: false,
+    why: 'Overseer has no Antigravity CLI for this Mac',
   },
   {
     id: 'local',
-    label: 'OpenCode (local models)',
-    harnesses: ['opencode'],
+    label: 'Local models',
+    harnesses: ['opencode', 'opencode-serve'],
     available: true,
-    sign_in: 'none',
     why: null,
-  },
-  {
-    id: 'devin',
-    label: 'Devin',
-    harnesses: [],
-    available: false,
-    why: 'Devin has no account-login CLI yet',
   },
 ];
 const PROVIDER: Record<string, string> = {
@@ -562,17 +559,20 @@ describe('accounts: what the Mac answers, read', () => {
       accounts: [
         { id: 'p-work', provider: 'openai' },
         { id: 'p-claude', provider: 'anthropic' },
+        { id: 'p-agy', provider: 'antigravity' },
         { id: 7 },
         null,
       ],
       providers: [
-        { id: 'anthropic', label: 'Anthropic / Claude' },
-        { id: 'openai', label: 'OpenAI / ChatGPT' },
+        { id: 'anthropic', label: 'Anthropic' },
+        { id: 'openai', label: 'OpenAI' },
+        { id: 'antigravity', label: 'Google' },
         { label: 'nameless' },
       ],
     });
+    const agy = profile('p-agy', 'Antigravity Work', 'antigravity');
     expect(
-      byProvider([WORK, DESKTOP, CLAUDE], listed).map((g) => [
+      byProvider([WORK, DESKTOP, CLAUDE, agy], listed).map((g) => [
         g.id,
         g.name,
         g.accounts.map((a) => a.id),
@@ -580,14 +580,15 @@ describe('accounts: what the Mac answers, read', () => {
     ).toEqual([
       ['anthropic', 'Claude', ['p-claude']],
       ['openai', 'ChatGPT', ['p-work', 'p-desktop']],
+      ['antigravity', 'Antigravity', ['p-agy']],
     ]);
     // Before the Mac answered, and for a provider it does not list.
     expect(
-      byProvider([CLAUDE, WORK, profile('p-x', 'Other', 'devin')], null).map((g) => [g.id, g.name]),
+      byProvider([CLAUDE, WORK, profile('p-x', 'Other', 'other-tool')], null).map((g) => [g.id, g.name]),
     ).toEqual([
       ['openai', 'ChatGPT'],
       ['anthropic', 'Claude'],
-      ['devin', 'devin'],
+      ['other-tool', 'other-tool'],
     ]);
     expect(readList('nonsense')).toEqual({ providerOf: new Map(), providers: [] });
   });

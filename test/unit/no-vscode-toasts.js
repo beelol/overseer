@@ -57,7 +57,7 @@ const WARNINGS = {
 const REST = {
   'extension/src/continuity.js showInformationMessage': 1,
   'extension/src/continuity.js showInformationMessage modal': 2,
-  'extension/src/extension.js showInformationMessage': 6,
+  'extension/src/extension.js showInformationMessage': 5,
   'extension/src/extension.js showInformationMessage modal': 1,
   'extension/src/phone-access.js showInformationMessage': 1,
   'extension/src/phone-access.js showInformationMessage modal': 3,

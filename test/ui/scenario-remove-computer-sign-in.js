@@ -91,13 +91,13 @@ const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
 
     // Add Account for Claude offers this computer's sign-in; picking it brings the row back.
     await af.eval(`[...document.querySelectorAll('#accounts .atree-row')].find(r => (r.querySelector('.atree-label')?.textContent || '').trim() === 'Add account').click()`);
-    await cdp.pick('Add account: provider', 'Anthropic');
-    await cdp.waitQuickTitle('Add account: Anthropic / Claude');
+    await cdp.pick('Add account', 'Anthropic');
+    await cdp.waitQuickTitle('Add account: Anthropic');
     await delay(500);
     const offered = (await cdp.quickInputState()).rows;
     check('Add Account offers "This computer\'s sign-in" beside another account', offered.length === 2 && /^This computer's sign-in/.test(offered[0]) && /^Another account/.test(offered[1]), offered);
     await s.screenshot('dark-add-account-offer');
-    await cdp.pick('Add account: Anthropic / Claude', 'This computer');
+    await cdp.pick('Add account: Anthropic', 'This computer');
     await af.waitFor(`!!${rowProbe(DESK, 'Claude')}`, 30000, 'the sign-in came back');
     const back = s.ctl('account.list', {});
     check('picking it adds the sign-in back, named by its account again, and the offer goes',

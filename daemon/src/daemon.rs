@@ -1139,7 +1139,7 @@ impl Daemon {
         crate::harness_pins::refuse_failed(harness)?;
         // Gemini has no desktop login Overseer follows: a Gemini task names one of its own accounts.
         if harness == crate::gemini_bridge::HARNESS && p["profile_id"].as_str().is_none_or(str::is_empty) {
-            bail!("choose a Gemini account: Gemini runs only on an account added in Overseer (Accounts, Add account, Google / Gemini)");
+            bail!("choose a Gemini account: Gemini runs only on an account added in Overseer");
         }
         // AC-328: an ordinary task runs in Overseer's mode, the same on every harness. A mode
         // named here is kept with the task; with none, it launches in the owner's default (the

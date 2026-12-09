@@ -32,7 +32,7 @@ const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
 
     // Add and name a Claude account; skip signing in for now (missing login).
     await cdp.command('Overseer: Add Account');
-    await cdp.pick('Add account: provider', 'Anthropic');
+    await cdp.pick('Add account', 'Anthropic');
     await cdp.input('Label for the Anthropic', 'Claude work');
     await delay(1500);
     await cdp.command('Notifications: Clear All Notifications');

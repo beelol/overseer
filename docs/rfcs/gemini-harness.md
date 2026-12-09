@@ -3,6 +3,8 @@
 Status: (a) built. Criteria AC-338 to AC-344 in the main RFC. The daemon part is in its
 own pull request. The picker entry is a separate UI pull request waiting for the owner's look, and a
 Gemini-only API-key account is a draft pull request for the owner to decide (decision 1 below).
+Add account does not offer Gemini: the list has OpenAI, Anthropic, Google (Antigravity) and Local
+models, so a Gemini account is added only through the daemon (`account.create`, provider `google`).
 
 ## As built
 
@@ -82,7 +84,7 @@ names as a ToS violation, and its API-key route is the same as (a)'s.
 
 ## Design for (a)
 
-- **Harness id** `gemini`, provider `google` ("Google / Gemini"). One long-lived `gemini --acp`
+- **Harness id** `gemini`, provider `google`. One long-lived `gemini --acp`
   process per run; Overseer is the ACP client. It does not advertise ACP file-system or terminal
   capabilities, so Gemini reads and writes the worktree itself, as the other harnesses do.
 - **Modes** (set with `session/set_mode` at start and whenever the run's mode changes; Gemini
