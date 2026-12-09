@@ -29,7 +29,7 @@ try {
     { id: 'p-p', name: 'ChatGPT P', words: 'ChatGPT P', provider: 'openai', harness: 'codex', group_id: 'personal', enabled: true, installed: true, signed_in: true },
     { id: 'p-c', name: 'Claude P', words: 'Claude P', provider: 'anthropic', harness: 'claude', group_id: 'personal', enabled: true, installed: true, signed_in: true }];
   const groups = [{ id: 'personal', name: 'Personal', enabled: true }, { id: 'work', name: 'Work', enabled: true }];
-  const noneFree = { next: null, grouped: true, groups, accounts, why: 'No other account this task may use is on.' };
+  const noneFree = { next: null, grouped: true, groups, accounts, why: 'No other account can take this agent right now.' };
 
   // Codex's turn ends on its limit; Continuity parks it (the daemon's status event, then its record).
   add('turn_started', { turn: { n: 1, prompt: 'write the API' } });
@@ -43,8 +43,8 @@ try {
   const cards = [...host.querySelectorAll('.error-block')];
   assert.equal(cards.length, 1, 'one card');
   const card = cards[0];
-  assert.equal(card.querySelector('.error-head').textContent, 'No allowed account is available');
-  assert.match(card.querySelector('.text').textContent, /^ChatGPT A reached its usage limit, and no other account it may use is available\.$/);
+  assert.equal(card.querySelector('.error-head').textContent, 'Usage limit reached');
+  assert.match(card.querySelector('.text').textContent, /^ChatGPT A reached its usage limit\.$/);
   assert.match(card.querySelector('.limit-reset').textContent, /^Resets at .* \(in [12]h \d+m\)$/);
   const options = [...card.querySelectorAll('.limit-choice')];
   assert.deepEqual(options.map(b => b.querySelector('.limit-choice-label').textContent), ['Wait for the reset', 'Run it now on another account', 'Use a local model']);
@@ -93,7 +93,7 @@ try {
   add2('status', { status: 'waiting_for_connection', kind: 'quota', provider: 'openai', reason: 'x', limit: { choices: noneFree, resets_at_ms: resets, retry_at_ms: resets } });
   add2('retry', { attempt: 1, sending: false, next_in_ms: 60000, kind: 'quota', provider: 'openai', reason: 'x', offers: [], limit: { choices: noneFree, resets_at_ms: resets, retry_at_ms: resets } });
   assert.equal(host2.querySelectorAll('.cont-card').length, 0, 'no waiting card from the events either');
-  assert.equal(host2.querySelector('.limit-card .error-head')?.textContent, 'No allowed account is available');
+  assert.equal(host2.querySelector('.limit-card .error-head')?.textContent, 'Usage limit reached');
   assert.equal(host2.querySelectorAll('.limit-choice').length, 3);
   console.log('limit card one: a parked Codex limit is one card, none available or one available, never a waiting card beside it PASS');
 } finally {

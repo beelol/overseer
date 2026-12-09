@@ -826,7 +826,7 @@ fn ac313_the_limit_card_names_the_next_account_and_lists_every_account() {
         second = d.events(&run).into_iter().filter(|e| e["kind"] == "trouble" && e["payload"]["kind"] == "limit").last().unwrap_or_default();
         second["payload"]["choices"]["next"].is_null() && !second["payload"]["choices"]["why"].is_null()
     });
-    assert_eq!(second["payload"]["choices"]["why"], "No other account this task may use is on.", "{second}");
+    assert_eq!(second["payload"]["choices"]["why"], "No other account can take this agent right now.", "{second}");
 }
 
 /// AC-321: the "Use" chip in the Overseer chat chooses where the tasks Overseer starts from now on

@@ -39,9 +39,9 @@ describe('the limit card', () => {
   it('says why when nothing in the set is on', () => {
     seq = 100;
     const c = build({ rootId: 'agent-1' }, [ev('turn_started', { turn: { n: 1, prompt: 'x' } }), ev('error', { class: 'quota', message: 'limit', semantic_authority: true }),
-      ev('trouble', { kind: 'limit', reason: 'x', offers: [], choices: { ...choices, next: null, why: 'No other account this task may use is on.' } })]);
+      ev('trouble', { kind: 'limit', reason: 'x', offers: [], choices: { ...choices, next: null, why: 'No other account can take this agent right now.' } })]);
     expect(card(rowsOf(c))?.limit?.next).toBeNull();
-    expect(card(rowsOf(c))?.limit?.why).toBe('No other account this task may use is on.');
+    expect(card(rowsOf(c))?.limit?.why).toBe('No other account can take this agent right now.');
   });
   it('loses its actions once the agent moves on', () => {
     seq = 200;
@@ -77,11 +77,11 @@ describe('the limit card', () => {
   });
 });
 
-// No account the agent may use is available: ONE card that says so and when the
-// limit resets, with three choices, the wait first (and chosen once Overseer set the retry).
-describe('the one limit card with no allowed account available', () => {
+// No account takes the agent by itself: ONE card that says so and when the limit resets, with
+// its choices, the wait first (and chosen once Overseer set the retry).
+describe('the one limit card with no account to go on to by itself', () => {
   const none = {
-    grouped: false, next: null, why: 'No other account this agent may use is on.',
+    grouped: false, next: null, why: 'No other account can take this agent right now.',
     groups: [{ id: 'personal', name: 'Personal', enabled: true }, { id: 'work', name: 'Work', enabled: true }, { id: 'old', name: 'Old', enabled: false }],
     accounts: [
       { id: 'p-codex', name: 'ChatGPT Home', words: 'Personal · ChatGPT Home', provider: 'openai', harness: 'codex', group_id: 'personal', enabled: true, installed: true, signed_in: false, current: true },
@@ -102,8 +102,8 @@ describe('the one limit card with no allowed account available', () => {
     const rows = rowsOf(build({ rootId: 'agent-1' }, failed()));
     expect(rows.filter((r) => r.kind === 'error')).toHaveLength(1);
     const row = card(rows);
-    expect(row?.title).toBe('No allowed account is available');
-    expect(row?.message).toBe('Personal · ChatGPT Home reached its usage limit, and no other account it may use is available.');
+    expect(row?.title).toBe('Usage limit reached');
+    expect(row?.message).toBe('Personal · ChatGPT Home reached its usage limit.');
     const n = row?.limit?.noneFree;
     expect(n?.free).toBe(1);
     expect(n?.current).toBe('Personal · ChatGPT Home');
@@ -115,6 +115,13 @@ describe('the one limit card with no allowed account available', () => {
     expect(row?.limit?.retryAt).toBeNull();
     expect(row?.limit?.next).toBeNull();
     expect(row?.limit?.accounts.map((a) => a.id)).toEqual(['p-codex', 'w-codex', 'w-claude', 'o-codex']);
+  });
+  it('says once that no other account can take the agent when none is signed in', () => {
+    seq = 650;
+    const signedOut = { ...none, accounts: none.accounts.map((a) => ({ ...a, signed_in: false })) };
+    const rows = rowsOf(build({ rootId: 'agent-1' }, [...failed().slice(0, 3), ev('trouble', { kind: 'limit', reason: 'x', offers: [], choices: signedOut })]));
+    expect(card(rows)?.limit?.noneFree?.free).toBe(0);
+    expect(card(rows)?.message).toBe('Personal · ChatGPT Home reached its usage limit, and no other account can take this agent right now.');
   });
   it('has the wait chosen once Overseer set the retry at the reset, and loses its actions once it went', () => {
     seq = 700;
@@ -136,7 +143,7 @@ describe('the one limit card with no allowed account available', () => {
     ]));
     expect(rows.filter((r) => r.kind === 'error')).toHaveLength(1);
     const row = card(rows);
-    expect(row?.title).toBe('No allowed account is available');
+    expect(row?.title).toBe('Usage limit reached');
     expect(row?.limit?.noneFree?.free).toBe(1);
     expect(row?.limit?.retryAt).toBe(5_000_000_000_000);
     expect(rows.some((r) => r.kind === 'note' && /allowance|waiting/i.test(r.text))).toBe(false);

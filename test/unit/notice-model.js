@@ -227,12 +227,12 @@ ok('a usage limit: moved past by Continuity it stays out of Overseer chat; stuck
   c.onEvent(ev('turn_started', { turn: { n: 1 } }, { run_id: 'r3', seq: 4 }));
   c.onEvent(ev('error', { class: 'quota', message: 'limit' }, { run_id: 'r3', seq: 5 }));
   c.onEvent(ev('status', { status: 'failed' }, { run_id: 'r3', seq: 6 }));
-  assert.deepEqual(c.bubbled().map(b => [b.notice.kind, b.notice.title]), [['out_of_usage', 'Docs ran out of usage: no account it may use is available']], 'stuck: one notice, never a second "failed"');
+  assert.deepEqual(c.bubbled().map(b => [b.notice.kind, b.notice.title]), [['out_of_usage', 'Docs reached its usage limit, and no other account can take it right now']], 'stuck: one notice, never a second "failed"');
   // The daemon's own reading of the limit (its trouble event) can arrive after the run failed: it
   // is the same limit, and never turns "out of usage" back into a passing limit.
   c.onEvent(ev('trouble', { kind: 'limit' }, { run_id: 'r3', seq: 7 }));
   c.onEvent(ev('error', { class: 'quota', message: 'limit' }, { run_id: 'r3', seq: 8 }));
-  assert.deepEqual(c.bubbled().map(b => [b.notice.kind, b.notice.title]), [['out_of_usage', 'Docs ran out of usage: no account it may use is available']], 'a later reading of the same limit keeps it out of usage');
+  assert.deepEqual(c.bubbled().map(b => [b.notice.kind, b.notice.title]), [['out_of_usage', 'Docs reached its usage limit, and no other account can take it right now']], 'a later reading of the same limit keeps it out of usage');
   clearTimeout(c.timer);
 });
 

@@ -78,6 +78,39 @@ const RAW = 'API Error: Request rejected (429) · rate limited';
   } finally { w.close(); }
 }
 
+// ---------- The agent's limit card with no account to go on to: said once, and no row that cannot work.
+{
+  const w = page(['ui.js', 'logos.js', 'plain-words.js', 'account-groups-text.js', 'account-tree.js', 'notice-model.js', 'notice-card.js', 'conversation-text.js', 'conversation.js'], '<main id="host"></main>');
+  try {
+    const host = w.document.getElementById('host');
+    const conv = new w.OverseerConversation(host, { post: () => {} });
+    conv.setRun({ run: { id: 'agent-1', status: 'failed', harness: 'claude', pending_requests: [] }, children: [] });
+    let seq = 0;
+    const add = (kind, payload) => conv.add({ seq: ++seq, run_id: 'agent-1', kind, ts: Date.now(), payload });
+    const account = (id, name, more) => ({ id, name, words: name, provider: 'anthropic', harness: 'claude', group_id: 'work', enabled: true, installed: true, signed_in: false, ...more });
+    const choices = { next: null, grouped: false, groups: [{ id: 'work', name: 'Work', enabled: true }],
+      accounts: [account('p-a', 'Claude A', { current: true }), account('p-c', 'Claude C', { enabled: false }), account('p-b', 'Claude B')] };
+    const lines = () => [...host.querySelectorAll('.limit-card > .text, .limit-card .none-usable-words')].map(x => x.textContent);
+    const rows = () => [...host.querySelectorAll('.limit-choice-label')].map(x => x.textContent);
+
+    add('turn_started', { turn: { n: 1, prompt: 'write the API' } });
+    add('error', { class: 'rate_limit', message: RAW, semantic_authority: true });
+    add('turn_done', { ok: false, summary: RAW });
+    add('trouble', { kind: 'limit', reason: "reached its account's usage limit", offers: [], choices, none_usable: NONE });
+    assert.equal(host.querySelector('.limit-card .error-head').textContent, 'Usage limit reached');
+    assert.deepEqual(lines(), ['Claude A reached its usage limit.', WORDS], 'the limit, then once that no account can take it and what would help');
+    assert.deepEqual(rows(), ['Wait for the reset', 'Use a local model'], 'no "Run it now on another account" while none can take it');
+    assert.doesNotMatch(host.textContent, /allowed|may use|No other account is signed in/);
+
+    // Claude B signed in: the words go, and the row to run it there is back.
+    const usable = { ...choices, accounts: [choices.accounts[0], choices.accounts[1], account('p-b', 'Claude B', { signed_in: true })] };
+    add('trouble', { kind: 'limit', reason: "reached its account's usage limit", offers: [], choices: usable, none_usable: null, refreshed: true });
+    assert.deepEqual(lines(), ['Claude A reached its usage limit.']);
+    assert.deepEqual(rows(), ['Wait for the reset', 'Run it now on another account', 'Use a local model']);
+    assert.equal(host.querySelector('[data-choice="now"] .limit-choice-hint').textContent, '1 signed-in account');
+  } finally { w.close(); }
+}
+
 // ---------- Overseer chat.
 (async () => {
   const w = page(['ui.js', 'plain-words.js', 'account-groups-text.js', 'notice-model.js', 'notice-card.js', 'home.js'], '<main id="host"><div class="composer big" data-target="overseer"><textarea id="task"></textarea><div class="composer-row"><button id="start"></button></div></div><div class="composer-foot"></div></main>');

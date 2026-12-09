@@ -420,7 +420,7 @@ fn loss_for(a: Acct, modes: bool) {
             r.check(&case, words.starts_with("Not allowed to use this account: "), format!("reason {words}"));
             let said = l.d.events(&run).into_iter().rev().find(|e| e["kind"] == "account_group_off").map(|e| e["payload"].clone()).unwrap_or(Value::Null);
             let why = said["why"].as_str().unwrap_or("");
-            r.check(&case, why.starts_with("No other account this task may use") && said["offer"].is_null(), format!("why {why:?}"));
+            r.check(&case, why.starts_with("No other account can take this agent") && said["offer"].is_null(), format!("why {why:?}"));
             std::thread::sleep(Duration::from_millis(200));
             r.check(&case, l.started() == before, "a harness started with no account of its group on".into());
             continue;

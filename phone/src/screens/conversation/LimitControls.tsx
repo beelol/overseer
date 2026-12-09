@@ -147,12 +147,12 @@ export function LimitControls({ id, offer, onAction, onCheck, watch = false }: L
         <View style={styles.split}>
           <Button testID={`${id}.continue`} label={`Continue on ${offer.next.label}`} haptic="selection"
             onPress={() => onAction('continue', { profile: offer.next?.profile, harness: offer.next?.harness })} />
-          <Tap testID={`${id}.continue.more`} accessibilityRole="button" accessibilityLabel="Continue on another account this agent may use" haptic="selection" scales={false} onPress={() => setOpen('continue')} style={styles.more}>
+          <Tap testID={`${id}.continue.more`} accessibilityRole="button" accessibilityLabel="Continue on another account" haptic="selection" scales={false} onPress={() => setOpen('continue')} style={styles.more}>
             <Icon name="chevron-down" size="md" tone="text" />
           </Tap>
         </View>
       ) : (
-        <Txt testID={`${id}.none`} kind="small" tone="muted">{offer.why ?? 'No other account this agent may use is on.'}</Txt>
+        <Txt testID={`${id}.none`} kind="small" tone="muted">{offer.why ?? 'No other account can take this agent right now.'}</Txt>
       )}
       <Sheet testID={`${id}.accounts`} open={open === 'continue'} onClose={() => setOpen(null)} title="Continue on">
         <ScrollView style={styles.list}>
@@ -166,10 +166,9 @@ export function LimitControls({ id, offer, onAction, onCheck, watch = false }: L
 }
 
 /**
- * No account the agent may use is available: when the limit resets, then three
- * choices in this order, as on the Mac: wait for the reset (the default, chosen once Overseer set
- * the retry), run it now on another signed-in account (the Accounts tree as a select), a local
- * model.
+ * No other account takes the agent by itself: when the limit resets, then the choices in this
+ * order, as on the Mac: wait for the reset (the default, chosen once Overseer set the retry), run
+ * it now on another account when one can take it (the Accounts tree as a select), a local model.
  */
 function NoneFreeChoices({ id, offer, none, now, open, setOpen, onAction, onCheck, watch, on, check, pick }: {
   readonly id: string;
@@ -208,7 +207,7 @@ function NoneFreeChoices({ id, offer, none, now, open, setOpen, onAction, onChec
       {reset ? <Txt testID={`${id}.reset`} kind="small" tone="muted" style={styles.reset}>{reset}</Txt> : null}
       <View accessibilityRole="radiogroup" accessibilityLabel={L.choices} style={styles.choices}>
         {choice('wait', 'clock', L.wait, waitHint, () => { if (!waiting && offer.resetsAt !== null && offer.resetsAt > now) onAction('retry_at', { at_ms: offer.resetsAt }); }, { selected: waiting })}
-        {choice('now', 'account', L.now, none.free ? L.nowFree(none.free) : L.nowNone, () => setOpen('now'), { disabled: !none.free, more: true })}
+        {none.free ? choice('now', 'account', L.now, L.nowFree(none.free), () => setOpen('now'), { more: true }) : null}
         {choice('local', 'server', L.local, L.localHint, () => onAction('local'))}
       </View>
       <Sheet testID={`${id}.accounts`} open={open === 'now'} onClose={() => setOpen(null)} title={L.runOn}>

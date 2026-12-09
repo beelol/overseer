@@ -17,6 +17,8 @@ use std::sync::Arc;
 pub const DEFAULT_SILENCE_MS: i64 = 10 * 60 * 1000;
 /// The queue reason's prefix: kept until a turn of Overseer's can take it.
 pub const REASON: &str = "trouble:";
+/// A retry or a same-account continue refused while the agent's usage limit has not reset.
+pub const LIMIT_HOLDS_CODE: &str = "usage_limit_not_reset";
 /// How often the silence check reads the store (a test with a short limit is still found).
 const SILENCE_EVERY_MS: i64 = 15_000;
 
@@ -261,6 +263,49 @@ impl Daemon {
             [run_id], |r| Ok((r.get::<_, Option<i64>>(0)?, r.get::<_, Option<String>>(1)?))).unwrap_or((None, None))
     }
 
+    /// When this run's limit lifts, in words: the harness's own, else the time on this Mac's clock.
+    fn limit_reset_words(&self, run_id: &str) -> Option<String> {
+        let (resets_at_ms, resets_text) = self.limit_reset_of(run_id);
+        resets_text.or_else(|| resets_at_ms.map(|at| format!("at {}", crate::handoff::clock(at))))
+    }
+
+    /// A retry on the same account cannot work now: the agent stopped at a usage limit that has
+    /// not reset. The refusal says when it resets and what the owner can do.
+    pub(crate) fn limit_holds_now(&self, run: &Run) -> Option<crate::server::ProtoError> {
+        if run.status != "failed" { return None; }
+        let ended = run.ended_ms.unwrap_or(0).to_string();
+        let at_limit = {
+            let store = self.store.lock().unwrap();
+            ensure(&store.conn).is_ok() && store.conn.query_row("SELECT EXISTS(SELECT 1 FROM overseer_trouble WHERE run_id=?1 AND kind='limit' AND key=?2)",
+                rusqlite::params![run.id, ended], |r| r.get::<_, bool>(0)).unwrap_or(false)
+        };
+        if !at_limit { return None; }
+
+        let (resets_at_ms, resets_text) = self.limit_reset_of(&run.id);
+        if resets_at_ms.is_some_and(|at| at <= crate::daemon::now()) { return None; }
+
+        let when = self.limit_reset_words(&run.id).map(|words| format!(" It resets {words}.")).unwrap_or_default();
+        let (_, none_usable) = self.trouble_offers_now(run, "limit");
+        let help = none_usable["words"].as_str().map(|words| format!(" {words}")).unwrap_or_default();
+        let message = format!("{} was not sent again: its account's usage limit has not reset, so the turn would fail at once.{when}{help}", run.title);
+        let data = json!({"agent": run.id, "resets_at_ms": resets_at_ms, "resets_text": resets_text, "none_usable": none_usable});
+        Some(crate::server::ProtoError::new(LIMIT_HOLDS_CODE, message).with_data(data))
+    }
+
+    /// A retry, or a continue that stays on the same account, while the limit holds. `owner`: the
+    /// owner's own request still goes when the reset time is not known.
+    pub(crate) fn limit_refusal_now(&self, a: &Value, run: &Run, owner: bool) -> Option<crate::server::ProtoError> {
+        let mine = crate::account_groups::run_account(run);
+        let named = a["profile"].as_str().or(a["profile_id"].as_str()).filter(|p| !p.is_empty());
+        let harness = a["harness"].as_str().filter(|h| !h.is_empty());
+        let elsewhere = a["action"] == "continue" && (named.is_some_and(|p| p != mine) || harness.is_some_and(|h| h != run.harness));
+        if elsewhere { return None; }
+        let refusal = self.limit_holds_now(run)?;
+        let unknown_reset = refusal.data["resets_at_ms"].is_null();
+        if owner && unknown_reset { return None; }
+        Some(refusal)
+    }
+
     /// Whether a retry at the limit's reset was scheduled for this run since `since_ms` (B5).
     pub(crate) fn limit_retry_since(&self, run_id: &str, since_ms: i64) -> bool {
         let store = self.store.lock().unwrap();
@@ -417,11 +462,20 @@ impl Daemon {
             rows
         };
         let Some((kind, reason)) = rows.into_iter().find(|(k, _)| kinds.contains(&k.as_str())) else { return Ok(None) };
+        // Overseer reads when the limit lifts with the reason, as the agent's card shows it.
+        let resets = if kind == "limit" && !reason.contains("resets") { self.limit_reset_words(run_id) } else { None };
+        let reason = match resets {
+            Some(words) => format!("{reason}; it resets {words}"),
+            None => reason,
+        };
         let account = run.profile_id.as_deref().and_then(|p| self.profile(p).ok()).map(|p| p.name);
-        let (offers, none_usable) = self.trouble_offers_now(&run, &kind);
+        let (mut offers, none_usable) = self.trouble_offers_now(&run, &kind);
+        // A retry that would fail at once is never among what Overseer reads.
+        let limit_holds = self.limit_holds_now(&run).is_some();
+        if limit_holds { offers.retain(|o| o["action"] != "retry"); }
         let others: Vec<Value> = offers.iter().filter(|o| o["action"] == "continue").map(|o| json!({"id": o["profile"], "name": o["name"], "harness": o["harness"], "group": o["group"], "own_group": o["own_group"]})).collect();
         let group = crate::account_groups::group_of(&self.store.lock().unwrap().conn, &crate::account_groups::run_account(&run)).map(|g| g.name).unwrap_or_default();
-        Ok(Some(json!({"id": run.id, "title": run.title, "status": run.status, "kind": kind, "reason": reason, "harness": run.harness, "model": run.model, "account": account, "group": group, "other_accounts": others, "offers": offers, "none_usable": none_usable})))
+        Ok(Some(json!({"id": run.id, "title": run.title, "status": run.status, "kind": kind, "reason": reason, "harness": run.harness, "model": run.model, "account": account, "group": group, "other_accounts": others, "offers": offers, "none_usable": none_usable, "limit_holds": limit_holds})))
     }
 }
 

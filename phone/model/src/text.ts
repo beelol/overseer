@@ -348,12 +348,12 @@ export const TEXT = {
 } as const;
 
 /**
- * The one limit card when no account the agent may use is available, as the Mac
- * says it (account-groups-text.js noneFreeWords, conversation.js renderNoneFree).
+ * The one limit card when no other account can take the agent, as the Mac says it
+ * (account-groups-text.js noneFreeWords, conversation.js renderNoneFree).
  */
 export const LIMIT = {
-  noneFreeTitle: from(ACCOUNT_GROUPS_TEXT, 'No allowed account is available'),
-  noneFreeText: shaped(ACCOUNT_GROUPS_TEXT, ", and no other account it may use is available.`", (account: string) => `${account ? `${account} reached its usage limit` : "This agent's account reached its usage limit"}, and no other account it may use is available.`),
+  noneFreeTitle: from(ACCOUNT_GROUPS_TEXT, 'Usage limit reached'),
+  noneFreeText: shaped(ACCOUNT_GROUPS_TEXT, "', and no other account can take this agent right now'", (account: string, free: number) => `${account || "This agent's account"} reached its usage limit${free ? '' : ', and no other account can take this agent right now'}.`),
   choices: from(CONVERSATION, 'What to do'),
   wait: from(ACCOUNT_GROUPS_TEXT, 'Wait for the reset'),
   waitRetries: shaped(ACCOUNT_GROUPS_TEXT, '`Overseer retries at ${retryClock}`', (clock: string) => `Overseer retries at ${clock}`),
@@ -362,7 +362,6 @@ export const LIMIT = {
   waitLater: from(ACCOUNT_GROUPS_TEXT, 'Retry later from here'),
   now: from(ACCOUNT_GROUPS_TEXT, 'Run it now on another account'),
   nowFree: shaped(ACCOUNT_GROUPS_TEXT, "`${free} signed-in account${free === 1 ? '' : 's'}`", (n: number) => `${n} signed-in account${plural(n)}`),
-  nowNone: from(ACCOUNT_GROUPS_TEXT, 'No other account is signed in'),
   local: from(ACCOUNT_GROUPS_TEXT, 'Use a local model'),
   localHint: from(ACCOUNT_GROUPS_TEXT, 'On this computer, with Ollama'),
   runOn: from(CONVERSATION, 'Accounts to run it on'),

@@ -10,7 +10,7 @@
 //    asks for permission: the same card bubbles into Overseer's chat with Allow once / Deny,
 //    as the one place it is said (the daemon adds no relay of its own); Allow once there answers the
 //    agent, and both cards settle.
-// 3. An agent Overseer started runs out of usage with no account it may use: it bubbles too.
+// 3. An agent Overseer started runs out of usage and no other account can take it: it bubbles too.
 // 4. Route picks: each pick the daemon records (its auto_decision event, given to
 //    the owner's agent's chat) is one Notice card there, "Sent the browser check to … (low) on …"
 //    with route picking's reason, "Started this agent on …" for the agent itself and "Did not send …"
@@ -112,14 +112,14 @@ const { Session, makeRepo, latestVsix, until, repoRoot } = require('./harness');
     const own = await until(() => theirs.eval(`(() => { const c = document.querySelector('.perm-card'); return c && { resolved: c.dataset.noticeResolved, pending: c.classList.contains('pending') }; })()`), x => x && x.resolved === 'allowed', 20000, 250);
     check("the agent's own card settles too", own && own.resolved === 'allowed' && !own.pending, own);
 
-    // ---------- 3. An agent Overseer started runs out of usage, no account it may use: it bubbles.
+    // ---------- 3. An agent Overseer started runs out of usage, no other account can take it: it bubbles.
     fs.writeFileSync(modeFile, 'quota');
     const stuck = s.ctl('task.create', { repo, harness: 'claude', prompt: 'From Overseer: Update the parser docs', title: 'Parser docs' }).run.id;
     await until(() => status(stuck), st => /failed|completed|waiting/.test(st || ''), 60000, 250);
     fs.writeFileSync(modeFile, 'echo');
     const out = await until(bubbles, l => l && l.some(n => n.kind === 'out_of_usage' && n.from === 'From Parser docs'), 20000, 250);
     const usage = (out || []).find(n => n.kind === 'out_of_usage' && n.from === 'From Parser docs');
-    check('running out of usage with no account available bubbles, once, with Open', usage && usage.title === 'Parser docs ran out of usage: no account it may use is available' && usage.buttons.includes('Open Parser docs') && !(out || []).some(n => n.from === 'From Parser docs' && n.kind === 'failed'), out);
+    check('running out of usage with no account available bubbles, once, with Open', usage && usage.title === 'Parser docs reached its usage limit, and no other account can take it right now' && usage.buttons.includes('Open Parser docs') && !(out || []).some(n => n.from === 'From Parser docs' && n.kind === 'failed'), out);
     if (usage) await crop(home, `.home-notice[data-notice-id="${usage.id}"]`, 'bubbled-out-of-usage-in-overseer-chat');
     // ---------- 4. Route picks: one Notice card each in the agent's chat, never in Overseer's.
     await s.selectRun(mine);

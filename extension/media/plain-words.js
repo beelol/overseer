@@ -77,10 +77,10 @@
   /** An agent's state words in Overseer's own replies (it reads the daemon's roster): "waiting for you", not waiting_for_user. */
   const states = text => requests(forOwner(text)).replace(/\s*\((?:proposal\s+)?(?:r|p|sh|w)-[0-9a-f]{6,}\)/g, '').replace(/\b(waiting_for_user|waiting_for_connection|waiting_for_memory|handed_off|cancel_requested|not_for_overseer)\b/g, m => TOKENS[m]);
 
-  /** Who answered and where, in words: "You, in VS Code". */
+  /** Who answered, and where when it was not in the app itself: "You", "You, from the phone". */
   function answeredBy(by, surface) {
     const who = { owner: 'You', overseer: 'Overseer', agent: 'An agent', ctl: 'You' }[by] || '';
-    const where = { vscode: 'in VS Code', voice: 'by voice', phone: 'from the phone', tui: 'in the terminal', ctl: '', settle: '', mcp: '' }[surface];
+    const where = { vscode: '', voice: 'by voice', phone: 'from the phone', tui: 'in the terminal', ctl: '', settle: '', mcp: '' }[surface];
     return [who, where === undefined ? '' : where].filter(Boolean).join(', ');
   }
 

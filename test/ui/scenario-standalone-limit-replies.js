@@ -147,18 +147,19 @@ const { Session, makeRepo, latestVsix, until, repoRoot } = require('./harness');
       let c = await until(() => chat.eval(card), x => !!x && !!x.reset, 20000, 200).catch(() => null);
       check(`${agent} (c): nothing is available: the limit card shows with the reset, and the task waits on A`,
         !!waited && waited.profile_id === A.id && after.length >= 1 && after.every(x => x.mode === 'limit') && !!c && /Resets/.test(c.reset) && taskRuns(t.task).length === 1, { status: waited && waited.status, card: c, starts: after });
-      // ONE card: it says no allowed account is available, when the limit resets, and
-      // its three choices, waiting for the reset chosen; never a "Waiting for account allowance" card.
+      // ONE card: it says once that no other account can take the agent, when the limit resets,
+      // and the choices that can work, waiting for the reset chosen; never a "Waiting for account allowance" card.
       const one = `(() => { const cards = [...document.querySelectorAll('.error-block, .cont-card')].filter(e => e.offsetParent !== null);
         const c = document.querySelector('.limit-card.limit-none-free');
-        return { cards: cards.length, waitCards: document.querySelectorAll('.cont-card').length, title: c?.querySelector('.error-head')?.textContent || null,
+        return { cards: cards.length, waitCards: document.querySelectorAll('.cont-card').length, title: c?.querySelector('.error-head')?.textContent || null, text: c?.innerText || '',
           choices: c ? [...c.querySelectorAll('.limit-choice')].map(b => ({ label: b.querySelector('.limit-choice-label').textContent, hint: b.querySelector('.limit-choice-hint').textContent, chosen: b.getAttribute('aria-pressed') === 'true', disabled: b.disabled })) : [],
           plain: [...document.querySelectorAll('button')].filter(b => b.offsetParent !== null).map(b => b.textContent.trim()).filter(t => /^(Allowed accounts|Local models|Retry now|Stop)$/.test(t)) }; })()`;
-      const shape = await until(() => chat.eval(one), x => x.title && x.choices.length === 3, 20000, 200).catch(() => chat.eval(one));
-      check(`${agent} (c): one card, "No allowed account is available", wait (chosen), run now, local model, and no "Allow another group"; no waiting card or its four plain buttons`,
-        shape.cards === 1 && shape.waitCards === 0 && shape.title === 'No allowed account is available' && shape.plain.length === 0
-          && shape.choices.map(x => x.label).join('|') === 'Wait for the reset|Run it now on another account|Use a local model' && shape.choices[0].chosen
-          && /^Overseer retries at /.test(shape.choices[0].hint) && shape.choices[1].disabled && shape.choices[1].hint === 'No other account is signed in' && !shape.choices[2].disabled, shape);
+      const shape = await until(() => chat.eval(one), x => x.title && x.choices.length === 2, 20000, 200).catch(() => chat.eval(one));
+      check(`${agent} (c): one card, "Usage limit reached", said once that no other account can take it, wait (chosen) and local model, no row that cannot work; no waiting card or its four plain buttons`,
+        shape.cards === 1 && shape.waitCards === 0 && shape.title === 'Usage limit reached' && shape.plain.length === 0
+          && (shape.text.match(/[Nn]o other account can take this agent right now/g) || []).length === 1 && !/allowed|may use|signed in/.test(shape.text)
+          && shape.choices.map(x => x.label).join('|') === 'Wait for the reset|Use a local model' && shape.choices[0].chosen
+          && /^Overseer retries at /.test(shape.choices[0].hint) && shape.choices.every(x => !x.disabled), shape);
       await pictures(`${agent}-c-card`, chat);
       for (const id of others) s.ctl('account.set_enabled', { id, enabled: true });
       for (const r of taskRuns(t.task)) { try { s.ctl('run.interrupt', { run_id: r.id }); } catch {} }

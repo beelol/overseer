@@ -331,7 +331,7 @@ fn none_free_choices(harness: &'static str) {
     let c = card(&run);
     let choices = &c["choices"];
     assert!(choices["next"].is_null(), "{harness}: no other account is on: {choices}");
-    assert_eq!(choices["why"], "No other account this task may use is on.", "{harness}: {choices}");
+    assert_eq!(choices["why"], "No other account can take this agent right now.", "{harness}: {choices}");
     let listed = |i: usize| choices["accounts"].as_array().unwrap().iter().find(|a| a["id"] == l.id(i)).cloned().unwrap_or(Value::Null);
     for i in [P, O] {
         assert_eq!((listed(i)["enabled"].as_bool(), listed(i)["signed_in"].as_bool()), (Some(false), Some(false)), "{harness}: off: {}", listed(i));

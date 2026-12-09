@@ -654,17 +654,17 @@ describe('the usage-limit card', () => {
     expect(app.connection.calls('run.limit_action').pop()).toEqual({ run_id: run, action: 'continue', profile: 'w-spare', harness: 'claude' });
     expect(router.pushed.pop()).toEqual(routes.agent('run-next'));
   });
-  // No account the agent may use is available: ONE card, as on the Mac, that says
-  // so and when the limit resets, with three choices in order, the wait chosen once it is set.
+  // No account takes the agent by itself: ONE card, as on the Mac, that says so and when the
+  // limit resets, with its choices in order, the wait chosen once it is set.
   const none = {
-    grouped: true, next: null, why: 'No other account this agent may use is on.',
+    grouped: true, next: null, why: 'No other account can take this agent right now.',
     groups: [{ id: 'work', name: 'Work', enabled: true }, { id: 'personal', name: 'Personal', enabled: true }, { id: 'old', name: 'Old', enabled: false }],
     accounts: [
       { id: 'w-claude', name: 'Claude Work', words: 'Work · Claude Work', provider: 'anthropic', harness: 'claude', group_id: 'work', enabled: true, installed: true, signed_in: false, current: true },
       { id: 'p-home', name: 'Claude Home', provider: 'anthropic', harness: 'claude', group_id: 'personal', enabled: true, installed: true, signed_in: true },
     ],
   };
-  test('with no allowed account available is one card with the three choices', async () => {
+  test('with no account to go on to by itself is one card with the three choices', async () => {
     const { app, run } = await open('showcase');
     app.connection.answers['run.handoff'] = () => ({ successor: { id: 'run-local' } });
     const resets = Date.now() + 3_600_000;
@@ -673,8 +673,8 @@ describe('the usage-limit card', () => {
       makeEvent('error', { class: 'rate_limit', message: "You've hit your session limit · resets 5pm", semantic_authority: true }, { run_id: run }),
       makeEvent('turn_done', { ok: false, summary: 'limit' }, { run_id: run }),
       makeEvent('trouble', { kind: 'limit', reason: 'x', offers: [], choices: none, resets_at_ms: resets }, { run_id: run }));
-    expect(screen.queryByText('No allowed account is available')).not.toBeNull();
-    expect(screen.queryByText('Work · Claude Work reached its usage limit, and no other account it may use is available.')).not.toBeNull();
+    expect(screen.queryByText('Usage limit reached')).not.toBeNull();
+    expect(screen.queryByText('Work · Claude Work reached its usage limit.')).not.toBeNull();
     expect(screen.queryAllByTestId(/\.limit\.retry$/)).toHaveLength(0);
     expect(screen.queryAllByTestId(/\.limit\.continue$/)).toHaveLength(0);
     const choice = (key: string) => screen.getAllByTestId(new RegExp(`\\.limit\\.choice\\.${key}$`)).pop();

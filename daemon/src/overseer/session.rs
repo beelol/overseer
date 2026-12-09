@@ -1719,8 +1719,12 @@ impl Daemon {
                 if kind == "continue" {
                     self.check_continue(&a, &run)?;
                     // Another group only when the owner's message asked (AC-322); never the model's word.
-                    a["owner_asked"] = json!(owner_asked);
                     if !owner_asked { self.check_continue_group(&a, &run)?; }
+                }
+                // A turn that would fail at once is never Overseer's own idea (trouble.rs).
+                if kind == "retry" || kind == "continue" {
+                    a["owner_asked"] = json!(owner_asked);
+                    if let Some(refusal) = self.limit_refusal_now(&a, &run, owner_asked) { return Err(refusal.into()); }
                 }
                 // One try by itself (AC-239): a second retry or move of the same agent that
                 // Overseer starts without the owner waits for their yes, at every level, so a
@@ -2708,6 +2712,15 @@ impl Daemon {
         Ok((turn, prompt))
     }
 
+    /// Never sent before a known reset; the owner's yes still sends it when the reset is unknown.
+    fn refuse_while_limit_holds(&self, a: &Value, run: &crate::store::Run, by: &str) -> Result<()> {
+        let owners = Self::by_owner(by) || a["owner_asked"] == true;
+        match self.limit_refusal_now(a, run, owners) {
+            Some(refusal) => Err(refusal.into()),
+            None => Ok(()),
+        }
+    }
+
     /// Says that Overseer acted on an agent, for a surface that follows Overseer's agents.
     fn acted_on(&self, run_id: &str, action: &str, proposal: &str, by: &str) -> Result<()> {
         let task = self.run(run_id).ok().map(|run| run.task_id);
@@ -2968,6 +2981,7 @@ impl Daemon {
             // AC-239: an agent that stopped goes on elsewhere, or tries again.
             "continue" => {
                 let run = self.run(a["agent"].as_str().unwrap_or(""))?;
+                self.refuse_while_limit_holds(a, &run, by)?;
                 let (turn, account) = self.claim_continue(a, &run)?;
 
                 let moved = self.continue_run(a, &title, Self::by_owner(by));
@@ -2981,6 +2995,7 @@ impl Daemon {
             }
             "retry" => {
                 let agent = a["agent"].as_str().unwrap_or("");
+                self.refuse_while_limit_holds(a, &self.run(agent)?, by)?;
                 let (turn, prompt) = self.retry_run(agent, &title, Self::by_owner(by))?;
                 self.store.lock().unwrap().conn.execute("INSERT OR REPLACE INTO turn_sources(turn_id, source, detail) VALUES(?1, 'overseer', ?2)", rusqlite::params![turn.id, json!({"proposal": proposal, "by": by, "retry": true}).to_string()])?;
                 self.dispatch_record(proposal, agent, "retry", "retry", &prompt, a["why"].as_str().unwrap_or("named"), "delivered")?;

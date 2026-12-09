@@ -3,7 +3,7 @@
 //   { id, run_id, kind, title, body, actions, created_at, resolved, started_by, data }
 // - kind: permission | question | stopped | finished | failed | out_of_usage | limit | switched | routed | compacted
 //   (`limit`: a usage limit as it happens, which Continuity may move past; `out_of_usage`: it did not,
-//   no account the agent may use is available, so the agent is stuck; `routed`: route picking sent a
+//   no other account can take the agent, so the agent is stuck; `routed`: route picking sent a
 //   task or subtask to a model and account, or found none; `compacted`: the agent's own tool compacted
 //   its conversation, said with only what the tool reported)
 // - actions: [{ id, label, primary?, tip?, message?, todo? }]: `message` is what the agent's own card
