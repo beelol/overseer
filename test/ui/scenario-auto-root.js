@@ -254,7 +254,7 @@ document.querySelector('#result').textContent = input === 'accepted' ? 'Success:
     await cdp.key('a', { meta: true }); await cdp.type(exportPath); await cdp.key('Enter');
     // Creation can expose a partially written JSON prefix. The real UI receipt
     // follows the completed export RPC (including owner-only file permissions).
-    await cdp.waitFor(`/Exported \\d+ local usage record/.test(document.body.textContent)`, 10000, 'completed local Auto usage export');
+    if (!await s.windowLine('/Exported \\d+ local usage record/', 10000)) throw new Error('Timed out waiting for completed local Auto usage export');
     const exported = JSON.parse(fs.readFileSync(exportPath, 'utf8'));
     const exportText = JSON.stringify(exported);
     check('the packaged Auto Usage action exports redacted local JSON with owner-only permissions',
