@@ -19,7 +19,7 @@ const { center: noticeCenter } = require('./notice-center');
 // Auto settings, run control in run-actions.js) are not repeated here.
 const NEEDS_TRUST = new Set([
   'overseerSend', 'overseerAccount', 'overseerEffort', 'overseerAnswer', 'answerQuestion', 'goalNeedAnswer', 'conflictAction',
-  'overseerStop', 'overseerPermission', 'overseerRetry', 'overseerSignIn', 'overseerLevel', 'overseerFresh',
+  'overseerStop', 'overseerPermission', 'overseerRetry', 'overseerSignIn', 'overseerLevel', 'overseerChatTools', 'overseerFresh',
   'overseerUndoStart', 'composerSendTo', 'composerDefaults', 'composerAddRepo', 'pin', 'archive',
   'cleanupArchived', 'voiceMute', 'voiceToggle', 'voiceTarget', 'voiceCancel', 'voiceAnswer', 'voiceSet', 'voicePreview',
 ]);
@@ -50,7 +50,7 @@ class CommandCenter {
       if (event.kind === 'task_mode' && event.payload?.mode) { this.taskMode = String(event.payload.mode); this.panel.webview.postMessage({ type: 'taskMode', mode: this.taskMode }); }
       if (['file_activity', 'turn_done', 'status'].includes(event.kind) && this.chatRun && this.chatFeed?.roots.get(this.chatRun)?.has(event.run_id)) this.pushChanges();
       // Home's conversation (AC-182): what the daemon's session gained.
-      if (['overseer_message', 'proposal', 'proposal_answered', 'overseer_level', 'overseer_session', 'client_preferences'].includes(event.kind)) this.pushOverseer();
+      if (['overseer_message', 'proposal', 'proposal_answered', 'overseer_level', 'overseer_chat_tools', 'overseer_session', 'client_preferences'].includes(event.kind)) this.pushOverseer();
       // A card's rows advance on its agents' turns, and a request's stage on their status (AC-228).
       // A trouble card's offers are made again when the accounts change (`trouble`).
       else if (['turn_started', 'turn_done', 'queued', 'status', 'permission', 'permission_answered', 'task_created', 'pending_request', 'pending_request_changed', 'trouble'].includes(event.kind)) this.pushOverseerSoon();
@@ -398,6 +398,7 @@ class CommandCenter {
         return;
       }
       case 'overseerLevel': await this.client.request('overseer.level', { level: String(m.level || '') }); await this.pushOverseer(); return;
+      case 'overseerChatTools': await this.client.request('overseer.chat_tools', { mode: String(m.mode || '') }); await this.pushOverseer(); return;
       case 'overseerFresh': await this.client.request('overseer.fresh', {}); await this.pushOverseer(); return;
       case 'overseerUndoStart': {
         // Meant for Overseer: stop the agent just started, remove its untouched worktree, and put the words back for Overseer.

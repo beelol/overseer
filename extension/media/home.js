@@ -81,12 +81,17 @@
     // Owner: the level lives in the message box's "…" menu, not a footer row.
     window.OverseerComposerMore = () => {
       const current = session && session.level || 'ask_first';
+      const tools = session && session.chat_tools === 'restricted' ? 'restricted' : 'full';
+      const chatTools = (mode, id, label, hint) => ({ id, label, hint, checked: tools === mode, run: () => post({ type: 'overseerChatTools', mode }) });
       return [
         { id: 'home-phone-access', label: 'Phone Access…', icon: 'device-mobile', run: () => post({ type: 'command', command: 'overseer.phoneAccess' }) },
         { head: 'How Overseer may act' },
         { id: 'home-level-ask-first', label: 'Ask first', hint: 'Every action waits for you', checked: current === 'ask_first', run: () => post({ type: 'overseerLevel', level: 'ask_first' }) },
         { id: 'home-level-steer', label: 'Steer', hint: 'Safe actions; risky ones wait', checked: current === 'steer', run: () => post({ type: 'overseerLevel', level: 'steer' }) },
-        { id: 'home-level-auto', label: 'Auto', hint: 'Agents work without asking; merges and other confirmations still wait', checked: current === 'auto', run: () => post({ type: 'overseerLevel', level: 'auto' }) }];
+        { id: 'home-level-auto', label: 'Auto', hint: 'Agents work without asking; merges and other confirmations still wait', checked: current === 'auto', run: () => post({ type: 'overseerLevel', level: 'auto' }) },
+        { head: "Overseer's chat" },
+        chatTools('full', 'home-chat-tools-full', 'Full tool', "Works with its tool's own abilities, in your permission mode"),
+        chatTools('restricted', 'home-chat-tools-restricted', 'Restricted', "Reads and acts only through Overseer's own tools")];
     };
     // Start fresh is an icon in the header, not text under the message box.
     const fresh = ui.iconButton('add', 'Start a fresh conversation', { cls: 'sm' }); fresh.type = 'button'; fresh.id = 'home-fresh'; fresh.title = 'Archive this conversation and begin a new one (holds, guardrails, areas, conflicts and watches stay)';
