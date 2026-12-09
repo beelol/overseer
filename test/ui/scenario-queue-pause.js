@@ -2,6 +2,7 @@
 // controls resume FIFO, remove a chosen message or clear. Synthetic listener and Claude fixture only.
 // The chat keeps following its newest message while the queue and Stop change the bottom bar's
 // height; scrolled up, it stays where the owner put it and offers "Latest".
+// EXCLUSIVE: types the redirect with real keys (⌥Enter) in the reply box, which needs the keyboard focus only one window on the desktop has.
 const fs = require('fs');
 const path = require('path');
 const { Session, makeRepo, latestVsix, delay, until, repoRoot } = require('./harness');
@@ -63,7 +64,7 @@ const { Session, makeRepo, latestVsix, delay, until, repoRoot } = require('./har
     await s.screenshot('grid-paused-dark');
     fs.writeFileSync(mode, 'echo');
     await grid.eval(`(${tileDocument}).querySelector('#queued [data-queue-action="resume"]').click()`);
-    await until(() => turns().length === 3 && s.ctl('state').runs.find(r => r.id === run)?.status === 'completed', Boolean, 20000);
+    await until(() => turns().length === 3 && turns()[2].ended_ms && s.ctl('state').runs.find(r => r.id === run)?.status === 'completed', Boolean, 20000);
     const sent = turns();
     check('Send queued sends first direction and spoken message follows only after its turn ends', sent[1].prompt === 'typed direction' && sent[2].prompt.includes('spoken direction') && sent[2].started_ms >= sent[1].ended_ms, sent.map(t => [t.n, t.prompt, t.status]));
     // Stop another turn, remove just the second message from chat, then Clear sends neither.

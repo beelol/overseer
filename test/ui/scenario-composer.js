@@ -4,6 +4,7 @@
 // starts); the new agent becomes selected and streams in place; defaults are remembered across a
 // reload; a signed-out account, a missing harness and an untrusted workspace are explained inline
 // with their fix; the full New Task form stays reachable.
+// EXCLUSIVE: keyboard only by design: agents are started with real Tab, arrows and Enter on the chips, which need the keyboard focus only one window on the desktop has.
 const fs = require('fs');
 const path = require('path');
 const cp = require('child_process');
