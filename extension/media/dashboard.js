@@ -89,7 +89,7 @@
   const ACTIVE_STATUS = new Set(['queued', 'starting', 'running', 'waiting_for_user', 'waiting_for_connection', 'waiting_for_memory']);
   const composer = window.OverseerComposer.create(composerHost, { post, agents, draft: saved.composerDraft, targetState: saved.composerTarget, onTarget: target => vscode.setState({ ...(vscode.getState() || {}), composerTarget: target }), onDraft: draft => vscode.setState({ ...(vscode.getState() || {}), composerDraft: draft }) });
   const layers = (() => { try { return JSON.parse(document.body.dataset.layers || 'null'); } catch { return null; } })();
-  const home = window.OverseerHome.create(composerHost, { post: m => { if (m.type === 'aside' && !m.on) setAside(false); post(m); }, startWith: text => composer.startWith(text), getState: () => state, layers });
+  const home = window.OverseerHome.create(composerHost, { post: m => { if (m.type === 'aside' && !m.on) setAside(false); post(m); }, getState: () => state, layers });
 
   // ---------- Grid (AC-58) ----------
   const grid = window.OverseerAgentGrid.create(gridHost, { post, open: runId => gridOnly ? post({ type: 'openAgent', runId }) : selectRun(runId, { focusChat: true }), getState: () => stateLoaded ? state : undefined,

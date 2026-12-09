@@ -18,7 +18,7 @@ function page(saved = {}) {
     constructor(host) { const actions = w.document.createElement('div'); actions.className = 'chat-actions'; host.append(actions); this.prompt = w.document.createElement('textarea'); host.append(this.prompt); }
     reset() {} state() { return {}; }
   };
-  w.OverseerComposer = { create: (_host, options) => { composerOptions = options; return { open() {}, focus() {}, onState() {}, startWith() {}, notice() {} }; } };
+  w.OverseerComposer = { create: (_host, options) => { composerOptions = options; return { open() {}, focus() {}, onState() {}, notice() {} }; } };
   w.OverseerHome = { create: () => ({ current: {}, state() {} }) };
   w.OverseerAgentGrid = { create: (_host, options) => { openFromGrid = options.open; return { open() {}, close() {}, onState() {}, tracked: () => false }; } };
   w.eval(fs.readFileSync(path.join(__dirname, '../../extension/media/dashboard.js'), 'utf8'));

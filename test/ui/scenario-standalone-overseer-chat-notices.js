@@ -1,6 +1,6 @@
 // Overseer's own chat when its account can't serve a turn (on production build
 // 96c4f5cae Overseer's Claude login could no longer be refreshed and the chat showed only the owner's
-// messages with "Start as an agent" under them, and no reason). Standalone app only, with REPLAYED
+// messages and no reason). Standalone app only, with REPLAYED
 // accounts (fixtures/fake-harness/recorded-account.js): Overseer's chat runs on Personal Claude, whose
 // failure is that run's own recorded answer (oauth-expired.jsonl). No paid turn, login or network.
 // 1. Continuity off: one Notice card, "Overseer couldn't answer: your Claude account Personal Claude

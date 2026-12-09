@@ -24,7 +24,7 @@
   const closed = c => !!c && c.state === 'stale' && /^(?:Already done by you|Not needed any more)\b/.test(c.result || '');
   const elapsed = ms => { const s = Math.max(0, Math.round(ms / 1000)); return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`; };
 
-  function create(host, { post, startWith, getState = () => ({ runs: [], attention: [] }), layers }) {
+  function create(host, { post, getState = () => ({ runs: [], attention: [] }), layers }) {
     const wrap = el('section', 'home'); wrap.setAttribute('aria-label', 'Conversation with Overseer'); wrap.id = 'home';
     // The editor tab already names Overseer, so the head leads with what it runs on instead.
     const head = el('header', 'home-head');
@@ -210,12 +210,6 @@
         const halt = el('button', 'link req-stop', 'Stop'); halt.type = 'button'; halt.hidden = true; halt.dataset.action = 'stop';
         halt.title = "Stop Overseer's turn"; halt.addEventListener('click', () => { halt.disabled = true; post({ type: 'overseerStop' }); });
         r.append(retry, halt);
-      }
-      if (src === 'owner' && !spoken) {
-        // A message meant for an agent: start one from it (AC-182's correction).
-        const b = el('button', 'link', 'Start as an agent'); b.type = 'button'; b.dataset.action = 'start-as-agent';
-        b.addEventListener('click', () => startWith(m.text || ''));
-        r.append(b);
       }
       return r;
     }
@@ -552,7 +546,9 @@
       if (rows.length > 1 && s.stage === 'done') return { ...s, text: `Done: ${rows.length} agents` };
       return s;
     }
-    const VOICE_STAGE = { taken: ['thinking', 'Overseer is thinking'], thinking: ['thinking', 'Overseer is thinking'], settling: ['sending', 'Going out in a moment'], waiting: ['waiting', 'Waits for your yes'], waiting_turn: ['thinking', 'Waits for the requests before it'], sent: ['done', 'Sent'], partly_sent: ['failed', 'Partly sent: the card says what'], cancelled: ['done', 'Cancelled: nothing was sent'], corrected: ['done', 'Corrected by what you said next'], superseded: ['done', 'Replaced by your correction'], joined: ['done', 'Joined with what you said next'], not_sent: ['failed', 'Not sent'], answered: ['done', 'Answered'], done: ['done', 'Done'], not_for_overseer: ['aside', 'Not meant for Overseer: kept as context'] };
+    // Thinking or answered is never a line under the owner's words: the dots and the reply say it.
+    const THINKING = { stage: 'thinking', pinned: 'Overseer is thinking' };
+    const VOICE_STAGE = { taken: ['thinking'], thinking: ['thinking'], settling: ['sending', 'Going out in a moment'], waiting: ['waiting', 'Waits for your yes'], waiting_turn: ['thinking', 'Waits for the requests before it'], sent: ['done', 'Sent'], partly_sent: ['failed', 'Partly sent: the card says what'], cancelled: ['done', 'Cancelled: nothing was sent'], corrected: ['done', 'Corrected by what you said next'], superseded: ['done', 'Replaced by your correction'], joined: ['done', 'Joined with what you said next'], not_sent: ['failed', 'Not sent'], answered: ['done'], done: ['done', 'Done'], not_for_overseer: ['aside', 'Not meant for Overseer: kept as context'] };
     function stageOf(owner, group, latest) {
       const spoken = spokenOf(owner);
       const vr = spoken ? voiceReqs.get(spoken[1]) : owner.voice;
@@ -561,7 +557,7 @@
         return { stage, text: vr.state === 'not_sent' && vr.done ? plain(vr.done) : text };
       }
       // Overseer's own run waits on the owner (a permission it asked), or has gone quiet: said
-      // plainly, never "still thinking" (19 minutes of dots behind a Glob).
+      // plainly (19 minutes of dots behind a Glob).
       const own = latest && ownStage();
       if (own) return own;
       const byProposal = vr && vr.proposal && ((session && session.cards) || []).find(c => c.id === vr.proposal);
@@ -573,20 +569,20 @@
       if (proposed.has(owner.id)) return { stage: 'sending', text: 'Going ahead' };
       const turn = session && ACTIVE.has(session.run_status);
       // The last word on the request decides: a failure followed by an answer (after Retry, or
-      // after Continuity moved Overseer) is answered, and a turn under way again is thinking.
+      // after Continuity moved Overseer) is answered, and a turn under way again is no failure.
       const said = group.replies.filter(m => m.source === 'overseer' || (m.card && ['cannot_answer', 'continuity', 'account_refused', 'account_moved'].includes(m.card.kind)));
       const lastSaid = said[said.length - 1];
       const failedReply = lastSaid && lastSaid.card && lastSaid.card.kind === 'cannot_answer' ? lastSaid : null;
-      if (failedReply && latest && session && WORKING.has(session.run_status)) return { stage: 'thinking', text: 'Overseer is trying again' };
+      if (failedReply && latest && session && WORKING.has(session.run_status)) return { stage: 'thinking', pinned: 'Overseer is trying again' };
       // A daemon Notice is already in plain words: its title is the stage, as written.
       const noticeTitle = failedReply && failedReply.card.notice && String(failedReply.card.notice.title || '').replace(/\.$/, '');
       if (noticeTitle) return { stage: 'failed', retry: true, text: noticeTitle.length > 140 ? noticeTitle.slice(0, 139) + '…' : noticeTitle };
       if (failedReply) return { stage: 'failed', retry: true, text: `Overseer couldn't answer${failedReply.card.reason ? ': ' + plain(failedReply.card.reason, 100) : ''}` };
       if (group.replies.some(m => m.card && m.card.kind === 'aside')) return { stage: 'aside', text: VOICE_STAGE.not_for_overseer[1] };
-      if (latest && (turn || (vr && ['taken', 'thinking', 'waiting_turn'].includes(vr.state)))) return { stage: 'thinking', text: group.replies.length ? 'Overseer is still thinking' : 'Overseer is thinking' };
+      if (latest && (turn || (vr && ['taken', 'thinking', 'waiting_turn'].includes(vr.state)))) return THINKING;
       if (vr && VOICE_STAGE[vr.state]) { const [stage, text] = VOICE_STAGE[vr.state]; return { stage, text: vr.done ? plain(vr.done) : text }; }
-      if (group.replies.length) return { stage: 'done', text: 'Answered' };
-      if (latest && Date.now() - owner.ts < 15000) return { stage: 'thinking', text: 'Overseer is thinking' };
+      if (group.replies.length) return { stage: 'done' };
+      if (latest && Date.now() - owner.ts < 15000) return THINKING;
       return null;
     }
     function ownStage() {
@@ -640,7 +636,7 @@
       if (retry) { const id = e.dataset.id; retry.hidden = !(s && s.retry) || retried.has(id); retry.disabled = retried.has(id); }
       const halt = e.querySelector('.req-stop');
       if (halt) { halt.hidden = !(s && s.quiet); if (halt.hidden) halt.disabled = false; }
-      if (!s) { st.hidden = true; return; }
+      if (!s || !s.text) { st.hidden = true; st.replaceChildren(); delete st.dataset.sig; delete st.dataset.stage; return; }
       const text = s.stage === 'working' ? `${s.text} · ${elapsed(Date.now() - (s.since || Date.now()))}${s.detail ? ' · ' + s.detail : ''}` : s.text;
       const sig = s.stage + '|' + text;
       if (st.dataset.sig === sig) return;
@@ -678,13 +674,12 @@
         if (s) last = s;
       });
       // The view says what the latest request is doing (AC-228) while it is under way; once it is
-      // answered or closed the line under the request says how it ended, and nothing stays pinned
-      // (B8). A failure stays a few minutes so it is seen.
+      // answered or closed nothing stays pinned (B8). A failure stays a few minutes so it is seen.
       const LIVE = ['thinking', 'sending', 'waiting', 'starting', 'working', 'stuck'];
       const lastAt = (all[all.length - 1] || {}).ts || 0;
       if (last && (LIVE.includes(last.stage) || (last.stage === 'failed' && Date.now() - lastAt < 10 * 60000))) {
-        const text = last.stage === 'working' ? `${last.text} · ${elapsed(Date.now() - (last.since || Date.now()))}${last.detail ? ' · ' + last.detail : ''}` : last.text;
-        progress.hidden = false; progress.dataset.stage = last.stage;
+        const text = last.stage === 'working' ? `${last.text} · ${elapsed(Date.now() - (last.since || Date.now()))}${last.detail ? ' · ' + last.detail : ''}` : last.text || last.pinned;
+        progress.hidden = !text; progress.dataset.stage = last.stage;
         progress.replaceChildren(ui.icon(STAGE_ICON[last.stage] || 'info', 'sm'), el('span', null, text));
       } else progress.hidden = true;
       // A typing bubble at the bottom of the conversation while Overseer is working.
