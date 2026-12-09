@@ -44,6 +44,10 @@ const source = fs.readFileSync(require.resolve('../../extension/src/extension.js
 const between = (from, to) => { const start = source.indexOf(from), end = source.indexOf(to, start); assert(start >= 0 && end > start, from); return source.slice(start, end); };
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const gate = () => { let open; const promise = new Promise(resolve => { open = resolve; }); return { promise, open }; };
+// How often each folder was looked for: a wait for a folder looks again every 100 ms (review.js waitForWorkspace).
+const looks = new Map();
+const stat = fs.promises.stat;
+fs.promises.stat = (target, ...rest) => { looks.set(String(target), (looks.get(String(target)) || 0) + 1); return stat.call(fs.promises, target, ...rest); };
 
 // ---------------------------------------------------------------- 1. the newest pick wins
 
@@ -72,10 +76,10 @@ async function newestPickWins() {
   assert.strictEqual(quick.selected(), 'second');
 
   // The first is already being laid out when the second comes: it finishes, and the second ends on screen.
-  const layout = gate();
-  const slow = selection({ show: async id => { if (id === 'first') await layout.promise; return { loaded: Promise.resolve() }; } });
+  const layout = gate(), laying = gate();
+  const slow = selection({ show: async id => { if (id === 'first') { laying.open(); await layout.promise; } return { loaded: Promise.resolve() }; } });
   const first = slow.selectRun('first');
-  await tick();
+  await laying.promise;
   const second = slow.selectRun('second'), third = slow.selectRun('third');
   layout.open();
   await Promise.all([first, second, third]);
@@ -127,14 +131,15 @@ function review({ worktree, status = 'completed' } = {}) {
     panel.onDidDispose(() => manager.panels.delete(session));
     return panel;
   };
-  const repo = gate(), comparison = gate();
+  const repo = gate(), comparison = gate(), read = gate();
+  const looked = what => { lookups.push(what); if (lookups.length === 2) read.open(); };
   const value = Object.assign(Object.create(Review.prototype), {
     manager, follow: new Map(), followNotes: new Map(), scopes: new Map(), persistFollow() {},
     model: { run: id => ({ id, title: 'Checkout totals', status, workspace_id: 'w', harness: 'generic' }), workspace: () => ({ id: 'w', path: worktree, kind: 'worktree', repo_root: '/fixture/shop-api' }) },
-    repoFor: () => { lookups.push('repository'); return repo.promise; },
-    currentComparison: () => { lookups.push('comparison'); return comparison.promise; },
+    repoFor: () => { looked('repository'); return repo.promise; },
+    currentComparison: () => { looked('comparison'); return comparison.promise; },
   });
-  return { review: value, manager, closed, attached, lookups, repo, comparison };
+  return { review: value, manager, closed, attached, lookups, repo, comparison, read: read.promise };
 }
 
 async function viewFirstFilesAfter(worktree) {
@@ -144,7 +149,7 @@ async function viewFirstFilesAfter(worktree) {
   assert.strictEqual(view.panel.title, 'Agent: Checkout totals');
   assert.match(view.panel.webview.html, /<h1>Checkout totals<\/h1><p>Opening…<\/p>/);
   assert.strictEqual(r.manager.viewFor('totals'), view.panel);
-  await tick(); await tick();
+  await r.read;
   assert.deepStrictEqual(r.lookups, ['repository', 'comparison'], 'the repository and the comparison are read side by side');
   assert.deepStrictEqual(r.attached, []);
 
@@ -204,10 +209,10 @@ async function folderGoneShowsTheAgentsChat(worktree) {
     r.review.model.run = id => ({ id, title: 'Checkout totals', status, workspace_id: 'w', harness: 'generic', native_id: native });
     const chats = [];
     r.review.chatInstead = (runId, panel, words) => { const chat = { runId, panel, words, disposed: false, dispose() { chat.disposed = true; } }; chats.push(chat); return chat; };
-    const started = Date.now();
+    looks.delete(gone);
     const view = await r.review.present('totals', { viewColumn: 1 });
     const error = await view.loaded.catch(value => value);
-    assert(Date.now() - started < 3000, `${status}: said at once, with no wait for a folder that is gone`);
+    assert.strictEqual(looks.get(gone), 1, `${status}: said at once, with no wait for a folder that is gone`);
     assert.strictEqual(error.plain, 'This agent\'s folder is missing, so its files cannot be shown. Its chat is still here.');
     assert.doesNotMatch(error.plain, /not ready|Try again/);
     assert.strictEqual(chats.length, 1, 'its own chat takes the Agent view');
@@ -243,13 +248,14 @@ async function folderGoneShowsTheAgentsChat(worktree) {
 
 async function newerPickEndsAnOpeningView(worktree) {
   // The worktree of a working agent is not there yet: Overseer waits for it (up to 15 s).
-  const r = review({ worktree: path.join(worktree, 'not-yet'), status: 'running' });
-  const started = Date.now();
+  const notYet = path.join(worktree, 'not-yet');
+  const r = review({ worktree: notYet, status: 'running' });
+  looks.delete(notYet);
   const view = await r.review.present('totals', { viewColumn: 1 });
   await tick();
   r.manager.closeShells('another-agent');
   assert.strictEqual(await view.loaded, undefined, 'its reads end without a result');
-  assert(Date.now() - started < 3000, 'at once, not after the wait for its worktree');
+  assert(looks.get(notYet) < 10, 'at once, not after the wait for its worktree (150 looks)');
   assert.strictEqual(view.panel.disposed, true);
   assert.deepStrictEqual(r.closed, [], 'closing it for a newer pick is not the owner closing the Agent view');
   assert.deepStrictEqual(r.attached, []);
