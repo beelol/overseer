@@ -36,7 +36,8 @@ Module._load = load;
   const chrome = new StandaloneChrome(context);
   const pages = [];
   const fileGroup = { tabs: [] };
-  chrome.files = { openPage: async (id, args = []) => pages.push([id, ...args]), openResource: async uri => pages.push(['resource', uri]), holds: group => group === fileGroup };
+  let reopened = 0;
+  chrome.files = { openPage: async (id, args = []) => pages.push([id, ...args]), openResource: async uri => pages.push(['resource', uri]), holds: group => group === fileGroup, reopenClosed: () => { reopened++; } };
   const press = (id, ...args) => registered.get(id)(...args);
 
   // 1. Pages.
@@ -92,7 +93,11 @@ Module._load = load;
   activeGroup = { tabs: [] };
   for (const id of HISTORY) await press(id);
   assert.strictEqual(executed.length, 0, 'in the main window Go Back brings back no empty slot and no closed view');
+  assert.strictEqual(reopened, 1, 'in the main window ⇧⌘T asks the File window for the file last closed there');
   activeGroup = fileGroup;
+  await press('workbench.action.reopenClosedEditor');
+  assert.ok(reopened === 1 && executed.length === 1, 'in the File window ⇧⌘T is VSCodium\'s own');
+  executed.length = 0;
   await press('workbench.action.navigateBack');
   assert.deepStrictEqual(executed.map(c => c.slice(0, 2)), [['workbench.action.navigateBack', 'real']], 'in the File window, Go Back goes back through its files');
   const manifest = require('../../extension/package.json');

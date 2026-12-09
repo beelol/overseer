@@ -6,6 +6,7 @@
 //    untitled text and a VSCodium page move, as they are, into the File window as tabs (never a plain
 //    window of their own); pieces and the Diffs editor's own buffer stay; a tab that cannot move is
 //    not tried again on every tab change.
+// 4. ⇧⌘T outside the File window opens the file last closed there again.
 // Run: node test/unit/file-window.js
 'use strict';
 const assert = require('assert'), fs = require('fs'), path = require('path'), Module = require('module');
@@ -146,5 +147,13 @@ function group(viewColumn, tabs = []) { const made = { viewColumn, tabs: [] }; f
   assert.deepStrictEqual(slots.movable(), [], 'a tab found unable to move is left alone until Reset');
   assert.deepStrictEqual((await slots.clear('reset')).map(t => t.label), ['Settings'], 'Reset tries again and reports what stays');
 
-  console.log('one opener; tabs named by agent; the guard moves files and everything else into the File window as tabs: PASS');
+  // ⇧⌘T outside the File window: the file last closed there, never a page or another group's file.
+  const gone = tab('gone.ts', new TabInputText(uri('/w/gone.ts')), files.group);
+  files.rememberClosed([gone, tab('elsewhere.ts', new TabInputText(uri('/w/elsewhere.ts')), agentView), tab('Untitled-2', new TabInputText(uri('Untitled-2', 'untitled')), files.group)]);
+  calls.length = 0;
+  await files.reopenClosed();
+  await files.reopenClosed();
+  assert.deepStrictEqual(calls.filter(c => c[0] === 'show').map(c => c[1]), ['/w/gone.ts'], 'the closed file opens again once, in the File window');
+
+  console.log('one opener; tabs named by agent; the guard moves files and everything else into the File window as tabs; a closed file opens again: PASS');
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -40,6 +40,8 @@ const CLOSE_IN_FILES = ['workbench.action.closeOtherEditors', 'workbench.action.
   'workbench.action.closeEditorsToTheRight', 'workbench.action.closeUnmodifiedEditors', 'workbench.action.closeActivePinnedEditor',
   'workbench.action.revertAndCloseActiveEditor', 'workbench.action.closeEditorInAllGroups', 'workbench.action.closeEditorsInOtherGroups'];
 // Editor history: only in the File window. In the main window it brought back the empty anchor or a closed view.
+// ⇧⌘T there opens the file last closed in the File window again.
+const REOPEN = 'workbench.action.reopenClosedEditor';
 const HISTORY = ['workbench.action.navigateBack', 'workbench.action.navigateForward', 'workbench.action.navigateLast', 'workbench.action.navigateToLastEditLocation',
   'workbench.action.navigateBackInNavigationLocations', 'workbench.action.navigateForwardInNavigationLocations', 'workbench.action.navigatePreviousInNavigationLocations',
   'workbench.action.navigateBackInEditLocations', 'workbench.action.navigateForwardInEditLocations', 'workbench.action.navigatePreviousInEditLocations',
@@ -105,7 +107,10 @@ class StandaloneChrome {
     for (const id of PANEL_VIEWS) this.take(id, () => this.closeParts());
     for (const id of SIDE_VIEWS) this.take(id, sidebar);
     for (const id of ABSENT) this.take(id, () => undefined);
-    for (const id of [...CLOSE_IN_FILES, ...HISTORY]) this.take(id, (...args) => this.files?.holds(vscode.window.tabGroups.activeTabGroup) ? this.run(id, ...args) : undefined);
+    for (const id of [...CLOSE_IN_FILES, ...HISTORY]) this.take(id, (...args) => {
+      if (this.files?.holds(vscode.window.tabGroups.activeTabGroup)) return this.run(id, ...args);
+      return id === REOPEN ? this.files?.reopenClosed() : undefined;
+    });
     // ⌘T is Find File. Code OSS's own search for symbols would open what it finds in a plain editor.
     this.take('workbench.action.showAllSymbols', () => vscode.commands.executeCommand('overseer.findFile'));
     // ⌘W closes an ordinary editor (an Agent's file), never one of the three pieces or its slot.
