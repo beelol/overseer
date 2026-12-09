@@ -975,6 +975,7 @@
       "reason": "string",
       "offers": "json?",
       "choices": "json?",
+      "none_usable": "json?",
       "resets_at_ms": "number?",
       "resets_text": "string?"
     },

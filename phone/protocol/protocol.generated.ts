@@ -1062,6 +1062,7 @@ export interface EventPayloads {
     reason: string;
     offers?: unknown | null;
     choices?: unknown | null;
+    none_usable?: unknown | null;
     resets_at_ms?: number | null;
     resets_text?: string | null;
   };
