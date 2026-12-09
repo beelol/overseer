@@ -140,6 +140,34 @@ pub(crate) fn clock(ms: i64) -> String {
     format!("{:02}:{:02}", tm.tm_hour, tm.tm_min)
 }
 
+fn local(ms: i64) -> libc::tm {
+    let secs = (ms / 1000) as libc::time_t;
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    unsafe { libc::localtime_r(&secs, &mut tm) };
+    tm
+}
+
+/// "3:00 PM", "tomorrow 3:00 PM" or "Mon, Dec 14 3:00 PM": the limit card writes the same (conversation-text.js resetClock).
+pub(crate) fn reset_clock(ms: i64, now: i64) -> String {
+    const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let day = |tm: &libc::tm| (tm.tm_year, tm.tm_mon, tm.tm_mday);
+
+    let at = local(ms);
+    let hour = if at.tm_hour % 12 == 0 { 12 } else { at.tm_hour % 12 };
+    let time = format!("{hour}:{:02} {}", at.tm_min, if at.tm_hour < 12 { "AM" } else { "PM" });
+    let today = local(now);
+    if day(&at) == day(&today) { return time; }
+
+    let mut tomorrow = today;
+    tomorrow.tm_mday += 1;
+    tomorrow.tm_isdst = -1;
+    unsafe { libc::mktime(&mut tomorrow) };
+    if day(&at) == day(&tomorrow) { return format!("tomorrow {time}"); }
+
+    format!("{}, {} {} {time}", DAYS[at.tm_wday as usize % 7], MONTHS[at.tm_mon as usize % 12], at.tm_mday)
+}
+
 pub fn harness_name(harness: &str) -> &'static str {
     match harness {
         "claude" => "Claude Code",
@@ -3648,6 +3676,23 @@ mod tests {
             ("Claude Code", "Codex", "OpenCode")
         );
         assert_eq!(clock(0).len(), 5);
+    }
+
+    #[test]
+    fn a_reset_time_reads_as_the_limit_card_writes_it() {
+        let table: serde_json::Value = serde_json::from_str(include_str!("../../fixtures/reset-clock/cases.json")).unwrap();
+        let ms = |at: &serde_json::Value| {
+            let n = |i: usize| at[i].as_i64().unwrap() as libc::c_int;
+            let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+            (tm.tm_year, tm.tm_mon, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_isdst) = (n(0) - 1900, n(1) - 1, n(2), n(3), n(4), -1);
+            unsafe { libc::mktime(&mut tm) as i64 * 1000 }
+        };
+
+        let cases = table["cases"].as_array().unwrap();
+        assert!(cases.len() >= 9);
+        for case in cases {
+            assert_eq!(reset_clock(ms(&case["at"]), ms(&case["now"])), case["says"].as_str().unwrap(), "{case}");
+        }
     }
 }
 

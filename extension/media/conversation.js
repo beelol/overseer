@@ -8,16 +8,7 @@
   const ui = window.OverseerUI;
   const el = ui.el;
   // The words and tables, with no DOM (conversation-text.js, loaded before this file).
-  const { LIMIT, ERROR_TITLES, SPAWN_TOOLS, QUIET, FROM_PHONE, CARD_ICON, parseInput, lines, host } = window.OverseerConversationText;
-  /** "3:00 PM", or "Tomorrow 3:00 PM" / "Mon 3:00 PM" when it is not today. */
-  function resetClock(ms, now = Date.now()) {
-    const d = new Date(ms), today = new Date(now);
-    const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-    if (d.toDateString() === today.toDateString()) return time;
-    const tomorrow = new Date(now); tomorrow.setDate(tomorrow.getDate() + 1);
-    if (d.toDateString() === tomorrow.toDateString()) return `tomorrow ${time}`;
-    return `${d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })} ${time}`;
-  }
+  const { LIMIT, ERROR_TITLES, SPAWN_TOOLS, QUIET, FROM_PHONE, CARD_ICON, parseInput, lines, host, resetClock } = window.OverseerConversationText;
   /** "Continue on Work"; this computer's own sign-in reads by its account, as the daemon names it, and another harness says which ("Continue on sam…@work.example (Codex)"). */
   function continueLabel(o, runHarness) {
     const name = String(o.label || '').replace(/^Continue on /, '') || 'another account';

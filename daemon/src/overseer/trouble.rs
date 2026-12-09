@@ -266,7 +266,7 @@ impl Daemon {
     /// When this run's limit lifts, in words: the harness's own, else the time on this Mac's clock.
     fn limit_reset_words(&self, run_id: &str) -> Option<String> {
         let (resets_at_ms, resets_text) = self.limit_reset_of(run_id);
-        resets_text.or_else(|| resets_at_ms.map(|at| format!("at {}", crate::handoff::clock(at))))
+        resets_text.or_else(|| resets_at_ms.map(|at| format!("at {}", crate::handoff::reset_clock(at, crate::daemon::now()))))
     }
 
     /// A retry on the same account cannot work now: the agent stopped at a usage limit that has
