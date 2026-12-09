@@ -4,7 +4,8 @@
 //   - Stop in place of Send while Overseer answers (and while an agent works), interrupting the turn;
 //   - a request Overseer could not answer because its sign-in ran out says "Sign in again" and offers
 //     Retry, which sends the same words once (one copy of the message) and gets Overseer's answer;
-//   - an agent's failed turn offers Retry, which sends the same turn again (no second turn);
+//   - an agent's failed turn offers Retry, which sends the same turn again (no second turn), and
+//     the turn's time is then the retry's own, not the time since the failed attempt began;
 //   - flipping a Continuity setting and a daemon restart leave the conversation on screen.
 const fs = require('fs');
 const path = require('path');
@@ -99,10 +100,17 @@ const { Session, makeRepo, latestVsix, delay, until, repoRoot } = require('./har
     const offered = await failChat.waitFor(`(() => { const b = document.querySelector('#agent-chat-view .turn-retry'); return b && b.checkVisibility() ? b.textContent : null; })()`, 20000).catch(() => null);
     await s.screenshot('agent-failed-retry');
     fs.writeFileSync(modeFile, 'echo');
+    await delay(3000); // the retry starts seconds after the failed attempt did, so the two times differ
     { const at = await s.webviewPoint(failChat, '#agent-chat-view .turn-retry'); await cdp.click(at.x, at.y); }
     const done = await until(() => s.ctl('state').runs.find(r => r.id === failing.run.id)?.status, st => st === 'completed', 40000, 250);
     const turns = s.ctl('run.turns', { run_id: failing.run.id });
     check('a failed turn offers Retry, which sends the same turn once more (no second turn) and it completes', offered === 'Retry' && done === 'completed' && turns.length === 1 && turns[0].status === 'completed', { offered, done, turns: turns.map(t => t.status) });
+    // The turn's time: from the retry to its end, as the daemon's own events time them.
+    const timed = s.ctl('events.list', { run_id: failing.run.id, limit: 2000 }).events;
+    const sentAgain = timed.find(e => e.kind === 'turn_retry'), ended = timed.filter(e => e.kind === 'turn_done').pop(), began = timed.find(e => e.kind === 'turn_started');
+    const stamp = e => e.ts_ms || e.ts;
+    const took = await failChat.waitFor(`(() => { const foot = document.querySelector('#agent-chat-view .turn-foot'); return foot && /Done/.test(foot.querySelector('.done').textContent) ? { shown: foot.querySelector('.dur').textContent, retry: OverseerUI.duration(${stamp(ended) - stamp(sentAgain)}), sinceFirst: OverseerUI.duration(${stamp(ended) - stamp(began)}) } : null; })()`, 20000).catch(() => null);
+    check('the retried turn shows how long the retry took, not the time since the failed attempt began', !!took && took.shown === took.retry && took.retry !== took.sinceFirst, took);
     // ---- 5. (last: the daemon the app starts again has no fixture harness paths) A daemon restart: the conversation comes back, whole.
     const hello = s.ctl('hello');
     process.kill(hello.pid, 'SIGKILL');
