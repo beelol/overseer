@@ -5189,14 +5189,15 @@ impl Daemon {
     }
 
     pub fn reconcile(self: &Arc<Self>) -> Result<Value> {
-        match self.file_worktrees_under_repositories() {
-            Ok(0) => {}
-            Ok(moved) => crate::log(&format!("projects: {moved} worktree roots filed under their repositories")),
-            Err(error) => crate::log(&format!("projects: worktree roots not refiled: {}", redact(&error.to_string()))),
+        match self.reconcile_projects() {
+            Ok((0, 0)) => {}
+            Ok((filed, moved)) => crate::log(&format!("projects: {filed} worktree roots filed under their repositories, {moved} moved projects found again")),
+            Err(error) => crate::log(&format!("projects: not reconciled: {}", redact(&error.to_string()))),
         }
         self.store.lock().unwrap().release_stale_unstarted_auto_pool_claims()?;
         let mut report = self.store.lock().unwrap().reconcile_shared_launches_on_start()?;
         self.reconcile_overseer()?;
+        self.resume_jobs()?;
         self.overseer_global_goal_reconcile_permission_answers()?;
         let runs = self.store.lock().unwrap().runs()?;
         for run in runs.iter().filter(|r| (r.parent_run_id.is_none() || matches!(r.relation_source.as_deref(), Some("managed-delegation" | "managed-continuation"))) && (ACTIVE.contains(&r.status.as_str()) || r.status == "disconnected")) {

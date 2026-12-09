@@ -540,6 +540,7 @@ impl Daemon {
             .collect::<rusqlite::Result<_>>()?;
         let mut card = proposal;
         card["rows"] = json!(rows);
+        card["outcome"] = json!(super::session::outcome_of(card["state"].as_str().unwrap_or(""), card["result"].as_str().unwrap_or("")));
         // Titles come from agents (a generic run's title is its command line): redacted (AC-200).
         Ok(crate::daemon::redact_value(card))
     }

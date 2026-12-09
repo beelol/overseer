@@ -28,6 +28,126 @@ const SPOTLIGHT_CAP: usize = 300;
 /// Session folders read for one call.
 const SESSION_FOLDERS_CAP: usize = 400;
 
+/// Projects by a stable id (the daemon's `meta`): a project's folder may move, its id stays.
+const PROJECTS_KEY: &str = "repos.projects";
+/// A project's typed state: its folder is a checkout, or it is gone.
+pub const READY: &str = "ready";
+pub const FOLDER_MISSING: &str = "folder_missing";
+/// Typed refusals of a start that names no usable project.
+pub const UNKNOWN_PROJECT_CODE: &str = "unknown_project";
+pub const FOLDER_MISSING_CODE: &str = "project_folder_missing";
+pub const NOT_A_PROJECT_CODE: &str = "project_not_found";
+/// Recorded commits tried for one missing project.
+const EVIDENCE_COMMITS: usize = 20;
+
+/// One project as the registry keeps it: where it is, where it was, and what Git said it is.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Default, Debug, PartialEq)]
+struct Project {
+    id: String,
+    path: String,
+    #[serde(default)]
+    was: Vec<String>,
+    #[serde(default)]
+    also: Vec<String>,
+    #[serde(default)]
+    commits: Vec<String>,
+    #[serde(default)]
+    origin: Option<String>,
+}
+
+/// Where a start runs: the project's id (none for a checkout not yet a project) and its folder.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Place {
+    pub id: Option<String>,
+    pub folder: String,
+}
+
+/// What Overseer's records hold of a project whose folder is gone.
+struct Evidence {
+    worktrees: Vec<String>,
+    commits: Vec<String>,
+}
+
+/// A live project another one may be the same repository as.
+struct Candidate {
+    path: String,
+    worktrees: Vec<PathBuf>,
+    origin: Option<String>,
+}
+
+fn folder_name(path: &str) -> String {
+    Path::new(path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
+}
+
+/// True while `path` is a Git checkout's folder.
+fn is_live(path: &str) -> bool {
+    let folder = Path::new(path);
+    folder.is_dir() && (folder.join(".git").exists() || git::checkout_and_repo(folder).is_ok())
+}
+
+/// A path with its existing part resolved, so a folder that is gone still compares.
+fn resolved(path: &Path) -> PathBuf {
+    let mut rest: Vec<std::ffi::OsString> = Vec::new();
+    let mut at = path;
+    loop {
+        if let Ok(real) = std::fs::canonicalize(at) {
+            return rest.iter().rev().fold(real, |full, part| full.join(part));
+        }
+        match (at.parent(), at.file_name()) {
+            (Some(parent), Some(name)) => {
+                rest.push(name.to_os_string());
+                at = parent;
+            }
+            _ => return path.to_path_buf(),
+        }
+    }
+}
+
+fn same_folder(a: &str, b: &str) -> bool {
+    a == b || resolved(Path::new(a)) == resolved(Path::new(b))
+}
+
+/// An origin URL without what differs between two spellings of one remote.
+fn origin_key(url: &str) -> String {
+    let url = url.trim().trim_end_matches('/').trim_end_matches(".git").to_lowercase();
+    let url = url.strip_prefix("ssh://").unwrap_or(&url);
+    let url = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://")).unwrap_or(url);
+    let url = url.split_once('@').map(|(_, host)| host).unwrap_or(url);
+    url.replace(':', "/")
+}
+
+fn origin_of(path: &str) -> Option<String> {
+    git::git(Path::new(path), &["config", "--get", "remote.origin.url"]).ok().filter(|o| !o.is_empty())
+}
+
+fn root_commits(path: &str) -> Vec<String> {
+    let listed = git::git(Path::new(path), &["rev-list", "--max-parents=0", "HEAD"]).unwrap_or_default();
+    listed.lines().take(5).map(str::to_string).collect()
+}
+
+fn has_commit(path: &str, commit: &str) -> bool {
+    let is_hash = commit.len() >= 7 && commit.chars().all(|c| c.is_ascii_hexdigit());
+    is_hash && git::git(Path::new(path), &["cat-file", "-e", &format!("{commit}^{{commit}}")]).is_ok()
+}
+
+/// Same repository, from Git alone (never a name): the candidate's own worktree records name the
+/// gone folder or a worktree made from it, or it holds a commit recorded for the gone folder.
+/// Two recorded origins that differ are never the same repository.
+fn same_repository(gone: &Project, evidence: &Evidence, candidate: &Candidate) -> (bool, bool) {
+    let origins_differ = match (&gone.origin, &candidate.origin) {
+        (Some(a), Some(b)) => origin_key(a) != origin_key(b),
+        _ => false,
+    };
+    if origins_differ {
+        return (false, false);
+    }
+
+    let listed = |folder: &str| candidate.worktrees.iter().any(|w| resolved(w) == resolved(Path::new(folder)));
+    let linked = listed(&gone.path) || evidence.worktrees.iter().any(|w| listed(w));
+    let shared = evidence.commits.iter().any(|c| has_commit(&candidate.path, c));
+    (linked || shared, linked)
+}
+
 /// Folder names whose contents are copies, caches or the Trash, never the owner's checkout.
 const COPIES: &[&str] = &["node_modules", "vendor", "bower_components"];
 const CACHES: &[&str] = &[".Trash", ".cache", "Caches"];
@@ -181,6 +301,240 @@ impl Daemon {
         }
         self.save_added_repos(&kept)?;
         Ok(moved.len())
+    }
+
+    /// At start: worktree roots filed under their repositories, then projects whose folder is gone.
+    pub(crate) fn reconcile_projects(&self) -> Result<(usize, usize)> {
+        let filed = self.file_worktrees_under_repositories()?;
+        let moved = self.reconcile_missing_projects()?;
+        Ok((filed, moved))
+    }
+
+    fn stored_projects(&self) -> Vec<Project> {
+        let stored = self.store.lock().unwrap().meta_get(PROJECTS_KEY).ok().flatten();
+        stored.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    }
+
+    fn save_projects(&self, list: &[Project]) -> Result<()> {
+        self.store.lock().unwrap().meta_set(PROJECTS_KEY, &serde_json::to_string(list)?)?;
+        Ok(())
+    }
+
+    /// The folders that are projects: added repositories and those agents worked in.
+    fn project_folders(&self) -> Result<Vec<String>> {
+        let mut folders: Vec<String> = self.added_repos().into_iter().map(|(path, _)| path).collect();
+        let worked_in: Vec<String> = {
+            let store = self.store.lock().unwrap();
+            let sql = format!("SELECT repo_root FROM tasks WHERE id NOT IN ({WATCHER_TASKS}) GROUP BY repo_root ORDER BY MAX(created_ms) DESC");
+            let mut query = store.conn.prepare(&sql)?;
+            let rows = query.query_map([], |row| row.get::<_, String>(0))?.collect::<rusqlite::Result<_>>()?;
+            rows
+        };
+        for folder in worked_in {
+            let own = folder.is_empty() || crate::overseer::session::is_overseer_scratch(Path::new(&folder));
+            if !own && !folders.contains(&folder) {
+                folders.push(folder);
+            }
+        }
+        Ok(folders)
+    }
+
+    /// The registry brought up to date with the folders: a new folder gets an id, once.
+    fn sync_projects(&self) -> Result<Vec<Project>> {
+        let folders = self.project_folders()?;
+        let stored = self.stored_projects();
+        let mut list: Vec<Project> = stored.iter().filter(|p| folders.contains(&p.path)).cloned().collect();
+        for folder in folders {
+            if !list.iter().any(|p| p.path == folder) {
+                // What Git says it is, kept from the first day: its root commits and its origin.
+                let id = format!("pj-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
+                let (commits, origin) = if is_live(&folder) { (root_commits(&folder), origin_of(&folder)) } else { (Vec::new(), None) };
+                list.push(Project { id, path: folder, commits, origin, ..Project::default() });
+            }
+        }
+        if list != stored {
+            self.save_projects(&list)?;
+        }
+        Ok(list)
+    }
+
+    /// Every project with its stable id, its live folder and its typed state.
+    pub(crate) fn projects(&self) -> Result<Vec<Value>> {
+        let list = self.sync_projects()?;
+        Ok(list.iter().map(|p| {
+            let live = is_live(&p.path);
+            json!({"id": p.id, "name": folder_name(&p.path), "folder": if live { json!(p.path) } else { Value::Null },
+                "state": if live { READY } else { FOLDER_MISSING }, "was": if live { Value::Null } else { json!(p.path) }})
+        }).collect())
+    }
+
+    /// The projects a start can name now.
+    pub(crate) fn usable_projects(&self) -> Result<Vec<Value>> {
+        Ok(self.projects()?.into_iter().filter(|p| p["state"] == READY).collect())
+    }
+
+    /// Overseer chat's `projects`: one line each, after one more look for a folder that is gone.
+    pub(crate) fn projects_tool_text(&self) -> Result<String> {
+        if self.projects()?.iter().any(|p| p["state"] == FOLDER_MISSING) {
+            self.reconcile_missing_projects()?;
+        }
+        let lines: Vec<String> = self.projects()?.iter().map(|p| match p["folder"].as_str() {
+            Some(folder) => format!("{} · {} · {} · {}", p["id"].as_str().unwrap_or_default(), p["name"].as_str().unwrap_or_default(), folder, READY),
+            None => format!("{} · {} · {} (its folder is no longer at {}): no agent can start in it; ask the owner where it is now, then add_repo",
+                p["id"].as_str().unwrap_or_default(), p["name"].as_str().unwrap_or_default(), FOLDER_MISSING, p["was"].as_str().unwrap_or_default()),
+        }).collect();
+        if lines.is_empty() {
+            return Ok("No projects yet: add one with add_repo.".to_string());
+        }
+        Ok(format!("{}\nStart an agent with propose start (project: one of these ids).", lines.join("\n")))
+    }
+
+    /// The same list on Overseer's state: each known repository with its id and typed state.
+    pub(crate) fn with_project_states(&self, mut repositories: Vec<Value>) -> Vec<Value> {
+        let projects = self.projects().unwrap_or_default();
+        for repository in repositories.iter_mut() {
+            let path = repository["path"].as_str().unwrap_or_default().to_string();
+            let known = projects.iter().find(|p| p["folder"] == path.as_str() || p["was"] == path.as_str());
+            if let Some(project) = known {
+                repository["id"] = project["id"].clone();
+                repository["state"] = project["state"].clone();
+            }
+        }
+        repositories
+    }
+
+    /// A start that names no usable project, with what is usable, for Overseer to correct itself.
+    fn project_refusal(&self, code: &'static str, what: String) -> anyhow::Error {
+        let usable = self.usable_projects().unwrap_or_default();
+        let named: Vec<String> = usable.iter().map(|p| format!("{} ({})", p["name"].as_str().unwrap_or_default(), p["folder"].as_str().unwrap_or_default())).collect();
+        let choices = if named.is_empty() { "No project can take an agent yet; add one with add_repo.".to_string() } else { format!("Projects an agent can start in: {}.", named.join(", ")) };
+        let valid = json!({"projects": usable, "accounts": self.usable_accounts()});
+        crate::server::ProtoError::new(code, format!("{what}. {choices}")).with_data(json!({"what": what, "valid": valid})).into()
+    }
+
+    /// Where a start runs: a project by id, or a folder that is one. A folder that is gone is
+    /// looked for once more, then refused with what is usable.
+    pub(crate) fn start_place(&self, a: &Value) -> Result<Place> {
+        let id = a["project"].as_str().map(str::trim).filter(|i| !i.is_empty());
+        let folder = a["repo"].as_str().map(str::trim).filter(|f| !f.is_empty());
+        let find = |list: &[Project]| -> Option<Project> {
+            let by_id = id.and_then(|i| list.iter().find(|p| p.id == i || p.also.iter().any(|x| x == i)));
+            let by_folder = || folder.and_then(|f| list.iter().find(|p| same_folder(&p.path, f) || p.was.iter().any(|w| same_folder(w, f))));
+            by_id.or_else(by_folder).cloned()
+        };
+
+        let mut known = find(&self.sync_projects()?);
+        if known.as_ref().is_some_and(|p| !is_live(&p.path)) {
+            self.reconcile_missing_projects()?;
+            known = find(&self.sync_projects()?);
+        }
+        match (known, id, folder) {
+            (Some(p), _, _) if is_live(&p.path) => Ok(Place { id: Some(p.id), folder: p.path }),
+            (Some(p), _, _) => Err(self.project_refusal(FOLDER_MISSING_CODE, format!("the project {}'s folder is no longer at {}", folder_name(&p.path), p.path))),
+            (None, Some(_), None) => Err(self.project_refusal(UNKNOWN_PROJECT_CODE, "there is no project with that id".to_string())),
+            (None, _, Some(f)) => self.checkout_place(f),
+            (None, None, None) => Err(self.project_refusal(UNKNOWN_PROJECT_CODE, "the start names no project".to_string())),
+        }
+    }
+
+    /// A folder that is not a project yet: its checkout's repository, or a refusal.
+    fn checkout_place(&self, folder: &str) -> Result<Place> {
+        let path = Path::new(folder);
+        let repository = if path.is_absolute() && path.is_dir() { git::main_repo(path).ok() } else { None };
+        let Some(repository) = repository else {
+            return Err(self.project_refusal(NOT_A_PROJECT_CODE, format!("no project or Git repository is at {folder}")));
+        };
+        let root = repository.display().to_string();
+        let known = self.sync_projects()?.into_iter().find(|p| same_folder(&p.path, &root));
+        Ok(Place { id: known.map(|p| p.id), folder: folder.to_string() })
+    }
+
+    /// What the daemon recorded for a folder while it was there: its agents' worktrees and commits.
+    fn recorded_evidence(&self, gone: &Project) -> Result<Evidence> {
+        let store = self.store.lock().unwrap();
+        let mut query = store.conn.prepare("SELECT path FROM workspaces WHERE repo_root=?1 AND kind='worktree'")?;
+        let worktrees = query.query_map([&gone.path], |row| row.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
+        let sql = format!("SELECT fork_commit FROM tasks WHERE repo_root=?1 AND fork_commit IS NOT NULL ORDER BY created_ms DESC LIMIT {EVIDENCE_COMMITS}");
+        let mut query = store.conn.prepare(&sql)?;
+        let mut commits = query.query_map([&gone.path], |row| row.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
+        commits.extend(gone.commits.iter().cloned());
+        Ok(Evidence { worktrees, commits })
+    }
+
+    /// A project whose folder is gone becomes one with the live project that is the same
+    /// repository (`same_repository`), when exactly one is. Idempotent; reads nothing but the
+    /// folders Overseer already knows. Returns how many moved.
+    pub(crate) fn reconcile_missing_projects(&self) -> Result<usize> {
+        let mut list = self.sync_projects()?;
+        let before = list.clone();
+        for project in list.iter_mut().filter(|p| p.commits.is_empty() && is_live(&p.path)) {
+            project.commits = root_commits(&project.path);
+            project.origin = origin_of(&project.path);
+        }
+
+        let gone: Vec<Project> = list.iter().filter(|p| !is_live(&p.path)).cloned().collect();
+        let mut moved = 0;
+        for project in gone {
+            let evidence = self.recorded_evidence(&project)?;
+            let candidates: Vec<Candidate> = list.iter().filter(|p| p.id != project.id && is_live(&p.path))
+                .map(|p| Candidate { path: p.path.clone(), worktrees: git::worktree_list(Path::new(&p.path)), origin: origin_of(&p.path) })
+                .collect();
+            let same: Vec<(&Candidate, bool)> = candidates.iter().filter_map(|c| match same_repository(&project, &evidence, c) {
+                (true, linked) => Some((c, linked)),
+                _ => None,
+            }).collect();
+            // One match only: two live copies of it leave the owner to say which.
+            let [(live, linked)] = same.as_slice() else { continue };
+
+            self.repoint_project(&project.path, &live.path)?;
+            if *linked {
+                let _ = git::git(Path::new(&live.path), &["worktree", "repair"]);
+            }
+            let absorbed = list.iter().position(|p| p.path == live.path).map(|at| list.remove(at));
+            if let Some(kept) = list.iter_mut().find(|p| p.id == project.id) {
+                kept.was.push(project.path.clone());
+                kept.path = live.path.clone();
+                kept.origin = live.origin.clone().or(kept.origin.take());
+                if let Some(other) = absorbed {
+                    kept.also.push(other.id);
+                    kept.was.extend(other.was);
+                    kept.commits.extend(other.commits.into_iter().filter(|c| !project.commits.contains(c)));
+                }
+            }
+            crate::log(&format!("projects: {} is now at {}; its agents moved with it", folder_name(&project.path), live.path));
+            self.emit(None, None, "repo_added", "daemon", "exact", json!({"path": live.path, "name": folder_name(&live.path), "moved_from": project.path}))?;
+            moved += 1;
+        }
+        if list != before {
+            self.save_projects(&list)?;
+        }
+        Ok(moved)
+    }
+
+    /// Everything filed under `gone` is filed under `live`: agents, their workspaces, the added
+    /// list and the repositories where Overseer may set Auto.
+    fn repoint_project(&self, gone: &str, live: &str) -> Result<()> {
+        let common = git::common_dir(Path::new(live))?.display().to_string();
+        {
+            let store = self.store.lock().unwrap();
+            let tx = rusqlite::Transaction::new_unchecked(&store.conn, rusqlite::TransactionBehavior::Immediate)?;
+            tx.execute(&format!("UPDATE tasks SET repo_root=?2 WHERE repo_root=?1 AND id NOT IN ({WATCHER_TASKS})"), [gone, live])?;
+            tx.execute("UPDATE workspaces SET path=?2 WHERE path=?1 AND kind<>'worktree'", [gone, live])?;
+            tx.execute("UPDATE workspaces SET repo_root=?2, common_dir=?3 WHERE repo_root=?1", [gone, live, common.as_str()])?;
+            tx.execute("UPDATE auto_root_intents SET repo_root=?2 WHERE repo_root=?1", [gone, live])?;
+            tx.execute("UPDATE conflicts SET repo=?2 WHERE repo=?1", [gone, live])?;
+            tx.commit()?;
+        }
+
+        let mut added: Vec<(String, i64)> = Vec::new();
+        for (path, at) in self.added_repos() {
+            let path = if path == gone { live.to_string() } else { path };
+            if !added.iter().any(|(known, _)| *known == path) {
+                added.push((path, at));
+            }
+        }
+        self.save_added_repos(&added)?;
+        self.repoint_auto_repositories(gone, live)
     }
 
     /// `repo.added`: the repositories added to Overseer's projects that are still there.
@@ -380,6 +734,38 @@ impl Daemon {
 
 #[cfg(test)]
 mod tests {
+    use super::{origin_key, same_repository, Candidate, Evidence, Project};
+    use std::path::PathBuf;
+
+    fn gone(origin: Option<&str>) -> Project {
+        Project { id: "pj-1".into(), path: "/work/old/shop-api".into(), origin: origin.map(str::to_string), ..Project::default() }
+    }
+
+    fn candidate(worktrees: &[&str], origin: Option<&str>) -> Candidate {
+        Candidate { path: "/work/shop-api".into(), worktrees: worktrees.iter().map(PathBuf::from).collect(), origin: origin.map(str::to_string) }
+    }
+
+    #[test]
+    fn one_remote_spelled_two_ways_is_one_origin() {
+        assert_eq!(origin_key("git@github.com:acme/shop-api.git"), origin_key("https://github.com/acme/shop-api"));
+        assert_ne!(origin_key("git@github.com:acme/shop-api.git"), origin_key("git@github.com:other/shop-api.git"));
+    }
+
+    #[test]
+    fn a_name_alone_never_makes_two_folders_the_same_repository() {
+        let nothing = Evidence { worktrees: vec![], commits: vec![] };
+        assert_eq!(same_repository(&gone(None), &nothing, &candidate(&["/work/shop-api"], None)), (false, false));
+    }
+
+    #[test]
+    fn a_worktree_record_makes_them_the_same_unless_their_origins_differ() {
+        let made = Evidence { worktrees: vec!["/work/trees/shop-api/fix".into()], commits: vec![] };
+        let listed = candidate(&["/work/shop-api", "/work/trees/shop-api/fix"], Some("git@github.com:acme/shop-api.git"));
+        assert_eq!(same_repository(&gone(None), &made, &listed), (true, true));
+        assert_eq!(same_repository(&gone(Some("https://github.com/acme/shop-api")), &made, &listed), (true, true));
+        assert_eq!(same_repository(&gone(Some("git@github.com:other/shop-api.git")), &made, &listed), (false, false));
+    }
+
     #[test]
     fn spotlight_query_escapes_its_special_characters() {
         assert_eq!(super::spotlight_query("agent-engine"), r#"kMDItemFSName == "*agent-engine*"c && kMDItemContentType == "public.folder""#);

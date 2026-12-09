@@ -214,8 +214,8 @@ fn a_lookups_report_leads_to_an_answer_turn() {
     assert!(answered.is_some(), "the lookup is answered once");
 }
 
-/// A lookup that cannot start says so in plain words: a tool with no read-only setting is refused
-/// when it is asked for, and an account that is signed out when it is carried out. Nothing starts.
+/// A lookup that cannot start says so in plain words when it is asked for: a tool with no
+/// read-only setting, and an account that is signed out. Nothing starts and no card is made.
 #[test]
 fn a_refused_lookup_says_so_in_plain_words() {
     let r = tmp();
@@ -239,8 +239,10 @@ fn a_refused_lookup_says_so_in_plain_words() {
     let mut signed_out = lookup(&checkout);
     signed_out["profile"] = json!("Claude C");
     let failed = propose(&d, "owner", signed_out);
-    assert_eq!(failed["result"]["done"], true, "it was carried out without a yes: {failed}");
-    assert_eq!(failed["result"]["result"], "Could not look it up: the account Claude C is signed out.", "{failed}");
+    assert_eq!(failed["error"]["code"], "account_signed_out", "{failed}");
+    assert_eq!(failed["error"]["message"], "Could not look it up: the account Claude C is signed out", "{failed}");
+    assert!(failed["error"]["data"]["valid"]["accounts"].is_array(), "the accounts that can take it: {failed}");
+    assert!(open_proposals(&d).is_empty(), "{failed}");
 
     assert_eq!(agent_ids(&d), before, "no agent started");
     assert_eq!(lookups_kept(&d), 0);

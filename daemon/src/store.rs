@@ -608,6 +608,8 @@ impl Store {
             CREATE TABLE IF NOT EXISTS check_ins(run_id TEXT NOT NULL, ts INTEGER NOT NULL, result TEXT NOT NULL, reason TEXT NOT NULL, left_out TEXT NOT NULL);
             -- A read-only agent Overseer sent to answer the owner's question (overseer/lookups.rs).
             CREATE TABLE IF NOT EXISTS overseer_lookups(run_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, proposal_id TEXT NOT NULL, question TEXT NOT NULL, asked_ms INTEGER NOT NULL, answered_ms INTEGER);
+            -- Jobs Overseer took on whose action failed, kept until done or blocked (overseer/jobs.rs).
+            CREATE TABLE IF NOT EXISTS overseer_jobs(id TEXT PRIMARY KEY, session_id TEXT NOT NULL, asked TEXT NOT NULL, action TEXT NOT NULL, state TEXT NOT NULL, code TEXT NOT NULL, words TEXT NOT NULL, tries INTEGER NOT NULL, facts TEXT NOT NULL, created_ms INTEGER NOT NULL, updated_ms INTEGER NOT NULL, turn_ms INTEGER);
             CREATE TABLE IF NOT EXISTS free_checks(run_id TEXT NOT NULL, kind TEXT NOT NULL, detail TEXT NOT NULL, ts INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS circles(run_id TEXT PRIMARY KEY, detail TEXT NOT NULL, count INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS tool_inputs(run_id TEXT NOT NULL, tool_id TEXT NOT NULL, input TEXT NOT NULL, PRIMARY KEY(run_id, tool_id));

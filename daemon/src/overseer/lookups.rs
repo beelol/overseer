@@ -46,7 +46,7 @@ pub fn refused(a: &Value, owner_asked: bool, e: anyhow::Error) -> anyhow::Error 
 
 /// The reason inside a carried-out proposal's result whose start failed.
 fn failure_of(result: &str) -> String {
-    let reason = result.trim_start_matches("Done: ").trim_start_matches("start failed: ");
+    let reason = result.trim_start_matches("Not done: ").trim_start_matches("Done: ").trim_start_matches("start failed: ");
     reason.trim_end_matches('.').to_string()
 }
 
@@ -81,7 +81,7 @@ impl Daemon {
     }
 
     /// The owner's words this turn answers: their last message that is not still waiting to be sent.
-    fn owner_question(&self, session: &str) -> Result<String> {
+    pub(crate) fn owner_question(&self, session: &str) -> Result<String> {
         let store = self.store.lock().unwrap();
         let words: Option<String> = store.conn.query_row(
             "SELECT COALESCE(w.owner_words, m.text) FROM overseer_messages m

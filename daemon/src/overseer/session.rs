@@ -70,6 +70,24 @@ pub fn known_repositories(tasks: &[crate::store::Task]) -> Vec<Value> {
         .collect()
 }
 
+/// How a carried-out proposal's result begins: done only when every action went through.
+fn outcome_head(failed: usize, total: usize) -> &'static str {
+    match failed {
+        0 => "Done: ",
+        some if some < total => "Partly done: ",
+        _ => "Not done: ",
+    }
+}
+
+/// A carried-out proposal's outcome, typed for its card's title.
+pub fn outcome_of(state: &str, result: &str) -> Option<&'static str> {
+    if state != "yes" {
+        return None;
+    }
+    let outcome = if result.starts_with("Not done: ") { "not_done" } else if result.starts_with("Partly done: ") { "partly" } else if result.starts_with("Waiting on you: ") { "waiting" } else { "done" };
+    Some(outcome)
+}
+
 pub fn without_operator_notes(text: &str) -> String {
     let mut out = text.to_string();
     for note in OPERATOR_NOTES {
@@ -630,7 +648,7 @@ impl Daemon {
         // The repositories Overseer knows, so a request naming one it cannot place gets a question
         // with the choices (AC-216).
         parts.push("Repositories (JSON):".into());
-        parts.push(serde_json::to_string(&known_repositories(&tasks))?);
+        parts.push(serde_json::to_string(&self.with_project_states(known_repositories(&tasks)))?);
         parts.push("Agents (JSON):".into());
         parts.push(serde_json::to_string_pretty(&agents)?);
         parts.push(CLOSE.into());
@@ -640,7 +658,7 @@ impl Daemon {
         if out.len() > TURN_BYTES {
             // Drop the digests first, then the JSON's last messages; the owner's words always fit.
             let slim: Vec<Value> = agents.iter().map(|a| json!({"id": a["id"], "title": a["title"], "status": a["status"], "harness": a["harness"], "active": a["active"]})).collect();
-            out = format!("{OPEN}\n{}Repositories (JSON):\n{}\nAgents (JSON):\n{}\n{CLOSE}\n\n{text}", if first { format!("{INSTRUCTIONS}\n\n") } else { String::new() }, serde_json::to_string(&known_repositories(&tasks))?, serde_json::to_string(&slim)?);
+            out = format!("{OPEN}\n{}Repositories (JSON):\n{}\nAgents (JSON):\n{}\n{CLOSE}\n\n{text}", if first { format!("{INSTRUCTIONS}\n\n") } else { String::new() }, serde_json::to_string(&self.with_project_states(known_repositories(&tasks)))?, serde_json::to_string(&slim)?);
         }
         if first {
             out = self.with_conversation_so_far(session["id"].as_str().unwrap_or_default(), out, text)?;
@@ -1751,14 +1769,24 @@ impl Daemon {
                 }
                 checked.push(a);
             } else {
-                if a["repo"].as_str().unwrap_or("").is_empty() || a["prompt"].as_str().unwrap_or("").is_empty() {
+                let named = [a["repo"].as_str(), a["project"].as_str()].into_iter().flatten().any(|n| !n.is_empty());
+                if !named || a["prompt"].as_str().unwrap_or("").is_empty() {
                     bail!("start needs a repository and a prompt");
                 }
                 // Overseer's own folder is where its conversation runs, never an agent's project.
                 if is_overseer_scratch(std::path::Path::new(a["repo"].as_str().unwrap_or(""))) {
                     bail!("{SCRATCH_REFUSED}");
                 }
-                let mut a = a.clone();
+                // Only a project that is there can be named (repos.rs); a spoken start that
+                // cannot go is a row of its card with the fix (AC-168).
+                let mut a = match self.start_placed(a) {
+                    Ok(placed) => placed,
+                    Err(_) if voice => a.clone(),
+                    Err(e) => return Err(super::lookups::refused(a, owner_asked, e)),
+                };
+                if is_overseer_scratch(std::path::Path::new(a["repo"].as_str().unwrap_or(""))) {
+                    bail!("{SCRATCH_REFUSED}");
+                }
                 self.check_start_mode(&mut a, owner_asked, &cause)?;
                 checked.push(a);
             }
@@ -1812,6 +1840,11 @@ impl Daemon {
             if let Err(e) = self.start_route(a) {
                 return Err(super::lookups::refused(a, owner_asked, e));
             }
+            // What cannot work is refused to Overseer here, with what is valid, never shown.
+            let cannot = if voice { None } else { self.start_refusal_now(a).or_else(|| self.job_refusal(&sid, a)) };
+            if let Some(refusal) = cannot {
+                return Err(super::lookups::refused(a, owner_asked, refusal.into()));
+            }
             if voice && !named && a["route"]["how"] == "named" {
                 a["route"]["why"] = json!("your composer's choice");
             }
@@ -1840,8 +1873,11 @@ impl Daemon {
         let navigate = !confirm && checked.iter().all(|a| super::control::NAVIGATE.contains(&a["action"].as_str().unwrap_or("")));
         // Finds out, changes nothing (lookups.rs): a read-only start in the owner's own turn goes
         // out at once at every level, never a yes. A spoken one keeps Gate R's settle window.
-        let lookup = self.mark_lookups(&sid, &mut checked, owner_asked && !confirm)?;
-        let (at_once, settle) = if navigate || (lookup && !voice) {
+        // A job's corrected action in its follow-through turn goes out as the first one did (jobs.rs).
+        let carried_on = cause == super::jobs::CAUSE && !confirm && checked.iter().all(|a| self.job_takes(&sid, a));
+        let looks_up = owner_asked || (carried_on && checked.iter().all(|a| self.job_looks_up(&sid, a)));
+        let lookup = self.mark_lookups(&sid, &mut checked, looks_up && !confirm)?;
+        let (at_once, settle) = if navigate || carried_on || (lookup && !voice) {
             (true, false)
         } else if confirm {
             (false, false)
@@ -2035,6 +2071,58 @@ impl Daemon {
         Ok(lines.join("\n"))
     }
 
+    /// A start with its project resolved to where it is now (repos.rs `start_place`).
+    fn start_placed(&self, a: &Value) -> Result<Value> {
+        let place = self.start_place(a)?;
+        let mut placed = a.clone();
+        placed["repo"] = json!(place.folder);
+        placed["project"] = json!(place.id);
+        Ok(placed)
+    }
+
+    /// Why a routed start cannot work now, typed, with the accounts that can take one: asked
+    /// before the start is shown and again when it is carried out.
+    pub(crate) fn start_refusal_now(&self, a: &Value) -> Option<crate::server::ProtoError> {
+        use super::jobs::{ACCOUNT_SIGNED_OUT_CODE, TOOL_NOT_INSTALLED_CODE, WORKSPACE_UNTRUSTED_CODE};
+        let refusal = |code: &'static str, what: String| {
+            let valid = json!({"accounts": self.usable_accounts()});
+            Some(crate::server::ProtoError::new(code, what.clone()).with_data(json!({"what": what, "valid": valid})))
+        };
+
+        let harness = a["harness"].as_str().map(str::to_string).or_else(|| self.overseer_session().ok().and_then(|s| s["harness"].as_str().map(str::to_string))).unwrap_or_else(|| "claude".into());
+        if harness != "generic" && crate::adapters::resolve_program(&harness).is_none() {
+            return refusal(TOOL_NOT_INSTALLED_CODE, format!("{} is not installed on this Mac", crate::handoff::harness_name(&harness)));
+        }
+        if a["untrusted"] == true {
+            return refusal(WORKSPACE_UNTRUSTED_CODE, "this workspace is not trusted in VS Code".to_string());
+        }
+        let account = a["profile_id"].as_str().filter(|p| !p.is_empty())?;
+        let signed_out = self.profile_status(account).is_ok_and(|status| status["logged_in"] == false);
+        if signed_out {
+            let name = self.profile(account).map(|p| p.name).unwrap_or_else(|_| account.to_string());
+            return refusal(ACCOUNT_SIGNED_OUT_CODE, format!("the account {name} is signed out"));
+        }
+        None
+    }
+
+    /// True while the turn of Overseer's that queued this proposal has not ended. A spoken one
+    /// keeps Gate R's own window.
+    fn queued_in_a_turn_under_way(&self, proposal: &str) -> bool {
+        let sql = "SELECT EXISTS(SELECT 1 FROM overseer_proposals p JOIN overseer_sessions s ON s.id=p.session_id JOIN runs r ON r.id=s.run_id JOIN turns t ON t.run_id=r.id
+             WHERE p.id=?1 AND COALESCE(p.cause,'')<>'voice' AND r.status IN ('queued','starting','running') AND t.started_ms<=p.ts AND t.ended_ms IS NULL)";
+        self.store.lock().unwrap().conn.query_row(sql, [proposal], |r| r.get(0)).unwrap_or(false)
+    }
+
+    /// The accounts an agent can start on now (`account_refusal_now`), for a refusal's valid list.
+    pub(crate) fn usable_accounts(&self) -> Vec<Value> {
+        let profiles = self.store.lock().unwrap().profiles().unwrap_or_default();
+        profiles.iter()
+            .filter(|p| ["claude", "codex", "opencode"].contains(&p.harness.as_str()))
+            .filter(|p| self.account_refusal_now(p).is_none())
+            .map(|p| json!({"id": p.id, "name": p.name, "harness": p.harness}))
+            .collect()
+    }
+
     /// The accounts Auto may pick for something Overseer starts: usable, in the groups checked under
     /// its composer (AC-321), at most the eight Auto takes.
     pub(crate) fn overseer_auto_accounts(&self) -> Result<Vec<String>> {
@@ -2122,7 +2210,7 @@ impl Daemon {
         };
         let finish = |state: &str, result: &str| -> Result<Value> {
             self.store.lock().unwrap().conn.execute("UPDATE overseer_proposals SET state=?2, result=?3 WHERE id=?1", rusqlite::params![id, state, result])?;
-            self.emit(None, run_id.as_deref(), "proposal_answered", by, "exact", json!({"id": id, "state": state, "result": result, "by": by, "surface": surface}))?;
+            self.emit(None, run_id.as_deref(), "proposal_answered", by, "exact", json!({"id": id, "state": state, "result": result, "outcome": outcome_of(state, result), "by": by, "surface": surface}))?;
             Ok(json!({"id": id, "state": state, "result": result}))
         };
         // The unsolicited Needs you card asks the native permission's yes/no question. Its No
@@ -2180,26 +2268,37 @@ impl Daemon {
             };
         }
         let mut done = Vec::new();
+        let mut failed = 0;
         for a in &actions {
             let outcome = self.perform(a, id, by);
             done.push(match outcome {
-                Ok(text) => text,
+                Ok(text) => {
+                    self.job_done(id, a)?;
+                    text
+                }
                 Err(e) => {
+                    failed += 1;
+                    // The job is Overseer's to finish (jobs.rs), unless its card is made again below.
+                    let made_again = a["action"] == "mod" && (e.to_string().contains("Mods changed") || e.to_string().contains("mod_changed") || e.to_string().contains("reviewed preview"));
+                    if !made_again {
+                        self.job_failed(id, a, &e)?;
+                    }
                     if a["action"] == "mod" && (e.to_string().contains("Mods changed") || e.to_string().contains("mod_changed") || e.to_string().contains("reviewed preview")) {
                         return finish("stale", &format!("Not done: {e}. Read the current Mods state and ask again."));
                     }
                     // A new agent that could not start is a row in the card with its fix (AC-168).
+                    let said = super::jobs::said(&e);
                     if a["action"] == "start" {
                         let fix = crate::voice::request::start_fix(&e.to_string());
-                        let _ = self.dispatch_record(id, "", "start", "start", &format!("{}\n\nNot started: {e}\nFix: {fix}", a["prompt"].as_str().unwrap_or("")), a["why"].as_str().unwrap_or("new agent"), "failed");
+                        let _ = self.dispatch_record(id, "", "start", "start", &format!("{}\n\nNot started: {said}\nFix: {fix}", a["prompt"].as_str().unwrap_or("")), a["why"].as_str().unwrap_or("new agent"), "failed");
                     }
-                    format!("{} failed: {e}", a["action"].as_str().unwrap_or("action"))
+                    format!("{} failed: {said}", a["action"].as_str().unwrap_or("action"))
                 }
             });
         }
         // Nothing reached an agent blocked on the owner's permission: never "Done" (AC-241).
         let waiting = done.iter().all(|t| t.contains(" is blocked on your permission"));
-        let result = format!("{}{}.", if waiting { "Waiting on you: " } else { "Done: " }, done.join("; "));
+        let result = format!("{}{}.", if waiting { "Waiting on you: " } else { outcome_head(failed, actions.len()) }, done.join("; "));
         let _ = session;
         finish("yes", &result)
     }
@@ -2436,6 +2535,11 @@ impl Daemon {
             ids
         };
         for id in due {
+            // Overseer's words about a queued action come first: its window opens when its turn ends.
+            if self.queued_in_a_turn_under_way(&id) {
+                self.store.lock().unwrap().conn.execute("UPDATE overseer_proposals SET settle_until=?2 WHERE id=?1 AND state='settling'", rusqlite::params![id, crate::daemon::now() + SETTLE_MS])?;
+                continue;
+            }
             if let Err(e) = self.overseer_answer(&id, true, "settle", "the settle window") {
                 crate::log(&format!("settle: {e}"));
             }
@@ -2743,6 +2847,9 @@ impl Daemon {
     fn perform(self: &Arc<Self>, a: &Value, proposal: &str, by: &str) -> Result<String> {
         let title = a["title"].as_str().unwrap_or("").to_string();
         let kind = a["action"].as_str().unwrap_or("");
+        // A start runs where its project is now, or is refused with what is usable.
+        let placed;
+        let a = if kind == "start" { placed = self.start_placed(a)?; &placed } else { a };
         // A proposal made before its agent became a Swarm worker is refused the same way.
         if let Some(agent) = a["agent"].as_str().filter(|_| kind != "start" && kind != "swarm") {
             self.refuse_swarm_worker_steering(kind, a, agent, &title)?;
@@ -3018,18 +3125,8 @@ impl Daemon {
                 let harness = a["harness"].as_str().map(str::to_string).or_else(|| self.overseer_session().ok().and_then(|s| s["harness"].as_str().map(str::to_string))).unwrap_or_else(|| "claude".into());
                 // A harness that is not on this Mac, a signed-out account or a workspace VS Code does not
                 // trust is a problem to show now, not a run that fails later (Voice Mode, AC-168).
-                if harness != "generic" && crate::adapters::resolve_program(&harness).is_none() {
-                    bail!("the {harness} harness is not installed on this Mac");
-                }
-                if a["untrusted"] == true {
-                    bail!("this workspace is not trusted in VS Code");
-                }
-                if let Some(pid) = a["profile_id"].as_str().filter(|p| !p.is_empty()) {
-                    let status = self.profile_status(pid)?;
-                    if status["logged_in"] == false {
-                        let name = self.profile(pid).map(|p| p.name).unwrap_or_else(|_| pid.to_string());
-                        bail!("the account {name} is signed out");
-                    }
+                if let Some(refusal) = self.start_refusal_now(a) {
+                    return Err(refusal.into());
                 }
                 // What Overseer knows goes with the request (AC-231).
                 let context = self.start_context(a["repo"].as_str().unwrap_or(""), a["prompt"].as_str().unwrap_or(""));

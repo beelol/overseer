@@ -30,8 +30,8 @@ const SWEEP_EVERY_MS: i64 = 10_000;
 /// A turn's last words reach the conversation through the event loop just after its run ends.
 const SETTLE_MS: i64 = 2500;
 /// After a turn that could not start, the next try.
-const RETRY_MS: i64 = 3000;
-static RETRY_AFTER: std::sync::Mutex<i64> = std::sync::Mutex::new(0);
+pub(super) const RETRY_MS: i64 = 3000;
+pub(super) static RETRY_AFTER: std::sync::Mutex<i64> = std::sync::Mutex::new(0);
 const SINCE: &str = "overseer.reports_since_ms";
 /// What one report's facts take of the prompt, at most.
 const FINAL_CHARS: usize = 600;
@@ -275,6 +275,11 @@ impl Daemon {
                     _ => self.post_plain_reports(&rows, if ended { "the turn wrote no report" } else { "Overseer's turn did not end in time" })?,
                 }
             }
+            return Ok(());
+        }
+
+        // A job whose action failed takes the tick first (jobs.rs): Overseer acts again.
+        if self.follow_through_jobs(&session, busy, parked)? {
             return Ok(());
         }
 

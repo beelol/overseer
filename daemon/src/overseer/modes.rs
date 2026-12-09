@@ -217,6 +217,23 @@ impl Daemon {
         Ok(json!({"repos": self.auto_repos()}))
     }
 
+    /// A project that moved keeps the owner's choice of where Overseer may set Auto.
+    pub(crate) fn repoint_auto_repositories(&self, gone: &str, live: &str) -> Result<()> {
+        let listed = self.auto_repos();
+        if !listed.iter().any(|root| root == gone) {
+            return Ok(());
+        }
+        let mut roots: Vec<String> = Vec::new();
+        for root in listed {
+            let root = if root == gone { live.to_string() } else { root };
+            if !roots.contains(&root) {
+                roots.push(root);
+            }
+        }
+        crate::continuity::meta_set(self, AUTO_REPOS, &serde_json::to_string(&roots)?)?;
+        Ok(())
+    }
+
     fn auto_repos(&self) -> Vec<String> {
         crate::continuity::meta_get(self, AUTO_REPOS).and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default()
     }
