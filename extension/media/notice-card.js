@@ -7,7 +7,7 @@
 // Deny, a usage limit's choices, a native question) keeps them and is marked by `label`.
 (function () {
   const ui = window.OverseerUI, el = ui.el;
-  const ICON = { permission: 'shield', question: 'question', stopped: 'circle-slash', finished: 'check', failed: 'error', out_of_usage: 'watch', limit: 'watch', switched: 'arrow-swap', routed: 'sparkle', compacted: 'fold' };
+  const ICON = { permission: 'shield', question: 'question', stopped: 'circle-slash', finished: 'check', failed: 'error', out_of_usage: 'watch', limit: 'watch', switched: 'arrow-swap', routed: 'sparkle', compacted: 'fold', problem: 'warning' };
   const model = () => window.OverseerNoticeModel;
 
   /** Marks an existing card as a Notice card (its class and data; nothing visible is added). */

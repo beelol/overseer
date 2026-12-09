@@ -8,7 +8,10 @@
   const saved = (() => { try { return vscode.getState() || {}; } catch { return {}; } })();
   const collapsed = new Set(saved.collapsed || []);
   let rows = [];
-  const post = m => vscode.postMessage(m);
+  const problem = document.getElementById('accounts-problem');
+  const say = text => { if (!problem) return; problem.textContent = text || ''; problem.hidden = !text; };
+  // A new action clears what the last one could not do.
+  const post = m => { if (m.type !== 'ready') say(''); vscode.postMessage(m); };
   const draw = focusId => {
     window.OverseerAccountTree.render(root, rows, {
       label: 'Accounts', collapsed, focusId,
@@ -21,6 +24,7 @@
     });
   };
   window.addEventListener('message', e => {
+    if (e.data?.type === 'problem') { say(String(e.data.message || '')); return; }
     if (e.data?.type !== 'rows') return;
     const focused = document.activeElement?.dataset?.row;
     rows = e.data.rows || [];

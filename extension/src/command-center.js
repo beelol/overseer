@@ -67,7 +67,7 @@ class CommandCenter {
         const panel = this.panel;
         this.pushComposerData().catch(error => {
           this.handlers.log?.('home: ' + error.message);
-          if (this.panel === panel) panel.webview.postMessage({ type: 'notice', scope: 'composer', kind: 'error', message: Plain.plain(error.message, 300) });
+          if (this.panel === panel) panel.webview.postMessage({ type: 'notice', scope: 'composer', kind: 'error', message: Plain.failure(error) });
         });
       }
     });
@@ -187,10 +187,12 @@ class CommandCenter {
     const answerer = (runId, message) => handleRunMessage(this.handlers, runId, message, post);
     if (!this.gridOnly) noticeCenter.answerer = answerer;
     noticeCenter.on('bubbled', bubbled);
+    const line = () => this.showLine();
+    noticeCenter.on('line', line);
     // Remembered for the next start (AC-80): was the Overseer editor open when VS Code closed?
     if (!this.gridOnly) this.context.workspaceState.update('overseer.editorOpen', true);
     panel.onDidDispose(() => {
-      this.chatFeed.dispose(); this.gridFeed.dispose(); noticeCenter.off('bubbled', bubbled); if (noticeCenter.answerer === answerer) noticeCenter.answerer = undefined; if (this.gridOnly) this.handlers.surfaces?.hide();
+      this.chatFeed.dispose(); this.gridFeed.dispose(); noticeCenter.off('bubbled', bubbled); noticeCenter.off('line', line); if (noticeCenter.answerer === answerer) noticeCenter.answerer = undefined; if (this.gridOnly) this.handlers.surfaces?.hide();
       // Closing the window also disposes panels; only a user's close (window still running) counts.
       setTimeout(() => { if (!this.gridOnly && !this.shuttingDown && !this.panel) this.context.workspaceState.update('overseer.editorOpen', false); }, 1500);
       if (this.panel === panel) { this.panel = undefined; this.chatRun = undefined; }
@@ -201,11 +203,11 @@ class CommandCenter {
       if (!visible) { this.gridFeed.set([]).catch(error => this.handlers.log?.(error.message)); this.handlers.surfaces?.hide(); }
       panel.webview.postMessage({ type: 'gridVisibility', visible });
     });
-    if (!this.gridOnly) panel.onDidChangeViewState(e => vscode.commands.executeCommand('setContext', 'overseer.dashboardFocus', e.webviewPanel.active));
+    if (!this.gridOnly) panel.onDidChangeViewState(e => { vscode.commands.executeCommand('setContext', 'overseer.dashboardFocus', e.webviewPanel.active); this.showLine(); });
     if (!this.gridOnly) vscode.commands.executeCommand('setContext', 'overseer.dashboardOpen', true);
     panel.webview.onDidReceiveMessage(message => this.receive(message).catch(error => {
-      if (['start', 'composerData', 'composerAutoRouting', 'composerAutoAccount'].includes(message?.type)) post({ type: 'notice', scope: 'composer', message: Plain.plain(error.message, 300), ...(message.type === 'composerAutoAccount' ? { id: message.id } : {}) });
-      else post({ type: 'notice', message: Plain.plain(error.message, 300) });
+      if (['start', 'composerData', 'composerAutoRouting', 'composerAutoAccount'].includes(message?.type)) post({ type: 'notice', scope: 'composer', message: Plain.failure(error), ...(message.type === 'composerAutoAccount' ? { id: message.id } : {}) });
+      else post({ type: 'notice', message: Plain.failure(error) });
     }));
   }
 
@@ -236,7 +238,7 @@ class CommandCenter {
     }
     switch (m.type) {
       // Opening home is a visit: what happened while the owner was away leads (AC-253).
-      case 'ready': if (this.pendingTarget) post({ type: 'composerTarget', target: this.pendingTarget }); if (this.pendingRepo) { post({ type: 'notice', scope: 'composer', kind: 'repo', repo: this.pendingRepo }); this.pendingRepo = undefined; } await this.push(); await this.pushComposerData(); await this.client.request('overseer.visit', { surface: 'vscode' }).catch(() => undefined); await this.pushOverseer(); this.pushVoice(); this.voiceSource?.refresh(); this.pushActivity(); if (this.inDashboard) post({ type: 'dashboard', on: true }); if (this.aside) post({ type: 'aside', on: true }); if (this.head) post({ type: 'headAgent', agent: this.head }); return;
+      case 'ready': this.showLine(); if (this.pendingTarget) post({ type: 'composerTarget', target: this.pendingTarget }); if (this.pendingRepo) { post({ type: 'notice', scope: 'composer', kind: 'repo', repo: this.pendingRepo }); this.pendingRepo = undefined; } await this.push(); await this.pushComposerData(); await this.client.request('overseer.visit', { surface: 'vscode' }).catch(() => undefined); await this.pushOverseer(); this.pushVoice(); this.voiceSource?.refresh(); this.pushActivity(); if (this.inDashboard) post({ type: 'dashboard', on: true }); if (this.aside) post({ type: 'aside', on: true }); if (this.head) post({ type: 'headAgent', agent: this.head }); return;
       // The same current state as ready, without recording a visit: a renderer (or the release
       // audit's presentation capture) asks again without changing what home shows.
       case 'windowWidth': this.handlers.windowWidth?.(m.width); return;
@@ -249,7 +251,7 @@ class CommandCenter {
       case 'voiceAnswer': await this.voiceSource?.answer(!!m.yes); return;
       // Voice settings in the view (AC-218, AC-222, AC-223): only these three, each checked by the daemon.
       case 'voiceSettings': {
-        const list = await this.client.request('voice.voices').catch(error => ({ error: error.message }));
+        const list = await this.client.request('voice.voices').catch(error => ({ error: Plain.failure(error, 'Try again in a moment.') }));
         this.postVoice({ type: 'voices', list: list && !list.error ? list : null });
         if (list && list.error) this.postVoice({ type: 'voiceNote', text: `The voices could not be listed: ${list.error}` });
         return;
@@ -262,7 +264,7 @@ class CommandCenter {
         if (typeof want.lower_others === 'boolean') settings.lower_others = want.lower_others;
         if (!Object.keys(settings).length) return;
         try { await this.client.request('voice.set', settings); }
-        catch (error) { this.postVoice({ type: 'voiceNote', text: error.message }); }
+        catch (error) { this.postVoice({ type: 'voiceNote', text: Plain.failure(error, 'That voice setting was not saved. Try again.') }); }
         await this.voiceSource?.refresh();
         return;
       }
@@ -270,7 +272,7 @@ class CommandCenter {
         try {
           const r = await this.client.request('voice.preview', typeof m.voice === 'string' && m.voice ? { voice: m.voice } : {});
           this.postVoice({ type: 'voiceNote', text: r.voice ? `Playing a line in ${r.voice}.` : 'Playing a line in the Mac\'s default voice.' });
-        } catch (error) { this.postVoice({ type: 'voiceNote', text: error.message }); }
+        } catch (error) { this.postVoice({ type: 'voiceNote', text: Plain.failure(error, 'The line could not be played. Try again.') }); }
         return;
       }
       // A card, a stage or a Needs-you item opens its agent or its work (AC-226, AC-227).
@@ -278,7 +280,7 @@ class CommandCenter {
       // A bubbled notice's answer (Allow once, an option): the agent's own card's path (notice-center.js answer).
       case 'noticeAction': {
         try { await noticeCenter.answer(String(m.noticeId || ''), String(m.action || '')); }
-        catch (error) { post({ type: 'noticeStatus', noticeId: m.noticeId, message: error.message }); this.handlers.log?.('notice: ' + error.message); }
+        catch (error) { post({ type: 'noticeStatus', noticeId: m.noticeId, message: Plain.failure(error) }); this.handlers.log?.('notice: ' + error.message); }
         return;
       }
       // AC-257: the conversation's way back to the agent shown beside it.
@@ -446,7 +448,7 @@ class CommandCenter {
       // The repository chip's own picker (AC-260): a typed path, and its Tab completions; no dialog.
       case 'composerAddRepo': {
         try { post({ type: 'notice', scope: 'composer', kind: 'repo', repo: await this.handlers.launcher.addRepo(m.path) }); }
-        catch (error) { post({ type: 'notice', scope: 'composer', kind: 'repoError', path: m.path, message: Plain.plain(error.message, 300) }); }
+        catch (error) { post({ type: 'notice', scope: 'composer', kind: 'repoError', path: m.path, message: Plain.failure(error, 'That folder could not be added.') }); }
         return;
       }
       case 'composerPathHints': post({ type: 'notice', scope: 'composer', kind: 'pathHints', input: m.input, hints: await this.handlers.launcher.pathHints(m.input) }); return;
@@ -555,6 +557,13 @@ class CommandCenter {
     this.panel.webview.postMessage({ type: 'run', channel: 'chat', ...msg });
     await this.chatFeed.set([runId]);
     this.pushChanges(true);
+  }
+
+  /** The window's line (notice-center.js `say`), under home's composer while home is on screen. */
+  showLine() {
+    if (this.gridOnly || !this.panel?.visible) return;
+    const line = noticeCenter.takeLine();
+    if (line) this.panel.webview.postMessage({ type: 'notice', scope: 'composer', kind: 'line', message: line.text, error: line.error });
   }
 
   /** A line under the dashboard chat, when it shows that agent (AC-243's merge results). */

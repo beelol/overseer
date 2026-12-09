@@ -8,6 +8,8 @@ const vscode = require('vscode');
 const words = require('./phone-text');
 const { agentsOnScreen } = require('./on-screen');
 const { page, localRoots } = require('./webview-html');
+const Plain = require('../media/plain-words.js');
+const { center: noticeCenter } = require('./notice-center');
 
 // Daemon events that change what this window shows.
 const GATEWAY_EVENTS = new Set(['gateway_address_request', 'gateway_state', 'gateway_sessions', 'pairing_opened', 'pairing_request', 'pairing_closed', 'device_paired', 'device_revoked', 'device_scope', 'power']);
@@ -164,7 +166,7 @@ class PhoneAccess {
     for (const row of pending) {
       if (!previous.has(row.request) && vscode.window.state.focused) {
         this.addressPrompts.add(row.request);
-        this.askAddress(row).catch(error => vscode.window.showErrorMessage(error.message));
+        this.askAddress(row).catch(error => { this.say('phone address: ' + error.message); noticeCenter.say(Plain.failure(error, 'The phone\'s new address was not answered. Try again.'), { error: true }); });
       }
     }
     // A phone that was already waiting when this window connected or reloaded.
@@ -282,7 +284,7 @@ class PhoneAccess {
   /** The status bar item's menu: what makes sense now. */
   async menu() {
     await this.refresh();
-    if (!this.client.connected) { vscode.window.showInformationMessage('Overseer is not connected to its daemon.'); return; }
+    if (!this.client.connected) { noticeCenter.say(Plain.FAILURES.DAEMON_DISCONNECTED); return; }
     const s = this.status || {};
     const here = words.connected(s).length, all = words.paired(s).length;
     const notify = s.settings?.notifications !== false;
@@ -325,7 +327,7 @@ class PhoneAccess {
     if (arg?.parent?.device) return arg.parent.device;
     await this.refresh();
     const list = this.devices.devices();
-    if (!list.length) { vscode.window.showInformationMessage('No phone is paired.'); return undefined; }
+    if (!list.length) { noticeCenter.say('No phone is paired.'); return undefined; }
     const pick = await vscode.window.showQuickPick(list.map(d => ({ label: `$(device-mobile) ${d.name}`, description: words.deviceRow(d).description, device: d })), { title });
     return pick?.device;
   }
@@ -363,7 +365,7 @@ class PhoneAccess {
   async pair() {
     await this.refresh();
     if (!this.status?.enabled && this.status?.mode === 'tailnet') {
-      vscode.window.showInformationMessage(words.tailnetStatus(this.status));
+      noticeCenter.say(words.tailnetStatus(this.status));
       return;
     }
     if (!this.status?.enabled) {
@@ -440,8 +442,8 @@ class PhoneAccess {
     });
     panel.webview.onDidReceiveMessage(m => this.receive(m).catch(error => {
       this.say(`phone access ${m?.type}: ${error.message}`);
-      if (m?.type === 'new') this.panelOver(error.message, 'error');
-      else { vscode.window.showErrorMessage(`Overseer: ${error.message}`); this.push(); this.pushAccess(true); }
+      if (m?.type === 'new') this.panelOver(Plain.failure(error, 'A new code could not be made. Try again.'), 'error');
+      else { noticeCenter.say(Plain.failure(error, 'That phone access change did not happen. Try again.'), { error: true }); this.push(); this.pushAccess(true); }
     }));
   }
 
@@ -503,7 +505,7 @@ class PhoneAccess {
     try {
       await this.client.request('gateway.pair_confirm', { request: request.request, accept });
     } catch (error) {
-      if (!NOBODY_WAITING.test(error.message)) { vscode.window.showErrorMessage(`Overseer: ${error.message}`); return; }
+      if (!NOBODY_WAITING.test(error.message)) { this.say('pair_confirm: ' + error.message); noticeCenter.say(Plain.failure(error, 'The pairing answer did not go through. Ask the phone to pair again.'), { error: true }); return; }
       if (accept) this.quiet(`"${request.name}" is no longer waiting to pair.`);
     } finally { asked.over = true; this.refreshSoon(); }
   }

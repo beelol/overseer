@@ -129,7 +129,8 @@ console.log('PASS built-in cards say their files, folder, defaults and how off r
   await h.handle({ action: 'openPath', path: '/home/fixture/.claude/CLAUDE.md' });
   assert.equal(filesShown.at(-1).fsPath, '/home/fixture/.claude/CLAUDE.md', 'a listed file opens in the File window');
   await h.handle({ action: 'openPath', path: '/home/fixture/.claude/settings.json' });
-  assert.match(shown.at(-1), /does not exist yet/);
+  assert.match(h.error, /settings\.json does not exist yet/, 'a missing file is said in the Mods window');
+  assert.equal(shown.length, 0, 'and never as a VS Code notification');
   await assert.rejects(h.handle({ action: 'openPath', path: '/etc/passwd' }), /not one of the listed settings files/);
   h.dispose();
   console.log('PASS the host turns a built-in off through its default row and opens only listed paths');

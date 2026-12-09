@@ -1,6 +1,7 @@
 // Local Auto learning is inspected, exported, and cleared through the daemon.
 // Only allowlisted, content-free fields reach the native picker or report.
 const vscode = require('vscode');
+const { center: noticeCenter } = require('./notice-center');
 
 const count = value => Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 const text = value => typeof value === 'string' && value.length <= 120 ? value : undefined;
@@ -81,11 +82,11 @@ class AutoUsage {
       filters: { 'JSON files': ['json'] } });
     if (!uri) return;
     if (uri.scheme !== 'file' || !uri.fsPath) {
-      await vscode.window.showInformationMessage('Choose a file on this Mac for the local Auto usage export.');
+      noticeCenter.say('Choose a file on this Mac for the local Auto usage export.', { error: true });
       return;
     }
     const result = await this.client.request('auto.usage.export', { path: uri.fsPath });
-    await vscode.window.showInformationMessage(`Exported ${result.count} local usage record${result.count === 1 ? '' : 's'}.`);
+    noticeCenter.say(`Exported ${result.count} local usage record${result.count === 1 ? '' : 's'}.`);
   }
 
   async clear() {
@@ -94,7 +95,7 @@ class AutoUsage {
       'Clear local Auto usage and learning? Agents and their history stay available.', { modal: true }, action);
     if (answer !== action) return;
     const result = await this.client.request('auto.usage.clear', {});
-    await vscode.window.showInformationMessage(`Cleared ${result.deleted} local usage record${result.deleted === 1 ? '' : 's'}.`);
+    noticeCenter.say(`Cleared ${result.deleted} local usage record${result.deleted === 1 ? '' : 's'}.`);
   }
 }
 

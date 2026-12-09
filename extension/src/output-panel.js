@@ -5,6 +5,7 @@ const vscode = require('vscode');
 const { RunFeed, runMessage } = require('./run-feed');
 const { handleRunMessage, changesFetcher } = require('./run-actions');
 const { page, localRoots } = require('./webview-html');
+const Plain = require('../media/plain-words.js');
 
 const escapeHtml = value => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -96,7 +97,7 @@ class OutputPanels {
     this.panels.set(runId, entry);
     // A panel view (Talk to Overseer) has no tab icon.
     if (!('onDidChangeVisibility' in panel)) panel.iconPath = vscode.Uri.joinPath(this.context.extensionUri, 'media', 'overseer-logo.png');
-    const messages = panel.webview.onDidReceiveMessage(message => this.receive(runId, message).catch(error => panel.webview.postMessage({ type: 'notice', message: error.message })));
+    const messages = panel.webview.onDidReceiveMessage(message => this.receive(runId, message).catch(error => { this.client.log?.('agent chat: ' + error.message); return panel.webview.postMessage({ type: 'notice', message: Plain.failure(error) }); }));
     const closed = panel.onDidDispose(() => entry.dispose());
     entry.dispose = () => { feed.dispose(); messages?.dispose?.(); closed?.dispose?.(); if (this.panels.get(runId) === entry) this.panels.delete(runId); };
     panel.webview.options = { enableScripts: true, localResourceRoots: localRoots(this.context.extensionUri) };

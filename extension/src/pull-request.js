@@ -33,7 +33,7 @@ class PullRequests {
     // AC-232: no GitHub remote is not an error: the local merge (or Publish to GitHub) is offered
     // in the window instead, never as a system alert.
     if (!plan.ok && ['no_remote', 'not_github'].includes(plan.why) && this.landing) return this.landing.offerLocal(run.id, plan.reason);
-    if (!plan.ok) { vscode.window.showWarningMessage('Open PR is unavailable.', { modal: true, detail: plan.reason }); return; }
+    if (!plan.ok) { vscode.window.showWarningMessage('Open PR is unavailable.', { modal: true, detail: Plain.plain(plan.reason, 300) }); return; }
     // G6: the commit Open PR makes carries the owner's message (proposed in the repository's style,
     // editable), never "Overseer: <prompt>"; its subject is the pull request's title.
     const commits = plan.changes.length > 0;

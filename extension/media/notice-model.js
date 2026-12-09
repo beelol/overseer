@@ -1,11 +1,12 @@
 // Notices: everything an agent needs to tell
 // the owner is one Notice, shown as a card in that agent's chat (notice-card.js). A Notice is
 //   { id, run_id, kind, title, body, actions, created_at, resolved, started_by, data }
-// - kind: permission | question | stopped | finished | failed | out_of_usage | limit | switched | routed | compacted
+// - kind: permission | question | stopped | finished | failed | out_of_usage | limit | switched | routed | compacted | problem
 //   (`limit`: a usage limit as it happens, which Continuity may move past; `out_of_usage`: it did not,
 //   no account the agent may use is available, so the agent is stuck; `routed`: route picking sent a
 //   task or subtask to a model and account, or found none; `compacted`: the agent's own tool compacted
-//   its conversation, said with only what the tool reported)
+//   its conversation, said with only what the tool reported; `problem`: something the owner asked
+//   of this agent did not happen, said in plain words by this window)
 // - actions: [{ id, label, primary?, tip?, message?, todo? }]: `message` is what the agent's own card
 //   sends to answer it (run-actions.js handleRunMessage), so an answer from Overseer's chat takes the
 //   same path; an action with `todo` is planned, not drawn yet.
@@ -24,9 +25,9 @@
   if (typeof module === 'object' && module.exports) module.exports = factory();
   else root.OverseerNoticeModel = factory();
 })(typeof self !== 'undefined' ? self : this, function () {
-  const KINDS = ['permission', 'question', 'stopped', 'finished', 'failed', 'out_of_usage', 'limit', 'switched', 'routed', 'compacted'];
+  const KINDS = ['permission', 'question', 'stopped', 'finished', 'failed', 'out_of_usage', 'limit', 'switched', 'routed', 'compacted', 'problem'];
   /** The words under the card's "Notice" label. */
-  const LABELS = { permission: 'Permission', question: 'Question', stopped: 'Stopped', finished: 'Finished', failed: 'Failed', out_of_usage: 'Out of usage', limit: 'Usage limit', switched: 'Account switched', routed: 'Route picked', compacted: 'Conversation compacted' };
+  const LABELS = { permission: 'Permission', question: 'Question', stopped: 'Stopped', finished: 'Finished', failed: 'Failed', out_of_usage: 'Out of usage', limit: 'Usage limit', switched: 'Account switched', routed: 'Route picked', compacted: 'Conversation compacted', problem: 'That did not work' };
   /** The kinds that wait for the owner (Needs you). */
   const WAITS = new Set(['permission', 'question']);
   const FROM_OVERSEER = 'From Overseer: ';
@@ -279,6 +280,8 @@
     // Route picking's picks are the agent's own news: they stay in its chat.
     routed: false,
     compacted: false,
+    // An owner's own action that failed is said where they acted.
+    problem: false,
   };
 
   /**
