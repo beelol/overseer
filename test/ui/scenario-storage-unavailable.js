@@ -35,7 +35,7 @@ const { Session, makeRepo, latestVsix, until } = require('./harness');
       run = s.ctl('task.create', { repo, harness: 'generic', workspace_mode: 'current', program: '/bin/sh', args: ['-c', 'echo working; sleep 600'], prompt: '', title: `Busy database ${theme}` }).run;
       check(`${theme}: the agent runs`, await until(() => status(run.id), v => v === 'running', 30000) === 'running', status(run.id));
       // A second agent, whose chat stays off screen; the first one's chat is opened.
-      other = before ? undefined : s.ctl('task.create', { repo, harness: 'generic', workspace_mode: 'current', program: '/bin/sh', args: ['-c', 'echo working; sleep 600'], prompt: '', title: `Off screen ${theme}` }).run;
+      other = before ? undefined : s.ctl('task.create', { repo, harness: 'generic', workspace_mode: 'worktree', program: '/bin/sh', args: ['-c', 'echo working; sleep 600'], prompt: '', title: `Off screen ${theme}` }).run;
       if (other) await until(() => status(other.id), v => v === 'running', 30000);
       if (!before) await s.selectRun(run.id);
       const chat = before ? undefined : await s.agentView(run.id, { view: 'chat' });
