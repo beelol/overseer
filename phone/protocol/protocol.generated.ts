@@ -579,6 +579,7 @@ export interface PendingPermissionRequest {
   target?: string | null;
   choices?: Array<PendingChoice> | null;
   actor?: PendingActor | null;
+  decided?: PendingDecision | null;
   input?: PendingInput | null;
   requested_scope?: PendingPermissionScope | null;
   capability?: PendingCapability | null;
@@ -618,6 +619,7 @@ export interface PendingQuestionRequest {
   family: 'questions';
   questions: Array<PendingQuestionField>;
   actor?: PendingActor | null;
+  decided?: PendingDecision | null;
   choices?: Array<PendingChoice> | null;
   input?: PendingInput | null;
   requested_scope?: PendingPermissionScope | null;
@@ -638,6 +640,7 @@ export interface PendingCapabilityRequest {
   bool_compatible: boolean;
   family: 'permissions' | 'form' | 'external_form' | 'url' | 'verification' | 'unsupported';
   actor?: PendingActor | null;
+  decided?: PendingDecision | null;
   choices?: Array<PendingChoice> | null;
   input?: PendingInput | null;
   requested_scope?: PendingPermissionScope | null;
@@ -658,6 +661,11 @@ export interface PendingActor {
   origin: 'local_owner' | 'device' | 'confirmed_voice' | 'confirmed_overseer';
   device_id?: string | null;
   proposal?: string | null;
+}
+
+export interface PendingDecision {
+  effect: 'allow_once' | 'allow_session' | 'policy_amendment' | 'deny' | 'cancel' | 'submit';
+  label?: string | null;
 }
 
 export interface NativeDecisionAnswer {

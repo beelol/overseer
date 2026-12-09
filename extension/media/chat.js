@@ -95,15 +95,44 @@
         else if (e.key === 'Escape' && !e.isComposing && !e.defaultPrevented && !this.stopBtn.hidden) { e.preventDefault(); this.post({ type: 'interrupt' }); }
       });
       this.prompt.addEventListener('input', () => { this.grow(); if (this.runId) this.drafts.set(this.runId, this.prompt.value); this.renderSend(); this.opts.onState && this.opts.onState(); });
-      this.scroll.addEventListener('scroll', () => {
-        const atEnd = this.scroll.scrollTop + this.scroll.clientHeight >= this.scroll.scrollHeight - 40;
-        this.stick = atEnd; this.jump.hidden = atEnd || !this.runId;
-        this.opts.onState && this.opts.onState();
-      });
+      this.scroll.addEventListener('scroll', () => this.scrolled());
+      this.watchSize(col);
+    }
+
+    /** Whether the chat still follows the newest message after a scroll: the end pins it, only scrolling up lets go. */
+    static follows(was, at) {
+      const atEnd = at.top + at.height >= at.full - 40;
+      if (atEnd) return true;
+
+      return was && at.top >= at.lastTop;
+    }
+
+    scrolled() {
+      const top = this.scroll.scrollTop;
+      const at = { top, lastTop: this.lastTop || 0, height: this.scroll.clientHeight, full: this.scroll.scrollHeight };
+
+      this.stick = Chat.follows(this.stick, at);
+      this.lastTop = top;
+      this.jump.hidden = this.stick || !this.runId;
+      this.opts.onState && this.opts.onState();
+    }
+
+    /** The messages or the bottom bar changed size: a chat at the end stays at the end. */
+    resized() {
+      if (this.stick) this.toBottom();
+      this.lastTop = this.scroll.scrollTop;
+    }
+
+    watchSize(column) {
+      if (!window.ResizeObserver) return;
+
+      const sizes = new window.ResizeObserver(() => this.resized());
+      sizes.observe(this.scroll);
+      sizes.observe(column);
     }
 
     grow() { this.prompt.style.height = 'auto'; this.prompt.style.height = Math.min(240, this.prompt.scrollHeight) + 'px'; }
-    toBottom() { this.scroll.scrollTop = this.scroll.scrollHeight; this.jump.hidden = true; }
+    toBottom() { this.scroll.scrollTop = this.scroll.scrollHeight; this.lastTop = this.scroll.scrollTop; this.jump.hidden = true; }
     scheduleBottom() { if (!this.stick || this.queued) return; this.queued = true; requestAnimationFrame(() => { this.queued = false; if (this.stick) this.toBottom(); }); }
 
     /** Starts showing a run (clears the previous one). */
@@ -505,7 +534,7 @@
       this.root.dataset.historyMs = String(Math.round(performance.now() - t0)); this.root.dataset.historyEvents = String(events.length);
       document.body.dataset.historyMs = this.root.dataset.historyMs; document.body.dataset.historyEvents = this.root.dataset.historyEvents;
       this.restored = true;
-      if (restore && restore.stick === false && typeof restore.scrollTop === 'number') { this.stick = false; this.scroll.scrollTop = restore.scrollTop; this.jump.hidden = false; }
+      if (restore && restore.stick === false && typeof restore.scrollTop === 'number') { this.stick = false; this.scroll.scrollTop = restore.scrollTop; this.lastTop = this.scroll.scrollTop; this.jump.hidden = false; }
       else this.toBottom();
       // An unsent message comes back after a reload or restart (AC-49), unless one was typed since.
       if (restore && restore.draft && !this.prompt.value) { this.prompt.value = restore.draft; this.drafts.set(this.runId, restore.draft); this.grow(); }
@@ -518,7 +547,7 @@
     }
     events(items) { for (const x of items) this.add(x.event, x.label); }
     notice(text, info) { this.noticeEl.textContent = text || ''; this.noticeEl.classList.toggle('error', !!text && !info); }
-    raw(raw) { this.rawEl.hidden = false; this.rawEl.textContent = (raw.truncated ? `[${raw.note}]\n` : '') + raw.lines.map(l => `[${l.s}] ${l.d}`).join('\n'); this.rawEl.scrollIntoView({ block: 'start' }); }
+    raw(raw) { this.stick = false; this.rawEl.hidden = false; this.rawEl.textContent = (raw.truncated ? `[${raw.note}]\n` : '') + raw.lines.map(l => `[${l.s}] ${l.d}`).join('\n'); this.rawEl.scrollIntoView({ block: 'start' }); }
     // AC-100: the changed files are listed in the review only; the Review button says how many.
     changes(c) {
       const n = c && c.files || 0;

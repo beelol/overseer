@@ -53,7 +53,7 @@ const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
     }; })()`);
     await s.screenshot('unsupported-native-request');
     check('unknown native dialog is visible, actionable and has no answer control',
-      /Update Overseer or continue this step in the harness directly/.test(card.text)
+      /Update Overseer, or answer this step in Claude Code itself/.test(card.text)
         && /did not send an answer/.test(card.text) && !/Choose explicitly/.test(card.text) && card.choices === 0,
       card);
     check('unknown native payload stays private and the card fits', !card.privateVisible && !card.diagnosticVisible && !card.overflow, card);

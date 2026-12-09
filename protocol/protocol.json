@@ -532,6 +532,7 @@
       "target": "string?",
       "choices": "PendingChoice[]?",
       "actor": "PendingActor?",
+      "decided": "PendingDecision?",
       "input": "PendingInput?",
       "requested_scope": "PendingPermissionScope?",
       "capability": "PendingCapability?",
@@ -568,6 +569,7 @@
       "family": "'questions'",
       "questions": "PendingQuestionField[]",
       "actor": "PendingActor?",
+      "decided": "PendingDecision?",
       "choices": "PendingChoice[]?",
       "input": "PendingInput?",
       "requested_scope": "PendingPermissionScope?",
@@ -587,6 +589,7 @@
       "bool_compatible": "boolean",
       "family": "'permissions'|'form'|'external_form'|'url'|'verification'|'unsupported'",
       "actor": "PendingActor?",
+      "decided": "PendingDecision?",
       "choices": "PendingChoice[]?",
       "input": "PendingInput?",
       "requested_scope": "PendingPermissionScope?",
@@ -604,6 +607,10 @@
       "origin": "'local_owner'|'device'|'confirmed_voice'|'confirmed_overseer'",
       "device_id": "string?",
       "proposal": "string?"
+    },
+    "PendingDecision": {
+      "effect": "'allow_once'|'allow_session'|'policy_amendment'|'deny'|'cancel'|'submit'",
+      "label": "string?"
     },
     "NativeDecisionAnswer": {
       "kind": "'decision'",

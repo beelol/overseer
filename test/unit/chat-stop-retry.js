@@ -3,7 +3,8 @@
 //     request Overseer could not answer offers Retry once, and a sign-in that ran out offers
 //     "Sign in again"; an answer after a failure (or Continuity moving Overseer) is not a failure;
 //   - an agent's chat: Send is Stop while the agent works with nothing typed;
-//   - an agent's failed turn offers Retry, taken away when the turn is sent again.
+//   - an agent's failed turn offers Retry, taken away when the turn is sent again;
+//   - a turn sent again shows how long the retry took, not the time since the failed attempt began.
 const assert = require('assert'), fs = require('fs'), path = require('path');
 const { JSDOM } = require(process.env.OVERSEER_JSDOM_PATH || '../../phone/node_modules/jsdom');
 const media = name => fs.readFileSync(path.resolve(__dirname, '../../extension/media', name), 'utf8');
@@ -153,5 +154,20 @@ function page(scripts, body) {
     assert.equal(conv.root.querySelector('.turn-retry'), null, 'done after the retry: no Retry');
     assert.match(conv.root.querySelector('.turn-foot .done').textContent, /Done/);
     console.log('PASS agent chat: Send is Stop while it works; a failed turn offers Retry once');
+
+    // Retried 19 minutes after it failed, done a second later: the turn took one second.
+    const later = new w.OverseerConversation(w.document.createElement('div'), { post: () => {} });
+    const start = 1765238400000, minute = 60000;
+    const at = (seq, kind, payload, ts_ms) => ({ seq, run_id: 'r-2', kind, payload, ts_ms });
+    later.setRun({ run: { id: 'r-2', harness: 'claude', status: 'failed' }, trusted: true });
+    later.add(at(1, 'turn_started', { turn: { n: 1, prompt: 'fail' } }, start));
+    later.add(at(2, 'turn_done', { ok: false, summary: 'it failed' }, start + 2000));
+    assert.equal(later.root.querySelector('.turn-foot .dur').textContent, '2s', 'the failed attempt took two seconds');
+    later.add(at(3, 'turn_retry', { turn: 't-1', by: 'owner' }, start + 19 * minute + 15000));
+    assert.equal(later.root.querySelector('.turn-foot .dur').textContent, '', 'sent again: no time yet');
+    later.add(at(4, 'turn_done', { ok: true }, start + 19 * minute + 16000));
+    assert.match(later.root.querySelector('.turn-foot .done').textContent, /Done/);
+    assert.equal(later.root.querySelector('.turn-foot .dur').textContent, '1s', "the retry's own second, not 19m 16s");
+    console.log('PASS retried turn: its time is measured from the retry, not from the failed attempt');
   } finally { w.close(); }
 }

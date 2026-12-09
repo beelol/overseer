@@ -691,7 +691,8 @@
         case 'turn_started': if (!child) { this.dropRetry(); if (this.limitCard && !this.limitCard.closed) { this.limitCard.closed = true; this.renderError(this.limitCard); } this.stopping = false; this.newTurn(p.turn || { n: this.turns.length + 1, prompt: '' }, false, ev); this.active = true; this.updateWorking('Working…'); } break;
         case 'interrupt_requested': if (!child) this.stopping = true; break;
         // Retry on a failed turn: the same turn again, said once under it.
-        case 'turn_retry': if (!child) { this.dropRetry(); const t = this.turn(); t.ended = false; t.done.replaceChildren(ui.icon('sync', 'xs'), el('span', null, 'Sent again')); t.done.className = 'done retried'; this.active = true; this.updateWorking('Working…'); } break;
+        // Its time is the retry's own: measured from here, not from the failed attempt's start.
+        case 'turn_retry': if (!child) { this.dropRetry(); const t = this.turn(); t.ended = false; t.started = ev.ts_ms || ev.ts; t.dur.textContent = ''; t.done.replaceChildren(ui.icon('sync', 'xs'), el('span', null, 'Sent again')); t.done.className = 'done retried'; this.active = true; this.updateWorking('Working…'); } break;
         // G4: Rewind and Fork.
         case 'rewind': if (!child) this.rewound(ev, p); break;
         case 'forked': if (!child) { const s = el('div', 'sys forked'); s.append(ui.icon('repo-forked', 'xs'), el('span', null, `Forked from ${p.from_title || 'another agent'} · new worktree`)); s.title = p.conversation_text || ''; this.container(ev).append(s); } break;

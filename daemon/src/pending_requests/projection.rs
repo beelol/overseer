@@ -751,6 +751,29 @@ fn form_value(schema: &Value, value: &Value, depth: usize) -> ProjectionResult<V
         _ => Ok(value.clone()), // The original codec enforces primitive types and exact bounds.
     }
 }
+/// What an answer decided, in the offer's own public words, so every surface can say it afterwards.
+pub(super) fn decided(public: &Value, answer: &Value) -> Option<Value> {
+    if answer["kind"] == "choice" {
+        let key = answer["choice_key"].as_str()?;
+        let choices = public["choices"].as_array()?;
+        let choice = choices.iter().find(|c| c["key"] == key)?;
+        return Some(json!({"effect":choice["effect"],"label":choice["label"]}));
+    }
+    let effect = match answer["kind"].as_str()? {
+        "tool" if answer["allow"] != true => "deny",
+        "tool" if answer.get("updatedPermissions").is_some() => "policy_amendment",
+        "tool" => "allow_once",
+        "decision" => match answer["decision"].as_str()? {
+            "approved" | "accept" => "allow_once",
+            "approved_for_session" | "acceptForSession" => "allow_session",
+            "decline" => "deny",
+            "abort" | "cancel" => "cancel",
+            _ => return None,
+        },
+        _ => return None,
+    };
+    Some(json!({"effect":effect}))
+}
 pub(super) fn translate(
     request: &NativeRequest,
     public: &Value,
@@ -878,6 +901,22 @@ mod tests {
             r,
             json!({"key":"fixture","revision":1,"run_id":"fixture","process_run_id":"fixture","family":super::super::family(r.family()),"lifecycle":"pending","default_to_no":r.default_to_no(),"suppress_always":r.suppress_always(),"bool_compatible":false}),
         )
+    }
+    #[test]
+    fn an_answer_says_what_it_decided_in_the_offer_s_public_words() {
+        let p = public(&request("command_command_accept"));
+        let offered = p["choices"].as_array().unwrap();
+        let allow = offered.iter().find(|c| c["effect"] == "allow_once").unwrap();
+        let chosen = json!({"kind":"choice","choice_key":allow["key"]});
+        assert_eq!(decided(&p, &chosen), Some(json!({"effect":"allow_once","label":"Allow once"})));
+        assert_eq!(decided(&p, &json!({"kind":"choice","choice_key":"choice-99"})), None);
+        // The yes-or-no route answers in the tool's own typed words.
+        assert_eq!(decided(&p, &json!({"kind":"decision","decision":"accept"})), Some(json!({"effect":"allow_once"})));
+        assert_eq!(decided(&p, &json!({"kind":"decision","decision":"decline"})), Some(json!({"effect":"deny"})));
+        assert_eq!(decided(&p, &json!({"kind":"decision","decision":"abort"})), Some(json!({"effect":"cancel"})));
+        assert_eq!(decided(&p, &json!({"kind":"tool","allow":true})), Some(json!({"effect":"allow_once"})));
+        assert_eq!(decided(&p, &json!({"kind":"tool","allow":false,"message":"no"})), Some(json!({"effect":"deny"})));
+        assert_eq!(decided(&p, &json!({"kind":"decision","decision":{"denied":{"rejection":"no"}}})), None);
     }
     #[test]
     fn a_stored_negative_projection_cannot_reinterpret_a_positive_private_key() {

@@ -200,7 +200,7 @@ class Review {
         const entries = diff.changes.map(change => {
           const uri = at(change.path);
           const original = change.old_path ? at(change.old_path) : uri;
-          return { uri, relPath: change.path, status: STATUS[change.status] ?? 5, conflicted: conflicted.has(change.path),
+          return { uri, relPath: change.path, oldPath: change.status === 'R' ? change.old_path : undefined, status: STATUS[change.status] ?? 5, conflicted: conflicted.has(change.path),
             left: change.status === 'A' ? null : git.toGitUri(original, base),
             right: change.status === 'D' ? null : uri };
         });
@@ -333,7 +333,7 @@ class Review {
   /** Staged (HEAD → index, read-only), unstaged (index → working tree) or untracked files. */
   scopeEntries(git, scope, st, at) {
     const conflicted = new Set(st.conflicted || []);
-    if (scope === 'staged') return (st.staged || []).map(f => ({ uri: at(f.path), relPath: f.path, status: STATUS[f.status] ?? 5, readOnly: true, conflicted: conflicted.has(f.path),
+    if (scope === 'staged') return (st.staged || []).map(f => ({ uri: at(f.path), relPath: f.path, oldPath: f.status === 'R' ? f.old_path : undefined, status: STATUS[f.status] ?? 5, readOnly: true, conflicted: conflicted.has(f.path),
       left: f.status === 'A' ? null : git.toGitUri(at(f.old_path || f.path), 'HEAD'), right: f.status === 'D' ? null : git.toGitUri(at(f.path), '') }));
     if (scope === 'unstaged') return (st.unstaged || []).map(f => ({ uri: at(f.path), relPath: f.path, status: STATUS[f.status] ?? 5, conflicted: conflicted.has(f.path),
       left: git.toGitUri(at(f.path), ''), right: f.status === 'D' ? null : at(f.path) }));
