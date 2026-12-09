@@ -1,9 +1,10 @@
 // Pinned agent tools (AC-346): on first start the daemon installs Overseer's pnpm
-// and then Codex, Claude Code and OpenCode by itself, and the app says so only through its own
-// notifications: one progress notification while they install, and one error notification
-// "OpenCode needs installing" with a Retry when one could not be installed. An agent started
+// and then Codex, Claude Code and OpenCode by itself. The app says so on each tool's Accounts row:
+// "Installing…" while it installs, and "Could not be installed" with Try again when it could not
+// be (one attempt, no retry loop). No VS Code notification appears at any point. An agent started
 // before its tool is there waits ("Installing Claude Code…" in its view) and then runs. The agent
-// picker shows only the versions. Everything comes from a local stand-in registry (fixture
+// picker names the versions, and a tool that could not be installed cannot be picked and says
+// why; the daemon refuses a start on it. Everything comes from a local stand-in registry (fixture
 // tarballs, the real pinned pnpm release from scripts/fetch-test-pnpm): nothing is downloaded.
 // Overseer Dark and Overseer Light; hidden standalone test host only, no paid turn.
 const fs = require('fs'), path = require('path'), http = require('http'), zlib = require('zlib'), crypto = require('crypto');
@@ -32,7 +33,17 @@ const CODEX = '0.174.0', CLAUDE = '2.1.332', OPENCODE = '1.19.6';
     server = http.createServer((req, res) => {
       const send = () => { const body = files.get(req.url.split('?')[0]); if (!body) { res.writeHead(404); res.end(); return; } res.writeHead(200, { 'content-length': body.length }); res.end(body); };
       req.resume();
-      if (req.url.includes('/claude-') && holdClaude) { const t = setInterval(() => { if (!holdClaude) { clearInterval(t); send(); } }, 100); return; }
+      // Held: its bytes trickle one a second, so the one download attempt never times out meanwhile.
+      const held = files.get(req.url.split('?')[0]);
+      if (req.url.includes('/claude-') && holdClaude && held) {
+        res.writeHead(200, { 'content-length': held.length });
+        let sent = 0, ticks = 0;
+        const t = setInterval(() => {
+          if (!holdClaude) { clearInterval(t); res.end(held.subarray(sent)); return; }
+          if (++ticks % 10 === 0 && sent < held.length - 1) { res.write(held.subarray(sent, sent + 1)); sent++; }
+        }, 100);
+        return;
+      }
       send();
     });
     await new Promise(r => server.listen(0, '127.0.0.1', r));
@@ -70,7 +81,7 @@ const CODEX = '0.174.0', CLAUDE = '2.1.332', OPENCODE = '1.19.6';
     s.install(latestVsix());
     // No OVERSEER_<TOOL>_PATH for the pinned tools: the daemon runs only what it installed.
     s.launch(repo, { OVERSEER_CODEX_PATH: undefined, OVERSEER_CLAUDE_PATH: undefined, OVERSEER_OPENCODE_PATH: undefined, OVERSEER_GEMINI_PATH: '/nonexistent/gemini',
-      OVERSEER_TEST_HARNESS_PINS: pinsFile, OVERSEER_TEST_URL_BASE: base, OVERSEER_TEST_HARNESS_BACKOFF_MS: '200,200',
+      OVERSEER_TEST_HARNESS_PINS: pinsFile, OVERSEER_TEST_URL_BASE: base,
       OVERSEER_UI_REQUIRE_HIDDEN: '1', OVERSEER_GATEWAY_MDNS: 'off' });
     const cdp = await s.connect();
     const tools = () => Object.fromEntries(s.ctl('harness.pins').tools.map(t => [t.tool, t]));
@@ -80,13 +91,20 @@ const CODEX = '0.174.0', CLAUDE = '2.1.332', OPENCODE = '1.19.6';
     await until(() => tools(), t => t.codex.state === 'installed' && t.claude.state === 'installing', 90000, 250);
     const composer = `!!document.querySelector('[data-chip=target]') && !!document.querySelector('#task')`;
     const home = await s.editorView(composer, 60000);
+    // A tool's account row in the Accounts side bar: its words, its inline actions and its tooltip.
+    const accounts = await s.accountsView(30000);
+    const rowOf = id => `document.querySelector('#accounts .atree-row[data-row="profile:${id}"]')`;
+    const row = id => accounts.eval(`(() => { const r = ${rowOf(id)}; return r ? { words: (r.querySelector('.atree-desc')?.textContent || '').trim(), actions: [...r.querySelectorAll('.atree-action:not(.atree-more)')].map(b => b.title), tip: r.title } : null; })()`);
+    const noInstallToast = l => !!l && !l.some(x => /install/i.test(x));
 
-    // 1. While the tools install: one progress notification, nothing in the picker.
+    // 1. While the tools install: the row says "Installing…"; no notification.
     for (const t of THEMES) {
       await setTheme(t);
       await home.eval(closeMenus);
-      const shown = await until(() => toasts(), l => l && l.some(x => /Installing (Codex, )?Claude Code and OpenCode/.test(x)), 20000, 250);
-      check(`${t[1]}: one progress notification says the tools are installing`, shown.filter(x => /Installing/.test(x)).length === 1 && shown.some(x => /Installing (Codex, )?Claude Code and OpenCode/.test(x)), shown);
+      const claude = await until(() => row('system-claude'), r => r && r.words === 'Installing…', 30000, 250);
+      check(`${t[1]}: Claude Code's row says Installing… and offers nothing to try again`, claude.words === 'Installing…' && !claude.actions.includes('Try again'), claude);
+      const shown = await toasts();
+      check(`${t[1]}: no notification while the tools install`, noInstallToast(shown), shown);
       await shot(`pins-installing-${t[1]}`);
     }
     // 2. An agent started now waits for Claude Code ("Installing Claude Code…") and then runs.
@@ -104,35 +122,57 @@ const CODEX = '0.174.0', CLAUDE = '2.1.332', OPENCODE = '1.19.6';
     holdClaude = false;
     const done = await until(() => s.ctl('state').runs.find(r => r.id === runId), r => r && !['queued', 'starting', 'running'].includes(r.status), 90000, 300);
     check('then the agent ran on the installed Claude Code', done.status === 'completed', done.status);
-    // 3. OpenCode could not be installed (bounded attempts): one error notification with Retry.
+    // 3. OpenCode could not be installed: one attempt, a typed reason, and its row says so.
     const failed = await until(() => tools(), t => t.opencode.state === 'failed', 90000, 300);
-    check('OpenCode was refused for its integrity after its bounded attempts', /integrity/.test(failed.opencode.error || '') && failed.opencode.attempts_failed === 3, failed.opencode);
+    check('OpenCode failed once, for its checksum', failed.opencode.reason === 'checksum_mismatch', failed.opencode);
+    const picker = async () => until(async () => { await home.eval(`(() => { if (!document.querySelector('.menu-agent')) document.querySelector('[data-chip=target]').click(); return true; })()`); await delay(300);
+      return home.eval(`({ hints: Object.fromEntries([...document.querySelectorAll('.menu-agent .menu-group-toggle')].map(e => [e.querySelector('.menu-label')?.textContent, e.querySelector('.menu-hint')?.textContent || ''])),
+        opencode: [...document.querySelectorAll('.menu-agent .menu-group[aria-label="OpenCode"] .menu-item')].map(i => ({ label: i.querySelector('.menu-label')?.textContent || '', disabled: !!i.disabled, why: i.title })),
+        text: document.querySelector('.menu-agent')?.textContent || '' })`); },
+      x => x && x.hints.Codex !== undefined, 15000, 250);
+    const WHY = 'OpenCode could not be installed: its download was not the file Overseer expects.';
     for (const t of THEMES) {
       await setTheme(t);
       await home.eval(closeMenus);
-      const shown = await until(() => toasts(), l => l && l.some(x => /OpenCode needs installing/.test(x)), 20000, 250);
-      check(`${t[1]}: one error notification "OpenCode needs installing" with Retry`, shown.filter(x => /needs installing/.test(x)).length === 1 && shown.some(x => /OpenCode needs installing/.test(x) && /\bRetry\b/.test(x)), shown);
+      const opencode = await until(() => row('system-opencode'), r => r && r.words === 'Could not be installed', 30000, 250);
+      check(`${t[1]}: OpenCode's row says Could not be installed, with Try again`, opencode.actions.includes('Try again'), opencode);
+      check(`${t[1]}: the row's tooltip says why in plain words`, opencode.tip.includes(WHY) && !/integrity|lockfile|sha512|https?:/i.test(opencode.tip), opencode.tip);
+      const shown = await toasts();
+      check(`${t[1]}: no notification about the failed install`, noInstallToast(shown), shown);
       await shot(`pins-failed-${t[1]}`);
+      const seen = await picker();
+      // Its accounts and models say why and cannot be picked (the local models listed with it have their own words).
+      const said = seen.opencode.filter(i => i.why.startsWith(WHY));
+      check(`${t[1]}: the picker shows OpenCode as could not be installed, and its accounts and models cannot be picked`,
+        seen.hints.OpenCode === 'could not be installed' && said.length >= 2 && said.every(i => i.disabled) && seen.opencode.some(i => i.label === 'Default model' && i.disabled && i.why.startsWith(WHY))
+          && !/Retry|checksum|integrity/i.test(seen.text), seen);
+      await shot(`pins-picker-failed-${t[1]}`);
+      await home.eval(closeMenus);
     }
-    // 4. The right tarball is back; the notification's Retry installs it.
+    let refusal = '';
+    try { s.ctl('task.create', { repo, harness: 'opencode', profile_id: 'system-opencode', prompt: 'Say hello.', title: 'Say hello' }); }
+    catch (error) { refusal = String(error.stderr || '') + String(error.stdout || '') + error.message; }
+    check('the daemon refuses to start an agent on OpenCode, in plain words', /OpenCode could not be installed/.test(refusal) && !/integrity|sha512/.test(refusal), refusal.slice(0, 400));
+    check('nothing installed again by itself', tools().opencode.state === 'failed', tools().opencode);
+    // 4. The right tarball is back; the row's Try again installs it.
     files.set(served.opencode.url, served.opencode.bytes);
-    const retry = await cdp.waitFor(`(() => { const t = [...document.querySelectorAll('.notification-toast')].find(t => /OpenCode needs installing/.test(t.innerText)); const b = t && [...t.querySelectorAll('.monaco-button')].find(b => b.textContent.trim() === 'Retry'); if (!b) return null; const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`, 20000, 'Retry');
-    await cdp.click(retry.x, retry.y);
+    const clicked = await accounts.eval(`(() => { const b = ${rowOf('system-opencode')}?.querySelector('.atree-action[data-action="overseer.retryToolInstall"]'); if (!b) return false; b.click(); return true; })()`);
+    check('Try again is a button on the row', clicked === true, clicked);
     const settled = await until(() => tools(), t => Object.values(t).every(x => x.state === 'installed'), 60000, 300);
-    check('Retry installed OpenCode', settled.opencode.state === 'installed', settled.opencode);
+    check('Try again installed OpenCode', settled.opencode.state === 'installed', settled.opencode);
     for (const t of THEMES) {
       await setTheme(t);
-      const shown = await until(() => toasts(), l => l && !l.some(x => /needs installing|Installing/.test(x)), 20000, 250);
-      check(`${t[1]}: no install notification is left`, true, shown);
+      const opencode = await until(() => row('system-opencode'), r => r && !/install/i.test(r.words), 30000, 250);
+      check(`${t[1]}: the row no longer speaks of the install`, !opencode.actions.includes('Try again'), opencode);
+      const shown = await toasts();
+      check(`${t[1]}: no install notification at the end either`, noInstallToast(shown), shown);
       await shot(`pins-installed-${t[1]}`);
     }
-    // 5. The picker, open (no notification left to cover it): only the versions, nothing about installs.
+    // 5. The picker, open: only the versions, nothing about installs.
     for (const t of THEMES) {
       await setTheme(t);
-      const seen = await until(async () => { await home.eval(`(() => { if (!document.querySelector('.menu-agent')) document.querySelector('[data-chip=target]').click(); return true; })()`); await delay(300);
-        return home.eval(`({ hints: Object.fromEntries([...document.querySelectorAll('.menu-agent .menu-group-toggle')].map(e => [e.querySelector('.menu-label')?.textContent, e.querySelector('.menu-hint')?.textContent || ''])), text: document.querySelector('.menu-agent')?.textContent || '' })`); },
-        x => x && x.hints.Codex !== undefined, 15000, 250);
-      check(`${t[1]}: the picker names each version and nothing about installs`, seen.hints.Codex === CODEX && seen.hints['Claude Code'] === CLAUDE && seen.hints.OpenCode === OPENCODE && !/install failed|installing|Retry|checksum|integrity/i.test(seen.text), seen);
+      const seen = await picker();
+      check(`${t[1]}: the picker names each version and nothing about installs`, seen.hints.Codex === CODEX && seen.hints['Claude Code'] === CLAUDE && seen.hints.OpenCode === OPENCODE && !/could not be installed|installing|Retry|checksum|integrity/i.test(seen.text), seen);
       await shot(`pins-picker-open-${t[1]}`);
       await home.eval(closeMenus);
     }

@@ -313,6 +313,7 @@
       if (d && !d.trusted) return undefined;
       if (!form.repo) return undefined;
       const hx = d && (d.harnesses || []).find(h => h.harness === LOCAL);
+      if (hx && hx.unavailable) return { text: hx.unavailable.why };
       if (hx && !hx.installed) return { text: 'OpenCode is not installed; local models run in it.', fix: 'How to install', url: 'https://opencode.ai/docs' };
       if (!choices.running) return { text: `${choices.ollama}.`, fix: c.settings && c.settings.allowOllamaInstall ? undefined : 'Allow Overseer to start it', action: () => window.OverseerContinuity.post({ type: 'command', command: 'overseer.continuity.act', args: { action: 'allow', setting: 'allowOllamaInstall' } }) };
       const chosen = form.model && choices.models.find(m => `ollama/${m.tag}` === form.model);

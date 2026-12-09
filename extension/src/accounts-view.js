@@ -47,7 +47,7 @@ class AccountsView {
     }
     if (m.type === 'run') {
       const allowed = ['overseer.signIn', 'overseer.renameProfile', 'overseer.signOut', 'overseer.moveAccountToGroup', 'overseer.turnAccountOff', 'overseer.turnAccountOn',
-        'overseer.removeAccount', 'overseer.addProfile', 'overseer.renameAccountGroup', 'overseer.deleteAccountGroup', 'overseer.addAccountGroup'];
+        'overseer.removeAccount', 'overseer.addProfile', 'overseer.renameAccountGroup', 'overseer.deleteAccountGroup', 'overseer.addAccountGroup', 'overseer.retryToolInstall'];
       if (!allowed.includes(m.command)) throw new Error('Unsupported accounts command.');
       const arg = node ? (node.group && !node.inGroup ? { ...node, inGroup: m.command === 'overseer.addProfile' ? node.group : undefined } : node) : undefined;
       return vscode.commands.executeCommand(m.command, arg);

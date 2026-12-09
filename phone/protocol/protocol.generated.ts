@@ -278,11 +278,17 @@ export interface HarnessPin {
   name?: string | null;
   version?: string | null;
   reports?: string | null;
-  state: 'installed' | 'installing' | 'failed' | 'missing' | 'unpinned';
+  state: 'installed' | 'overridden' | 'installing' | 'failed' | 'missing' | 'unpinned';
+  reason?: 'not_found' | 'network' | 'checksum_mismatch' | 'wrong_version' | 'downloads_off' | 'other' | null;
   program?: string | null;
   error?: string | null;
-  attempts_failed?: number | null;
   source?: unknown | null;
+}
+
+export interface ToolInstall {
+  tool: string;
+  state: 'installing' | 'failed';
+  reason?: 'not_found' | 'network' | 'checksum_mismatch' | 'wrong_version' | 'downloads_off' | 'other' | null;
 }
 
 export interface Comparison {
@@ -1249,7 +1255,7 @@ export interface Methods {
   "harness.list": { class: 'read'; params: Record<string, never>; result: Array<Harness> };
   /** The pinned agent tool versions and whether each is installed in Overseer's folder. */
   "harness.pins": { class: 'read'; params: Record<string, never>; result: unknown };
-  /** Retry installing a pinned agent tool after its bounded attempts failed. The Mac only: It downloads and installs a program on the Mac. */
+  /** Try installing a pinned agent tool again after its install failed. The Mac only: It downloads and installs a program on the Mac. */
   "harness.install": { class: 'mac_only'; params: unknown; result: HarnessPin };
   /** Account profiles. */
   "profile.list": { class: 'read'; params: Record<string, never>; result: Array<Profile> };
@@ -1259,6 +1265,8 @@ export interface Methods {
   }; result: {
     profile_id: string;
     installed: boolean;
+    installing?: boolean | null;
+    install?: ToolInstall | null;
     logged_in: boolean;
     program?: string | null;
     version?: string | null;

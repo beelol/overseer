@@ -424,7 +424,7 @@ design and acceptance criteria are in the [main RFC](docs/overseer-rfc.md).
 | `gateway.settings` | Read or change gateway settings | The Mac only: phone access is managed on the Mac | — |
 | `gateway.standalone` | Apply standalone Tailnet defaults while preserving saved phone access | The Mac only: only the Mac can configure phone access | — |
 | `gateway.status` | Phone access: on or off, port, connected phones | The Mac only: phone access is managed on the Mac | — |
-| `harness.install` | Retry installing a pinned agent tool after its bounded attempts failed | The Mac only: it downloads and installs a program on the Mac | — |
+| `harness.install` | Try installing a pinned agent tool again after its install failed | The Mac only: it downloads and installs a program on the Mac | — |
 | `harness.session.open` | Open a session started in plain Claude Code or Codex as an agent waiting for your message, with the earlier conversation in its chat; its next message resumes that session (G5) | The Mac only: they read the session files Claude Code and Codex keep on this Mac; the files never leave it | — |
 | `harness.sessions` | Past Claude Code and Codex sessions of each account in these folders, newest first: the first prompt, when, the folder, the branch and how many messages (G5) | The Mac only: they read the session files Claude Code and Codex keep on this Mac; the files never leave it | — |
 | `limits.log` | The local limit log summed up: each usage limit, what Overseer decided and how the next turn went | The Mac only: the limit log stays on the Mac | — |

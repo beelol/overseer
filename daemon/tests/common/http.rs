@@ -108,11 +108,19 @@ pub fn git(root: PathBuf, token: &'static str) -> (String, Arc<Mutex<Vec<bool>>>
 /// Serves the files under `root` at their paths (`/host/path`), and answers each path in
 /// `redirects` with a 302 to its location. Records every path asked for.
 pub fn files(root: PathBuf, redirects: BTreeMap<String, String>) -> (String, Arc<Mutex<Vec<String>>>) {
+    files_holding(root, redirects, Arc::default())
+}
+
+/// `files`, answering a path listed in `held` only once the test takes it out of the list.
+pub fn files_holding(root: PathBuf, redirects: BTreeMap<String, String>, held: Arc<Mutex<Vec<String>>>) -> (String, Arc<Mutex<Vec<String>>>) {
     let asked = Arc::new(Mutex::new(Vec::new()));
     let log = asked.clone();
     let base = listen(move |req, stream| {
         let path = req.target.split('?').next().unwrap_or("/").to_string();
         log.lock().unwrap().push(path.clone());
+        while held.lock().unwrap().contains(&path) {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
         if let Some(location) = redirects.get(&path) {
             let _ = stream.write_all(format!("HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes());
             return;

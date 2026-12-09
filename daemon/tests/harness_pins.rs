@@ -1,7 +1,8 @@
 //! Pinned agent tools (AC-346): on start the daemon installs
 //! Overseer's pinned pnpm, then Codex, Claude Code and OpenCode from their npm platform packages
 //! with that pnpm (the npm-mods path: advisories, integrity, loopback mirror, offline frozen
-//! install), and launches only those binaries, repairing them deterministically. Everything is
+//! install), and launches only those binaries, repairing them deterministically. An install gets
+//! one attempt: a failure is a typed, final state until Try again (`harness.install`). Everything is
 //! served by a local stand-in: the registry's tarballs and advisories are built here, and the pnpm
 //! release is the real pinned one read from disk (`scripts/fetch-test-pnpm`). Nothing reaches the
 //! network.
@@ -15,6 +16,7 @@ use sha2::{Digest, Sha256, Sha512};
 use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const CODEX: &str = "0.174.0";
@@ -72,6 +74,13 @@ struct Fixture {
     trace: PathBuf,
     path_bin: PathBuf,
     tarballs: BTreeMap<String, (String, Vec<u8>)>,
+    /// Every path the stand-in was asked for, and the paths it holds back for now.
+    asked: Arc<Mutex<Vec<String>>>,
+    held: Arc<Mutex<Vec<String>>>,
+}
+
+fn served_path(url: &str) -> String {
+    format!("/{}", url.strip_prefix("https://").unwrap())
 }
 
 impl Fixture {
@@ -79,7 +88,8 @@ impl Fixture {
         let dir = tmp();
         let served = dir.path().join("served");
         std::fs::create_dir_all(&served).unwrap();
-        let (url_base, _) = http::files(served.clone(), BTreeMap::new());
+        let held = Arc::new(Mutex::new(Vec::new()));
+        let (url_base, asked) = http::files_holding(served.clone(), BTreeMap::new(), held.clone());
         let path_bin = dir.path().join("owner-bin");
         std::fs::create_dir_all(&path_bin).unwrap();
         // The owner's own installs, first on PATH: they must never run, and never change.
@@ -89,7 +99,7 @@ impl Fixture {
             std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
         let trace = dir.path().join("launched.txt");
-        let f = Fixture { dir, served, url_base, trace, path_bin, tarballs: BTreeMap::new() };
+        let f = Fixture { dir, served, url_base, trace, path_bin, tarballs: BTreeMap::new(), asked, held };
         f.serve(PNPM_URL, &pnpm_release());
         f.serve(ADVISORIES, b"{}");
         f
@@ -102,6 +112,16 @@ impl Fixture {
     }
     fn unserve(&self, url: &str) {
         let _ = std::fs::remove_file(self.served.join(url.strip_prefix("https://").unwrap()));
+    }
+    /// The stand-in answers `url` only after `release`.
+    fn hold(&self, url: &str) {
+        self.held.lock().unwrap().push(served_path(url));
+    }
+    fn release(&self, url: &str) {
+        self.held.lock().unwrap().retain(|p| *p != served_path(url));
+    }
+    fn times_asked(&self, url: &str) -> usize {
+        self.asked.lock().unwrap().iter().filter(|p| **p == served_path(url)).count()
     }
 
     /// Builds the tool's tarball (served unless `serve` is false) and returns its pin.
@@ -140,9 +160,6 @@ impl Fixture {
         let path = format!("{}:{}", self.path_bin.display(), std::env::var("PATH").unwrap());
         let mut env = vec![("OVERSEER_TEST_PINNED_HARNESSES", "1"), ("OVERSEER_TEST_URL_BASE", self.url_base.as_str()),
             ("OVERSEER_TEST_HARNESS_PINS", pins.to_str().unwrap()), ("OVERSEER_GEMINI_PATH", "/nonexistent/gemini")];
-        if !extra.iter().any(|(k, _)| *k == "OVERSEER_TEST_HARNESS_BACKOFF_MS") {
-            env.push(("OVERSEER_TEST_HARNESS_BACKOFF_MS", "300,300"));
-        }
         env.extend_from_slice(extra);
         env.push(("PATH", &path));
         Daemon::start(&env)
@@ -191,6 +208,45 @@ fn claude_turn(d: &Daemon, site: &Path) -> Value {
     let created = d.call("task.create", json!({"repo": site, "harness": "claude", "prompt": "hello"}));
     let run = run_id(&created);
     d.wait_done(&run, 60)
+}
+
+/// A request's whole answer, so a refusal's code and data can be read.
+fn answer(d: &Daemon, method: &str, params: Value) -> Value {
+    let line = d.raw(format!("{}\n", json!({"id": 1, "method": method, "params": params})).as_bytes());
+    serde_json::from_str(&line).unwrap_or_else(|e| panic!("{method} answered {line:?}: {e}"))
+}
+
+/// What a failed install leaves: the typed state everywhere, no second download, and a start
+/// refused with the typed error.
+fn assert_failed_for_good(f: &Fixture, d: &Daemon, tool: &str, version: &str, reason: &str) {
+    let pin = tools(d)[tool].clone();
+    assert_eq!(pin["state"], "failed", "{pin}");
+    assert_eq!(pin["reason"], reason, "{pin}");
+    let failed: Vec<Value> = install_events(d).into_iter().filter(|e| e["payload"]["tool"] == tool && !e["payload"]["failed"].is_null()).collect();
+    assert_eq!(failed.len(), 1, "one failure event: {failed:?}");
+    assert_eq!(failed[0]["payload"]["failed"], reason, "the event names the typed reason, not the error's text");
+    assert!(!d.home.path().join("harnesses").join(tool).join(version).exists(), "nothing of a failed install is kept as installed");
+    let listed = d.call("harness.list", json!({}));
+    let listed = listed.as_array().unwrap().iter().find(|h| h["harness"] == tool).unwrap().clone();
+    assert_eq!(listed["installed"], false);
+    assert_eq!(listed["pin"]["state"], "failed");
+    let account = d.call("profile.status", json!({"id": format!("system-{tool}")}));
+    assert_eq!(account["installed"], false, "{account}");
+    assert_eq!(account["installing"], false, "a failed install is not shown as installing: {account}");
+    assert_eq!(account["install"], json!({"tool": tool, "state": "failed", "reason": reason}), "{account}");
+    let r = tmp();
+    let site = repo(&r.path().join("repo"));
+    let before = d.runs().len();
+    let refused = answer(d, "task.create", json!({"repo": site, "harness": tool, "prompt": "hello"}));
+    assert_eq!(refused["error"]["code"], "tool_not_installed", "{refused}");
+    assert_eq!(refused["error"]["data"]["tool"], tool, "{refused}");
+    assert_eq!(refused["error"]["data"]["state"], "failed", "{refused}");
+    assert_eq!(refused["error"]["data"]["reason"], reason, "{refused}");
+    let words = refused["error"]["message"].as_str().unwrap();
+    assert!(words.contains("could not be installed") && !words.contains("http") && !words.contains("sha512") && !words.contains("integrity"), "plain words only: {words}");
+    assert_eq!(d.runs().len(), before, "a refused start leaves no agent");
+    let (url, _) = &f.tarballs[tool];
+    assert_eq!(f.times_asked(url), 1, "one attempt: nothing downloads again by itself");
 }
 
 fn install_events(d: &Daemon) -> Vec<Value> {
@@ -243,10 +299,12 @@ fn a_fresh_start_installs_pnpm_then_the_three_tools_and_launches_only_the_pinned
 #[test]
 fn a_launch_before_its_tool_is_installed_waits_and_then_runs() {
     let mut f = Fixture::new();
-    // Claude Code's tarball is not there yet: its install cannot finish until it is served.
-    let pins = f.all_pins(false, None);
+    // Claude Code's download is held back: its install cannot finish until it is released.
+    let pins = f.all_pins(true, None);
+    let (url, _) = f.tarballs["claude"].clone();
+    f.hold(&url);
     let pins = f.write_pins("pins.json", pins);
-    let d = f.start(&pins, &[("OVERSEER_TEST_HARNESS_BACKOFF_MS", "1000,1000,1000,1000,1000,1000,1000,1000")]);
+    let d = f.start(&pins, &[]);
     let r = tmp();
     let site = repo(&r.path().join("repo"));
     let created = d.call("task.create", json!({"repo": site, "harness": "claude", "prompt": "hello"}));
@@ -255,7 +313,8 @@ fn a_launch_before_its_tool_is_installed_waits_and_then_runs() {
     let run = run_id(&created);
     let waiting = d.events(&run).into_iter().find(|e| e["kind"] == "harness_install").expect("the agent says it is installing");
     assert_eq!(waiting["payload"]["text"], "Installing claude…", "{waiting}");
-    f.serve_tool("claude");
+    assert_eq!(d.call("profile.status", json!({"id": "system-claude"}))["install"]["state"], "installing");
+    f.release(&url);
     let done = d.wait_done(&run, 90);
     assert_eq!(done["status"], "completed", "{done}");
     assert!(d.events(&run).iter().any(|e| e["kind"] == "harness_install" && e["payload"]["phase"] == "installed"));
@@ -296,7 +355,7 @@ fn a_deleted_corrupted_or_unexecutable_binary_is_repaired_from_the_kept_copy_bef
 }
 
 #[test]
-fn bounded_install_failures_give_one_alert_and_retry_installs() {
+fn a_download_with_the_wrong_checksum_fails_once_as_checksum_mismatch_and_try_again_installs() {
     let mut f = Fixture::new();
     let pins = f.all_pins(true, None);
     // The registry serves other bytes for OpenCode than its pin names.
@@ -305,22 +364,63 @@ fn bounded_install_failures_give_one_alert_and_retry_installs() {
     bad.extend_from_slice(b"tampered");
     f.serve(&url, &bad);
     let pins = f.write_pins("pins.json", pins);
-    let d = f.start(&pins, &[("OVERSEER_TEST_HARNESS_BACKOFF_MS", "100,100")]);
+    let d = f.start(&pins, &[]);
     let t = wait_tools(&d, |t| t["opencode"]["state"] == "failed" && t["codex"]["state"] == "installed" && t["claude"]["state"] == "installed", 120);
-    assert_eq!(t["opencode"]["attempts_failed"], 3, "three attempts at fixed delays: {}", t["opencode"]);
-    assert!(t["opencode"]["error"].as_str().unwrap().contains("does not match its integrity"), "{}", t["opencode"]);
-    std::thread::sleep(Duration::from_millis(500));
-    let failed: Vec<Value> = install_events(&d).into_iter().filter(|e| e["payload"]["tool"] == "opencode" && e["payload"]["failed"].is_string()).collect();
-    assert_eq!(failed.len(), 1, "one alert for the bounded failures: {failed:?}");
-    assert!(!d.home.path().join("harnesses/opencode").join(OPENCODE).exists(), "nothing of a refused download is installed");
-    let h = d.call("harness.list", json!({}));
-    assert_eq!(h.as_array().unwrap().iter().find(|h| h["harness"] == "opencode").unwrap()["installed"], false);
-    // The owner's Retry, with the right tarball back.
+    assert!(t["opencode"]["error"].as_str().unwrap().contains("does not match its integrity"), "the log's text stays for ctl: {}", t["opencode"]);
+    assert_failed_for_good(&f, &d, "opencode", OPENCODE, "checksum_mismatch");
+    // The owner's Try again, with the right tarball back.
     f.serve(&url, &good);
-    d.call("harness.install", json!({"tool": "opencode"}));
+    let again = d.call("harness.install", json!({"tool": "opencode"}));
+    assert_ne!(again["state"], "failed", "Try again clears the failure: {again}");
     let t = wait_tools(&d, all_installed, 60);
     assert_eq!(t["opencode"]["version"], OPENCODE);
+    assert!(t["opencode"]["reason"].is_null(), "{}", t["opencode"]);
+    assert_eq!(f.times_asked(&url), 2, "Try again is one more attempt");
     f.owner_untouched();
+}
+
+#[test]
+fn a_download_that_is_not_there_fails_once_as_not_found_and_try_again_installs() {
+    let mut f = Fixture::new();
+    // Claude Code's tarball is not served: the stand-in answers 404.
+    let pins = f.all_pins(false, None);
+    let pins = f.write_pins("pins.json", pins);
+    let d = f.start(&pins, &[]);
+    wait_tools(&d, |t| t["claude"]["state"] == "failed" && t["codex"]["state"] == "installed" && t["opencode"]["state"] == "installed", 120);
+    assert_failed_for_good(&f, &d, "claude", CLAUDE, "not_found");
+    // Asking again while it stands failed changes nothing: the failure is final.
+    assert_failed_for_good(&f, &d, "claude", CLAUDE, "not_found");
+    f.serve_tool("claude");
+    d.call("harness.install", json!({"tool": "claude"}));
+    wait_tools(&d, all_installed, 60);
+    let r = tmp();
+    let done = claude_turn(&d, &repo(&r.path().join("repo")));
+    assert_eq!(done["status"], "completed", "{done}");
+    f.owner_untouched();
+}
+
+#[test]
+fn an_agent_waiting_for_a_tool_that_then_fails_to_install_fails_in_plain_words() {
+    let mut f = Fixture::new();
+    let pins = f.all_pins(false, None);
+    let (url, _) = f.tarballs["claude"].clone();
+    // Held, then answered 404: the agent is already waiting when the install fails.
+    f.hold(&url);
+    let pins = f.write_pins("pins.json", pins);
+    let d = f.start(&pins, &[]);
+    let r = tmp();
+    let site = repo(&r.path().join("repo"));
+    let created = d.call("task.create", json!({"repo": site, "harness": "claude", "prompt": "hello"}));
+    assert_eq!(created["installing"], "claude", "{created}");
+    let run = run_id(&created);
+    f.release(&url);
+    let done = d.wait_done(&run, 90);
+    assert_eq!(done["status"], "failed", "{done}");
+    let said = d.events(&run).into_iter().find(|e| e["kind"] == "harness_install" && e["payload"]["phase"] == "failed").expect("the agent says its tool was not installed");
+    assert_eq!(said["payload"]["text"], "claude could not be installed", "{said}");
+    assert!(f.launched().is_empty(), "nothing was launched");
+    assert_eq!(f.times_asked(&url), 1, "the waiting agent did not start another attempt");
+    assert_eq!(tools(&d)["claude"]["reason"], "not_found");
 }
 
 #[test]
@@ -330,8 +430,9 @@ fn a_binary_that_reports_another_version_is_refused() {
     tools_pins["claude"] = f.pin("claude", CLAUDE, "2.1.999 (Claude Code)", "claude", true, None);
     tools_pins["claude"]["reports"] = json!(format!("{CLAUDE} (Claude Code)"));
     let pins = f.write_pins("pins.json", tools_pins);
-    let d = f.start(&pins, &[("OVERSEER_TEST_HARNESS_BACKOFF_MS", "50")]);
+    let d = f.start(&pins, &[]);
     let t = wait_tools(&d, |t| t["claude"]["state"] == "failed", 120);
+    assert_eq!(t["claude"]["reason"], "wrong_version", "{}", t["claude"]);
     assert!(t["claude"]["error"].as_str().unwrap().contains("not version 2.1.332"), "{}", t["claude"]);
 }
 

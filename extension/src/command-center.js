@@ -42,7 +42,7 @@ class CommandCenter {
       if (!this.panel) return;
       // A pinned tool was installed (or could not be): the composer's agents follow.
       if (event.kind === 'harness_install') {
-        if (event.payload && (event.payload.installed || event.payload.failed)) this.pushComposerData().catch(error => this.handlers.log?.('home: ' + error.message));
+        if (event.payload && (event.payload.installing || event.payload.installed || event.payload.failed)) this.pushComposerData().catch(error => this.handlers.log?.('home: ' + error.message));
         return;
       }
       // The permission mode is one, saved in the daemon (AC-328): a change made in any composer
