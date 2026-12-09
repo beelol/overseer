@@ -368,16 +368,16 @@ fn a_full_house_refuses_overseer_started_agents_but_not_overseers_own_run() {
     // Overseer's own run still answers the owner, without taking a slot.
     d.call("overseer.send", json!({"text":"How is the audit going?","surface":"ctl","harness":"claude"}));
     let until = std::time::Instant::now() + Duration::from_secs(30);
-    let finished = loop {
+    let (finished, session) = loop {
         let s = d.call("overseer.session", json!({}));
         let status = s["run_status"].as_str().unwrap_or("").to_string();
         if !s["run_id"].is_null() && !["queued", "starting", "running", "waiting_for_user"].contains(&status.as_str()) {
-            break status;
+            break (status, s);
         }
         assert!(std::time::Instant::now() < until, "Overseer did not answer: {s}");
         std::thread::sleep(Duration::from_millis(100));
     };
-    assert_eq!(finished, "completed", "Overseer's run answered at a full house");
+    assert_eq!(finished, "completed", "Overseer's run answered at a full house: {session}");
     assert_eq!(d.call("agents.limit.get", json!({}))["active"], 3, "and it took no slot");
     // A second turn of the same run (a follow-up) is not refused either.
     let answers = |d: &Daemon| d.call("overseer.session", json!({}))["messages"].as_array().unwrap().iter()
