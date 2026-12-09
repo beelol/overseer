@@ -622,25 +622,28 @@ fn limit_resets_ms(d: &Daemon, run_id: &str) -> Option<i64> {
     serde_json::from_str::<Value>(&payload).ok()?["resets_at_ms"].as_i64()
 }
 
-/// Whether the account's tool says it is at its usage limit now. Codex's app server reports the
-/// account's limits (`account_usage`); otherwise the newest limit a turn on the account hit counts,
-/// until the reset it gave, or with no reset given until a later turn there (`limit_report_holds`).
-fn out_of_usage(d: &Daemon, profile_id: &str) -> bool {
+/// Whether the account's tool says it is at its usage limit now, for `task`. Codex's app server
+/// reports the account's limits (`account_usage`); otherwise the newest limit a turn on the account
+/// hit counts (`limit_report_holds`).
+fn out_of_usage(d: &Daemon, profile_id: &str, task: &str) -> bool {
     let usage = d.account_usage(profile_id).unwrap_or(Value::Null);
     if usage["source"] == "Codex app server" {
         return usage["limited"] == true;
     }
-    limit_report_holds(&d.store.lock().unwrap().conn, profile_id, now())
+    limit_report_holds(&d.store.lock().unwrap().conn, profile_id, task, now())
 }
 
-/// Whether the newest word from turns on this account is a usage limit that has not reset. A run
-/// switched in place ran its earlier turns on the account its next switch left.
-fn limit_report_holds(conn: &rusqlite::Connection, profile_id: &str, now_ms: i64) -> bool {
-    let rows: Vec<(String, Option<i64>, Option<String>)> = conn
+/// Whether the newest word from turns on this account is a usage limit that still holds: until the
+/// reset it gave, or with none given only within the step that hit it (its task, until a turn there
+/// completes), so each such account is tried at most once per step. A run switched in place ran its
+/// earlier turns on the account its next switch left.
+pub(crate) fn limit_report_holds(conn: &rusqlite::Connection, profile_id: &str, task: &str, now_ms: i64) -> bool {
+    let rows: Vec<(String, Option<i64>, Option<String>, String, i64)> = conn
         .prepare(
             "SELECT e.kind, json_extract(e.payload,'$.resets_at_ms'),
                     COALESCE((SELECT json_extract(s.payload,'$.from.profile_id') FROM events s
-                               WHERE s.run_id=e.run_id AND s.kind='account_switch' AND json_extract(s.payload,'$.same_run')=1 AND s.seq>e.seq ORDER BY s.seq LIMIT 1), r.profile_id)
+                               WHERE s.run_id=e.run_id AND s.kind='account_switch' AND json_extract(s.payload,'$.same_run')=1 AND s.seq>e.seq ORDER BY s.seq LIMIT 1), r.profile_id),
+                    r.task_id, e.ts
              FROM events e JOIN runs r ON r.id=e.run_id
              WHERE (r.profile_id=?1 OR EXISTS(SELECT 1 FROM events s WHERE s.run_id=r.id AND s.kind='account_switch' AND json_extract(s.payload,'$.same_run')=1 AND json_extract(s.payload,'$.from.profile_id')=?1))
                AND (e.kind='turn_started' OR (e.kind='error' AND json_extract(e.payload,'$.class') IN ('quota','rate_limit')))
@@ -648,15 +651,23 @@ fn limit_report_holds(conn: &rusqlite::Connection, profile_id: &str, now_ms: i64
         )
         .and_then(|mut statement| {
             statement
-                .query_map([profile_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                .query_map([profile_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
                 .collect::<rusqlite::Result<Vec<_>>>()
         })
         .unwrap_or_default();
-    let newest = rows.into_iter().find(|(_, _, on)| on.as_deref() == Some(profile_id));
-    match newest {
-        Some((kind, resets, _)) if kind == "error" => resets.is_none_or(|at| at > now_ms),
-        _ => false,
+    let Some((kind, resets, _, hit_task, hit_ms)) = rows.into_iter().find(|(_, _, on, _, _)| on.as_deref() == Some(profile_id)) else {
+        return false;
+    };
+    if kind != "error" {
+        return false;
     }
+    if let Some(at) = resets {
+        return at > now_ms;
+    }
+    let step_done: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM turns t JOIN runs r ON r.id=t.run_id WHERE r.task_id=?1 AND t.status='completed' AND t.ended_ms>=?2)",
+        rusqlite::params![task, hit_ms], |r| r.get(0)).unwrap_or(false);
+    hit_task == task && !step_done
 }
 
 /// The best other online provider that works now: reachable, its harness installed, an account
@@ -754,7 +765,7 @@ fn targets_in_order(d: &Daemon, run: &Run, status: Option<&Status>, same_provide
             if run.profile_id.as_deref() == Some(p.id.as_str()) {
                 continue;
             }
-            if why_not(d, &p.id, &settings, stay.as_deref()).is_none() {
+            if why_not(d, &p.id, &run.task_id, &settings, stay.as_deref()).is_none() {
                 let usage = d.account_usage(&p.id).unwrap_or(Value::Null);
                 let used = usage["windows"].as_array().map(|w| {
                     w.iter()
@@ -820,16 +831,16 @@ fn targets_in_order(d: &Daemon, run: &Run, status: Option<&Status>, same_provide
 /// it can: the same checks, in the same order, that choose a move's target (`targets_in_order`).
 /// - `continuity_off`: the account is turned off for Continuity and Auto routing (the shared
 ///   per-account list, `excludedProfiles`);
-/// - `out_of_usage`: its tool says it is at its usage limit now (`out_of_usage`);
+/// - `out_of_usage`: its tool says it is at its usage limit now, for this task (`out_of_usage`);
 /// - `account_off` / `group_off`: it, or its group, is off (AC-312, AC-324);
 /// - `other_group`: outside `stay`, the group a move nobody asked for stays in (AC-322);
 /// - `signed_out`: its harness says it is not signed in. An off account's sign-in is not read.
 /// Earlier moves off an account are history, never a reason here.
-fn why_not(d: &Daemon, profile_id: &str, settings: &continuity::Settings, stay: Option<&str>) -> Option<&'static str> {
+fn why_not(d: &Daemon, profile_id: &str, task: &str, settings: &continuity::Settings, stay: Option<&str>) -> Option<&'static str> {
     if !settings.allows_profile(profile_id) {
         return Some("continuity_off");
     }
-    if out_of_usage(d, profile_id) {
+    if out_of_usage(d, profile_id, task) {
         return Some("out_of_usage");
     }
     // Only accounts that are on (AC-315), chosen here so nothing is picked that the check would
@@ -869,7 +880,7 @@ pub fn unavailable_accounts(d: &Daemon, run: &Run) -> Vec<Value> {
             }
             // Every check passed and still no target: its harness can't keep the chat's mode, or
             // its provider can't be reached (Continuity's own check). Neither is the account's.
-            let Some(why) = why_not(d, &p.id, &settings, None) else { continue };
+            let Some(why) = why_not(d, &p.id, &run.task_id, &settings, None) else { continue };
             let label = crate::account_groups::words_for(&d.store.lock().unwrap().conn, &p.id);
             out.push(json!({"profile_id": p.id, "account": label, "harness": harness, "why": why}));
         }
@@ -3063,7 +3074,7 @@ fn may_leave_local(status: &str) -> bool {
 
 /// Whether a cloud account passes its check now, with no turn: its service answers, the task may
 /// use it, it is signed in and it is not at its usage limit.
-fn account_ready(d: &Daemon, target: &Target, status: &Status) -> bool {
+fn account_ready(d: &Daemon, task: &str, target: &Target, status: &Status) -> bool {
     if target.to == "local" || target.difference.is_some() || !reachable(status, &target.to) {
         return false;
     }
@@ -3071,7 +3082,7 @@ fn account_ready(d: &Daemon, target: &Target, status: &Status) -> bool {
         return false;
     };
     let usable = crate::account_groups::require_usable(&d.store.lock().unwrap().conn, pid).is_ok();
-    if !usable || out_of_usage(d, pid) {
+    if !usable || out_of_usage(d, pid, task) {
         return false;
     }
     d.profile_status(pid).is_ok_and(|s| s["logged_in"] == true)
@@ -3085,7 +3096,7 @@ fn way_back_target(d: &Daemon, run: &Run, status: &Status) -> Option<Target> {
     if provider_for_run(&first) == "local" {
         return None;
     }
-    if let Some(original) = back_target(d, run).ok().filter(|t| account_ready(d, t, status)) {
+    if let Some(original) = back_target(d, run).ok().filter(|t| account_ready(d, &run.task_id, t, status)) {
         return Some(original);
     }
     // Another account of the same agent: Overseer never moves a task to another agent by itself.
@@ -3096,7 +3107,7 @@ fn way_back_target(d: &Daemon, run: &Run, status: &Status) -> Option<Target> {
         // Another account only while Overseer may switch accounts by itself (Continuity on).
         .filter(|t| t.profile_id.as_deref().is_some_and(|pid|
             crate::account_groups::require_switch_allowed(&d.store.lock().unwrap().conn, pid).is_ok()))
-        .find(|t| account_ready(d, t, status))
+        .find(|t| account_ready(d, &run.task_id, t, status))
 }
 
 /// Leaving a local model: a run Overseer moved to a local model goes back to a
@@ -3483,20 +3494,31 @@ mod tests {
     #[test]
     fn a_limit_the_tool_reported_holds_until_the_reset_it_gave() {
         let (t, hour) = (now(), 3_600_000);
-        assert!(limit_report_holds(&moved_chat(&limit_error(Some(t + hour))).conn, "a", t), "reset ahead");
-        assert!(!limit_report_holds(&moved_chat(&limit_error(Some(t - hour))).conn, "a", t), "reset passed");
-        // No reset given: it holds until a later turn on the account says otherwise.
-        assert!(limit_report_holds(&moved_chat(&limit_error(None)).conn, "a", t), "no reset given");
+        let holds = |sql: &str, profile: &str| limit_report_holds(&moved_chat(sql).conn, profile, "t", t);
+        assert!(holds(&limit_error(Some(t + hour)), "a"), "reset ahead");
+        assert!(!holds(&limit_error(Some(t - hour)), "a"), "reset passed");
+        assert!(!holds(&limit_error(Some(t + hour)), "b"), "only its own account");
         let later = limit_error(None) + "INSERT INTO events(ts,task_id,run_id,kind,source,confidence,payload) VALUES(3,'t','r-a','turn_started','daemon','exact','{}');";
-        assert!(!limit_report_holds(&moved_chat(&later).conn, "a", t), "a later turn");
-        assert!(!limit_report_holds(&moved_chat(&limit_error(Some(t + hour))).conn, "b", t), "only its own account");
+        assert!(!holds(&later, "a"), "a later turn on it");
         // A switch in place: `r-a` now runs on `c`; its limit was reported on `a`, its next turn on `c`.
         let in_place = limit_error(Some(t + hour)) + &format!("UPDATE runs SET profile_id='c' WHERE id='r-a';
             INSERT INTO events(ts,task_id,run_id,kind,source,confidence,payload) VALUES(3,'t','r-a','account_switch','daemon','exact','{}');
             INSERT INTO events(ts,task_id,run_id,kind,source,confidence,payload) VALUES(4,'t','r-a','turn_started','daemon','exact','{{}}');",
             serde_json::json!({"from": {"profile_id": "a"}, "to": {"profile_id": "c"}, "reason": "limit", "same_run": true}));
-        assert!(limit_report_holds(&moved_chat(&in_place).conn, "a", t), "the account the limit was reported on");
-        assert!(!limit_report_holds(&moved_chat(&in_place).conn, "c", t), "the account it switched to");
+        assert!(holds(&in_place, "a"), "the account the limit was reported on");
+        assert!(!holds(&in_place, "c"), "the account it switched to");
+    }
+
+    /// No reset given: the account is not tried again within the step that hit it, and is tried
+    /// again once that step is over or by another task, when nothing else goes to it.
+    #[test]
+    fn a_limit_with_no_reset_holds_only_for_the_step_that_hit_it() {
+        let t = now();
+        let store = moved_chat(&limit_error(None));
+        assert!(limit_report_holds(&store.conn, "a", "t", t), "the same step");
+        assert!(!limit_report_holds(&store.conn, "a", "u", t), "another task");
+        store.conn.execute_batch("INSERT INTO turns(id,run_id,n,prompt,started_ms,ended_ms,status) VALUES('turn-b','r-b',1,'p',2,3,'completed');").unwrap();
+        assert!(!limit_report_holds(&store.conn, "a", "t", t), "its step completed on another account");
     }
 
     #[test]
@@ -3506,7 +3528,7 @@ mod tests {
             INSERT INTO continuity_handoffs(predecessor,successor,reason,at_ms) VALUES('r-a','r-b','signed_out:anthropic',3);
             INSERT INTO events(ts,task_id,run_id,kind,source,confidence,payload) VALUES(4,'t','r-b','account_switch','daemon','exact','{}');",
             serde_json::json!({"from": {"profile_id": "a"}, "reason": "limit", "resets_at_ms": t + 3_600_000}));
-        assert!(!limit_report_holds(&moved_chat(&records).conn, "a", t));
+        assert!(!limit_report_holds(&moved_chat(&records).conn, "a", "t", t));
     }
 
     #[test]
