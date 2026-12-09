@@ -20,7 +20,7 @@
     'goal_check', 'goal_cleared', 'goal_set', 'goal_state', 'review_mark', 'review_reject', 'review_seen', 'task_archived', 'task_mode',
     'swarm_attention', 'swarm_audit_source_changed', 'swarm_completed', 'swarm_route_decision', 'swarm_tool_call', 'client_preferences', 'daemon_started',
     'device_paired', 'device_revoked', 'device_scope', 'gateway_address_request', 'gateway_sessions', 'gateway_state', 'mlx_install', 'mlx_server',
-    'overseer_level', 'overseer_session', 'overseer_turn_processed', 'pairing_closed', 'pairing_opened', 'pairing_request', 'power', 'profile', 'voice_settings']);
+    'overseer_chat_tools', 'overseer_level', 'overseer_session', 'overseer_turn_processed', 'pairing_closed', 'pairing_opened', 'pairing_request', 'power', 'profile', 'voice_settings']);
   // What was done from a phone, in the owner's words (the event names the phone as its source).
   const FROM_PHONE = { 'run.follow_up': 'Message', 'run.permission': 'Answered', 'run.interrupt': 'Stopped', 'task.create': 'Started' };
   // What Overseer and the daemon do to an agent, as one quiet line each in its chat (AC-199).
