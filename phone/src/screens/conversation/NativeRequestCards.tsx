@@ -369,6 +369,8 @@ function Card({
     !locked;
   const prefix = `agent.native.${p.key}`,
     input = p.input;
+  // A settled request is its one line: nothing left to choose (as the desktop card).
+  const settled = text.settledWords(p) !== '';
   const put = (key: string, value: unknown) => {
     advanceAttempt();
     setDraft((before) => ({ ...before, [key]: value }));
@@ -496,12 +498,12 @@ function Card({
       {p.reason_code !== 'ready' ? (
         <Txt kind="small">{p.reason_code.replaceAll('_', ' ')}</Txt>
       ) : null}
-      {p.default_to_no ? (
+      {p.default_to_no && !settled ? (
         <Txt kind="small">No answer is selected by default. Choose explicitly.</Txt>
       ) : null}
       <Scope scope={p.requested_scope} />
-      {scope !== 'full' ? <Txt kind="small">This phone may only watch.</Txt> : null}
-      {!online ? <Txt kind="small">Reconnect before answering.</Txt> : null}
+      {scope !== 'full' && !settled ? <Txt kind="small">This phone may only watch.</Txt> : null}
+      {!online && !settled ? <Txt kind="small">Reconnect before answering.</Txt> : null}
       {p.lifecycle === 'pending' && !locked && input
         ? input.fields.map((f) => (
             <Field
@@ -518,7 +520,7 @@ function Card({
             />
           ))
         : null}
-      {p.choices?.map((c) => (
+      {(settled ? [] : (p.choices ?? [])).map((c) => (
         <View key={c.key}>
           <Button
             testID={`${prefix}.choice.${c.key}`}
