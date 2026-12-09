@@ -29,7 +29,7 @@ pub fn tree(store: &Store, root: &str) -> Result<Vec<String>> {
         "WITH RECURSIVE t(id) AS (SELECT id FROM runs WHERE id=?1
            UNION SELECT runs.id FROM runs JOIN t ON runs.parent_run_id=t.id) SELECT id FROM t")?;
     let ids = stmt.query_map([root], |row| row.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
-    if ids.is_empty() { bail!("unknown run"); }
+    if ids.is_empty() { return Err(crate::server::unknown_run("")); }
     Ok(ids)
 }
 

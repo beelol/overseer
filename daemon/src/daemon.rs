@@ -1083,7 +1083,7 @@ impl Daemon {
     }
 
     pub fn run(&self, id: &str) -> Result<Run> {
-        self.store.lock().unwrap().run(id)?.ok_or_else(|| anyhow!("unknown run {id}"))
+        self.store.lock().unwrap().run(id)?.ok_or_else(|| crate::server::unknown_run(id))
     }
 
     pub fn task(&self, id: &str) -> Result<Task> {
@@ -3611,7 +3611,7 @@ impl Daemon {
         let by = crate::server::actor().unwrap_or_else(|| "the Mac".to_string());
         let (run, claimed) = {
             let store = self.store.lock().unwrap();
-            let run = store.run(run_id)?.ok_or_else(|| anyhow!("unknown run {run_id}"))?;
+            let run = store.run(run_id)?.ok_or_else(|| crate::server::unknown_run(run_id))?;
             if run.attention.as_ref().is_some_and(|a| a["typed_native"] == true
                 && a["request_id"].as_str() == Some(request_id)) {
                 return Err(crate::server::ProtoError::new("typed_delivery_unavailable",
@@ -5607,7 +5607,7 @@ impl Daemon {
     pub fn raw_output(&self, run_id: &str, max_bytes: usize) -> Result<Value> {
         let (process, harness) = {
             let store = self.store.lock().unwrap();
-            let run = store.run(run_id)?.ok_or_else(|| anyhow!("unknown run"))?;
+            let run = store.run(run_id)?.ok_or_else(|| crate::server::unknown_run(""))?;
             (store.run_process(run_id)?, run.harness)
         };
         let Some((dir, _, _)) = process else { return Ok(json!({"lines": [], "truncated": false})) };
