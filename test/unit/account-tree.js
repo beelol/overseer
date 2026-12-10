@@ -214,6 +214,9 @@ try {
   assert.deepEqual(pickerChips('p-a'), [], 'a signed-out account shows none');
   assert.deepEqual(pickerChips('c-e'), [], 'an account whose group is off shows none');
   Tree.close();
+  // A narrow side bar cuts the email before an account's status words.
+  const css = fs.readFileSync(path.join(__dirname, '../../extension/media/base.css'), 'utf8');
+  assert.match(css, /\.atree-row:has\(> \.account-email\) > \.account-email[^{]*\{ flex: 1 1 0; \}/, 'the status keeps its room before the email');
   // Pointing at a row draws its buttons; words they would cut go on a line under the name.
   const narrow = doc.createElement('div'); doc.body.append(narrow);
   window.OverseerAccountTree.render(narrow, [{ id: 'profile:o', kind: 'account', label: 'OpenCode', description: 'Could not be installed', icon: 'circle-slash', actions: [{ id: 'retry', label: 'Try again', icon: 'refresh' }] }], { label: 'Accounts', onAction: () => {} });

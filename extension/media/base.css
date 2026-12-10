@@ -101,6 +101,8 @@ button.chip:hover:not(:disabled) { border-color: var(--ov-border-strong); backgr
 .atree-row.dim .plan-tag, .atree-row.dim .account-email { opacity: 0.55; }
 /* An account's label keeps its room (up to 60% of the row); its email gives way first. */
 .atree-row:has(> .account-email) > .atree-label { flex-shrink: 0; max-width: 60%; }
+/* Its status ("Personal is off") says more than its email, so the email gives way before it. */
+.atree-row:has(> .account-email) > .account-email, .atree-line:has(> .account-email) > .account-email { flex: 1 1 0; }
 /* An account's usage limits on a short second line under its name (ui.usageChips): the first line
    keeps the label, plan chip and email rules above. */
 .atree-row.has-usage { align-items: flex-start; padding-top: 2px; padding-bottom: 2px; }
