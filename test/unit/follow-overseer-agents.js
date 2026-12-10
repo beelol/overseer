@@ -126,10 +126,13 @@ function composer() {
   return { w, api, posts, eye: w.document.querySelector('#follow-overseer-agents'), close: () => w.close() };
 }
 
-function theEyeIsOneToggleInTheChoicesRow() {
+function theEyeIsOneToggleInTheMessageBox() {
   const c = composer();
   try {
-    assert(c.eye.closest('.composer-choices'), 'with the chat\'s other choices');
+    assert(c.eye.closest('.composer-row'), 'in the message box\'s own row');
+    assert(!c.eye.closest('.composer-choices'), 'not in the choices under it');
+    assert.strictEqual(c.eye.nextElementSibling?.dataset.action, 'composer-more', 'just left of "…"');
+    assert(c.eye.classList.contains('icon-btn') && c.eye.classList.contains('sm'), 'the row\'s icon button');
     assert.strictEqual(c.eye.tagName, 'BUTTON');
     assert.strictEqual(c.eye.getAttribute('aria-label'), 'Follow Overseer\'s agents');
     assert.strictEqual(c.eye.title, 'Follow Overseer\'s agents');
@@ -149,10 +152,9 @@ function theEyeIsOneToggleInTheChoicesRow() {
 }
 
 function itsColoursComeFromTheTokens() {
-  const rules = file('media/dashboard.css').split('\n').filter(line => line.includes('.follow-overseer-agents'));
-  assert(rules.some(rule => /\[aria-pressed="true"\] \{ background: var\(--ov-accent-bg\); border-color: var\(--ov-accent-bg\); \}/.test(rule)), 'on: filled with the accent');
-  assert(rules.some(rule => /background: transparent/.test(rule) && !rule.includes('aria-pressed')), 'off: an outline only');
-  assert(!rules.some(rule => /#[0-9a-f]{3,8}\b|rgb\(/i.test(rule)), 'no colour written by hand');
+  assert(/\.icon-btn\[aria-pressed="true"\] \{ color: var\(--ov-accent\); background: var\(--ov-accent-soft\); \}/.test(file('media/base.css')), 'on: the row\'s pressed state, in the accent');
+  const own = ['media/dashboard.css', 'media/chat.css', 'media/base.css'].flatMap(name => file(name).split('\n')).filter(line => line.includes('follow-overseer-agents'));
+  assert.strictEqual(own.length, 0, 'no look of its own');
 }
 
 function itIsNotTheAgentViewsFollow() {
@@ -169,7 +171,7 @@ function itIsNotTheAgentViewsFollow() {
   await offChangesNoView();
   await onShowsTheAgentAndKeepsTheKeyboard();
   await turnedOnLaterItActsFromThenOn();
-  theEyeIsOneToggleInTheChoicesRow();
+  theEyeIsOneToggleInTheMessageBox();
   itsColoursComeFromTheTokens();
   itIsNotTheAgentViewsFollow();
   console.log('Follow Overseer\'s agents: off changes no view, on shows the agent Overseer acted on, one stored toggle PASS');

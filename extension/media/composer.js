@@ -109,9 +109,7 @@
     });
     // "Follow Overseer's agents": on, the Agent view shows the agent Overseer last started or sent
     // a turn to. Not the Agent view's own Follow.
-    const followOverseerAgents = el('button', 'chip follow-overseer-agents'); followOverseerAgents.type = 'button'; followOverseerAgents.id = 'follow-overseer-agents';
-    followOverseerAgents.title = 'Follow Overseer\'s agents'; followOverseerAgents.setAttribute('aria-label', 'Follow Overseer\'s agents');
-    followOverseerAgents.append(ui.icon('eye', 'sm'));
+    const followOverseerAgents = ui.iconButton('eye', 'Follow Overseer\'s agents', { cls: 'sm follow-overseer-agents' }); followOverseerAgents.id = 'follow-overseer-agents';
     const setFollowOverseerAgents = on => followOverseerAgents.setAttribute('aria-pressed', String(on === true));
     setFollowOverseerAgents(false);
     followOverseerAgents.addEventListener('click', () => {
@@ -165,13 +163,13 @@
       // The accounts icon in the same gradient as Continuity's and Auto routing's marks beside it.
       useChip.querySelector('.codicon')?.classList.add('use-mark');
     }
-    chips.append(targetChip, autoControl, useChip, permChip, followOverseerAgents, repoChip, modeChip);
+    chips.append(targetChip, autoControl, useChip, permChip, repoChip, modeChip);
     targetChip.setAttribute('aria-label', 'Agent and model');
     const toolsBar = el('div', 'composer-tools');
     const tray = el('div', 'composer-tray'); tray.hidden = true;
     const more = ui.iconButton('ellipsis', 'More options', { cls: 'sm', action: 'composer-more' }); more.setAttribute('aria-haspopup', 'menu');
     const start = ui.iconButton('arrow-up', 'Start agent', { cls: 'primary send', shortcut: 'Enter' }); start.id = 'start';
-    row.append(toolsBar, el('span', 'spacer'), more, start);
+    row.append(toolsBar, el('span', 'spacer'), followOverseerAgents, more, start);
     box.append(tray, task, generic, row);
     const tools = window.OverseerPromptTools.create(task, toolsBar, tray, { post, noModel: true, harness: () => form.routing === 'auto' ? 'auto' : form.harness,
       // The chosen account's own model list and the model picked in the agent menu, for the efforts it offers.

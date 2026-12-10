@@ -2,7 +2,7 @@
 // Overseer chat.
 //   1. Off (the default): Overseer starting or messaging an agent changes no view, selection or
 //      focus, with the Agent view empty and with an agent shown.
-//   2. The eye is one toggle with its neighbours' size; it and the Agent view's own Follow never
+//   2. The eye is one toggle in the message box, with its neighbours' size; it and the Agent view's own Follow never
 //      change each other.
 //   3. On: the Agent view shows the agent Overseer started, then the one it messaged; the keyboard
 //      stays in Overseer chat; the owner's own click wins until Overseer next acts.
@@ -102,12 +102,14 @@ const { Session, makeRepo, latestVsix, delay, repoRoot, until } = require('./har
     const keyboardKept = view => view.typing === true && view.draft === 'and then' && view.focused === 'Overseer';
 
     // ---------- 1. Off: nothing on screen changes, with the Agent view empty and with an agent shown.
-    const neighbours = await chat.eval(`(() => { const box = id => document.querySelector(id).getBoundingClientRect(); const e = box(${JSON.stringify(eye)}), p = box('#composer-permission');
-      const b = document.querySelector(${JSON.stringify(eye)});
-      return { pressed: b.getAttribute('aria-pressed'), name: b.getAttribute('aria-label'), tip: b.title, visible: b.checkVisibility(), height: e.height, neighbour: p.height, sameRow: Math.abs(e.top - p.top) < 1, count: document.querySelectorAll('[aria-label="Follow Overseer\\'s agents"]').length }; })()`);
-    check('the eye is one toggle in the row of the chat\'s choices, named "Follow Overseer\'s agents", its neighbours\' size, off by default',
-      neighbours.pressed === 'false' && neighbours.name === 'Follow Overseer\'s agents' && neighbours.tip === 'Follow Overseer\'s agents' && neighbours.visible && neighbours.count === 1
-        && neighbours.height === neighbours.neighbour && neighbours.sameRow && stored()[SETTING] === undefined, neighbours);
+    const neighbours = await chat.eval(`(() => { const box = el => el.getBoundingClientRect(); const b = document.querySelector(${JSON.stringify(eye)}), more = document.querySelector('.composer-row [data-action="composer-more"]');
+      const e = box(b), m = box(more), field = box(b.closest('.composer'));
+      return { pressed: b.getAttribute('aria-pressed'), name: b.getAttribute('aria-label'), tip: b.title, visible: b.checkVisibility(), inBox: !!b.closest('.composer-row') && !b.closest('.composer-choices'), next: b.nextElementSibling === more,
+        size: [e.width, e.height], neighbour: [m.width, m.height], middle: Math.abs((e.top + e.bottom) / 2 - (m.top + m.bottom) / 2), inside: e.left >= field.left && e.right <= field.right && e.top >= field.top && e.bottom <= field.bottom,
+        count: document.querySelectorAll('[aria-label="Follow Overseer\\'s agents"]').length }; })()`);
+    check('the eye is one toggle inside the message box, just left of "…", named "Follow Overseer\'s agents", its neighbours\' size, off by default',
+      neighbours.pressed === 'false' && neighbours.name === 'Follow Overseer\'s agents' && neighbours.tip === 'Follow Overseer\'s agents' && neighbours.visible && neighbours.count === 1 && neighbours.inBox && neighbours.next
+        && neighbours.size.join() === neighbours.neighbour.join() && neighbours.middle < 1 && neighbours.inside && stored()[SETTING] === undefined, neighbours);
 
     const emptyBefore = { pieces: await pieces(), agent: await agentTabs(), selected: await selectedRow() };
     const first = await overseerStarts('write the release notes');
