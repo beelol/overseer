@@ -7,7 +7,8 @@ const { handleRunMessage, changesFetcher } = require('./run-actions');
 const { page, localRoots } = require('./webview-html');
 const Plain = require('../media/plain-words.js');
 
-const escapeHtml = value => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// What the chat of an agent whose folder was deleted may still do: read, and Remove agent.
+const READS = new Set(['ready', 'ownerInput', 'raw', 'copy', 'openExternal', 'openEdit', 'removeAgent']);
 
 class OutputPanels {
   constructor(context, client, model) {
@@ -27,7 +28,7 @@ class OutputPanels {
     const msg = runMessage(this.model, runId, this.steering);
     if (!msg) return;
     entry.feed.refreshDescendants();
-    // The Agent view keeps its own title when it shows the chat under a banner.
+    // The Agent view keeps its own title when it shows the chat of an agent whose folder was deleted.
     if (!entry.keepsTitle) entry.panel.title = msg.run.title.slice(0, 40) || 'Agent';
 
     const text = JSON.stringify(msg);
@@ -105,10 +106,10 @@ class OutputPanels {
     };
   }
 
-  /** The agent's chat in `panel`, under `banner` when given. The entry's dispose() takes the chat out again. */
-  async attach(runId, panel, { banner } = {}) {
+  /** The agent's chat in `panel`, read-only when its folder was deleted. The entry's dispose() takes the chat out again. */
+  async attach(runId, panel, { folderDeleted = false } = {}) {
     const feed = new RunFeed(this.client, this.model, m => panel.webview.postMessage(m), { thread: true });
-    const entry = { panel, feed, keepsTitle: !!banner };
+    const entry = { panel, feed, keepsTitle: folderDeleted, folderDeleted };
     this.panels.set(runId, entry);
     // A panel view (Talk to Overseer) has no tab icon.
     if (!('onDidChangeVisibility' in panel)) panel.iconPath = vscode.Uri.joinPath(this.context.extensionUri, 'media', 'overseer-logo.png');
@@ -116,14 +117,14 @@ class OutputPanels {
     const closed = panel.onDidDispose(() => entry.dispose());
     entry.dispose = () => { feed.dispose(); messages?.dispose?.(); closed?.dispose?.(); if (this.panels.get(runId) === entry) this.panels.delete(runId); };
     panel.webview.options = { enableScripts: true, localResourceRoots: localRoots(this.context.extensionUri) };
-    const words = banner ? `<div class="agent-banner" role="status">${escapeHtml(banner)}</div>` : '';
     panel.webview.html = page(panel.webview, this.context.extensionUri, { title: 'Agent', chat: true, js: ['run-panel.js'], css: ['run-panel.css'],
-      body: `${words}<main id="app"></main>`, bodyAttrs: `data-run-id="${runId.replace(/[^A-Za-z0-9_-]/g, '')}"${banner ? ' data-agent-banner="1"' : ''}` });
+      body: '<main id="app"></main>', bodyAttrs: `data-run-id="${runId.replace(/[^A-Za-z0-9_-]/g, '')}"${folderDeleted ? ' data-folder-deleted="1"' : ''}` });
     return entry;
   }
 
   async receive(runId, message) {
     if (message?.type === 'ownerInput') { this.onOwnerInput?.(message.at); return; }
+    if (this.panels.get(runId)?.folderDeleted && !READS.has(message?.type)) { this.client.log?.(`agent chat: ${message?.type} refused, the agent's folder was deleted`); return; }
     // Hooks for Talk to Overseer (AC-107): a proposal answered in its chat, and its messages wrapped with the agents' state.
     if (this.onMessage && await this.onMessage(runId, message)) return;
     if (this.transform) message = this.transform(runId, message);

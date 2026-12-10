@@ -50,7 +50,7 @@ test('a sentence written for the owner is kept; our own sentence is kept exactly
   assert.equal(P.failure(daemon('failed', 'Sign in to ChatGPT Work first.')), 'Sign in to ChatGPT Work first.');
   assert.equal(P.failure(daemon('gh_missing', 'Install the GitHub CLI to open pull requests.')), 'Install the GitHub CLI to open pull requests.');
   assert.equal(P.failure(new Error('This goal is no longer waiting for your answer.')), 'This goal is no longer waiting for your answer.');
-  const own = Object.assign(new Error('folder missing r-198adab9b2b0'), { plain: 'This agent\'s folder is missing, so its files cannot be shown. Its chat is still here.' });
+  const own = Object.assign(new Error('folder missing r-198adab9b2b0'), { plain: 'Its folder was deleted' });
   assert.equal(P.failure(own), own.plain);
   assert.equal(P.failure('the worktree has uncommitted changes'), 'The worktree has uncommitted changes');
 });

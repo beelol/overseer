@@ -166,6 +166,7 @@
      * on (a new turn, or a continuation elsewhere).
      */
     renderError(card) {
+      if (this.readOnly) card.closed = true;
       const e = card.el;
       const words = window.AccountGroupsText;
       const style = document.body && document.body.dataset.accountsTree === 'full' ? 'full' : 'short';
@@ -365,6 +366,9 @@
       this.renderError(card);
     }
 
+    /** An agent whose folder was deleted: its history only, with nothing that sends it a turn. */
+    get readOnly() { return !!this.opts.readOnly?.(); }
+
     /** G4: whether your messages offer Rewind to here and Fork from here (the chat says, per agent). */
     set turnActions(on) { this.root.classList.toggle('no-turn-actions', !on); }
 
@@ -438,7 +442,7 @@
         box.append(p);
         // An earlier run's turn in this thread (a move to or from a local model, run-feed.js) has
         // no Rewind or Fork: those act on this run's own turns.
-        if (!implicit && t.id && !this.opts.compact && !fromOverseer && !(ev && ev.payload && (ev.payload.copied || ev.payload.earlier_run))) box.append(this.turnActionsFor(t));
+        if (!implicit && t.id && !this.opts.compact && !fromOverseer && !this.readOnly && !(ev && ev.payload && (ev.payload.copied || ev.payload.earlier_run))) box.append(this.turnActionsFor(t));
       }
       box.append(body, foot);
       this.list.append(box);
@@ -841,7 +845,7 @@
           for (const text of (p.messages || [])) {
             const again = el('button', 'link account-resend', 'Send again'); again.type = 'button'; again.title = text;
             again.addEventListener('click', () => { again.disabled = true; this.opts.post({ type: 'followUp', text }); });
-            const row = el('div', 'account-unsent'); row.append(el('span', 'ellipsis', window.OverseerPlain ? window.OverseerPlain.turnPrompt(text) : text), again);
+            const row = el('div', 'account-unsent'); row.append(el('span', 'ellipsis', window.OverseerPlain ? window.OverseerPlain.turnPrompt(text) : text), ...(this.readOnly ? [] : [again]));
             s.append(row);
           }
           this.container(ev).append(s);
@@ -895,7 +899,7 @@
           // message). Only the latest turn has it; a new turn or the retry itself takes it away.
           this.dropRetry();
           // Not a refused one: sent again, it is refused again.
-          if (!refused && !p.ok && !stopped && !(this.limitCard && !this.limitCard.closed)) {
+          if (!refused && !p.ok && !stopped && !this.readOnly && !(this.limitCard && !this.limitCard.closed)) {
             const retry = el('button', 'link turn-retry', 'Retry'); retry.type = 'button'; retry.dataset.action = 'retry-turn';
             retry.title = 'Send this turn again'; retry.setAttribute('aria-label', 'Retry: send this turn again');
             retry.addEventListener('click', () => { retry.disabled = true; this.opts.post({ type: 'retryTurn' }); });
@@ -954,7 +958,7 @@
             row.append(retry); c.append(row);
           }
           // An agent's own question, relayed: one button per option; free text goes in the composer.
-          if (k.kind === 'needs' && k.need === 'question' && k.state === 'asked' && (k.questions || []).length === 1) {
+          if (k.kind === 'needs' && k.need === 'question' && k.state === 'asked' && !this.readOnly && (k.questions || []).length === 1) {
             h.querySelector('.card-text').textContent = String(m.text || '').split('\n')[0];
             const row = el('div', 'question-options'); row.setAttribute('role', 'group');
             (k.questions[0].options || []).forEach((o, i) => {

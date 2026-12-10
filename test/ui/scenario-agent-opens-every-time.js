@@ -3,8 +3,9 @@
 //   1. A click shows the Agent's view; after its view was closed, the next click shows it again.
 //   2. Two quick clicks on different agents end on the second, even while the first is still opening.
 //   3. An agent whose files cannot be read shows its title and a plain sentence: no empty slot, no toast.
-//      One whose folder was deleted opens its own chat with its history, under plain words: no toast,
-//      no "not ready yet", and its grid tile says the same instead of staying busy.
+//      One whose folder was deleted opens its own chat with its history, read-only: one line and
+//      Remove agent in place of the reply box, no toast, no "not ready yet", and a turn to it is
+//      refused. Its grid tile says the same line with Remove agent; Remove agent archives it.
 //   4. Go Back, Go Forward and Reopen Closed Editor leave the pieces as they are.
 //   5. An agent Overseer starts leaves the shown agent and the keyboard where they are.
 //   6. Overseer chat and an Agent view open independently, ten times in a row, and after either was closed.
@@ -116,17 +117,21 @@ const { Session, makeRepo, latestVsix, delay, repoRoot, until } = require('./har
     check('an agent whose files cannot be read shows its title and a plain sentence: no empty slot, no toast, no error text',
       unread.labels.join() === 'Agent: Tax tables' && !unread.anchor && /files could not be read/.test(problemText) && !/Error|ENOENT|\bat \w+ \(|\/private\//.test(problemText) && unread.toasts.length === 0, unread);
 
-    // An agent whose folder was deleted opens its own chat, under plain words.
+    // An agent whose folder was deleted opens its own chat, read-only.
     await s.clickAgentRow('Price rounding', { settle: 0 });
-    const gone = await cdp.webview(`document.body.dataset.agentBanner === '1' && document.body.dataset.runId === ${JSON.stringify(rounding)} && !!document.querySelector('textarea')`, 20000);
+    const gone = await cdp.webview(`document.body.dataset.folderDeleted === '1' && document.body.dataset.runId === ${JSON.stringify(rounding)} && !!document.getElementById('remove-agent')`, 20000);
     await gone.waitFor(`/Round every price/.test(document.body.innerText)`, 15000).catch(() => {});
     await delay(800);
     await s.screenshot('folder-missing');
     const said = { labels: await agentTabs(), anchor: await emptyAnchor(), selected: await selectedRow(), toasts: await toasts(),
-      ...(await gone.eval(`({ banner: document.querySelector('.agent-banner').textContent, history: /Round every price/.test(document.body.innerText), box: !!document.querySelector('textarea').checkVisibility(), words: document.body.innerText.slice(0, 600) })`)) };
-    check('an agent whose folder was deleted opens its own chat with its history and its box, under plain words: no toast, no "not ready yet", no error text',
-      said.labels.join() === 'Agent: Price rounding' && !said.anchor && said.selected.join() === 'Price rounding' && /folder is missing/.test(said.banner) && said.history && said.box
-        && !/not ready|Try again|Error|ENOENT|\bat \w+ \(|\/private\//.test(said.banner) && !/worktree is not ready/.test(said.words) && said.toasts.length === 0, said);
+      ...(await gone.eval(`({ line: document.getElementById('folder-deleted').firstChild.textContent, remove: document.getElementById('remove-agent').checkVisibility() && document.getElementById('remove-agent').textContent,
+        history: /Round every price/.test(document.body.innerText), box: !!document.querySelector('textarea'), retry: !!document.querySelector('.turn-retry, .msg-actions, #more'), words: document.body.innerText })`)) };
+    let refused = '';
+    try { s.ctl('run.follow_up', { run_id: rounding, prompt: 'and the dollars' }); } catch (error) { refused = error.message; }
+    check('an agent whose folder was deleted opens its own chat with its history, read-only: one line and Remove agent, no toast, no "not ready yet", no error text',
+      said.labels.join() === 'Agent: Price rounding' && !said.anchor && said.selected.join() === 'Price rounding' && said.line === 'Its folder was deleted' && said.remove === 'Remove agent'
+        && said.history && !said.box && !said.retry && said.words.split('Its folder was deleted').length === 2 && !/folder is missing|worktree is not ready|ENOENT|\/private\//.test(said.words) && said.toasts.length === 0, said);
+    check('a turn to it is refused by the daemon', /folder was deleted/.test(refused), refused);
 
     await s.clickAgentRow('Refund emails', { settle: 0 });
     await s.agentView(emails);
@@ -216,14 +221,20 @@ const { Session, makeRepo, latestVsix, delay, repoRoot, until } = require('./har
     const reopened = { agent: await agentTabs(), overseer: (await tabs()).filter(t => t.label === 'Overseer').length, anchor: await emptyAnchor() };
     check('after Overseer chat was closed, it opens again and the Agent view stays', reopened.agent.join() === 'Agent: Checkout totals' && reopened.overseer === 1 && !reopened.anchor, reopened);
 
-    // ---------- 7. The grid's tile of the agent whose folder is gone says the same, and is not busy.
+    // ---------- 7. The grid's tile of the agent whose folder is gone says the same with Remove agent, and is not busy.
     await s.showGridFrom(chat);
     const grid = await s.editorView(`document.body.dataset.gridOnly === '1' && document.body.dataset.mode === 'grid'`);
     const tileOf = `document.querySelector('.agent-grid-tile[data-run=${JSON.stringify(rounding)}]')`;
     await grid.waitFor(`${tileOf}?.dataset.problem === 'plain'`, 30000).catch(() => {});
-    const tile = await grid.eval(`(() => { const t = ${tileOf}; return t ? { busy: t.getAttribute('aria-busy'), problem: t.dataset.problem, text: t.innerText } : null; })()`);
+    const tile = await grid.eval(`(() => { const t = ${tileOf}; return t ? { busy: t.getAttribute('aria-busy'), problem: t.dataset.problem, text: t.innerText, buttons: [...t.querySelectorAll('button')].filter(b => b.checkVisibility() && b.textContent).map(b => b.textContent) } : null; })()`);
     await s.screenshot('grid-folder-missing');
-    check('its grid tile says the folder is missing in plain words and is not busy', tile?.busy === 'false' && tile.problem === 'plain' && /folder is missing/.test(tile.text) && !/Agent unavailable|not ready/.test(tile.text) && (await toasts()).length === 0, tile);
+    check('its grid tile says the same line with Remove agent, and is not busy', tile?.busy === 'false' && tile.problem === 'plain' && /Its folder was deleted/.test(tile.text) && tile.buttons.includes('Remove agent')
+      && !tile.buttons.includes('Open chat') && !tile.buttons.includes('Retry') && !/Agent unavailable|not ready|folder is missing/.test(tile.text) && (await toasts()).length === 0, tile);
+    await grid.eval(`[...${tileOf}.querySelectorAll('button')].find(b => b.textContent === 'Remove agent').click()`);
+    const removed = await until(() => state(), st => !!st.tasks.find(t => t.id === runOf(rounding).task_id)?.archived_ms, 15000, 200).then(() => true, () => false);
+    await grid.waitFor(`!${tileOf}`, 10000).catch(() => {});
+    const gonePicked = { archived: removed, tile: await grid.eval(`!!${tileOf}`), agent: await agentTabs() };
+    check('Remove agent archives it, as the agents list does, and its tile leaves the grid', gonePicked.archived && !gonePicked.tile && !gonePicked.agent.includes('Agent: Price rounding'), gonePicked);
 
     check('no renderer exceptions', cdp.errors.length === 0, cdp.errors);
     for (const id of working) { try { s.ctl('run.interrupt', { run_id: id }); } catch { /* already ended */ } }

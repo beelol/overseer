@@ -9,6 +9,7 @@
   let chat;
   const persist = () => chat && vscode.setState({ runId, ...chat.state() });
   chat = new window.OverseerChat(app, { post: m => vscode.postMessage(m), mode: 'panel', onState: persist });
+  if (document.body.dataset.folderDeleted) chat.folderDeleted();
   chat.reset(runId);
   if (same && saved.draft) { chat.prompt.value = saved.draft; chat.grow(); }
   if (same && saved.view === 'log') chat.show('log');

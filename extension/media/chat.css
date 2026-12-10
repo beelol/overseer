@@ -247,6 +247,8 @@ pre.code.error { color: var(--ov-failed); }
 .composer.inline .composer-row { flex: none; }
 .composer .send { width: 30px; height: 30px; }
 .composer .send .codicon { font-size: 16px; }
+/* An agent whose folder was deleted: one line and Remove agent in place of the reply box. */
+.folder-deleted-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--ov-space-3); padding: var(--ov-space-2) 4px; color: var(--ov-waiting); font-size: var(--ov-font-sm); }
 .composer-note { font-size: var(--ov-font-sm); color: var(--ov-muted); padding: 0 4px; }
 .composer-note:empty { display: none; }
 .composer-note.error { color: var(--ov-failed); }

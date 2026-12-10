@@ -284,10 +284,10 @@ async function activate(context) {
   review.head = head;
   // Optional conversation is a tab of this agent's Agent view, never Overseer's chat.
   review.chatChannel = (runId, post) => outputs.bindEmbedded(runId, post);
-  // An agent whose folder is gone: its own chat in the Agent view, under the words that say so.
-  review.chatInstead = (runId, panel, banner) => {
+  // An agent whose folder was deleted: its own chat in the Agent view, read-only.
+  review.chatInstead = (runId, panel) => {
     let entry, closed = false;
-    outputs.attach(runId, panel, { banner }).then(value => { entry = value; if (closed) entry.dispose(); }, error => say('agent chat: ' + error.message));
+    outputs.attach(runId, panel, { folderDeleted: true }).then(value => { entry = value; if (closed) entry.dispose(); }, error => say('agent chat: ' + error.message));
     return { dispose() { closed = true; entry?.dispose(); } };
   };
   review.onOwnerInput = outputs.onOwnerInput = at => ownerMoved(at);

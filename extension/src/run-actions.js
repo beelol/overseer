@@ -354,6 +354,7 @@ async function handleRunMessage({ client, model, steering }, runId, message, rep
     case 'cleanup': await vscode.commands.executeCommand('overseer.cleanupWorkspace', runId); return true;
     case 'openPanel': await vscode.commands.executeCommand('overseer.showOutput', runId); return true;
     case 'archive': await client.request('task.archive', { task_id: String(message.taskId), archived: message.archived !== false }); await model.refresh(); return true;
+    case 'removeAgent': await removeAgent(model, runId); return true;
     case 'copy': await vscode.env.clipboard.writeText(String(message.text || '')); return true;
     case 'openExternal': {
       const url = String(message.url || '');
@@ -375,4 +376,11 @@ function changesFetcher(client) {
   };
 }
 
-module.exports = { handleRunMessage, switchAccount, changesFetcher, Steering, rewindWords };
+/** Remove agent (its folder was deleted): the agents list's own Archive, never Restore for one already archived. */
+async function removeAgent(model, runId) {
+  const run = model.run(runId);
+  const task = run && model.task((model.rootRun?.(run) || run).task_id);
+  if (task && !task.archived_ms) await vscode.commands.executeCommand('overseer.archiveAgent', runId);
+}
+
+module.exports = { handleRunMessage, switchAccount, changesFetcher, Steering, rewindWords, removeAgent };

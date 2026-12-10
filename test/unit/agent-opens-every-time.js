@@ -201,22 +201,22 @@ async function cannotOpenIsSaidInPlainWords(worktree) {
   broken.manager.closeShells();
 }
 
-/** An agent whose folder was deleted opens its own chat, under plain words: never "not ready yet". */
+/** An agent whose folder was deleted opens its own chat, read-only: never "not ready yet". */
 async function folderGoneShowsTheAgentsChat(worktree) {
   const gone = path.join(worktree, 'deleted');
   for (const [status, native] of [['completed', undefined], ['running', 'session-1'], ['waiting_for_user', 'session-1']]) {
     const r = review({ worktree: gone, status });
     r.review.model.run = id => ({ id, title: 'Checkout totals', status, workspace_id: 'w', harness: 'generic', native_id: native });
     const chats = [];
-    r.review.chatInstead = (runId, panel, words) => { const chat = { runId, panel, words, disposed: false, dispose() { chat.disposed = true; } }; chats.push(chat); return chat; };
+    r.review.chatInstead = (runId, panel) => { const chat = { runId, panel, disposed: false, dispose() { chat.disposed = true; } }; chats.push(chat); return chat; };
     looks.delete(gone);
     const view = await r.review.present('totals', { viewColumn: 1 });
     const error = await view.loaded.catch(value => value);
     assert.strictEqual(looks.get(gone), 1, `${status}: said at once, with no wait for a folder that is gone`);
-    assert.strictEqual(error.plain, 'This agent\'s folder is missing, so its files cannot be shown. Its chat is still here.');
+    assert.strictEqual(error.plain, 'Its folder was deleted');
     assert.doesNotMatch(error.plain, /not ready|Try again/);
     assert.strictEqual(chats.length, 1, 'its own chat takes the Agent view');
-    assert.deepStrictEqual([chats[0].runId, chats[0].panel, chats[0].words], ['totals', view.panel, error.plain]);
+    assert.deepStrictEqual([chats[0].runId, chats[0].panel], ['totals', view.panel]);
     assert.strictEqual(r.manager.viewFor('totals'), view.panel, 'the view on screen is this agent\'s');
     assert.strictEqual(view.panel.disposed, false);
 
@@ -241,8 +241,8 @@ async function folderGoneShowsTheAgentsChat(worktree) {
   // With no chat to put there (a view outside the app's layout), the words themselves.
   const bare = review({ worktree: gone });
   const view = await bare.review.present('totals', { viewColumn: 1 });
-  await assert.rejects(view.loaded, /folder is missing/);
-  assert.match(view.panel.webview.html, /<h1>Checkout totals<\/h1><p>This agent&#39;s folder is missing, so its files cannot be shown\. Its chat is still here\.<\/p>/);
+  await assert.rejects(view.loaded, /Its folder was deleted/);
+  assert.match(view.panel.webview.html, /<h1>Checkout totals<\/h1><p>Its folder was deleted<\/p>/);
   bare.manager.closeShells();
 }
 

@@ -33,7 +33,7 @@
       this.stopBtn = ui.iconButton('debug-stop', 'Stop', { action: 'interrupt', shortcut: '⌘.' }); this.stopBtn.id = 'interrupt';
       this.moreBtn = ui.iconButton('ellipsis', 'More actions', { action: 'more' }); this.moreBtn.id = 'more'; this.moreBtn.setAttribute('aria-haspopup', 'menu');
       // No "Where am I" pin (AC-66): Overseer › Jump To and ⌥⌘M go to each piece.
-      actions.append(this.stopBtn, this.reviewBtn, this.moreBtn);
+      actions.append(this.stopBtn, this.reviewBtn, this.moreBtn); this.actionsEl = actions;
       // AC-264: the Overseer view shows an agent's chat in place of home; back returns to Overseer.
       this.backBtn = ui.iconButton('arrow-left', 'Back to Overseer', { action: 'back', shortcut: '⌥⌘U' }); this.backBtn.id = 'back-to-overseer';
       if (this.opts.mode !== 'dashboard') this.backBtn.hidden = true;
@@ -69,7 +69,7 @@
       this.slash = window.OverseerSlash.create(this.prompt, { idPrefix: this.opts.idPrefix || '', harness: () => this.msg?.run.harness, runId: () => this.runId, post: m => this.post(m) });
       this.contextEl = el('span', 'meta-item context-meter'); this.contextEl.id = this.elementId('context-meter'); this.contextEl.hidden = true;
       this.why = el('div', 'composer-note'); this.why.id = 'send-why';
-      inner.append(this.permBar, this.landBar, this.queuedEl, this.noticeEl, this.tray, composer, this.why);
+      inner.append(this.permBar, this.landBar, this.queuedEl, this.noticeEl, this.tray, composer, this.why); this.bottomInner = inner;
       // The jump sits on top of the bottom area, whatever it holds (a permission, the land bar, a
       // queue), so it never covers their buttons.
       bottom.append(this.jump, inner);
@@ -135,6 +135,18 @@
     toBottom() { this.scroll.scrollTop = this.scroll.scrollHeight; this.lastTop = this.scroll.scrollTop; this.jump.hidden = true; }
     scheduleBottom() { if (!this.stick || this.queued) return; this.queued = true; requestAnimationFrame(() => { this.queued = false; if (this.stick) this.toBottom(); }); }
 
+    /** Its folder was deleted: its history only, and one line with Remove agent in place of the reply box. */
+    folderDeleted() {
+      const words = window.OverseerPlain.FOLDER_DELETED;
+      this.deleted = true; this.root.classList.add('folder-deleted');
+      this.removeBtn = el('button', 'btn sm remove-agent', words.remove); this.removeBtn.type = 'button'; this.removeBtn.id = 'remove-agent';
+      this.removeBtn.addEventListener('click', () => this.post({ type: 'removeAgent' }));
+      const bar = el('div', 'folder-deleted-bar'); bar.id = 'folder-deleted'; bar.setAttribute('role', 'status');
+      bar.append(el('span', null, words.line), this.removeBtn);
+      this.bottomInner.replaceChildren(bar);
+      this.actionsEl.replaceChildren();
+    }
+
     /** Starts showing a run (clears the previous one). */
     reset(runId) {
       if (this.runId === runId) return;
@@ -142,7 +154,7 @@
       this.conversation?.dispose();
       this.runId = runId; this.all = []; this.labels = new Map(); this.logBuilt = false; this.stick = true; this.restored = false; this.recallAt = undefined;
       this.slash.reset(); this.contextSeq = 0; this.commandsSeq = 0; window.OverseerContextMeter.render(this.contextEl, undefined);
-      this.conversation = new window.OverseerConversation(this.convEl, { post: m => this.post(m) });
+      this.conversation = new window.OverseerConversation(this.convEl, { post: m => this.post(m), readOnly: () => !!this.deleted });
       this.logEl.replaceChildren(); this.rawEl.hidden = true; this.details.hidden = true;
       this.prompt.value = this.drafts.get(runId) || ''; this.grow();
       this.permBar.hidden = true; this.noticeEl.textContent = '';
@@ -198,6 +210,7 @@
       this.metaEl.replaceChildren(...items.flatMap((x, i) => (i ? [el('span', 'sep', '·'), x] : [x])), this.contextEl);
       if ((run.plain_reason || run.exit_reason) && /failed|interrupted|disconnected/.test(run.status)) this.metaEl.title = run.plain_reason || (window.OverseerPlain ? window.OverseerPlain.plain(run.exit_reason, 400) : run.exit_reason); else this.metaEl.removeAttribute('title');
 
+      if (this.removeBtn) this.removeBtn.hidden = !!msg.archived;
       this.canStop = !child && !!msg.active && !!msg.interruptSupported && !!msg.trusted;
       this.stopBtn.hidden = !this.canStop;
       const worktree = msg.workspace && msg.workspace.kind === 'worktree';

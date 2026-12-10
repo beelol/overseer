@@ -4,7 +4,7 @@
 // window. Restored after reloads by a webview serializer.
 const vscode = require('vscode');
 const { RunFeed, runMessage } = require('./run-feed');
-const { handleRunMessage, changesFetcher } = require('./run-actions');
+const { handleRunMessage, changesFetcher, removeAgent } = require('./run-actions');
 const { page, localRoots } = require('./webview-html');
 const { ACTIVE, accountLabel, accountShort } = require('./views');
 const { resolveOverseerAccount } = require('./overseer-account');
@@ -20,7 +20,7 @@ const { center: noticeCenter } = require('./notice-center');
 const NEEDS_TRUST = new Set([
   'overseerSend', 'overseerAccount', 'overseerEffort', 'overseerAnswer', 'answerQuestion', 'goalNeedAnswer', 'conflictAction',
   'overseerStop', 'overseerPermission', 'overseerRetry', 'overseerSignIn', 'overseerLevel', 'overseerChatTools', 'overseerFresh',
-  'overseerUndoStart', 'composerSendTo', 'composerDefaults', 'composerAddRepo', 'pin', 'archive',
+  'overseerUndoStart', 'composerSendTo', 'composerDefaults', 'composerAddRepo', 'pin', 'archive', 'removeAgent',
   'cleanupArchived', 'voiceMute', 'voiceToggle', 'voiceTarget', 'voiceCancel', 'voiceAnswer', 'voiceSet', 'voicePreview',
 ]);
 const restricted = () => vscode.workspace?.isTrusted === false;
@@ -487,6 +487,7 @@ class CommandCenter {
       }
       case 'pin': await this.handlers.setPinned(m.runId, !!m.on); await this.push(); return;
       case 'archive': await this.client.request('task.archive', { task_id: String(m.taskId), archived: m.archived !== false }); await this.model.refresh(); return;
+      case 'removeAgent': await removeAgent(this.model, String(m.runId || '')); return;
       case 'search': post({ type: 'searchHits', q: m.q, taskIds: await this.handlers.search(String(m.q || '')) }); return;
       // Only named actions with checked arguments (AC-333), never an arbitrary command id.
       case 'command': { const { command, args } = webviewCommand(m, { trusted: !restricted() }); await vscode.commands.executeCommand(command, ...args); return; }

@@ -57,8 +57,11 @@
     return t.length > max ? t.slice(0, max - 1).trimEnd() + '…' : t;
   }
 
+  // An agent whose folder was deleted: its chat and its grid tile say this, with this button.
+  const FOLDER_DELETED = Object.freeze({ line: 'Its folder was deleted', remove: 'Remove agent' });
   // A failure's typed code in the owner's words: the daemon's (server.rs ProtoError) and the client's own.
   const FAILURES = {
+    agent_folder_deleted: FOLDER_DELETED.line,
     unavailable: 'Overseer could not read or save its own data just now. Try again in a moment.',
     DAEMON_DISCONNECTED: 'Overseer is reconnecting to its agents. Try again in a moment.',
     unknown_run: 'That agent is no longer in Overseer.',
@@ -147,5 +150,5 @@
     return text.replace(/, and as commit ([0-9a-f]{7,40}) on branch overseer\/share\/sh-[0-9a-f]+ \(git show \1\)(?=:\n)/, '');
   }
 
-  return { turnPrompt, preface, note, queued, forOwner, plain, why, failure, FAILURES, states, requests, harness, tool, answeredBy, HARNESS, TOKENS };
+  return { turnPrompt, preface, note, queued, forOwner, plain, why, failure, FAILURES, FOLDER_DELETED, states, requests, harness, tool, answeredBy, HARNESS, TOKENS };
 });

@@ -35,7 +35,6 @@ function gitShow(root, spec) {
 }
 
 const WORKTREE_NOT_READY = 'The agent\'s worktree is not ready yet. Try again in a moment.';
-const FOLDER_MISSING = 'This agent\'s folder is missing, so its files cannot be shown. Its chat is still here.';
 /** What an Agent view says when it could not open: our own sentence as it is, anything else in general words. */
 const plainProblem = error => error?.plain || 'This agent\'s files could not be read. Click the agent again to try once more.';
 
@@ -459,11 +458,11 @@ class Review {
     return this.manager.open(target, { reveal: false, preserveFocus, viewColumn: column });
   }
 
-  /** The opening view says why. An agent whose folder is gone shows its own chat under those words. */
+  /** The opening view says why. An agent whose folder was deleted shows its own chat, read-only. */
   cannotLoad(run, opening, error) {
     if (!opening) return;
     if (!error.folderMissing || !this.chatInstead) { this.manager.shellPage(opening, plainProblem(error)); return; }
-    if (!opening.chat) opening.chat = this.chatInstead(run.id, opening.panel, error.plain);
+    if (!opening.chat) opening.chat = this.chatInstead(run.id, opening.panel);
   }
 
   /** What the Agent view shows: its repository and its comparison, read side by side. */
@@ -479,7 +478,7 @@ class Review {
     const wait = working && !run.native_id ? 15000 : 0;
     if (!(await this.waitForWorkspace(ws.path, wait, closed))) {
       if (closed()) return undefined;
-      const words = launching ? WORKTREE_NOT_READY : FOLDER_MISSING;
+      const words = launching ? WORKTREE_NOT_READY : Plain.FOLDER_DELETED.line;
       throw Object.assign(new Error(words), { plain: words, folderMissing: !launching });
     }
 
