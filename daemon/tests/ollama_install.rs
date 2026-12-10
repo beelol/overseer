@@ -95,7 +95,7 @@ fn ac90_nothing_is_installed_or_started_unless_allowed() {
     // Installed by the user but not running, and still not allowed: it is not started either.
     std::fs::create_dir_all(m.program.parent().unwrap()).unwrap();
     std::fs::copy(repo_root().join("fixtures/fake-harness/ollama-fixture.js"), &m.program).unwrap();
-    assert!(m.status()["ollama"]["detail"].as_str().unwrap().starts_with("Ollama is installed but not running"));
+    assert_eq!(m.status()["ollama"]["detail"], "Ollama is installed but not running");
     let c = m.d.call("task.create", json!({"repo": repo, "harness": "opencode-serve", "prompt": "write x.txt x", "permission_mode": "auto"}));
     assert!(c["launch_error"].as_str().unwrap().starts_with("Ollama is installed but not running"), "{c}");
     assert!(lines(&m.w.file("serve.log")).is_empty() && !m.answers(), "and nothing was started");

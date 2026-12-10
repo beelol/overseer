@@ -189,7 +189,7 @@ fn ac85_inventory_reports_the_machine_and_ollama_without_guessing() {
     let stopped = World::new().start(&no_ollama(), &[("OVERSEER_OLLAMA_CANDIDATES", "/bin/sh")]);
     let inv = stopped.call("local.inventory", json!({}));
     assert_eq!((inv["ollama"]["installed"].as_str(), inv["ollama"]["running"].clone(), inv["ollama"]["version"].clone()), (Some("/bin/sh"), json!(false), Value::Null));
-    assert!(inv["ollama"]["detail"].as_str().unwrap().starts_with("Ollama is installed but not running"));
+    assert_eq!(inv["ollama"]["detail"], "Ollama is installed but not running", "plain words, the raw error only in the log");
     assert_eq!((inv["models"].clone(), inv["loaded"].clone()), (json!([]), json!([])));
     let absent = World::new().start(&no_ollama(), &[]);
     let inv = absent.call("local.inventory", json!({}));
