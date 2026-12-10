@@ -169,6 +169,15 @@ try {
     'Add group',
   ], 'the side bar: every group and account with its checkbox, no "on"/"off" words');
   assert.ok(side.querySelector('.atree-row[data-row="profile:p-b"]').draggable, 'an account drags to another group');
+  // An account in a group that is off is never read: it says only why, never "Not signed in".
+  for (const unread of [undefined, { installed: true, logged_in: false }]) {
+    if (unread) model.profileStatus.set('p-a', unread); else model.profileStatus.delete('p-a');
+    const offSide = doc.createElement('div'); doc.body.append(offSide);
+    window.OverseerAccountTree.render(offSide, new AccountsProvider(model, undefined).rows(), { label: 'Accounts', onCheck: () => {}, onMenu: () => {} });
+    assert.ok(read(offSide).includes('    [x] Claude A | Work is off (dim)'), 'off group, unread: ' + read(offSide).join(' / '));
+    offSide.remove();
+  }
+  model.profileStatus.set('p-a', { installed: true, logged_in: true, identity: { plan: 'max' } });
   // Usage limits (AC-62): a short second line of chips under the name, only the windows the harness
   // reported (the readings as account.usage gives them from the recorded fixtures: Claude Code's
   // rate_limit_event in fixtures/recorded-accounts/personal-claude/claude/turn-1.jsonl line 3, Codex's

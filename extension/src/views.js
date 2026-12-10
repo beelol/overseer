@@ -1238,14 +1238,21 @@ class AccountsProvider {
       // and its logo dims. Off means no background reads either, so its status is not shown.
       // Off, or in a group that is off (AC-313, AC-324): its own checkbox, or its group's, says so,
       // and it dims; the tooltip says why. An account that is off is never read, so no status shows.
-      if (row.off) { item.description = own ? '' : GroupWords.accountDescription(item.description, row); item.iconPath = new vscode.ThemeIcon('circle-slash', new vscode.ThemeColor('disabledForeground')); item.tooltip.appendMarkdown(`\n\n${row.off === 'off' ? 'Turned off' : row.off}: it can't be used now.`); }
+      if (row.off) { item.description = own ? '' : GroupWords.accountDescription(st ? item.description : '', row); item.iconPath = new vscode.ThemeIcon('circle-slash', new vscode.ThemeColor('disabledForeground')); item.accessibilityInformation = { label: `${a.name}, ${row.off === 'off' ? 'turned off' : row.off}` }; item.tooltip.appendMarkdown(`\n\n${row.off === 'off' ? 'Turned off' : row.off}: it can't be used now.`); }
       if (waits) { item.description = `${item.description} · pick its group`; item.iconPath = new vscode.ThemeIcon('warning', new vscode.ThemeColor('list.warningForeground')); item.tooltip.appendMarkdown(`\n\n${waits}`); }
       else if ((a.duplicates || []).length) item.tooltip.appendMarkdown('\n\nThe same account is also listed as ' + a.duplicates.map(id => accounts.find(x => x.id === id)?.name || id).join(', ') + '.');
       // A signed-in account that is on shows its usage, or that its harness reported none; one that is off is never read.
       const shown = st?.logged_in && !row.off ? { usage: usage?.reported ? usage : { reported: false } } : {};
-      const tail = signingIn ? { plan: '', email: '' } : this.planAndEmail(p, a, st);
+      // Off is never read: only a sign-in already seen is shown, never "Not signed in".
+      const tail = signingIn ? { plan: '', email: '' } : row.off && !st?.logged_in ? this.storedPlanAndEmail(p, a) : this.planAndEmail(p, a, st);
       return { item, profile: p, account: a, inGroup, ...tail, ...shown, ...(install?.retry && !row.off ? { retryInstall: true } : {}) };
     }
+  }
+
+  /** The plan and email Overseer keeps for the account, with no sign-in state. */
+  storedPlanAndEmail(p, a) {
+    const shown = p.account || a.account || {};
+    return { plan: shown.plan || '', email: shown.email || '' };
   }
 
   /** An account row's plan chip and gray email: the plan and email the daemon
