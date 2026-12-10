@@ -58,6 +58,15 @@ Module._load = originalLoad;
 
     // The level's choice is still there, above it.
     assert.ok(w.OverseerComposerMore().some(item => item.id === 'home-level-steer'));
+    // Each hint shows whole on its own line, the Auto level's long one too.
+    const anchor = w.document.createElement('button'); w.document.body.append(anchor);
+    w.OverseerUI.menu(anchor, w.OverseerComposerMore(), { label: 'More options' });
+    for (const id of ['home-level-ask-first', 'home-level-steer', 'home-level-auto', 'home-chat-tools-full', 'home-chat-tools-restricted']) {
+      assert.ok(w.document.getElementById(id).classList.contains('menu-wrap'), id + ' wraps its hint');
+    }
+    w.OverseerUI.closeMenu();
+    const css = fs.readFileSync(path.resolve(__dirname, '../../extension/media/base.css'), 'utf8');
+    assert.match(css, /\.menu-item\.menu-wrap > \.menu-hint \{[^}]*white-space: normal;[^}]*overflow: visible;/, 'a wrapped hint is never cut');
     // The view's own observers finish before the window goes.
     await new Promise(resolve => setImmediate(resolve));
   } finally { w.close(); }
