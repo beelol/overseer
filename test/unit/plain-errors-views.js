@@ -56,7 +56,7 @@ test('the Accounts view says a failed action under its tree', () => {
 
 test('the host gives a grid tile plain words only', () => {
   const source = fs.readFileSync(path.join(__dirname, '../../extension/src/agent-grid-surfaces.js'), 'utf8');
-  assert.match(source, /post\('agentSurfaceError', \{ message: Plain\.failure\(error, 'This agent could not be shown\. Retry to open it again\.'\), plain: true \}\)/);
+  assert.match(source, /post\('agentSurfaceError', \{ message: Plain\.failure\(error, 'This agent could not be shown\. Retry to open it again\.'\), plain: true, \.\.\.\(error\.folderMissing \? \{ retry: false \} : \{\}\) \}\)/, 'a missing folder offers no Retry');
   assert.ok(!/agentSurfaceError[^\n]*error\.message/.test(source), 'never the error\'s own text');
 });
 

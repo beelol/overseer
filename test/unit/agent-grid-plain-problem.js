@@ -20,10 +20,13 @@ try {
   const detail = () => [...tile.querySelectorAll('*')].find(node => node.title === node.textContent && /folder|Agent unavailable|Claude Code/.test(node.textContent));
   assert.equal(tile.getAttribute('aria-busy'), 'true', 'busy while its view opens');
 
-  send({ type: 'agentSurfaceError', runId: 'r1', key: 'k1', message: MISSING, plain: true });
+  send({ type: 'agentSurfaceError', runId: 'r1', key: 'k1', message: MISSING, plain: true, retry: false });
   assert.equal(tile.getAttribute('aria-busy'), 'false', 'a tile that says why is not busy');
   assert.equal(tile.dataset.problem, 'plain');
   assert.equal(detail().textContent, MISSING, 'the plain words alone, with no "Agent unavailable"');
+  const button = words => [...tile.querySelectorAll('button')].find(b => b.textContent === words);
+  assert.ok(button('Retry').hidden, 'Retry cannot bring a missing folder back, so it is not offered');
+  assert.ok(!button('Open chat').hidden, 'its chat is, as in its own view');
 
   // The roster is drawn again: the tile still says it.
   send({ type: 'state', state: { ...roster, runs: [{ ...roster.runs[0], status: 'failed' }] } });
@@ -33,6 +36,7 @@ try {
   send({ type: 'agentSurfaceError', runId: 'r1', key: 'k2', message: 'Agent view did not finish loading. Retry to reopen it.' });
   assert.equal(tile.dataset.problem, 'error');
   assert.match(detail().textContent, /^Agent unavailable: Agent view did not finish loading/);
+  assert.ok(!button('Retry').hidden && button('Open chat').hidden, 'a view that may load next time offers Retry');
 
   // Its view opens: the tile reads as any other again.
   send({ type: 'agentSurfaceHTML', runId: 'r1', key: 'k3', html: '<p></p>' });
