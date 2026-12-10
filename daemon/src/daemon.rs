@@ -35,6 +35,8 @@ fn require_review_parent(store: &Store, parent_id: &str, generation: Option<i64>
     Ok(())
 }
 
+/// A turn for an agent whose folder was deleted (typed, so every surface says it the same way).
+pub const AGENT_FOLDER_DELETED: &str = "agent_folder_deleted";
 const MANUAL_POOL_CONFLICT: &str = "automatic account pool is in use; retry the manual turn after it settles";
 
 #[derive(Debug)]
@@ -2477,7 +2479,16 @@ impl Daemon {
         if ws.removed_ms.is_some() {
             bail!("workspace was removed");
         }
-        Ok(ws)
+        if follow_up { self.require_folder(ws) } else { Ok(ws) }
+    }
+
+    /// The agent's folder, found again when its project moved; refused when it was deleted.
+    fn require_folder(&self, ws: Workspace) -> Result<Workspace> {
+        if Path::new(&ws.path).is_dir() { return Ok(ws); }
+        self.reconcile_missing_projects()?;
+        let ws = self.workspace(&ws.id)?;
+        if Path::new(&ws.path).is_dir() { return Ok(ws); }
+        Err(crate::server::ProtoError::new(AGENT_FOLDER_DELETED, format!("this agent's folder was deleted ({})", ws.path)).into())
     }
 
     fn start_turn_internal(self: &Arc<Self>, run_id: &str, prompt: &str, follow_up: bool, opts: &TurnOpts, swarm_identity: Option<&SwarmLaunchIdentity<'_>>) -> Result<Turn> {
@@ -3432,6 +3443,7 @@ impl Daemon {
         if turn.status != "failed" {
             bail!("its last turn did not fail, so nothing is sent again");
         }
+        self.require_folder(self.workspace(&run.workspace_id)?)?;
         self.emit(Some(&run.task_id), Some(run_id), "turn_retry", "user", "exact", json!({"turn": turn.id, "by": "owner"}))?;
         // Retry is the owner's word that it should run: a Stop's pause no longer holds its queue.
         self.store.lock().unwrap().conn.execute("UPDATE queue_states SET paused=0 WHERE run_id=?1", [run_id])?;
