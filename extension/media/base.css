@@ -118,6 +118,10 @@ button.chip:hover:not(:disabled) { border-color: var(--ov-border-strong); backgr
 .atree-row.dim .atree-label, .atree-row.dim .atree-icon, .atree-row.dim .atree-desc { opacity: 0.55; }
 .atree-actions { display: none; margin-left: auto; padding-left: 4px; gap: 2px; flex: none; }
 .atree-row:hover .atree-actions, .atree-row:focus-within .atree-actions, .atree-row:focus .atree-actions { display: inline-flex; }
+/* A row whose buttons would cut its words (account-tree.js fitWords): the words go under the name. */
+.atree-row.atree-wrapped { flex-wrap: wrap; padding-bottom: 2px; }
+.atree-row.atree-wrapped > .atree-actions { order: 1; }
+.atree-row.atree-wrapped > .atree-desc { order: 2; flex: 1 1 100%; white-space: normal; }
 .atree-action { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: var(--ov-radius-control); color: var(--ov-muted); background: transparent; }
 .atree-action:hover, .atree-action:focus-visible { color: var(--ov-text); background: var(--ov-hover); outline: none; }
 .atree-popup { min-width: 280px; padding: 4px 0; }

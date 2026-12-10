@@ -205,8 +205,32 @@
     }
     if (tools.children.length) parts.push(tools);
     row.replaceChildren(...parts);
+    if (!fitted.has(row)) {
+      fitted.add(row);
+      for (const on of ['pointerenter', 'focusin']) row.addEventListener(on, () => fitWords(row));
+      for (const off of ['pointerleave', 'focusout']) row.addEventListener(off, () => unfitWords(row));
+    }
+    if (row.matches(':hover, :focus-within')) fitWords(row);
     row.title = r.title || (r.description ? `${r.label}: ${r.description}` : r.label);
     row.setAttribute('aria-label', [r.label, r.check ? (r.check.checked ? 'checked' : 'unchecked') : '', r.plan || '', r.description || '', usage, r.email || ''].filter(Boolean).join(', '));
+  }
+
+  // Pointing at a row draws its buttons: words they would cut go on a line under the name.
+  const fitted = new WeakSet();
+  function fitWords(row) {
+    const label = row.querySelector(':scope > .atree-label'), desc = row.querySelector(':scope > .atree-desc');
+    unfitWords(row);
+    if (!label || !desc || !row.querySelector(':scope > .atree-actions')) return;
+    const cut = e => e.scrollWidth > e.clientWidth;
+    if (!cut(label) && !cut(desc)) return;
+    row.classList.add('atree-wrapped');
+    desc.style.marginLeft = `${label.offsetLeft - (parseFloat(row.style.paddingLeft) || 0)}px`;
+  }
+  function unfitWords(row) {
+    if (!row.classList.contains('atree-wrapped')) return;
+    row.classList.remove('atree-wrapped');
+    const desc = row.querySelector(':scope > .atree-desc');
+    if (desc) desc.style.removeProperty('margin-left');
   }
 
   const redraw = (state, focusId) => render(state.root, state.rows, { ...state.opts, collapsed: state.collapsed, focusId });

@@ -197,6 +197,16 @@ try {
   assert.ok(rowOf('system-claude').querySelector('.atree-main > .atree-line > .plan-tag') && rowOf('system-claude').querySelector('.atree-main > .atree-line > .account-email'), 'the first line keeps the label, plan chip and email');
   assert.match(rowOf('p-c').getAttribute('aria-label'), /5 hours 100% used, week 41% used/);
   assert.ok(!/ · |free/i.test(rowOf('p-c').textContent + rowOf('p-g').textContent), 'no separator dots, no "free"');
+  // Pointing at a row draws its buttons; words they would cut go on a line under the name.
+  const narrow = doc.createElement('div'); doc.body.append(narrow);
+  window.OverseerAccountTree.render(narrow, [{ id: 'profile:o', kind: 'account', label: 'OpenCode', description: 'Could not be installed', icon: 'circle-slash', actions: [{ id: 'retry', label: 'Try again', icon: 'refresh' }] }], { label: 'Accounts', onAction: () => {} });
+  const tight = narrow.querySelector('.atree-row'), words = tight.querySelector('.atree-desc');
+  Object.defineProperty(words, 'scrollWidth', { value: 135 }); Object.defineProperty(words, 'clientWidth', { value: 40 });
+  Object.defineProperty(tight.querySelector('.atree-label'), 'offsetLeft', { value: 60 });
+  tight.dispatchEvent(new window.Event('pointerenter'));
+  assert.ok(tight.classList.contains('atree-wrapped') && words.style.marginLeft === '60px', 'cut words go under the name, lined up with it');
+  tight.dispatchEvent(new window.Event('pointerleave'));
+  assert.ok(!tight.classList.contains('atree-wrapped') && !words.style.marginLeft, 'and back on one line when the pointer leaves');
   console.log('the one accounts tree: the one-list picker and the side bar draw the same component PASS');
 } finally {
   dom.window.close();
