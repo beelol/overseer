@@ -42,7 +42,7 @@ class CommandCenter {
       if (!this.panel) return;
       // A pinned tool was installed (or could not be): the composer's agents follow.
       if (event.kind === 'harness_install') {
-        if (event.payload && (event.payload.installing || event.payload.installed || event.payload.failed)) this.pushComposerData().catch(error => this.handlers.log?.('home: ' + error.message));
+        if (event.payload && (event.payload.installing || event.payload.installed || event.payload.failed)) this.pushComposerData({ changed: true }).catch(error => this.handlers.log?.('home: ' + error.message));
         return;
       }
       // The permission mode is one, saved in the daemon (AC-328): a change made in any composer
@@ -72,7 +72,7 @@ class CommandCenter {
       }
     });
     const trust = vscode.workspace.onDidGrantWorkspaceTrust?.(() => {
-      this.pushComposerData().catch(error => this.handlers.log?.('home: ' + error.message));
+      this.pushComposerData({ changed: true }).catch(error => this.handlers.log?.('home: ' + error.message));
     });
     if (trust) context.subscriptions?.push(trust);
   }
@@ -95,11 +95,17 @@ class CommandCenter {
     this.panel?.webview.postMessage({ type: 'followOverseerAgents', on: on === true });
   }
 
-  pushComposerData() {
+  /** `changed`: the daemon's state changed, so a read already under way may be older; read again after it. */
+  pushComposerData({ changed = false } = {}) {
     const panel = this.panel;
     if (!panel) { this.composerWaitingPanel = undefined; return Promise.resolve(); }
     if (!this.client.connected) { this.composerWaitingPanel = panel; return Promise.resolve(); }
-    if (this.composerLoading?.panel === panel) return this.composerLoading.promise;
+    const current = this.composerLoading;
+    if (current?.panel === panel) {
+      if (!changed) return current.promise;
+      current.again ||= current.promise.catch(() => {}).then(() => this.pushComposerData());
+      return current.again;
+    }
     this.composerWaitingPanel = undefined;
     const loading = { panel };
     this.composerLoading = loading;

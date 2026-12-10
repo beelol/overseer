@@ -692,7 +692,7 @@ async function activate(context) {
   // add_repo action): the composer's repository list offers it now. The Hierarchy's folder comes
   // with the model's refresh on every event.
   client.on('event', event => {
-    if (event?.kind === 'repo_added' || (event?.kind === 'overseer_action' && event.payload?.action === 'add_repo')) center.pushComposerData().catch(e => say('repo added: ' + e.message));
+    if (event?.kind === 'repo_added' || (event?.kind === 'overseer_action' && event.payload?.action === 'add_repo')) center.pushComposerData({ changed: true }).catch(e => say('repo added: ' + e.message));
   });
 
   let viewRequests = 0; // Each requested view change; a newer one ends an earlier one's focus hold (AC-79).
