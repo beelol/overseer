@@ -164,6 +164,12 @@
    * words; `offWord` is said on an account that is turned off (nothing by default), after
    * `ownWord(account)` when it has one (the agent's own account).
    */
+  /** The usage an account row shows, in the Accounts side bar and an agent's picker alike: what its
+   *  harness reported while it is signed in and on, else that none was; nothing while off or signed out. */
+  function rowUsage({ signedIn, off, usage }) {
+    if (!signedIn || off) return undefined;
+    return usage && usage.reported ? usage : { reported: false };
+  }
   function treeRows(rows, { pick, detail, offWord = '', ownWord } = {}) {
     const conv = r => {
       const kids = (r.children || []).map(conv);
@@ -180,8 +186,10 @@
         const words = [ownOff ? offWords : (detail ? detail(a) : a.detail || ''), !ownOff && groupOff ? `${r.group.name} is off` : ''].filter(Boolean).join(' · ');
         const usable = !ownOff && !groupOff && !p.blocked;
         const box = { checked: !ownOff, label: `${a.name}: turn ${ownOff ? 'on' : 'off'}` };
+        // A list that carries usage draws it under the name, as the Accounts side bar does.
+        const usage = 'usage' in a ? rowUsage({ signedIn: a.signedIn, off: ownOff || groupOff, usage: a.usage }) : undefined;
         // Its plan chip and gray email, as the Accounts side bar draws them.
-        return { id: r.id, kind: 'account', label: r.label, plan: a.account?.plan || '', email: a.account?.email || '', icon: usable ? 'account' : 'circle-slash', dim: !usable || !!p.dim,
+        return { id: r.id, kind: 'account', label: r.label, plan: a.account?.plan || '', email: a.account?.email || '', ...(usage ? { usage } : {}), icon: usable ? 'account' : 'circle-slash', dim: !usable || !!p.dim,
           description: words, title: [r.label + (a.tip ? ` (${a.tip.replace(/^./, c => c.toLowerCase())})` : ''), ownOff ? 'Turned off: it can\'t be used now' : groupOff ? `${r.group.name} is off: it can't be used now` : words].filter(Boolean).join(' — '),
           check: box, pickable: !!p.pickable, selected: !!p.selected, data: { account: a.id, harness: a.harness } };
       }
@@ -283,5 +291,5 @@
       default: return 'Overseer could not switch this agent\'s account';
     }
   }
-  return { NOT_SIGNED_IN, addAccountRows, tree, treeRows, switcherRows, switched, switchRefusal, accountDescription, limitChoices, noneFreeWords, noneUsable, PROVIDER_SHORT, shown, prefixed, startedOn, useLabel, useMenuRows, moveConfirm, statusItem, statusLine, unusable, groupOf, taskLabel, nameProblem, notDeletable, nothingUsable };
+  return { NOT_SIGNED_IN, addAccountRows, tree, treeRows, rowUsage, switcherRows, switched, switchRefusal, accountDescription, limitChoices, noneFreeWords, noneUsable, PROVIDER_SHORT, shown, prefixed, startedOn, useLabel, useMenuRows, moveConfirm, statusItem, statusLine, unusable, groupOf, taskLabel, nameProblem, notDeletable, nothingUsable };
 });

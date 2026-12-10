@@ -41,6 +41,10 @@ assert.equal(by['p-out'][1], require('../../extension/media/account-groups-text.
 assert.deepStrictEqual(by['p-off'], [false, 'Off']);
 assert.deepStrictEqual(by['system-claude'], [true, '']);
 assert.deepStrictEqual(by['p-unread'], [true, ''], 'not read yet: not refused for it');
+model.accountUsage = new Map([['p-a', { reported: true, windows: [{ label: 'week', used: 0.4 }] }]]);
+const used = Object.fromEntries(accountMenuFor(model, 'r1').accounts.map(a => [a.id, [a.signedIn, a.usage]]));
+assert.deepStrictEqual(used['p-a'], [true, { reported: true, windows: [{ label: 'week', used: 0.4 }] }], 'the picker gets the usage the side bar draws');
+assert.deepStrictEqual(used['p-out'], [false, null]);
 for (const gone of ['taskGroups', 'taskAccounts', 'startGroup']) assert.ok(!(gone in menu), `${gone}: no per-agent set`);
 assert.ok(menu.accounts.every(a => !('started' in a)));
 console.log('task account menu: not installed, signed out and off accounts are never offered to switch to PASS');

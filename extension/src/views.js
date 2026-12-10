@@ -1242,7 +1242,8 @@ class AccountsProvider {
       if (waits) { item.description = `${item.description} · pick its group`; item.iconPath = new vscode.ThemeIcon('warning', new vscode.ThemeColor('list.warningForeground')); item.tooltip.appendMarkdown(`\n\n${waits}`); }
       else if ((a.duplicates || []).length) item.tooltip.appendMarkdown('\n\nThe same account is also listed as ' + a.duplicates.map(id => accounts.find(x => x.id === id)?.name || id).join(', ') + '.');
       // A signed-in account that is on shows its usage, or that its harness reported none; one that is off is never read.
-      const shown = st?.logged_in && !row.off ? { usage: usage?.reported ? usage : { reported: false } } : {};
+      const rowUsage = GroupWords.rowUsage({ signedIn: !!st?.logged_in, off: !!row.off, usage });
+      const shown = rowUsage ? { usage: rowUsage } : {};
       // Off is never read: only a sign-in already seen is shown, never "Not signed in".
       const tail = signingIn ? { plan: '', email: '' } : row.off && !st?.logged_in ? this.storedPlanAndEmail(p, a) : this.planAndEmail(p, a, st);
       return { item, profile: p, account: a, inGroup, ...tail, ...shown, ...(install?.retry && !row.off ? { retryInstall: true } : {}) };

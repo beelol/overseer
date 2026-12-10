@@ -38,7 +38,8 @@ function accountMenuFor(model, runId) {
     mode: run.permission_mode?.label || '',
     active: ['queued', 'starting', 'running'].includes(run.status),
     groups: groups.map(g => ({ id: g.id, name: g.name, enabled: g.enabled })),
-    accounts: (model.accounts || []).filter(a => a.id !== 'local-ollama-codex').map(a => { const why = accountBlock(model, a); return { id: a.id, name: nameOf(a), short: a.name, account: a.account, tip: accountTip(a), group_id: a.group_id, group: a.group, provider: a.provider, enabled: a.enabled !== false, usable: !why, why, current: a.id === profile.id, harnesses: a.harnesses || [] }; }) };
+    accounts: (model.accounts || []).filter(a => a.id !== 'local-ollama-codex').map(a => { const why = accountBlock(model, a); return { id: a.id, name: nameOf(a), short: a.name, account: a.account, tip: accountTip(a), group_id: a.group_id, group: a.group, provider: a.provider, enabled: a.enabled !== false, usable: !why, why, current: a.id === profile.id, harnesses: a.harnesses || [],
+      signedIn: model.profileStatus?.get?.(a.id)?.logged_in === true, usage: model.accountUsage?.get?.(a.id) || null }; }) };
 }
 
 /** The group the account is in, from the accounts the daemon lists. */

@@ -206,6 +206,14 @@ try {
   assert.ok(rowOf('system-claude').querySelector('.atree-main > .atree-line > .plan-tag') && rowOf('system-claude').querySelector('.atree-main > .atree-line > .account-email'), 'the first line keeps the label, plan chip and email');
   assert.match(rowOf('p-c').getAttribute('aria-label'), /5 hours 100% used, week 41% used/);
   assert.ok(!/ · |free/i.test(rowOf('p-c').textContent + rowOf('p-g').textContent), 'no separator dots, no "free"');
+  // The agent's picker draws usage the way the side bar does, through the same rule and chips.
+  const withUsage = { ...menu, accounts: menu.accounts.map(a => ({ ...a, signedIn: a.usable, usage: a.id === 'w-b' ? { reported: true, windows: [{ label: '5 hours', used: 0.12, resets_at_ms: later }, { label: 'week', used: 0.4, resets_at_ms: later }] } : null })) };
+  Tree.taskMenu(anchor, withUsage, send, { style: 'short', idPrefix: 'agent-menu', owner: 'test', run: 'r1' });
+  const pickerChips = id => [...(box()?.querySelector(`.atree-row[data-row="profile:${id}"]`)?.querySelectorAll('.usage-chips > *') || [])].map(c => c.textContent);
+  assert.deepEqual(pickerChips('w-b'), ['5 hours 12%', 'week 40%'], 'the picker shows the usage the side bar shows');
+  assert.deepEqual(pickerChips('p-a'), [], 'a signed-out account shows none');
+  assert.deepEqual(pickerChips('c-e'), [], 'an account whose group is off shows none');
+  Tree.close();
   // Pointing at a row draws its buttons; words they would cut go on a line under the name.
   const narrow = doc.createElement('div'); doc.body.append(narrow);
   window.OverseerAccountTree.render(narrow, [{ id: 'profile:o', kind: 'account', label: 'OpenCode', description: 'Could not be installed', icon: 'circle-slash', actions: [{ id: 'retry', label: 'Try again', icon: 'refresh' }] }], { label: 'Accounts', onAction: () => {} });
