@@ -134,6 +134,19 @@ const RAW = 'API Error: Request rejected (429) · rate limited';
     click('Sign in to Claude B');
     assert.deepEqual(posted.pop(), { type: 'overseerSignIn', profileId: 'p-b' });
 
+    // The agent's limit notice bubbled here too: said once, in that bubble, with the same buttons and Open.
+    const limit = w.OverseerNoticeModel.make({ id: 'limit:agent-1:0', run_id: 'agent-1', kind: 'out_of_usage', title: 'Checkout totals reached its usage limit, and no other account can take it right now' });
+    home.notices([{ notice: limit, from: 'Checkout totals' }]);
+    const bubble = () => w.document.querySelector('.home-notice[data-notice-id="limit:agent-1:0"]');
+    assert.ok(card().classList.contains('carried'), 'the separate card gives way to the bubble');
+    assert.equal(bubble().textContent.split('No other account can take').length, 2, 'that no account can take it is said once');
+    assert.deepEqual([...bubble().querySelectorAll('button')].map(b => b.textContent), [...LABELS, 'Open Checkout totals']);
+    posted.length = 0;
+    [...bubble().querySelectorAll('.none-usable-fix')].find(b => b.textContent === 'Turn on Client').click();
+    assert.deepEqual(posted, [{ type: 'accountEnabled', kind: 'group', id: 'g-client', enabled: true }]);
+    home.notices([]);
+    assert.ok(!card().classList.contains('carried'), 'with no bubble, the card says it');
+
     // Nothing to press: the words alone.
     home.session({ ...base, messages: [trouble({ words: 'No other account can take this agent right now. You can turn on or sign in to another account in Accounts, or add one.', fixes: [] })] });
     assert.match(card().querySelector('.none-usable-words').textContent, /in Accounts, or add one\.$/);
@@ -145,5 +158,5 @@ const RAW = 'API Error: Request rejected (429) · rate limited';
     // The page's observers have run before it closes.
     await new Promise(resolve => setTimeout(resolve, 0));
   } finally { w.close(); }
-  console.log('No usable account: both cards say what the owner can do, with its buttons PASS');
+  console.log("No usable account: the agent's card and Overseer chat say what the owner can do, once, with its buttons PASS");
 })().catch(error => { console.error(error); process.exit(1); });

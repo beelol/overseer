@@ -221,6 +221,8 @@ body[data-voice="on"] .view-composer .hero-mark, body[data-voice="on"] .view-com
 /* B8: a finished agent is one line in the conversation; a proposal closed because it was done
    another way reads quietly, as a note, not a card asking for attention. */
 .home-card.folded { display: none; }
+/* Said once: the agent's bubbled notice carries this trouble card's words and buttons (home.js). */
+.home-card.carried { display: none; }
 .home-list .proposal.closed { padding: var(--ov-space-1) var(--ov-space-3); background: transparent; color: var(--ov-muted); }
 .home-list .proposal.closed .proposal-list { display: none; }
 .card-row-agent.link { font: inherit; background: none; border: 0; padding: 0; color: var(--ov-link); cursor: pointer; text-align: left; }

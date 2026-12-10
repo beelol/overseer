@@ -302,6 +302,10 @@
       if (!none) return;
       r.classList.add('none-usable');
       r.append(el('div', 'card-detail none-usable-words', none.words));
+      const actions = fixButtons(none);
+      if (actions.children.length) r.append(actions);
+    }
+    function fixButtons(none) {
       const actions = el('div', 'card-actions none-usable-fixes'); actions.setAttribute('role', 'group'); actions.setAttribute('aria-label', 'What you can do');
       for (const fix of none.fixes) {
         const b = el('button', 'btn sm none-usable-fix', fix.label); b.type = 'button'; b.dataset.fix = `${fix.kind}:${fix.id}`;
@@ -311,7 +315,7 @@
         });
         actions.append(b);
       }
-      if (actions.children.length) r.append(actions);
+      return actions;
     }
 
     function noticeCard(c, kind) {
@@ -819,19 +823,30 @@
     // with it (Allow once / Deny, a question's options) and answer the agent through the same path as
     // its own card; Open goes to the agent.
     let bubbled = [];
+    // The daemon's trouble card for an agent whose limit notice bubbled here: that bubble carries its
+    // words and fix buttons, so the limit is said once.
+    function troubleOf(n) {
+      if (n.resolved || !['limit', 'out_of_usage'].includes(n.kind)) return undefined;
+      const m = ((session && session.messages) || []).filter(x => x.card && x.card.kind === 'trouble' && (x.card.agent || x.card.run_id) === n.run_id).pop();
+      return m && window.AccountGroupsText && window.AccountGroupsText.noneUsable(m.card.none_usable);
+    }
     function noticeRow(item) {
       const NC = window.OverseerNoticeCard, n = item.notice;
       const open = { id: 'open', label: `Open ${item.from}` };
       const answers = (n.actions || []).filter(a => !a.todo && a.message);
-      const card = NC.render({ ...n, actions: answers }, { from: item.from, onAction: (notice, a) => post({ type: 'noticeAction', noticeId: notice.id, action: a.id }) });
+      const none = troubleOf(n);
+      const said = none ? { ...n, title: `${item.from} reached its usage limit`, body: none.words } : n;
+      const card = NC.render({ ...said, actions: answers }, { from: item.from, onAction: (notice, a) => post({ type: 'noticeAction', noticeId: notice.id, action: a.id }) });
       // Open the agent, beside its answers or alone once it is settled.
       let row = card.querySelector('.notice-actions');
       if (!row) { row = el('div', 'notice-actions'); card.append(row); }
-      const b = el('button', 'btn sm' + (answers.length || n.resolved ? '' : ' primary'), open.label); b.type = 'button'; b.dataset.noticeAction = 'open';
+      if (none) row.append(...fixButtons(none).children);
+      const b = el('button', 'btn sm' + (answers.length || n.resolved || (none && none.fixes.length) ? '' : ' primary'), open.label); b.type = 'button'; b.dataset.noticeAction = 'open';
       b.addEventListener('click', () => post({ type: 'openAgent', runId: n.run_id, from: 'notice' }));
       row.append(b);
       const status = el('div', 'notice-status muted small'); status.setAttribute('role', 'status'); card.append(status);
-      const r = el('div', 'home-notice'); r.dataset.ts = String(n.created_at || 0); r.dataset.noticeId = n.id; r.dataset.sig = JSON.stringify([n.resolved, n.title, n.body, item.from, answers.map(a => a.id)]);
+      const r = el('div', 'home-notice'); r.dataset.ts = String(n.created_at || 0); r.dataset.noticeId = n.id; r.dataset.sig = JSON.stringify([n.resolved, n.title, n.body, item.from, answers.map(a => a.id), none || null]);
+      if (none) { r.dataset.carries = n.run_id; r.classList.add('none-usable'); }
       r.append(card);
       return r;
     }
@@ -847,6 +862,8 @@
         shown.set(id, n);
       }
       for (const [id, e] of shown) if (id.startsWith('n:') && !keep.has(id)) { e.remove(); shown.delete(id); }
+      const carried = new Set([...list.querySelectorAll('.home-notice[data-carries]')].map(e => e.dataset.carries));
+      for (const c of list.querySelectorAll('.home-card[data-kind="trouble"][data-run]')) c.classList.toggle('carried', carried.has(c.dataset.run));
     }
 
     return {
