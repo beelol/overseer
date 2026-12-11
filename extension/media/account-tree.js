@@ -1,4 +1,4 @@
-// The one accounts tree: the Accounts side bar, an agent's account switcher
+// The one accounts tree: the Accounts side bar, an agent's account picker
 // and the usage-limit card's select all draw this, so they look and act the same and never drift.
 // Rows come from the shared tree (AccountGroupsText.tree, or the side bar's own rows built from
 // it): groups, then providers, then accounts, each indented under its parent with a chevron that
@@ -21,7 +21,8 @@
    * its element by id, so hover, focus and scroll stay, and only a row that changed is refilled.
    * Options: label (the tree's name), collapsed (a Set of row ids folded shut),
    * onToggle(id, collapsed), onCheck(row, checked), onPick(row), onAction(row, actionId, anchor),
-   * onMenu(row, anchor), onDrop(fromId, row), idFor(row) (an element id for the row).
+   * onMenu(row, anchor), onDrop(fromId, row), idFor(row) (an element id for the row),
+   * clickChecks (a row's click flips its checkbox).
    */
   function render(root, rows, opts = {}) {
     const state = mounted(root);
@@ -70,7 +71,7 @@
       const item = (!taken && state.byId.get(r.id)) || newItem(state, r.id, !taken);
       Object.assign(item, { r, kids, parent, open, depth });
 
-      const look = JSON.stringify([depth, open, kids.length, !!state.opts.onPick, !!state.opts.onMenu, { ...r, children: undefined }]);
+      const look = JSON.stringify([depth, open, kids.length, !!state.opts.onPick, !!state.opts.onMenu, !!state.opts.clickChecks, { ...r, children: undefined }]);
       if (item.look !== look) { fill(state, item); item.look = look; }
 
       items.push(item);
@@ -103,6 +104,7 @@
       const o = state.opts, r = item.r;
       focusRow(state, row);
       if (r.pickable && o.onPick) o.onPick(r);
+      else if (r.check && o.clickChecks) flip(state, r);
       else if (r.command && o.onAction) o.onAction(r, r.command, row);
       else if (item.kids.length) toggle(state, r);
     });
@@ -145,7 +147,7 @@
     if (id) row.id = id; else row.removeAttribute('id');
     setAttr(row, 'aria-expanded', kids.length ? String(open) : undefined);
     setAttr(row, 'aria-selected', r.pickable !== undefined || r.selected !== undefined ? String(!!r.selected) : undefined);
-    setAttr(row, 'aria-disabled', r.kind === 'account' && !r.pickable && opts.onPick ? 'true' : undefined);
+    setAttr(row, 'aria-disabled', (r.kind === 'account' && !r.pickable && opts.onPick) || (opts.clickChecks && r.check && r.check.disabled) ? 'true' : undefined);
     row.style.paddingLeft = `${depth * 8}px`;
     row.draggable = !!r.drag;
 
@@ -269,7 +271,7 @@
   }
 
   let open;
-  // An agent's open account picker: its menu, the switch it waits for and the refusal it shows.
+  // An agent's open account picker: its menu and the refusal it shows.
   let picker;
   function close() {
     if (!open) return;
@@ -324,6 +326,8 @@
       top = a && a.top - mr.height - 4 >= 8 ? a.top - mr.height - 4 : Math.max(8, r.top - mr.height - 4);
     }
     box.style.left = left + 'px'; box.style.top = top + 'px';
+    // A redraw with longer words never pushes it past the window's edge.
+    box.style.maxWidth = (innerWidth - left - 8) + 'px';
     anchor.setAttribute('aria-expanded', 'true');
     open = { el: box, anchor, returnFocus };
     box.addEventListener('keydown', e => { if (e.key === 'Escape') { close(); e.preventDefault(); e.stopPropagation(); } });
@@ -336,50 +340,39 @@
     if (!p) return;
     p.note.textContent = p.refused;
     p.note.hidden = !p.refused;
-    setAttr(p.box, 'aria-busy', p.pending ? 'true' : undefined);
-    const rows = window.AccountGroupsText.switcherRows(p.menu, p.style, { pending: p.pending });
-    render(p.host, rows, p.options);
+    render(p.host, window.AccountGroupsText.switcherRows(p.menu, p.style), p.options);
   }
 
   const samePicker = (owner, run) => !!picker && picker.owner === owner && picker.run === run;
 
   /**
    * An agent's account picker, wherever its account line is (the Agent view's header, its chat):
-   * one list, the Accounts tree. A checkbox is the group's or the account's own switch; a click on
-   * an account moves the agent there; a row that can't be picked says why. `send` gets what the
-   * owner did: { action: 'switch', profile } | { action: 'enable', kind, id, enabled }. It stays
-   * open until the switch is made: `taskMenuUpdate` redraws it from a newer menu and
-   * `taskMenuResult` closes it or shows why the switch was refused. `owner` and `run` say whose
-   * picker it is (the surface that opened it, and its agent).
+   * the Accounts tree with this agent's own checkboxes, the accounts it may use. A click on a row
+   * flips its box; nothing switches the agent from here. `send` gets
+   * { action: 'allow', kind, id, allowed }. `taskMenuUpdate` redraws it from a newer menu and
+   * `taskMenuResult` shows why a tick was refused. `owner` and `run` say whose picker it is.
    */
   function taskMenu(anchor, menu, send, { style = 'short', idPrefix = 'agent-menu', owner, run } = {}) {
     const W = window.AccountGroupsText;
     const safe = id => id.replace(/[^a-zA-Z0-9_-]/g, '-');
     const options = {
-      label: 'Switch to',
-      idFor: r => `${idPrefix}-switch-${safe(r.data?.account || r.id)}`,
-      onPick: r => {
-        const p = picker;
-        if (!p || p.pending) return;
-        p.pending = r.data.account;
-        p.refused = '';
-        drawPicker();
-        send({ action: 'switch', profile: r.data.account });
-      },
-      onCheck: (r, enabled) => {
+      label: W.PICKER_HEAD,
+      clickChecks: true,
+      idFor: r => `${idPrefix}-allow-${safe(r.data?.account || r.data?.group || r.id)}`,
+      onCheck: (r, allowed) => {
         const p = picker;
         if (!p) return;
         const kind = r.kind === 'group' ? 'group' : 'account';
         const id = kind === 'group' ? r.data.group : r.data.account;
-        p.menu = W.switched(p.menu, kind, id, enabled);
+        p.menu = W.allowedAfter(p.menu, kind, id, allowed);
         p.refused = '';
         drawPicker();
-        send({ action: 'enable', kind, id, enabled });
+        send({ action: 'allow', kind, id, allowed });
       },
     };
 
-    const rows = W.switcherRows(menu, style, {});
-    const box = popup(anchor, [{ head: 'Switch to', rows, keepOpen: true, ...options }], { label: 'Task account' });
+    const rows = W.switcherRows(menu, style);
+    const box = popup(anchor, [{ head: W.PICKER_HEAD, rows, keepOpen: true, ...options }], { label: W.PICKER_HEAD });
     if (!box) return undefined;
 
     const host = box.querySelector('.atree-host');
@@ -387,14 +380,14 @@
     note.setAttribute('role', 'alert');
     note.hidden = true;
     host.before(note);
-    picker = { box, host, note, menu, style, options, owner, run, pending: '', refused: '' };
+    picker = { box, host, note, menu, base: menu, style, options, owner, run, refused: '' };
     return box;
   }
 
   /**
-   * A newer menu for the owner's open picker (a switch flipped, a sign-in, the agent's account
-   * changed): it redraws in place. It closes when its owner shows another agent now, or when the
-   * agent is on the account asked for. `anchor`: its button, when the owner drew a new one.
+   * A newer menu for the owner's open picker (a tick, a switch, a sign-in, the agent's account
+   * changed): it redraws in place. It closes when its owner shows another agent now.
+   * `anchor`: its button, when the owner drew a new one.
    */
   function taskMenuUpdate(menu, { owner, run, anchor } = {}) {
     const p = picker;
@@ -405,20 +398,17 @@
       open.anchor = anchor;
       anchor.setAttribute('aria-expanded', 'true');
     }
-    p.menu = menu;
-    const moved = p.pending && (menu.accounts || []).some(a => a.id === p.pending && a.current);
-    if (moved) { close(); return; }
+    p.menu = p.base = menu;
     drawPicker();
   }
 
-  /** How the asked switch ended: `{ ok: true }` closes the picker; `{ refused }` shows why. */
+  /** How a tick ended: `{ refused }` puts the boxes back and says why. */
   function taskMenuResult(result) {
     const p = picker;
-    if (!p || !p.pending) return;
-    if (result && result.runId && p.run && result.runId !== p.run) return;
-    if (result && result.ok) { close(); return; }
-    p.pending = '';
-    p.refused = (result && result.refused) || window.AccountGroupsText.switchRefusal();
+    if (!p || !result || result.ok) return;
+    if (result.runId && p.run && result.runId !== p.run) return;
+    p.menu = p.base;
+    p.refused = result.refused || window.AccountGroupsText.allowRefusal();
     drawPicker();
   }
 

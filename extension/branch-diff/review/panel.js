@@ -376,10 +376,10 @@ class ReviewManager {
           if (message.type === 'fileClosed') { this.host.fileClosed?.(session.overseer?.runId); return; }
           if (message.type === 'followAgain') { await this.host.followAgain?.(session.overseer?.runId); return; }
           if (message.type === 'followOff') { await this.host.followOff?.(session.overseer?.runId); return; }
-          // The agent's account picker (AC-315): a switch, or a group's or an account's own switch.
+          // The agent's account picker: a tick for this agent.
           if (message.type === 'accountMenu') {
             const result = await this.host.accountAction?.(session.overseer?.runId, message);
-            if (result) send({ type: 'accountSwitch', ...result });
+            if (result) send({ type: 'accountAllowed', ...result });
             this.postOverseer(session);
             return;
           }

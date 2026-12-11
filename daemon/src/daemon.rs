@@ -3444,11 +3444,19 @@ impl Daemon {
             bail!("its last turn did not fail, so nothing is sent again");
         }
         self.require_folder(self.workspace(&run.workspace_id)?)?;
+        // Its account was unticked for it: it moves to a ticked one first.
+        let moved = self.move_if_unticked(&run)?;
+        if let Some(successor) = moved.as_ref().filter(|m| m.id != run.id) {
+            self.queue_message(&successor.id, &turn.prompt, "owner", json!({}))?;
+            return Ok(json!({"run_id": successor.id, "turn": turn.id, "retried": true}));
+        }
+        let switched = moved.is_some();
+        let run = moved.unwrap_or(run);
         self.emit(Some(&run.task_id), Some(run_id), "turn_retry", "user", "exact", json!({"turn": turn.id, "by": "owner"}))?;
         // Retry is the owner's word that it should run: a Stop's pause no longer holds its queue.
         self.store.lock().unwrap().conn.execute("UPDATE queue_states SET paused=0 WHERE run_id=?1", [run_id])?;
         let opts = TurnOpts { retry_of: Some(turn.id.clone()), overseer_cause: self.overseer_retry_cause(run_id, &turn.id), ..Default::default() };
-        self.start_turn(run_id, &turn.prompt, run.native_id.is_some(), &opts)?;
+        self.start_turn(run_id, &turn.prompt, run.native_id.is_some() || switched, &opts)?;
         Ok(json!({"run_id": run_id, "turn": turn.id, "retried": true}))
     }
 
@@ -5653,6 +5661,7 @@ impl Daemon {
             let profile_of = |r: &&Run| r.profile_id.as_deref().and_then(|pid| profiles.iter().find(|p| p.id == pid));
             let first = mine.iter().filter(|r| r.parent_run_id.is_none()).min_by_key(|r| r.created_ms).and_then(profile_of);
             if let Some(started) = group_snapshot.started_on(&id, first) { task["started_on"] = started; }
+            if let Some(ids) = group_snapshot.agent_accounts(&id) { task["allowed_accounts"] = json!(ids); }
             if let Some(p) = mine.iter().filter(|r| r.parent_run_id.is_none() || r.relation_source.as_deref() == Some("managed-continuation"))
                 .max_by_key(|r| r.created_ms).and_then(profile_of) {
                 task["account"] = group_snapshot.current(p);

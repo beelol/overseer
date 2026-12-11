@@ -1062,3 +1062,78 @@ fn a_removed_computer_sign_in_stays_removed_until_it_is_added_back() {
     until("its old agent goes on", 30, || turns(&l.d, &old) == 2);
     settled(&l.d, &old);
 }
+
+/// The owner's per-agent account list (the agent's account picker): ticks are the agent's own,
+/// never the global switches, and Continuity picks only from them.
+#[test]
+fn an_agents_ticked_accounts_limit_where_continuity_sends_it() {
+    let l = lab();
+    let d = &l.d;
+    d.call("auto.mode.set", json!({"enabled": false}));
+    d.call("settings.set", json!({"values": {"enabled": true}}));
+    let (work, a) = l.work_account();
+    let b = l.account(&work, "Claude B");
+    let c = l.account(&work, "Claude C");
+    let one = l.start(&a, "write the API");
+    let run = run_id(&one["result"]);
+    d.wait_done(&run, 30);
+    let task_id = one["result"]["task"]["id"].clone();
+    assert!(l.task(&task_id)["allowed_accounts"].is_null(), "every account until the owner unticks one");
+    // Unticking Claude B for this agent leaves B on for every other agent.
+    let set = d.call("run.accounts.allow", json!({"run_id": run, "kind": "account", "id": b, "allowed": false}));
+    assert!(!set["accounts"].as_array().unwrap().iter().any(|x| x == b.as_str()), "{set}");
+    assert!(d.call("account.list", json!({}))["accounts"].as_array().unwrap().iter().any(|x| x["id"] == b.as_str() && x["enabled"] != false), "B stays on");
+    let listed = l.task(&task_id)["allowed_accounts"].clone();
+    assert!(listed.as_array().unwrap().iter().any(|x| x == c.as_str()) && !listed.as_array().unwrap().iter().any(|x| x == b.as_str()), "{listed}");
+    // A usage limit: Continuity skips B and sends the next turn to C.
+    std::fs::write(&l.mode, "ratelimit-reset").unwrap();
+    d.call("run.follow_up", json!({"run_id": run, "prompt": "again"}));
+    until("Overseer sent the next turn to Claude C", 30, || d.runs().into_iter().any(|r| r["id"] == run.as_str() && r["profile_id"] == c.as_str()));
+    // Another agent still has every account.
+    std::fs::write(&l.mode, "menubar").unwrap();
+    let two = l.start(&b, "write the docs");
+    let run2 = run_id(&two["result"]);
+    assert_eq!(d.wait_done(&run2, 30)["profile_id"], b.as_str());
+    assert!(l.task(&two["result"]["task"]["id"])["allowed_accounts"].is_null());
+}
+
+/// Unticking the account an agent is on never stops its turn: Overseer moves it at its next one.
+/// The last account it can use can't be unticked.
+#[test]
+fn unticking_an_agents_account_moves_it_at_its_next_turn_and_the_last_one_stays() {
+    let l = lab();
+    let d = &l.d;
+    d.call("auto.mode.set", json!({"enabled": false}));
+    // Continuity off: the owner's untick moves it all the same.
+    d.call("settings.set", json!({"values": {"enabled": false}}));
+    let (work, a) = l.work_account();
+    let b = l.account(&work, "Claude B");
+    let created = l.start(&a, "busy: 3");
+    let run = run_id(&created["result"]);
+    let task_id = created["result"]["task"]["id"].clone();
+    d.wait_status(&run, |s| s == "running", 20);
+    // Personal unticked, then Claude A mid-turn: only Claude B is left.
+    d.call("run.accounts.allow", json!({"run_id": run, "kind": "group", "id": "personal", "allowed": false}));
+    let left = d.call("run.accounts.allow", json!({"run_id": run, "kind": "account", "id": a, "allowed": false}));
+    assert_eq!(left["accounts"], json!([b]), "{left}");
+    until("the running turn finished on Claude A", 30, || d.events(&run).iter().any(|e| e["kind"] == "turn_done"));
+    assert_eq!(d.runs().into_iter().find(|r| r["id"] == run.as_str()).unwrap()["profile_id"], a.as_str(), "never moved mid-turn");
+    assert!(d.call("account.list", json!({}))["accounts"].as_array().unwrap().iter().any(|x| x["id"] == a.as_str() && x["enabled"] != false), "A stays on globally");
+    // The last one can't be unticked: a typed refusal, and nothing changes.
+    let refused = reply(d, "run.accounts.allow", json!({"run_id": run, "kind": "account", "id": b, "allowed": false}));
+    assert_eq!((refused["error"]["code"].as_str(), refused["error"]["message"].as_str()), (Some("agent_needs_an_account"), Some("An agent needs at least one account")), "{refused}");
+    let whole = reply(d, "run.accounts.allow", json!({"run_id": run, "kind": "group", "id": work, "allowed": false}));
+    assert_eq!(whole["error"]["code"], "agent_needs_an_account", "{whole}");
+    assert_eq!(l.task(&task_id)["allowed_accounts"], json!([b]));
+    // Its next turn goes on Claude B, the same run, with the switch line saying the owner moved it.
+    d.call("run.follow_up", json!({"run_id": run, "prompt": "say again"}));
+    until("the next turn went on Claude B", 30, || turns(d, &run) == 2);
+    let now = d.wait_done(&run, 30);
+    assert_eq!(now["profile_id"], b.as_str());
+    assert_eq!(d.runs().iter().filter(|r| r["task_id"] == task_id).count(), 1, "the same run: one thread");
+    let line = d.events(&run).into_iter().rev().find(|e| e["kind"] == "account_switch").expect("the chat says the account changed");
+    assert_eq!(line["payload"]["reason"], "owner", "{line}");
+    // Ticking Claude A again: the agent stays on B until something moves it.
+    d.call("run.accounts.allow", json!({"run_id": run, "kind": "account", "id": a, "allowed": true}));
+    assert_eq!(l.task(&task_id)["allowed_accounts"], json!([b, a]));
+}

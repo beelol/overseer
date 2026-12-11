@@ -11,9 +11,10 @@ const { center: noticeCenter } = require('./notice-center');
 const PROVIDER_SHORT = { openai: 'ChatGPT', anthropic: 'Claude', local: 'OpenCode' };
 
 /**
- * The agent's account line and picker (AC-318, AC-315): the account it started on and the one it
- * runs on now, its group as a prefix once there is more than Personal, and every group and account
- * (across harnesses), each with why it can't be picked when it can't.
+ * The agent's account line and picker (AC-318): the account it started on and the one it runs on
+ * now, its group as a prefix once there is more than Personal, every group and account (across
+ * harnesses) with why it can't be used when it can't, and `allowed`, the accounts ticked for this
+ * agent (null: every account).
  */
 function accountMenuFor(model, runId) {
   const run = model.run?.(runId);
@@ -37,6 +38,7 @@ function accountMenuFor(model, runId) {
     // The permission mode it runs in, Overseer's, the same on every harness (AC-328).
     mode: run.permission_mode?.label || '',
     active: ['queued', 'starting', 'running'].includes(run.status),
+    allowed: Array.isArray(task.allowed_accounts) ? task.allowed_accounts : null,
     groups: groups.map(g => ({ id: g.id, name: g.name, enabled: g.enabled })),
     accounts: (model.accounts || []).filter(a => a.id !== 'local-ollama-codex').map(a => { const why = accountBlock(model, a); return { id: a.id, name: nameOf(a), short: a.name, account: a.account, tip: accountTip(a), group_id: a.group_id, group: a.group, provider: a.provider, enabled: a.enabled !== false, usable: !why, why, current: a.id === profile.id, harnesses: a.harnesses || [],
       signedIn: model.profileStatus?.get?.(a.id)?.logged_in === true, usage: model.accountUsage?.get?.(a.id) || null }; }) };
@@ -48,10 +50,9 @@ function ownGroup(model, profileId) {
 }
 
 /**
- * Why an account can't be switched to now, in the Accounts view's words, or '': its group or its
- * own switch is off, its harness is not installed, or it is signed out (review:
- * "Switch to" offered OpenCode's default login, which was not installed). An account whose status
- * has not been read yet is not refused for it.
+ * Why an account can't be used now, in the Accounts view's words, or '': its group or its own
+ * switch is off, its harness is not installed, or it is signed out. An account whose status has
+ * not been read yet is not refused for it.
  */
 function accountBlock(model, a) {
   if (a.usable === false) return a.unusable_reason || 'off';

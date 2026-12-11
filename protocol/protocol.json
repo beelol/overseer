@@ -24,7 +24,8 @@
       "created_ms": "number",
       "archived_ms": "number?",
       "started_on": "StartedOn?",
-      "account": "json?"
+      "account": "json?",
+      "allowed_accounts": "string[]?"
     },
     "StartedOn": {
       "group_id": "string?",
@@ -2140,6 +2141,21 @@
       },
       "result": {
         "groups": "AccountGroup[]"
+      }
+    },
+    "run.accounts.allow": {
+      "class": "control",
+      "summary": "Tick or untick an account, or a whole group, for one agent (the accounts it may use); the last one it can use stays",
+      "phone": "available",
+      "params": {
+        "run_id": "string",
+        "kind": "string",
+        "id": "string",
+        "allowed": "boolean"
+      },
+      "result": {
+        "groups": "AccountGroup[]",
+        "accounts": "string[]"
       }
     },
     "account.set_enabled": {

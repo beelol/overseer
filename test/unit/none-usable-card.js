@@ -36,7 +36,6 @@ const RAW = 'API Error: Request rejected (429) · rate limited';
       { kind: 'group', id: 'g-client', label: 'Turn on Client' },
       { kind: 'account', id: 'p-c', label: 'Turn on Claude C' },
       { kind: 'sign_in', id: 'p-b', label: 'Sign in to Claude B' }] }, 'a fix this build does not know gets no button');
-    assert.equal(T.switchRefusal({ code: 'agent_tool_not_installed', data: { account: 'Claude B' } }), "Claude B's tool is not installed on this Mac");
   } finally { w.close(); }
 }
 

@@ -193,8 +193,8 @@ const { ACCOUNT_ROWS } = require('./harness');
     await view.waitFor(`!!document.querySelector('.atree-popup')`, 10000); await delay(300);
     const taskMenu = await view.eval(`[...document.querySelectorAll('.atree-popup .menu-head, .atree-popup .atree-row, .atree-popup .menu-item')].map(b => b.classList.contains('menu-head') ? '# ' + b.textContent : b.classList.contains('atree-row') ? '  '.repeat(Number(b.getAttribute('aria-level'))) + (b.querySelector('.atree-check') ? (b.querySelector('.atree-check').getAttribute('aria-checked') === 'true' ? '[x] ' : '[ ] ') : '') + b.querySelector('.atree-label').textContent : b.querySelector('.menu-label').textContent)`);
     const lists = await view.eval(`document.querySelectorAll('.atree-popup .atree').length`);
-    check('the agent\'s account picker is one list, the accounts tree under "Switch to" (a checkbox per group and account), with no "This agent may use" and no "Overseer may switch accounts"',
-      lists === 1 && taskMenu.filter(t => t.startsWith('# ')).join() === '# Switch to' && taskMenu.some(t => /^\s+\[[x ]\] Work$/.test(t)) && taskMenu.some(t => /^\s+\[[x ]\] Personal$/.test(t)) && !taskMenu.some(t => /may use|may switch accounts/i.test(t)), { lists, taskMenu });
+    check('the agent\'s account picker is one list, the accounts tree under "Accounts this agent may use" (a checkbox per group and account), with no "Switch to" and no "Overseer may switch accounts"',
+      lists === 1 && taskMenu.filter(t => t.startsWith('# ')).join() === '# Accounts this agent may use' && taskMenu.some(t => /^\s+\[[x ]\] Work$/.test(t)) && taskMenu.some(t => /^\s+\[[x ]\] Personal$/.test(t)) && !taskMenu.some(t => /switch to|may switch accounts/i.test(t)), { lists, taskMenu });
     keep(await s.screenshot('agent-account-menu', await frameClip(view, '#agent-head, .atree-popup', 0)), '09-agent-account-menu');
     await view.eval(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
   } catch (error) { result.error = error.message; s.note('ERROR ' + error.stack); try { await s.screenshot('failure'); } catch {} }

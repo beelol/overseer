@@ -31,6 +31,10 @@ pub const NOT_ALLOWED_CODE: &str = "account_group_not_allowed";
 pub const UNAVAILABLE_CODE: &str = "account_unavailable";
 /// A move nobody asked for would leave the agent's group.
 pub const OTHER_GROUP_CODE: &str = "account_other_group";
+/// The account is not ticked for this agent.
+pub const NOT_FOR_AGENT_CODE: &str = "account_not_for_agent";
+/// Unticking would leave the agent no account it can use.
+pub const LAST_ACCOUNT_CODE: &str = "agent_needs_an_account";
 
 pub fn migrate(conn: &Connection) -> Result<()> {
     // task_account_policy is in the owner's database (baseline 3fa8912f0): kept, never read or written.
@@ -48,7 +52,8 @@ pub fn migrate(conn: &Connection) -> Result<()> {
             allowed_accounts TEXT);
          CREATE TABLE IF NOT EXISTS account_group_settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
          CREATE TABLE IF NOT EXISTS account_state(
-            profile_id TEXT PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 1);",
+            profile_id TEXT PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 1);
+         CREATE TABLE IF NOT EXISTS agent_accounts(task_id TEXT PRIMARY KEY, accounts TEXT NOT NULL);",
     )?;
     conn.execute(
         "INSERT OR IGNORE INTO account_groups(id, name, enabled, position, created_ms) VALUES(?1, 'Personal', 1, 0, ?2)",
@@ -311,6 +316,10 @@ pub fn group_to_stay_in(conn: &Connection, run: &crate::store::Run) -> Option<Gr
     if frozen.is_some() {
         return None;
     }
+    // The owner unticked the agent's account: moving it is their ask.
+    if !agent_allows(conn, &run.task_id, &run_account(run)) {
+        return None;
+    }
     group_of(conn, &run_account(run)).ok()
 }
 
@@ -362,9 +371,105 @@ pub fn require_run_usable(conn: &Connection, run_id: &str, profile_id: &str) -> 
         return Err(if overseer { overseer_removed(profile_id) } else { removed_refusal(profile_id).into() });
     }
     if !is_overseer_run(conn, run_id) {
-        return require_usable(conn, profile_id);
+        require_usable(conn, profile_id)?;
+        return match task_of(conn, run_id) {
+            Some(task) => require_for_agent(conn, &task, profile_id),
+            None => Ok(()),
+        };
     }
     require_overseer_account(conn, profile_id)
+}
+
+fn task_of(conn: &Connection, run_id: &str) -> Option<String> {
+    conn.query_row("SELECT task_id FROM runs WHERE id=?1", [run_id], |r| r.get(0)).optional().ok().flatten()
+}
+
+/// The accounts the owner ticked for this agent (its task), or `None`: every account, the default
+/// until the owner unticks one.
+pub fn agent_accounts(conn: &Connection, task_id: &str) -> Result<Option<Vec<String>>> {
+    let saved: Option<String> = conn
+        .query_row("SELECT accounts FROM agent_accounts WHERE task_id=?1", [task_id], |r| r.get(0))
+        .optional()?;
+    Ok(saved.and_then(|v| serde_json::from_str(&v).ok()))
+}
+
+/// Whether this agent may use the account.
+pub fn agent_allows(conn: &Connection, task_id: &str, profile_id: &str) -> bool {
+    match agent_accounts(conn, task_id) {
+        Ok(Some(ids)) => ids.iter().any(|id| canonical(id) == canonical(profile_id)),
+        _ => true,
+    }
+}
+
+/// The typed refusal for an account the owner unticked for this agent.
+pub fn require_for_agent(conn: &Connection, task_id: &str, profile_id: &str) -> Result<()> {
+    if agent_allows(conn, task_id, profile_id) {
+        return Ok(());
+    }
+    let name = words_for(conn, canonical(profile_id));
+    Err(ProtoError::new(NOT_FOR_AGENT_CODE, format!("{name} is not ticked for this agent"))
+        .with_data(json!({"profile_id": profile_id, "account": name, "reason": "not_for_agent"}))
+        .into())
+}
+
+/// The owner's own move onto an account: it is ticked for the agent from then on.
+pub fn allow_for_agent(conn: &Connection, task_id: &str, profile_id: &str) -> Result<()> {
+    let Some(mut ids) = agent_accounts(conn, task_id)? else { return Ok(()) };
+    if ids.iter().any(|id| canonical(id) == canonical(profile_id)) {
+        return Ok(());
+    }
+    ids.push(profile_id.to_string());
+    save_agent_accounts(conn, task_id, &ids)
+}
+
+fn save_agent_accounts(conn: &Connection, task_id: &str, ids: &[String]) -> Result<()> {
+    conn.execute(
+        "INSERT INTO agent_accounts(task_id, accounts) VALUES(?1, ?2) ON CONFLICT(task_id) DO UPDATE SET accounts=excluded.accounts",
+        params![task_id, serde_json::to_string(ids)?],
+    )?;
+    Ok(())
+}
+
+/// The owner ticks or unticks an account, or a whole group, for one agent; the global switches
+/// never change. Unticking the last account it can use is refused.
+pub fn set_agent_accounts(conn: &Connection, task_id: &str, kind: &str, id: &str, allowed: bool) -> Result<Vec<String>> {
+    let picked = match kind {
+        "group" => {
+            require_group(conn, id)?;
+            members(conn, id)?
+        }
+        "account" => {
+            require_profile(conn, id)?;
+            vec![id.to_string()]
+        }
+        other => bail!("unknown kind {other}"),
+    };
+    let mut ids = match agent_accounts(conn, task_id)? {
+        Some(ids) => ids,
+        None => conn
+            .prepare("SELECT id FROM profiles ORDER BY created_ms, id")?
+            .query_map([], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+            .into_iter()
+            .filter(|p| p != crate::continuity::LOCAL_CODEX_PROFILE)
+            .collect(),
+    };
+    if allowed {
+        for p in picked {
+            if !ids.contains(&p) {
+                ids.push(p);
+            }
+        }
+    } else {
+        ids.retain(|p| !picked.contains(p));
+    }
+    if !ids.iter().any(|p| matches!(refusal(conn, p), Ok(None))) {
+        return Err(ProtoError::new(LAST_ACCOUNT_CODE, "An agent needs at least one account")
+            .with_data(json!({"task_id": task_id}))
+            .into());
+    }
+    save_agent_accounts(conn, task_id, &ids)?;
+    Ok(ids)
 }
 
 /// Overseer's own account (AC-323): it follows the global switches only. "Use:" limits the tasks
@@ -525,7 +630,7 @@ pub fn off_group(conn: &Connection, profile_id: &str) -> Result<Option<Group>> {
 /// outside the groups checked for Overseer.
 pub fn is_off(e: &anyhow::Error) -> bool {
     e.downcast_ref::<ProtoError>().is_some_and(|p| {
-        [OFF_CODE, ACCOUNT_OFF_CODE, NOT_ALLOWED_CODE].contains(&p.code)
+        [OFF_CODE, ACCOUNT_OFF_CODE, NOT_ALLOWED_CODE, NOT_FOR_AGENT_CODE].contains(&p.code)
     })
 }
 
@@ -718,6 +823,8 @@ pub struct Snapshot {
     started: std::collections::HashMap<String, (String, String, String, String)>,
     /// Why each account can't be used now (AC-314, AC-324), read once.
     refused: std::collections::HashMap<String, String>,
+    /// The accounts ticked for each agent that has unticked one.
+    agents: std::collections::HashMap<String, Vec<String>>,
 }
 
 impl Snapshot {
@@ -752,12 +859,25 @@ impl Snapshot {
                 refused.insert(id, e.message);
             }
         }
+        let mut agents = std::collections::HashMap::new();
+        let mut stmt = conn.prepare("SELECT task_id, accounts FROM agent_accounts")?;
+        for row in stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
+            let (t, ids) = row?;
+            if let Ok(ids) = serde_json::from_str(&ids) {
+                agents.insert(t, ids);
+            }
+        }
         Ok(Self {
             groups,
             members,
             started,
             refused,
+            agents,
         })
+    }
+    /// The accounts ticked for this agent, `None` while every account is.
+    pub fn agent_accounts(&self, task_id: &str) -> Option<&Vec<String>> {
+        self.agents.get(task_id)
     }
     pub fn group_of(&self, profile_id: &str) -> Option<&Group> {
         self.members
@@ -923,6 +1043,22 @@ impl Daemon {
         self.fail_account_disabled(run, &error, &messages)
     }
 
+    /// The owner unticked this agent's account: before its next turn Overseer moves it to a
+    /// ticked one. `Some` is where that turn goes (the same run, or a successor).
+    pub(crate) fn move_if_unticked(self: &std::sync::Arc<Self>, run: &crate::store::Run) -> Result<Option<crate::store::Run>> {
+        let Some(pid) = run.profile_id.as_deref() else { return Ok(None) };
+        {
+            let store = self.store.lock().unwrap();
+            if is_overseer_run(&store.conn, &run.id) || agent_allows(&store.conn, &run.task_id, pid) {
+                return Ok(None);
+            }
+        }
+        if crate::daemon::ACTIVE.contains(&run.status.as_str()) {
+            return Ok(None);
+        }
+        crate::handoff::switch_lost_account(self, run)
+    }
+
     /// The check, through the daemon's store.
     pub fn require_account_usable(&self, profile_id: &str) -> Result<()> {
         require_usable(&self.store.lock().unwrap().conn, profile_id)
@@ -1024,6 +1160,16 @@ impl Daemon {
                 }
                 Ok(out)
             }
+            "run.accounts.allow" => {
+                let run = self.run(s("run_id")?)?;
+                let allowed = p["allowed"]
+                    .as_bool()
+                    .ok_or_else(|| anyhow::anyhow!("missing boolean parameter allowed"))?;
+                let ids = set_agent_accounts(&self.store.lock().unwrap().conn, &run.task_id, s("kind")?, s("id")?, allowed)?;
+                let mut out = self.groups_changed("agent_accounts", json!({"task_id": run.task_id, "accounts": ids}))?;
+                out["accounts"] = json!(ids);
+                Ok(out)
+            }
             _ => bail!("unknown method {method}"),
         }
     }
@@ -1041,6 +1187,7 @@ pub fn handles(method: &str) -> bool {
             | "account.set_enabled"
             | "account_group.overseer_use"
             | "account_group.overseer_use.set"
+            | "run.accounts.allow"
     )
 }
 
@@ -1170,6 +1317,29 @@ mod tests {
         record_started_on(c, "t-1", "p-a", "ChatGPT A").unwrap();
         copy_task(c, "t-1", "t-fork").unwrap();
         assert_eq!(started_on(c, "t-fork").unwrap().unwrap()["label"], "Work · ChatGPT A");
+    }
+
+    /// An agent's own ticks: every account by default, a refusal for one unticked, and never the last.
+    #[test]
+    fn an_agent_uses_only_its_ticked_accounts() {
+        let (_d, store) = store();
+        let c = &store.conn;
+        store.insert_profile(&profile("p-a", "claude", false)).unwrap();
+        store.insert_profile(&profile("p-b", "claude", false)).unwrap();
+        assert_eq!(agent_accounts(c, "t-1").unwrap(), None);
+        assert!(agent_allows(c, "t-1", "p-a"));
+        let left = set_agent_accounts(c, "t-1", "account", "p-a", false).unwrap();
+        assert_eq!(left, vec!["p-b".to_string()]);
+        let e = require_for_agent(c, "t-1", "p-a").unwrap_err();
+        assert_eq!(e.downcast_ref::<ProtoError>().unwrap().code, NOT_FOR_AGENT_CODE);
+        assert!(is_off(&e), "the lost-account move takes it");
+        assert!(account_enabled(c, "p-a").unwrap(), "the global switch is untouched");
+        let last = set_agent_accounts(c, "t-1", "account", "p-b", false).unwrap_err();
+        assert_eq!(last.downcast_ref::<ProtoError>().unwrap().code, LAST_ACCOUNT_CODE);
+        assert_eq!(agent_accounts(c, "t-1").unwrap(), Some(vec!["p-b".to_string()]));
+        assert!(agent_allows(c, "t-2", "p-a"), "per agent");
+        allow_for_agent(c, "t-1", "p-a").unwrap();
+        assert!(agent_allows(c, "t-1", "p-a"));
     }
 
     /// Nothing keeps a set of accounts per task: the old table stays empty and no request sets one.

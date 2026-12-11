@@ -2837,6 +2837,13 @@ impl Daemon {
             bail!("{title} is still working");
         }
         if !by_owner { self.require_confirmed_turn(&run)?; }
+        // Its account was unticked for it: it moves to a ticked one first.
+        if let Some(moved) = self.move_if_unticked(&run)?.filter(|m| m.id != run.id) {
+            let prompt = self.store.lock().unwrap().turns(agent)?.iter().rev().find(|t| t.status != "completed").map(|t| t.prompt.clone()).unwrap_or_default();
+            if !prompt.is_empty() { self.queue_message(&moved.id, &prompt, "owner", json!({}))?; }
+            let turn = self.store.lock().unwrap().turns(&moved.id)?.pop().ok_or_else(|| anyhow!("{title} moved to another account"))?;
+            return Ok((turn, prompt));
+        }
         let turns = self.store.lock().unwrap().turns(agent)?;
         let prompt = turns.iter().rev().find(|t| t.status != "completed").map(|t| t.prompt.clone()).filter(|p| !p.is_empty()).unwrap_or_else(|| "Carry on where you stopped.".to_string());
         // A retry is the owner's word that it should run: a Stop's pause no longer holds its queue.

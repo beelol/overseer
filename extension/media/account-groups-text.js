@@ -248,48 +248,63 @@
       .map(f => ({ kind: known[f.fix], id: String(f.group_id || f.profile_id), label: f.fix === 'sign_in' ? `Sign in to ${f.name}` : `Turn on ${f.name}` }));
     return { words: String(none.words || 'No other account can take this agent right now.'), fixes };
   }
+  /** The agent's account picker's heading, and the hint on the one account it can't lose. */
+  const PICKER_HEAD = 'Accounts this agent may use';
+  const LAST_ACCOUNT = 'An agent needs at least one account';
   /**
-   * An agent's account picker (AC-315), from its account menu (run-feed.js accountMenuFor): one
-   * list, every group and account as the Accounts view lists them. A checkbox is the group's or
-   * the account's own switch; an account that is on and signed in can be picked, and any other
-   * says why on its row. `pending` is the account a switch was asked for and not yet answered.
+   * An agent's account picker, from its account menu (run-feed.js accountMenuFor): every group and
+   * account, each checkbox this agent's own (`menu.allowed`, every account while it is null), never
+   * the global switches. An account that can't be used anyway says why and its box is disabled;
+   * so is the last ticked one it can use. A row's click flips its box.
    */
-  function switcherRows(menu, style, { pending = '' } = {}) {
+  function switcherRows(menu, style) {
     const listed = menu.accounts || [];
     const groups = (menu.groups || []).map(g => ({ ...g, accounts: listed.filter(a => a.group_id === g.id).map(a => a.id) }));
     const offReason = why => /is off$|^off$/i.test(why || '');
+    const ticked = id => !Array.isArray(menu.allowed) || menu.allowed.includes(id);
+    const groupOn = a => !(menu.groups || []).some(g => g.id === a.group_id && g.enabled === false);
+    const usable = a => a.enabled !== false && groupOn(a) && !a.why;
+    const live = listed.filter(a => usable(a) && ticked(a.id));
+    const last = live.length === 1 ? live[0].id : '';
     const accounts = listed.map(a => {
       const other = offReason(a.why) ? '' : (a.why || '');
-      const detail = a.current ? [THIS_AGENTS_ACCOUNT, other].filter(Boolean).join(' · ') : a.id === pending ? 'Switching…' : other;
+      const leaving = a.current && !ticked(a.id) ? 'moves at its next turn' : '';
+      const detail = [a.current ? THIS_AGENTS_ACCOUNT : '', other, leaving].filter(Boolean).join(' · ');
       return { ...a, name: a.short || a.name, provider: a.provider || 'openai', other, detail };
     });
     const shape = tree({ groups, accounts, style, adds: false, grouped: groups.length > 1 });
-    return treeRows(shape, { offWord: 'Turned off', ownWord: a => (a.current ? THIS_AGENTS_ACCOUNT : ''), pick: (a, r) => ({
-      pickable: !r.off && !a.other && !a.current && !pending,
-      selected: !!a.current,
-      blocked: !!a.other,
-    }) });
+    const rows = treeRows(shape, { offWord: 'Turned off', ownWord: a => (a.current ? THIS_AGENTS_ACCOUNT : ''), pick: a => ({ blocked: !!a.other }) });
+    const byId = new Map(listed.map(a => [a.id, a]));
+    const own = r => {
+      if (r.kind === 'account') {
+        const a = byId.get(r.data.account), can = !!a && usable(a), on = can && ticked(a.id);
+        r.check = { checked: on, disabled: !can || a.id === last, label: a && a.id === last ? LAST_ACCOUNT : `${r.label}: ${on ? 'stop this agent using it' : 'let this agent use it'}` };
+        if (a && a.id === last) r.description = [r.description, LAST_ACCOUNT].filter(Boolean).join(' · ');
+      } else if (r.kind === 'group') {
+        const mine = listed.filter(a => a.group_id === r.data.group && usable(a));
+        const on = mine.length > 0 && mine.every(a => ticked(a.id));
+        const all = on && live.every(a => a.group_id === r.data.group);
+        r.check = { checked: on, disabled: !mine.length || all, label: all ? LAST_ACCOUNT : `${r.label}: ${on ? 'stop this agent using its accounts' : 'let this agent use its accounts'}` };
+      }
+      (r.children || []).forEach(own);
+      return r;
+    };
+    return rows.map(own);
   }
-  /** The menu after the owner flipped a group's or an account's switch, before the daemon answers. */
-  function switched(menu, kind, id, enabled) {
-    const flip = x => (x.id === id ? { ...x, enabled } : x);
-    if (kind === 'group') return { ...menu, groups: (menu.groups || []).map(flip) };
-    return { ...menu, accounts: (menu.accounts || []).map(flip) };
+  /** The menu after the owner ticked or unticked an account or a group, before the daemon answers. */
+  function allowedAfter(menu, kind, id, allowed) {
+    const all = (menu.accounts || []).map(a => a.id);
+    const picked = kind === 'group' ? (menu.accounts || []).filter(a => a.group_id === id).map(a => a.id) : [id];
+    const now = Array.isArray(menu.allowed) ? menu.allowed : all;
+    return { ...menu, allowed: allowed ? [...new Set([...now, ...picked])] : now.filter(a => !picked.includes(a)) };
   }
-  /** Why the daemon refused a switch, in plain words from its typed refusal, never its own text. */
-  function switchRefusal(error) {
-    const d = (error && error.data) || {};
+  /** Why the daemon refused a tick, in plain words from its typed refusal, never its own text. */
+  function allowRefusal(error) {
     switch (error && error.code) {
-      case 'account_group_off': return d.group ? `${d.group} is off` : 'Its group is off';
-      case 'account_off': return d.account ? `${d.account} is turned off` : 'That account is turned off';
-      case 'account_signed_out': return d.account ? `${d.account} is not signed in` : NOT_SIGNED_IN;
-      case 'agent_tool_not_installed': return d.account ? `${d.account}'s tool is not installed on this Mac` : 'Its tool is not installed on this Mac';
-      case 'account_other_group': return d.account && d.group ? `${d.account} is in ${d.group}, another group than this agent's. Ask for it yourself to move the agent there.` : 'That account is in another group than this agent\'s';
+      case 'agent_needs_an_account': return LAST_ACCOUNT;
       case 'account_unavailable': return 'That account was removed from Overseer';
-      case 'agent_working': return 'This agent is still working. Stop it first.';
-      case 'not_your_agent': return 'This agent\'s account can\'t be changed here';
-      default: return 'Overseer could not switch this agent\'s account';
+      default: return 'Overseer could not change this agent\'s accounts';
     }
   }
-  return { NOT_SIGNED_IN, addAccountRows, tree, treeRows, rowUsage, switcherRows, switched, switchRefusal, accountDescription, limitChoices, noneFreeWords, noneUsable, PROVIDER_SHORT, shown, prefixed, startedOn, useLabel, useMenuRows, moveConfirm, statusItem, statusLine, unusable, groupOf, taskLabel, nameProblem, notDeletable, nothingUsable };
+  return { NOT_SIGNED_IN, addAccountRows, tree, treeRows, rowUsage, switcherRows, allowedAfter, allowRefusal, PICKER_HEAD, LAST_ACCOUNT, accountDescription, limitChoices, noneFreeWords, noneUsable, PROVIDER_SHORT, shown, prefixed, startedOn, useLabel, useMenuRows, moveConfirm, statusItem, statusLine, unusable, groupOf, taskLabel, nameProblem, notDeletable, nothingUsable };
 });

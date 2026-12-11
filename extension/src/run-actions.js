@@ -90,16 +90,16 @@ class Steering {
 }
 
 /**
- * The owner's move of an agent to another account, from its account picker: `{ ok, successor }`,
- * or `{ ok: false, refused }` with why in plain words, for the picker to show.
+ * The owner's tick or untick of an account or a group for one agent, from its account picker:
+ * `{ ok }`, or `{ ok: false, refused }` with why in plain words, for the picker to show.
  */
-async function switchAccount(client, runId, profileId) {
-  const params = { run_id: runId, action: 'continue', by: 'owner', profile: String(profileId || '') };
+async function allowAccount(client, runId, { kind, id, allowed }) {
+  const params = { run_id: runId, kind: kind === 'group' ? 'group' : 'account', id: String(id || ''), allowed: !!allowed };
   try {
-    const result = await client.request('run.limit_action', params);
-    return { ok: true, successor: result?.successor };
+    await client.request('run.accounts.allow', params);
+    return { ok: true };
   } catch (error) {
-    return { ok: false, refused: GroupWords.switchRefusal(error) };
+    return { ok: false, refused: GroupWords.allowRefusal(error) };
   }
 }
 
@@ -157,18 +157,17 @@ async function handleRunMessage({ client, model, steering }, runId, message, rep
       return true;
     }
     case 'interrupt': await client.request('run.interrupt', { run_id: runId }); return true;
-    // The agent's account picker (AC-315): the owner's own move to another account. The picker
-    // hears how it ended; a move to a successor opens it, as the limit card's does.
-    case 'switchAccount': {
-      const result = await switchAccount(client, runId, message.profileId);
-      reply({ type: 'accountSwitch', runId, ok: result.ok, refused: result.refused });
-      model.scheduleRefresh();
-      const moved = result.successor;
-      if (moved && moved !== runId) await vscode.commands.executeCommand('overseer.selectRun', moved);
+    // The agent's account picker: the accounts this agent may use. The picker hears a refusal.
+    case 'agentAccounts': {
+      if (!vscode.workspace.isTrusted) throw new Error('Trust this workspace to change accounts.');
+      const result = await allowAccount(client, runId, message);
+      reply({ type: 'accountAllowed', runId, ok: result.ok, refused: result.refused });
+      await model.refresh?.();
+      model.scheduleRefresh?.();
       return true;
     }
-    // A group's or an account's own checkbox in the one accounts tree (the switcher, the limit
-    // card's select): the same switch as the Accounts side bar's.
+    // A group's or an account's own checkbox in the limit card's select: the same switch as the
+    // Accounts side bar's.
     case 'accountEnabled': {
       if (!vscode.workspace.isTrusted) throw new Error('Trust this workspace to change accounts.');
       if (message.kind === 'group') await client.request('account_group.set_enabled', { id: String(message.id || ''), enabled: !!message.enabled });
@@ -383,4 +382,4 @@ async function removeAgent(model, runId) {
   if (task && !task.archived_ms) await vscode.commands.executeCommand('overseer.archiveAgent', runId);
 }
 
-module.exports = { handleRunMessage, switchAccount, changesFetcher, Steering, rewindWords, removeAgent };
+module.exports = { handleRunMessage, allowAccount, changesFetcher, Steering, rewindWords, removeAgent };

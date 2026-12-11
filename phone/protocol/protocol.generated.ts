@@ -21,6 +21,7 @@ export interface Task {
   archived_ms?: number | null;
   started_on?: StartedOn | null;
   account?: unknown | null;
+  allowed_accounts?: Array<string> | null;
 }
 
 export interface StartedOn {
@@ -1835,6 +1836,16 @@ export interface Methods {
   }; result: {
     groups: Array<AccountGroup>;
   } };
+  /** Tick or untick an account, or a whole group, for one agent (the accounts it may use); the last one it can use stays. */
+  "run.accounts.allow": { class: 'control'; params: {
+    run_id: string;
+    kind: string;
+    id: string;
+    allowed: boolean;
+  }; result: {
+    groups: Array<AccountGroup>;
+    accounts: Array<string>;
+  } };
   /** Turn one account on or off. */
   "account.set_enabled": { class: 'control'; params: {
     id: string;
@@ -2662,6 +2673,7 @@ export const METHOD_CLASS = {
   "account_group.overseer_use": 'read',
   "account_group.overseer_use.set": 'control',
   "account.move": 'control',
+  "run.accounts.allow": 'control',
   "account.set_enabled": 'control',
   "daemon.deploy.prepare": 'mac_only',
   "daemon.deploy.commit": 'mac_only',

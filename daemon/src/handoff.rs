@@ -834,6 +834,7 @@ fn targets_in_order(d: &Daemon, run: &Run, status: Option<&Status>, same_provide
 /// - `out_of_usage`: its tool says it is at its usage limit now, for this task (`out_of_usage`);
 /// - `account_off` / `group_off`: it, or its group, is off (AC-312, AC-324);
 /// - `other_group`: outside `stay`, the group a move nobody asked for stays in (AC-322);
+/// - `not_for_agent`: the owner unticked it for this agent;
 /// - `signed_out`: its harness says it is not signed in. An off account's sign-in is not read.
 /// Earlier moves off an account are history, never a reason here.
 fn why_not(d: &Daemon, profile_id: &str, task: &str, settings: &continuity::Settings, stay: Option<&str>) -> Option<&'static str> {
@@ -853,6 +854,10 @@ fn why_not(d: &Daemon, profile_id: &str, task: &str, settings: &continuity::Sett
         let group = crate::account_groups::group_of(&store.conn, profile_id).ok();
         if stay.is_some_and(|own| group.is_none_or(|g| g.id != own)) {
             return Some("other_group");
+        }
+        // Only the accounts the owner ticked for this agent.
+        if !crate::account_groups::agent_allows(&store.conn, task, profile_id) {
+            return Some("not_for_agent");
         }
     }
     if !d.profile_status(profile_id).map(|s| s["logged_in"] == true).unwrap_or(false) {
@@ -1672,11 +1677,15 @@ fn switch_in_place(d: &Arc<Daemon>, run: &Run, target: &Target, reason: &str, by
         if !(owner || reason == "account_group_off") {
             crate::account_groups::require_switch_allowed(&store.conn, to)?;
         }
-        // A move nobody asked for stays in the agent's group (AC-322).
+        // A move nobody asked for stays in the agent's group (AC-322) and its ticked accounts.
         if !owner {
             crate::account_groups::require_own_group(&store.conn, &run, to)?;
+            crate::account_groups::require_for_agent(&store.conn, &run.task_id, to)?;
         }
         crate::account_groups::require_usable(&store.conn, to)?;
+        if owner {
+            crate::account_groups::allow_for_agent(&store.conn, &run.task_id, to)?;
+        }
         crate::account_selection::require_profile(&store.conn, &run.task_id, Some(to))?;
         crate::overseer::goals::require_handoff_ready(&store, &run.id)?;
     }
@@ -1788,8 +1797,14 @@ fn handoff_checked(
             if !overseer && !owner && switching && !matches!(reason, "overseer" | "back_online") {
                 crate::account_groups::require_own_group(&store.conn, predecessor, pid)?;
             }
-            // And the account it moves to must be usable (AC-312).
+            // And the account it moves to must be usable (AC-312), and ticked for the agent; the
+            // owner's own move ticks it.
             crate::account_groups::require_usable(&store.conn, pid)?;
+            if !overseer && owner {
+                crate::account_groups::allow_for_agent(&store.conn, &predecessor.task_id, pid)?;
+            } else if !overseer {
+                crate::account_groups::require_for_agent(&store.conn, &predecessor.task_id, pid)?;
+            }
         }
     }
     if target.to != "local" {
@@ -3761,6 +3776,10 @@ pub fn switch_lost_account(d: &Arc<Daemon>, run: &Run) -> Result<Option<Run>> {
         target.model = run.model.clone();
         target.effort = run.effort.clone();
     }
-    let _ = from;
+    // The owner unticked its account for it: the move is theirs, across groups too.
+    let unticked = !crate::account_groups::agent_allows(&d.store.lock().unwrap().conn, &run.task_id, &from);
+    if unticked {
+        return Ok(Some(account_switch(|| handoff_by_owner(d, run, &target, "account_group_off"))?));
+    }
     Ok(Some(handoff(d, run, &target, "account_group_off")?))
 }

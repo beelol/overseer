@@ -182,7 +182,7 @@
       const shownName = msg.profile || ui.HARNESS[run.harness] || run.harness;
       acct.append(ui.harnessMark(run.harness), el('span', 'ellipsis', menu && menu.group ? `${menu.group} · ${shownName}` : shownName));
       acct.title = `${ui.HARNESS[run.harness] || run.harness}${run.harness_version ? ' ' + run.harness_version : ''}${msg.profile ? '\nAccount: ' + (menu && menu.group ? `${menu.group} · ` : '') + msg.profile : ''}${msg.profileTip ? ` (${msg.profileTip.replace(/^./, c => c.toLowerCase())})` : ''}${menu && menu.startedOn ? '\n' + menu.startedOn : ''}`;
-      // Its open picker follows what changed: a switch, a sign-in, the account it runs on.
+      // Its open picker follows what changed: a tick, a sign-in, the account it runs on.
       window.OverseerAccountTree?.taskMenuUpdate(menu, { owner: this, run: run.id, anchor: acct });
       items.push(acct);
       if (run.model) { const m = el('span', 'meta-item', run.model); m.title = 'Model'; items.push(m); }
@@ -246,21 +246,17 @@
       this.opts.onState && this.opts.onState();
     }
 
-    /** The agent's account picker (AC-315): one list, the Accounts tree; an account that can't be
-     *  picked says why. Choosing an account moves the agent there for its next turn; that is the
-     *  owner's own choice. */
+    /** The agent's account picker: the accounts this agent may use, ticked in the Accounts tree. */
     accountMenu(anchor) {
       const menu = this.msg && this.msg.accountMenu; if (!menu) return;
-      // The one accounts tree (account-tree.js), as the Accounts side bar draws it.
       const style = document.body.dataset.accountsTree === 'full' ? 'full' : 'short';
       window.OverseerAccountTree.taskMenu(anchor, menu, a => {
-        if (a.action === 'switch') this.post({ type: 'switchAccount', profileId: a.profile });
-        else if (a.action === 'enable') this.post({ type: 'accountEnabled', kind: a.kind, id: a.id, enabled: a.enabled });
+        if (a.action === 'allow') this.post({ type: 'agentAccounts', kind: a.kind, id: a.id, allowed: a.allowed });
       }, { style, idPrefix: this.elementId('account'), owner: this, run: this.runId });
     }
 
-    /** How the owner's switch ended: the open picker closes, or says why it was refused. */
-    accountSwitch(msg) {
+    /** A refused tick: the open picker says why. */
+    accountAllowed(msg) {
       const tree = window.OverseerAccountTree;
       if (tree.taskMenuOpen(this, msg.runId || this.runId)) tree.taskMenuResult(msg);
     }

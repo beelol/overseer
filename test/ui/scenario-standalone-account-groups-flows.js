@@ -123,7 +123,8 @@ const { Phone, freePort } = require('./ref-phone');
     await comp.eval(`window.OverseerUI.closeMenu()`);
     s.ctl('account_group.set_enabled', { id: work, enabled: true });
 
-    // ---------- AC-315, AC-318: the agent's picker is one list of every account; a switch moves the next turn.
+    // ---------- AC-318: the agent's picker is the accounts this agent may use; unticking its own
+    // account moves it at its next turn.
     const started = s.ctl('task.create', { repo, harness: 'claude', profile_id: w1.id, prompt: 'Reply OK', title: 'Sort the inbox', workspace_mode: 'current' });
     const taskId = started.task.id;
     const settled = id => until(() => s.ctl('state').runs.find(r => r.id === id), r => r && !['queued', 'starting', 'running'].includes(r.status), 60000, 300);
@@ -135,27 +136,41 @@ const { Phone, freePort } = require('./ref-phone');
     check('the agent header says "Work · …Claude W1" before the switch, at the end of the tabs row', /Work · .*Claude W1/.test(labelBefore) && await view.eval(`!!document.querySelector('#view-row #agent-account-slot #agent-account-line #agent-account')`), labelBefore);
     await view.eval(`document.getElementById('agent-groups').click()`);
     await view.waitFor(`!!document.querySelector('.atree-popup')`, 10000);
-    // "Switch to" is the one accounts tree, the only list in the picker: every group and account;
-    // those that can't be used are disabled and say why on the row; a pick moves the task.
+    // One list of every group and account: the ones this agent may use are ticked; those that
+    // can't be used are disabled and say why on the row.
     const menuShape = await view.eval(`(() => { const p = document.querySelector('.atree-popup'); return { heads: [...p.querySelectorAll('.menu-head')].map(h => h.textContent), trees: p.querySelectorAll('.atree').length, text: p.textContent }; })()`);
-    check('the picker is one list: one "Switch to" tree and no "This agent may use"', menuShape.heads.join('|') === 'Switch to' && menuShape.trees === 1 && !/may use/i.test(menuShape.text), menuShape);
-    const offered = await view.eval(`[...document.querySelectorAll('.atree-popup .atree .atree-row[aria-level="3"]')].map(r => ({ id: (r.id || '').replace('agent-menu-switch-', ''), label: r.querySelector('.atree-label').textContent, pickable: r.classList.contains('pickable'), disabled: r.getAttribute('aria-disabled') === 'true', dim: r.classList.contains('dim'), why: r.querySelector('.atree-desc')?.textContent || '', checked: r.querySelector('.atree-check')?.getAttribute('aria-checked') }))`);
+    check('the picker is one list: "Accounts this agent may use" and no "Switch to"', menuShape.heads.join('|') === 'Accounts this agent may use' && menuShape.trees === 1 && !/switch to/i.test(menuShape.text), menuShape);
+    const offeredNow = () => view.eval(`[...document.querySelectorAll('.atree-popup .atree .atree-row[aria-level="3"]')].map(r => ({ id: (r.id || '').replace('agent-menu-allow-', ''), label: r.querySelector('.atree-label').textContent, disabled: r.querySelector('.atree-check')?.getAttribute('aria-disabled') === 'true', dim: r.classList.contains('dim'), why: r.querySelector('.atree-desc')?.textContent || '', checked: r.querySelector('.atree-check')?.getAttribute('aria-checked') }))`);
+    const offered = await offeredNow();
     const groupsShown = await view.eval(`[...document.querySelectorAll('.atree-popup .atree .atree-row[aria-level="1"]')].map(r => r.querySelector('.atree-label').textContent)`);
-    const pickable = offered.filter(o => o.pickable).map(o => o.id);
+    const ticked = offered.filter(o => o.checked === 'true' && !o.disabled).map(o => o.id);
     const offeredRow = id => offered.find(o => o.id === id);
-    const usableOn = accounts().filter(a => a.enabled !== false && a.usable !== false && a.id !== w1.id).map(a => a.id);
-    check('the picker lists every group and account: Work\'s and Personal\'s accounts that are on and signed in can be picked',
-      groupsShown.slice().sort().join() === 'Personal,Work' && pickable.includes(w2.id) && pickable.includes('system-claude') && pickable.every(id => usableOn.includes(id)), { groupsShown, offered, usableOn });
+    const usableOn = accounts().filter(a => a.enabled !== false && a.usable !== false).map(a => a.id);
+    check('the picker lists every group and account: Work\'s and Personal\'s accounts that are on and signed in are ticked',
+      groupsShown.slice().sort().join() === 'Personal,Work' && ticked.includes(w1.id) && ticked.includes(w2.id) && ticked.includes('system-claude') && ticked.every(id => usableOn.includes(id)), { groupsShown, offered, usableOn });
     const [own, off3, unsigned] = [offeredRow(w1.id), offeredRow(w3.id), offeredRow(added?.id)];
-    check('a row that can\'t be picked is disabled and says why: "Turned off", "Not signed in", "This agent\'s account"',
+    check('a row that can\'t be used is disabled and says why: "Turned off", "Not signed in"; the agent\'s own says "This agent\'s account"',
       !!own && !!off3 && !!unsigned && off3.disabled && off3.dim && off3.checked === 'false' && off3.why === 'Turned off'
-        && unsigned.disabled && /Not signed in/.test(unsigned.why) && own.disabled && own.why.startsWith("This agent's account"), { off3, unsigned, own });
-    await s.screenshot('task-menu-switch-to');
-    await view.eval(`document.getElementById('agent-menu-switch-${w2.id}').click()`);
-    // A switch inside one agent keeps the task's run: the view stays on it.
+        && unsigned.disabled && /Not signed in/.test(unsigned.why) && !own.disabled && own.why.startsWith("This agent's account"), { off3, unsigned, own });
+    await s.screenshot('task-menu-may-use');
+    // Unticking its own account and Personal leaves Claude W2 and ChatGPT W; nothing is switched now.
+    await view.eval(`document.getElementById('agent-menu-allow-${w1.id}').click()`);
+    await view.eval(`document.getElementById('agent-menu-allow-personal').querySelector('.atree-check').click()`);
+    const allowedNow = await until(() => s.ctl('state').tasks.find(t => t.id === taskId)?.allowed_accounts, a => Array.isArray(a) && !a.includes(w1.id) && !a.includes('system-claude'), 15000, 250).catch(() => null);
+    const ownAfter = await until(async () => (await offeredNow()).find(o => o.id === w1.id), o => !!o && /moves at its next turn/.test(o.why), 15000, 250).catch(() => null);
+    check('unticking its own account says it moves at its next turn; the global switches stay on, and it has not moved yet',
+      !!allowedNow && !!ownAfter && accounts().find(a => a.id === w1.id).enabled !== false && s.ctl('state').runs.find(r => r.id === started.run.id).profile_id === w1.id, { allowedNow, ownAfter });
+    await s.screenshot('task-menu-unticked');
+    await view.eval(`window.OverseerAccountTree.close()`);
+    s.ctl('run.follow_up', { run_id: started.run.id, prompt: 'Reply OK again' });
+    // A move inside one agent keeps the task's run: the view stays on it.
     const successor = await until(() => s.ctl('state').runs.find(r => r.id === started.run.id), r => r && r.profile_id === w2.id, 30000, 250).catch(() => null);
-    check('switching from the menu moves the task to Claude W2, on the same run (one thread)', !!successor && s.ctl('state').runs.filter(r => r.task_id === taskId).length === 1, successor && { profile: successor.profile_id });
+    check('its next turn moved the task to Claude W2, on the same run (one thread)', !!successor && s.ctl('state').runs.filter(r => r.task_id === taskId).length === 1, successor && { profile: successor.profile_id });
     if (!successor) throw Error('no switch');
+    await settled(successor.id);
+    // Ticked again: the limit card below picks among them.
+    s.ctl('run.accounts.allow', { run_id: successor.id, kind: 'account', id: w1.id, allowed: true });
+    s.ctl('run.accounts.allow', { run_id: successor.id, kind: 'group', id: 'personal', allowed: true });
     // The header names the account it runs on now; its tooltip says where it started.
     const headerTip = v => v.eval(`document.getElementById('agent-account')?.title || ''`);
     const tipAfter = await until(() => headerTip(view), t => /Started on Work · .*Claude W1/.test(t), 20000, 250).catch(() => headerTip(view));

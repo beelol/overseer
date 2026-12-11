@@ -1359,8 +1359,8 @@ function renderAgentAccount(label, menu) {
   if (modeEl) { if (modeEl.textContent !== modeText) modeEl.textContent = modeText; modeEl.hidden = !modeText; modeEl.title = modeText ? `Permission mode: ${modeText}, the same on every harness` : ''; }
 }
 let agentMenu = null;
-// The agent's account picker (AC-315): one list, the accounts tree as the Accounts side bar draws
-// it (account-tree.js). The daemon makes the switch; this only asks.
+// The agent's account picker: the accounts this agent may use, in the accounts tree
+// (account-tree.js). The daemon keeps the ticks; this only asks.
 function closeAgentMenu() { window.OverseerAccountTree?.close(); }
 function openAgentMenu() {
   const m = agentMenu; if (!m || !window.OverseerAccountTree) return;
@@ -1379,7 +1379,7 @@ function applyOverseer(o) {
   }
   if (!o) return;
   renderAgentAccount(o.account, o.accountMenu);
-  // Its open picker follows what changed: a switch, a sign-in, the account it runs on.
+  // Its open picker follows what changed: a tick, a sign-in, the account it runs on.
   window.OverseerAccountTree?.taskMenuUpdate(o.accountMenu, { owner: 'agent-view', run: activityRun });
   if (Array.isArray(o.idleWrites)) {
     const next = new Set(o.idleWrites.filter(p => typeof p === 'string'));
@@ -1884,7 +1884,7 @@ window.addEventListener('message', event => {
   if (editing.receive(value)) return;
   if (value.type === 'snapshot') { applyOverseer(value.overseer); applySnapshot(value); }
   else if (value.type === 'overseer') applyOverseer(value.overseer);
-  else if (value.type === 'accountSwitch') window.OverseerAccountTree?.taskMenuResult(value);
+  else if (value.type === 'accountAllowed') window.OverseerAccountTree?.taskMenuResult(value);
   else if (value.type === 'reveal') applyReveal(value);
   else if (value.type === 'followTrail') { followTrail.queued = Number(value.queued) || 0; renderFollowTrail(); }
   else if (value.type === 'followFile') applyFollowFile(value).catch(error => { console.error(error); showFollowProblem('This file could not be shown.'); });

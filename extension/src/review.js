@@ -7,7 +7,7 @@ const { execFile } = require('child_process');
 const { ReviewManager } = require('../branch-diff/review/panel');
 const { diffLines, splitLines } = require('./line-diff');
 const { RunFeed, accountMenuFor } = require('./run-feed');
-const { switchAccount } = require('./run-actions');
+const { allowAccount } = require('./run-actions');
 const { accountLabel } = require('./views');
 const { fileIndex } = require('./file-index');
 const { narrow } = require('./shared/file-match');
@@ -150,20 +150,12 @@ class Review {
 
   async accountAction(runId, m) {
     const run = this.model.run(runId); if (!run) return;
-    if (m.action === 'enable') {
-      if (!vscode.workspace.isTrusted) throw new Error('Trust this workspace to change accounts.');
-      // A group's or an account's own checkbox in the switcher: the Accounts side bar's switch.
-      if (m.kind === 'group') await this.client.request('account_group.set_enabled', { id: String(m.id || ''), enabled: !!m.enabled });
-      else await this.client.request('account.set_enabled', { id: String(m.id || ''), enabled: !!m.enabled });
-    } else if (m.action === 'switch') {
-      // The owner's switch from the agent's picker (AC-315): the next turn runs on that account,
-      // the view follows the task there, and the picker hears how it ended.
-      const moved = await switchAccount(this.client, runId, m.profile);
-      await this.model.refresh?.();
-      if (moved.successor) await vscode.commands.executeCommand('overseer.selectRun', moved.successor).then(undefined, () => {});
-      return { runId, ok: moved.ok, refused: moved.refused };
-    }
+    if (m.action !== 'allow') return;
+    if (!vscode.workspace.isTrusted) throw new Error('Trust this workspace to change accounts.');
+    // A tick in the agent's picker: the accounts this agent may use.
+    const done = await allowAccount(this.client, runId, m);
     await this.model.refresh?.();
+    return { runId, ok: done.ok, refused: done.refused };
   }
 
   refreshAccountLabels() {
