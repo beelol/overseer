@@ -102,6 +102,8 @@ fn each_set_runs_every_skill_once_in_rotating_order_and_lands_in_its_own_folder(
     assert!(run["transcript"].as_array().unwrap().iter().any(|e| e["role"] == "tool"));
     assert_eq!(done["report"]["variants"][0]["completed"], 2);
     assert_eq!(done["report"]["variants"][0]["first"], 1);
+    assert!(d.call("events.list", json!({"limit":1000}))["events"].as_array().unwrap().iter().any(|e| e["kind"] == "skill_group"),
+        "windows hear when a group moves on");
 
     // A second group with the same name never writes over these results.
     let again = d.try_call("mods.compare_skills.create", json!({"name":"terse vs plain","repo":repo,

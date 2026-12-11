@@ -529,6 +529,7 @@ pub fn cancel(d: &Arc<Daemon>, p: &Value) -> Result<Value> {
     }
     group.cancel();
     save(&d.store.lock().unwrap(), &group)?;
+    changed(d, &group);
     for set in 1..=group.sets {
         if group.runs.iter().any(|r| r.set == set && r.file.is_some()) {
             write_summary(&group, set)?;
@@ -545,30 +546,43 @@ pub fn advance(d: &Arc<Daemon>, p: &Value) -> Result<Value> {
 pub fn advance_id(d: &Arc<Daemon>, id: &str) -> Result<Value> {
     let _control = control()?;
     let mut group = load(&d.store.lock().unwrap(), id)?;
+    let before = group.clone();
+    let result = step(d, &mut group);
+    if group != before {
+        changed(d, &group);
+    }
+    result?;
+    Ok(public(&group))
+}
+
+/// Windows showing the group read it again.
+fn changed(d: &Daemon, group: &Group) {
+    let _ = d.emit(None, None, "skill_group", "daemon", "exact", json!({"group_id":group.id,"state":group.state}));
+}
+
+fn step(d: &Arc<Daemon>, group: &mut Group) -> Result<()> {
     if matches!(group.state.as_str(), "completed" | "cancelled" | "incomplete") {
-        return Ok(public(&group));
+        return Ok(());
     }
     if let Some(index) = group.runs.iter().position(|r| r.state == "launching") {
-        recover_launch(d, &mut group, index)?;
+        recover_launch(d, group, index)?;
         if group.state == "incomplete" {
-            return Ok(public(&group));
+            return Ok(());
         }
     }
     if let Some(index) = group.runs.iter().position(|r| r.state == "running") {
         let run_id = group.runs[index].run_id.clone().unwrap_or_default();
         let run = d.run(&run_id)?;
         if ACTIVE.contains(&run.status.as_str()) {
-            return Ok(public(&group));
+            return Ok(());
         }
-        settle(d, &mut group, index, &run.status, run.exit_reason.as_deref())?;
+        settle(d, group, index, &run.status, run.exit_reason.as_deref())?;
     }
     let Some(index) = group.runs.iter().position(|r| r.state == "pending") else {
         group.state = "completed".into();
-        save(&d.store.lock().unwrap(), &group)?;
-        return Ok(public(&group));
+        return save(&d.store.lock().unwrap(), group);
     };
-    launch(d, &mut group, index)?;
-    Ok(public(&group))
+    launch(d, group, index)
 }
 
 fn settle(d: &Arc<Daemon>, group: &mut Group, index: usize, status: &str, exit: Option<&str>) -> Result<()> {

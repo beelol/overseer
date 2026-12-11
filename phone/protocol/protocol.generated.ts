@@ -1113,6 +1113,10 @@ export interface EventPayloads {
   mods_applied: {
     snapshot: TurnModSnapshot;
   };
+  skill_group: {
+    group_id: string;
+    state: string;
+  };
   pending_request: PendingRequest;
   pending_request_changed: PendingRequest;
   native_request_diagnostic: {
