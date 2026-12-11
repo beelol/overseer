@@ -10,6 +10,7 @@ pub mod github;
 pub mod hooks;
 pub mod library;
 pub mod manifest;
+pub mod skill_compare;
 pub mod sources;
 pub(crate) mod transform;
 pub(crate) mod trail;

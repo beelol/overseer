@@ -2474,6 +2474,25 @@ export interface Methods {
   "mods.compare.advance": { class: 'mac_only'; params: {
     experiment_id: string;
   }; result: unknown };
+  /** List local Compare skills groups. */
+  "mods.compare_skills.list": { class: 'read'; params: Record<string, never>; result: {
+    groups: Array<unknown>;
+    folder: string;
+  } };
+  /** Read one local Compare skills group. */
+  "mods.compare_skills.get": { class: 'read'; params: {
+    group_id: string;
+  }; result: unknown };
+  /** Create and start a Compare skills group: one frozen task per skill variant, the order rotating each set. The Mac only: Local owner control; prompts and account identifiers remain on the Mac. */
+  "mods.compare_skills.create": { class: 'mac_only'; params: unknown; result: unknown };
+  /** Stop a Compare skills group's running and pending runs. The Mac only: Local owner control. */
+  "mods.compare_skills.cancel": { class: 'mac_only'; params: {
+    group_id: string;
+  }; result: unknown };
+  /** Settle a Compare skills group's finished run and start its next one. The Mac only: Local owner control; one retained attempt per run. */
+  "mods.compare_skills.advance": { class: 'mac_only'; params: {
+    group_id: string;
+  }; result: unknown };
   /** Manage owner-confirmed text Mods. The Mac only: Local owner control; phone inspection is read-only. */
   "mods.preview": { class: 'mac_only'; params: {
     source?: string | null;
@@ -2932,6 +2951,11 @@ export const METHOD_CLASS = {
   "mods.compare.create": 'mac_only',
   "mods.compare.cancel": 'mac_only',
   "mods.compare.advance": 'mac_only',
+  "mods.compare_skills.list": 'read',
+  "mods.compare_skills.get": 'read',
+  "mods.compare_skills.create": 'mac_only',
+  "mods.compare_skills.cancel": 'mac_only',
+  "mods.compare_skills.advance": 'mac_only',
   "mods.preview": 'mac_only',
   "mods.install": 'mac_only',
   "mods.bind": 'mac_only',

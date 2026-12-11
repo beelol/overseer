@@ -380,6 +380,7 @@ impl Store {
               proposal_id TEXT PRIMARY KEY REFERENCES overseer_proposals(id), result TEXT NOT NULL, created_ms INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS turn_mods(turn_id TEXT PRIMARY KEY REFERENCES turns(id), run_id TEXT NOT NULL, content TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS mod_experiments(id TEXT PRIMARY KEY, content TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS skill_groups(id TEXT PRIMARY KEY, content TEXT NOT NULL);
             INSERT OR IGNORE INTO meta(key,value) VALUES('mods_revision','0');
             CREATE TABLE IF NOT EXISTS workspaces(
               id TEXT PRIMARY KEY, path TEXT NOT NULL, repo_root TEXT NOT NULL, common_dir TEXT NOT NULL,

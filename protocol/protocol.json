@@ -4313,6 +4313,53 @@
       "result": "json",
       "reason": "Local owner control; one retained attempt per arm"
     },
+    "mods.compare_skills.list": {
+      "summary": "List local Compare skills groups",
+      "class": "read",
+      "phone": "available",
+      "params": {},
+      "result": {
+        "groups": "json[]",
+        "folder": "string"
+      }
+    },
+    "mods.compare_skills.get": {
+      "summary": "Read one local Compare skills group",
+      "class": "read",
+      "phone": "available",
+      "params": {
+        "group_id": "string"
+      },
+      "result": "json"
+    },
+    "mods.compare_skills.create": {
+      "summary": "Create and start a Compare skills group: one frozen task per skill variant, the order rotating each set",
+      "class": "mac_only",
+      "phone": "mac_only",
+      "params": "json",
+      "result": "json",
+      "reason": "Local owner control; prompts and account identifiers remain on the Mac"
+    },
+    "mods.compare_skills.cancel": {
+      "summary": "Stop a Compare skills group's running and pending runs",
+      "class": "mac_only",
+      "phone": "mac_only",
+      "params": {
+        "group_id": "string"
+      },
+      "result": "json",
+      "reason": "Local owner control"
+    },
+    "mods.compare_skills.advance": {
+      "summary": "Settle a Compare skills group's finished run and start its next one",
+      "class": "mac_only",
+      "phone": "mac_only",
+      "params": {
+        "group_id": "string"
+      },
+      "result": "json",
+      "reason": "Local owner control; one retained attempt per run"
+    },
     "mods.preview": {
       "summary": "Manage owner-confirmed text Mods",
       "class": "mac_only",
