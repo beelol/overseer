@@ -210,6 +210,11 @@ pub fn parse(v: &Value) -> Vec<Norm> {
                     out.push(Norm::FileChange { paths: vec![p.to_string()], kind: name.clone(), confidence: "tool-input" });
                 }
             }
+            if status == "completed" && name == "skill" {
+                if let (Some(dir), Some(output)) = (v["dir"].as_str(), v["output"].as_str()) {
+                    out.push(Norm::SkillServed { dir: dir.to_string(), text: crate::adapters::opencode_skill_body(output).map(str::to_string) });
+                }
+            }
             out.push(Norm::Tool { name, id: id.clone(), summary });
             if let Some(id) = id {
                 let input = Some(v["input"].clone()).filter(|i| !i.is_null());
@@ -398,7 +403,12 @@ impl Turn {
                         if child.is_none() && done {
                             self.tools_called += 1;
                         }
-                        vec![with_child(json!({"b": "tool", "id": id, "name": part["tool"], "status": status, "input": state["input"], "output": state["output"], "error": state["error"], "title": state["title"]}))]
+                        let mut line = json!({"b": "tool", "id": id, "name": part["tool"], "status": status, "input": state["input"], "output": state["output"], "error": state["error"], "title": state["title"]});
+                        // The skill tool's folder: a use of the skill served there.
+                        if part["tool"] == "skill" {
+                            line["dir"] = state["metadata"]["dir"].clone();
+                        }
+                        vec![with_child(line)]
                     }
                     // A compaction starts: whether OpenCode started it itself (its own flag).
                     "compaction" => {
@@ -815,6 +825,17 @@ mod tests {
         let lines: Vec<Value> = events.iter().flat_map(|e| turn.lines(e)).collect();
         let norms = lines.iter().flat_map(parse).collect();
         (turn, lines, norms)
+    }
+
+    /// OpenCode 1.19.6 `opencode serve`, recorded against the OpenAI mock
+    /// (`fixtures/opencode-serve-skill`): the skill tool's part is one use, with the text it served.
+    #[test]
+    fn a_recorded_serve_skill_call_is_a_skill_use() {
+        let mut turn = Turn::new("ses_d935ec9a4ffeM2k3Im633s9RG4", "mock-coder");
+        let used: Vec<Norm> = include_str!("../../fixtures/opencode-serve-skill/skill-events.jsonl").lines()
+            .flat_map(|l| turn.lines(&serde_json::from_str(l).unwrap())).flat_map(|l| parse(&l))
+            .filter(|n| matches!(n, Norm::SkillServed { .. })).collect();
+        assert_eq!(used, [Norm::SkillServed { dir: "/probe/served/skills/live-check".into(), text: Some("Reply with exactly this and nothing else: LIVE-CHECK ECHO".into()) }]);
     }
 
     fn kinds(lines: &[Value]) -> Vec<String> {

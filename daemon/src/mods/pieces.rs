@@ -303,7 +303,7 @@ pub fn list(d: &crate::daemon::Daemon, p: &Value) -> Result<Value> {
         "claude" => "Versions: skills from mods and your own Claude Code skills. A project's own skill wins over a version of the same name.",
         "codex-app" => "Versions: skills from mods. Codex always reads ~/.agents/skills itself, so those skills have no versions.",
         "opencode" | "opencode-serve" => "Versions: skills from mods. OpenCode reads its own skill folders itself, so those skills have no versions.",
-        "antigravity" => "Skill versions are not supported yet for Antigravity.",
+        "antigravity" => "Versions: skills from mods. Antigravity reads its own skill folders itself, so those skills have no versions.",
         _ => "Skill versions are not supported for this tool.",
     };
     Ok(json!({"harness":harness,"pieces":pieces,"folders":folders,"versions_note":note}))

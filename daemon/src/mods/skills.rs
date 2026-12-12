@@ -76,10 +76,11 @@ pub(super) fn qualified(bundle: &Bundle, c: &ModContext) -> bool {
     skill_files(bundle).is_some()
         && matches!(
             c.harness.as_str(),
-            "claude" | "opencode" | "opencode-serve" | "codex-app"
+            "claude" | "opencode" | "opencode-serve" | "codex-app" | "antigravity"
         )
         && c.role != "child"
-        && !c.local_model_selection
+        // A local model on OpenCode's server gets the same served skills as the command line.
+        && (!c.local_model_selection || c.harness == "opencode-serve")
 }
 
 pub(crate) fn configure(d: &Arc<Daemon>, run: &Run, turn: &str, saved: &mut Value) -> Result<()> {
@@ -95,7 +96,7 @@ pub(crate) fn configure(d: &Arc<Daemon>, run: &Run, turn: &str, saved: &mut Valu
     }
     if !matches!(
         run.harness.as_str(),
-        "claude" | "opencode" | "opencode-serve" | "codex-app"
+        "claude" | "opencode" | "opencode-serve" | "codex-app" | "antigravity"
     ) || saved["run_id"] != run.id
         || saved["turn_id"] != turn
     {
@@ -134,6 +135,8 @@ pub(crate) fn configure(d: &Arc<Daemon>, run: &Run, turn: &str, saved: &mut Valu
         names.extend(chosen.iter().cloned());
         let blobs = bundle.lock().map(|l| l.blobs).unwrap_or_default();
         let data = paths::data_dir();
+        // agy finds a workspace root's skills in `.agents/skills`; the folder is that root.
+        let under = if run.harness == "antigravity" { ".agents/" } else { "" };
         for (dest, key, exec) in &files {
             // Only skill folders and the licence: no upstream plugin, hooks or launch metadata
             // can be activated.
@@ -146,10 +149,10 @@ pub(crate) fn configure(d: &Arc<Daemon>, run: &Run, turn: &str, saved: &mut Valu
             let skill = dest.strip_prefix("skills/").and_then(|r| r.strip_suffix("/SKILL.md")).filter(|n| !n.contains('/'));
             if let Some(name) = skill.filter(|n| super::versions::load(&data, n).is_some()) {
                 let own = String::from_utf8_lossy(&bytes).to_string();
-                let dir = path.join("skills").join(name);
+                let dir = path.join(format!("{under}skills")).join(name);
                 bytes = super::versions::assign(&data, name, &run.id, turn, &dir, &own)?.into_bytes();
             }
-            tree.write(dest, &bytes, if *exec { 0o500 } else { 0o600 })?;
+            tree.write(&format!("{under}{dest}"), &bytes, if *exec { 0o500 } else { 0o600 })?;
         }
         let manifest = json!({"name":bundle.manifest.id,"version":"1.0.0","description":format!("Pinned skills of {} supplied by Overseer", bundle.manifest.name)});
         tree.write(
@@ -198,6 +201,11 @@ pub(crate) fn claude_args(saved: &Value) -> Result<Vec<String>> {
         }
     }
     Ok(args)
+}
+
+/// The turn's skill folders as extra workspace roots for Antigravity (same checks as Claude's).
+pub(crate) fn antigravity_roots(saved: &Value) -> Result<Vec<String>> {
+    Ok(claude_args(saved)?.chunks_exact(2).map(|pair| pair[1].clone()).collect())
 }
 
 /// Read the selected harness's existing native catalog before adding private roots.
