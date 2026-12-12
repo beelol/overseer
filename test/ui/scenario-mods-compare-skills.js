@@ -9,7 +9,7 @@ const { setModsWidth, clearModsWidth, modsScreenshot } = require('./mods-window'
 
 const skillText = (name, body) => `---\nname: ${name}\ndescription: Test skill ${name}.\n---\n${body}\n`;
 
-/** A local mod with these skills, previewed and installed (installation never turns it on). */
+/** A local mod with these skills, installed and turned on for all agents. */
 function skillMod(s, id, name, skills) {
   const dir = path.join(s.root, 'skill-mods', id), sha = t => require('crypto').createHash('sha256').update(t).digest('hex');
   const files = [], entries = [];
@@ -21,7 +21,12 @@ function skillMod(s, id, name, skills) {
     entries.push(`[[skills.entries]]\nname='${skill}'\nentrypoint='skills/${skill}/SKILL.md'`);
   }
   fs.writeFileSync(path.join(dir, 'mod.toml'), `schema_version=1\nid='${id}'\nname='${name}'\nversion='1'\nsummary='Test skills'\nsource='fixture'\n[skills.files]\n${files.join('\n')}\n${entries.join('\n')}\n`);
-  const preview = s.ctl('mods.preview', { source: dir, operation: 'install' });
+  return installAndBind(s, dir);
+}
+
+/** Install a mod from this source and turn it on for all agents. */
+function installAndBind(s, source) {
+  const preview = s.ctl('mods.preview', { source, operation: 'install' });
   const version = s.ctl('mods.install', { preview_id: preview.id, fingerprint: preview.fingerprint, confirm: true }).version;
   const list = s.ctl('mods.list', {});
   s.ctl('mods.bind', { expected_revision: list.revision, binding: { mod_id: version.id, version: version.version, fingerprint: version.fingerprint, scope: { kind: 'all_agents' }, enabled: true } });
@@ -58,9 +63,9 @@ function fakeApi(s, uses) {
     const cdp = await s.connect(); await cdp.waitFor(`[...document.querySelectorAll('.statusbar-item')].some(e => /Overseer (?:dev-standalone-shell12 )?[0-9]+ active/.test(e.textContent))`, 90000, 'extension activation');
     s.ctl('repo.add', { path: repo });
     skillMod(s, 'writing-aids', 'Writing aids', ['summarize', 'outline', 'proofread']);
-    skillMod(s, 'empty-aids', 'Empty aids', []);
+    const none = installAndBind(s, 'bundled:clear-prose');
     const listed = s.ctl('mods.skills.list', { harness: 'claude', repo });
-    check('a mod with three skills is three skills; a mod with none adds none', listed.pieces.filter(p => p.source.mod_id === 'writing-aids').length === 3 && !listed.pieces.some(p => p.source.mod_id === 'empty-aids'), listed.pieces.map(p => p.name));
+    check('a mod with three skills is three skills; a mod with none adds none', listed.pieces.filter(p => p.source.mod_id === 'writing-aids').length === 3 && !listed.pieces.some(p => p.source.mod_id === none.id), listed.pieces.map(p => p.name));
 
     await cdp.command('Overseer: Mods'); const view = await until(async () => (await cdp.webviews(`!!document.getElementById('mods')`))[0], Boolean, 20000);
     if (!view) throw new Error('Mods webview did not open');
