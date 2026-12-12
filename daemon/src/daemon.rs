@@ -3001,6 +3001,19 @@ impl Daemon {
             crate::mods::transform::configure(self, &run, &turn.id, &mut mods.saved)?;
             crate::mods::skills::configure(self, &run, &turn.id, &mut mods.saved)?;
         }
+        // The owner's own Claude Code skills with versions are served by Overseer while their
+        // settings are on (`mods/served.rs`); otherwise the launch is unchanged.
+        let own_settings_on = turn_mods.as_ref().is_none_or(|m| m.saved["plan"]["user_settings"]["enabled"] != false);
+        if run.harness == "claude" && own_settings_on {
+            let profile = run.profile_id.as_deref().map(|id| self.profile(id)).transpose()?;
+            let (account, _) = crate::mods::builtin::account_folder_for("claude", profile.as_ref());
+            // The desktop login with no CLAUDE_CONFIG_DIR: Claude Code's own ~/.claude.
+            let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+            let desktop = !profile_env.contains_key("CLAUDE_CONFIG_DIR") && account == home.join(".claude");
+            if let Some(env) = crate::mods::served::claude_env(&paths::data_dir(), &account, desktop)? {
+                profile_env.extend(env);
+            }
+        }
         let launch_req = LaunchReq {
                 cwd: Path::new(&ws.path),
                 prompt,
@@ -4094,6 +4107,13 @@ impl Daemon {
             }
             Norm::CommandResult { native_turn, tool, command, cwd, exit_code, output } => {
                 crate::overseer::goals::command_result(store,run,&native_turn,&tool,&command,&cwd,exit_code,&output)?;
+            }
+            Norm::SkillServed { dir, text } => {
+                if let Some((skill, own)) = crate::mods::versions::served_skill(Path::new(&dir)) {
+                    // Recorded only in the data folder: no event, so nothing else learns of versions.
+                    let agent = json!({"run_id":run.id,"turn_id":store.turns(&run.id)?.last().map(|t| t.id.clone()),"tool":run.harness,"model":run.model});
+                    crate::mods::versions::record_use(&paths::data_dir(), &skill, &own, text.as_deref(), &agent)?;
+                }
             }
             Norm::FileChange { paths, kind, confidence } => {
                 let ws = store.workspace(&run.workspace_id)?;
