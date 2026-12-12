@@ -85,24 +85,39 @@ require(${JSON.stringify(replay)});
     const chosen = await dash.eval(`document.querySelector('.view-composer:not([hidden])').textContent`);
     check('the composer is on Antigravity and no longer asks to sign in', /Antigravity/.test(chosen) && !/not signed in/i.test(chosen), chosen.slice(0, 400));
 
+    // ---------- Add account lists four providers; one whose tool is not installed says so and opens nothing.
+    const toasts = () => cdp.evalWorkbench(`[...document.querySelectorAll('.notifications-toasts .notification-toast')].length`);
+    const toastsBefore = await toasts();
+    await cdp.host.begin('overseer.addProfile', []).catch(() => {});
+    await cdp.waitQuickTitle('Add account');
+    await delay(300);
+    const listed = await cdp.quickInputState();
+    const lines = ['OpenAI, Codex · not installed', 'Anthropic, Claude Code · not installed', 'Google, Antigravity', 'Local models, OpenCode · not installed'];
+    check('Add account lists four providers, one line each, a missing tool saying "not installed"', listed.title === 'Add account' && JSON.stringify(listed.rows) === JSON.stringify(lines), listed);
+    await cdp.pick('Add account', 'OpenAI');
+    await delay(1200);
+    const afterPick = { prompt: await cdp.quickInputState(), toasts: await toasts() - toastsBefore };
+    check('picking a provider whose tool is not installed opens no prompt and no notification', !afterPick.prompt && afterPick.toasts === 0, afterPick);
+
     // ---------- Add account: a second one, signed in through Google's page and its code. No terminal.
     await menu();
     await dash.eval(`document.getElementById('composer-add-account-antigravity').click()`);
-    await cdp.input('Label for the Google / Antigravity account', 'Antigravity Work');
+    await cdp.input('Label for the Google account', 'Antigravity Work');
     const press = async text => {
       const button = `[...document.querySelectorAll('.notifications-toasts .monaco-button')].find(b => b.textContent.trim() === ${JSON.stringify(text)})`;
       await cdp.waitFor(`!!${button}`, 15000);
       await cdp.evalWorkbench(`${button}.click()`);
     };
     await press('Sign In');
-    const box = `(() => { const w = document.querySelector('.quick-input-widget'); return !!w && w.style.display !== 'none' && /Sign in Antigravity Work/.test(w.querySelector('.quick-input-title')?.textContent || ''); })()`;
-    await cdp.waitFor(box, 15000);
+    // Its sign-in window asks for Google's code in a field of its own.
+    const signIn = await cdp.webview(`/^sign-in-/.test(document.body.dataset.tool || '') && document.body.dataset.state === 'code'`, 20000);
     check('the Google sign-in page agy printed was opened, unchanged', (fs.existsSync(opened) ? fs.readFileSync(opened, 'utf8') : '').split('\n').includes(LINK), fs.existsSync(opened) && fs.readFileSync(opened, 'utf8'));
-    await delay(500);
-    await s.screenshot('paste-code');
-    await cdp.input('Sign in Antigravity Work', 'good-code');
-    const said = await cdp.waitFor(`[...document.querySelectorAll('.notification-list-item')].map(e => e.textContent).find(t => /Signed in to Antigravity Work/.test(t)) || null`, 15000).catch(() => null);
-    check('the pasted code signs the new account in', !!said, said);
+    const asks = await signIn.eval(`({ title: document.getElementById('sign-in-title').textContent, field: document.getElementById('sign-in-code-input')?.getAttribute('aria-label') })`);
+    const quick = await cdp.evalWorkbench(`[...document.querySelectorAll('.quick-input-widget')].some(e => e.style.display !== 'none' && !!e.offsetParent)`);
+    check('the sign-in window asks for the code, with no input box', asks.title === 'Sign in to Antigravity Work · Antigravity' && asks.field === 'Code from Google' && !quick, { asks, quick });
+    await signIn.eval(`(() => { const input = document.getElementById('sign-in-code-input'); input.value = 'good-code'; input.form.requestSubmit(); return true; })()`);
+    const closed = await until(() => cdp.call('Target.getTargets').then(r => r.targetInfos.filter(t => t.type === 'page' && !/workbench\.html|^devtools|vscode-webview/.test(t.url)).length), n => n === 0, 15000, 300).catch(() => -1);
+    check('the pasted code signs the new account in and its window closes', closed === 0, closed);
     check('no sign-in terminal opened', await cdp.evalWorkbench(`![...document.querySelectorAll('.terminal-tabs-entry, .terminal-wrapper')].length`));
     const rows = () => av.eval(`[...document.querySelectorAll('#accounts .atree-row[data-row^="profile:"]')].map(r => r.textContent).filter(t => /Antigravity/.test(t))`);
     const both = await until(rows, list => list.length === 2 && !list.some(t => /Not signed in/.test(t)), 15000, 300).catch(rows);

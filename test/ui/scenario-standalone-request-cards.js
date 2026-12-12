@@ -4,6 +4,8 @@
 // "don't ask again" choice reads "Allow for this session", and what a choice also keeps is in its
 // tooltip, never a caption under the buttons; a plan-mode request (ExitPlanMode) shows
 // the plan as Markdown, answered Approve the plan or Keep planning; Allow for this session reaches the agent with the offered rule.
+// The card's heading names the tool and what it wants ("Claude Code asks to use Bash"), and once answered the
+// card is one line saying what was decided and by whom ("You allowed this once"), with nothing to press.
 // OVERSEER_LAYOUT_THEME is "Overseer Dark" (default) or "Overseer Light". Hidden fixture windows only.
 const fs = require('fs'), path = require('path');
 const { Session, makeRepo, latestVsix, until, delay, repoRoot } = require('./harness');
@@ -47,6 +49,12 @@ const PLAN = '# Add a health check\n\n1. Add `GET /health` in `src/health.js`, a
     const home = await s.editorView(`document.body.dataset.gridOnly === ''`, 60000);
     await home.waitFor('window.__overseer.state().loaded === true', 30000);
     const pending = id => (s.ctl('run.requests', { run_id: id }).requests || []).find(r => r.lifecycle === 'pending');
+    // An answered card: its one line, and anything left on it to press.
+    const settled = async (view) => {
+      await view.waitFor(`!!document.querySelector('.native-request.native-settled')`, 20000);
+      return view.eval(`(() => { const c = document.querySelector('.native-request.native-settled'); return { decided: c.querySelector('.native-settled-decision')?.textContent, what: c.querySelector('.native-settled-what')?.textContent, lines: c.children.length, controls: c.querySelectorAll('button, input, select').length, text: c.textContent }; })()`);
+    };
+    const oneLine = (line, decided, what) => line.decided === decided && line.what === what && line.lines === 1 && line.controls === 0 && !/native|resolved|harness/i.test(line.text);
     // The pointer leaves the agents list (its row's tooltip) before each picture.
     const away = async () => { await cdp.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5, button: 'none' }, cdp.workbench).catch(() => {}); await delay(900); };
     const card = async (id) => {
@@ -62,8 +70,9 @@ const PLAN = '# Add a health check\n\n1. Add `GET /health` in `src/health.js`, a
     const asked = await until(() => pending(a), Boolean, 30000, 200);
     check('the daemon says what the command request runs, exactly', asked.preview?.kind === 'command' && asked.preview.text === COMMAND && asked.preview.exact === true && asked.preview.description === 'Run the cart tests', asked.preview);
     let view = await card(a);
-    const shown = await view.eval(`(() => { const c = document.querySelector('.native-request'); return { preview: c.querySelector('.native-preview pre')?.textContent, said: c.querySelector('.native-preview .muted')?.textContent, buttons: [...c.querySelectorAll('[data-native-choice]')].map(b => b.textContent), tips: [...c.querySelectorAll('[data-native-choice]')].map(b => b.title), caption: /Scope of this choice/.test(c.textContent) }; })()`);
+    const shown = await view.eval(`(() => { const c = document.querySelector('.native-request'); return { heading: c.querySelector('h3')?.textContent.trim(), preview: c.querySelector('.native-preview pre')?.textContent, said: c.querySelector('.native-preview .muted')?.textContent, buttons: [...c.querySelectorAll('[data-native-choice]')].map(b => b.textContent), tips: [...c.querySelectorAll('[data-native-choice]')].map(b => b.title), caption: /Scope of this choice/.test(c.textContent) }; })()`);
     check('the card shows the whole command and its description', shown.preview === COMMAND && shown.said === 'Run the cart tests', shown);
+    check('its heading names the tool and what it wants', shown.heading === 'Claude Code asks to use Bash', shown.heading);
     check('its choices read Allow once, Allow for this session, Decline', shown.buttons.join('|') === 'Allow once|Allow for this session|Decline', shown.buttons);
     check('what a choice also keeps is in its tooltip, with no caption under the buttons', !shown.caption && shown.tips[0] === 'Only this request' && shown.tips[1].includes('Bash(npm test:*)'), shown.tips);
     await s.screenshot(`command-card-${short}`);
@@ -74,8 +83,14 @@ const PLAN = '# Add a health check\n\n1. Add `GET /health` in `src/health.js`, a
     const answer = reply?.response?.response;
     check('Allow for this session allows it with the offered session rule', answer?.behavior === 'allow' && answer.updatedPermissions?.[0]?.destination === 'session' && answer.updatedPermissions[0].rules?.[0]?.ruleContent === 'npm test:*', answer);
 
+    const kept = await settled(view);
+    check('answered, the card is one line: the choice made and who made it, nothing to press', oneLine(kept, 'You chose "Allow for this session"', `Claude Code asked to use Bash: ${COMMAND.replace(/\s+/g, ' ')}`), kept);
+    await away();
+    await s.screenshot(`command-card-answered-${short}`);
+
     // ---------- A plan to approve (plan mode): the plan itself, as Markdown. The fixture reads its
     // script when its turn starts, so the next agent replays the plan request.
+    const commandScript = fs.readFileSync(scripts.command);
     fs.writeFileSync(scripts.command, fs.readFileSync(scripts.plan));
     const c = s.ctl('task.create', { repo, harness: 'claude', profile_id: 'system-claude', prompt: 'Plan a health check endpoint', title: 'Health check plan', workspace_mode: 'worktree', permission_mode: 'plan' }).run.id;
     const planned = await until(() => pending(c), Boolean, 30000, 200);
@@ -84,10 +99,24 @@ const PLAN = '# Add a health check\n\n1. Add `GET /health` in `src/health.js`, a
     view = await s.agentView(c, { view: 'chat' });
     await view.waitFor(`!!document.querySelector('.native-request .native-plan')`, 20000);
     await away();
-    const plan = await view.eval(`(() => { const c = document.querySelector('.native-request'), p = c.querySelector('.native-plan'); return { heading: p.querySelector('h1, h2, h3')?.textContent, items: [...p.querySelectorAll('ol li')].length, code: [...p.querySelectorAll('code')].map(x => x.textContent), buttons: [...c.querySelectorAll('[data-native-choice]')].map(b => b.textContent) }; })()`);
+    const plan = await view.eval(`(() => { const c = document.querySelector('.native-request'), p = c.querySelector('.native-plan'); return { asks: c.querySelector('h3')?.textContent.trim(), heading: p.querySelector('h1, h2, h3')?.textContent, items: [...p.querySelectorAll('ol li')].length, code: [...p.querySelectorAll('code')].map(x => x.textContent), buttons: [...c.querySelectorAll('[data-native-choice]')].map(b => b.textContent) }; })()`);
     check('the card shows the plan as Markdown: its heading, its three steps and their code', plan.heading === 'Add a health check' && plan.items === 3 && plan.code.includes('GET /health'), plan);
     check('its answers read Approve the plan and Keep planning', plan.buttons.join('|') === 'Approve the plan|Keep planning', plan.buttons);
+    check('its heading says the agent asks to start its plan', plan.asks === 'Claude Code asks to start its plan', plan.asks);
     await s.screenshot(`plan-card-${short}`);
+
+    // ---------- Allow once: the card steps down to one line, with no dead buttons.
+    fs.writeFileSync(scripts.command, commandScript);
+    const d = s.ctl('task.create', { repo, harness: 'claude', profile_id: 'system-claude', prompt: 'Run the cart tests again', title: 'Cart tests again', workspace_mode: 'worktree', permission_mode: 'manual' }).run.id;
+    await until(() => pending(d), Boolean, 30000, 200);
+    view = await card(d);
+    await view.eval(`[...document.querySelectorAll('[data-native-choice]')].find(b => b.textContent === 'Allow once').click()`);
+    const once = await settled(view);
+    check('after Allow once the card is one line, "You allowed this once", with nothing to press', oneLine(once, 'You allowed this once', `Claude Code asked to use Bash: ${COMMAND.replace(/\s+/g, ' ')}`), once);
+    const stored = (s.ctl('run.requests', { run_id: d }).requests || [])[0];
+    check('the daemon keeps what was decided with the request', stored?.decided?.effect === 'allow_once' && stored.actor?.origin === 'local_owner', { decided: stored?.decided, actor: stored?.actor, lifecycle: stored?.lifecycle });
+    await away();
+    await s.screenshot(`allow-once-answered-${short}`);
   } catch (e) {
     check('no error', false, String(e && e.stack || e));
     try { await s.screenshot('error'); } catch {}

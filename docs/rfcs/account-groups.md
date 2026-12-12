@@ -29,6 +29,19 @@ use, and to see on every task which account it started on.
 
 ## Owner decisions (after the plan review)
 
+- **One rule, one list (2026-12-08, replaces the per-task set below).** An agent may use every
+  account that is on: its group on and the account on. There is no per-task allowed set, no default
+  for new tasks and no question when a second group is made. The agent's account picker is the
+  Accounts view's tree: its checkboxes are the global switches, and a click on an account switches
+  that agent. Overseer's "Use:" still chooses where a task Overseer starts begins. Wherever this
+  document says "allowed set", read "the accounts that are on".
+- **Groups stay separate unless you ask (2026-12-08).** A move nobody asked for (Continuity after a
+  usage limit, an account or group turned off, a local model taking over) stays in the group of the
+  account the agent is on now; with nothing usable there the agent waits and says why. A move you
+  ask for (a click in the picker, or telling Overseer to continue on an account) may go to any
+  account that is on. Overseer may tell you about a usable account of another group, and uses it
+  only when your own message asked. The group is read from the agent's current account, never
+  stored per task. A frozen Auto or Swarm pool you reviewed is that task's own list.
 - **Off is per group AND per account.** Each group and each account has its own on/off switch. An
   account can be used only when both it and its group are on. Nothing at all runs on an account
   that is off: no turns, and no background checks (usage, sign-in status, model lists); it shows

@@ -17,6 +17,8 @@ use std::sync::Arc;
 pub const DEFAULT_SILENCE_MS: i64 = 10 * 60 * 1000;
 /// The queue reason's prefix: kept until a turn of Overseer's can take it.
 pub const REASON: &str = "trouble:";
+/// A retry or a same-account continue refused while the agent's usage limit has not reset.
+pub const LIMIT_HOLDS_CODE: &str = "usage_limit_not_reset";
 /// How often the silence check reads the store (a test with a short limit is still found).
 const SILENCE_EVERY_MS: i64 = 15_000;
 
@@ -211,7 +213,9 @@ impl Daemon {
         if !fresh {
             return Ok(());
         }
-        let offers = self.trouble_offers(run, kind);
+        // Offers are made now and kept apart from the card, which never stores a list (offers.rs).
+        let mark = self.account_state_mark()?;
+        let (offers, none_usable) = self.trouble_offers_now(run, kind);
         // When the limit lifts, as the harness said it (B5): the agent's own card offers a retry then.
         let (resets_at_ms, resets_text) = if kind == "limit" { self.limit_reset_of(&run.id) } else { (None, None) };
         let reason = match &resets_text {
@@ -222,12 +226,13 @@ impl Daemon {
         let session = self.overseer_session()?;
         let sid = session["id"].as_str().unwrap_or_default().to_string();
         let text = format!("{} {reason}.", run.title);
-        let card = json!({"kind": "trouble", "agent": run.id, "title": run.title, "trouble": kind, "reason": reason, "offers": offers});
+        self.keep_trouble_offers(&run.id, kind, reason, &offers, &none_usable, &mark)?;
+        let card = json!({"kind": "trouble", "agent": run.id, "title": run.title, "trouble": kind, "reason": reason});
         self.append_session_message(&sid, "card", None, &text, Some(&card))?;
-        // The agent's own limit card: one "Continue on <next>" with the task's allowed set as a
+        // The agent's own limit card: one "Continue on <next>" with every account as a
         // select.
         let choices = if kind == "limit" { self.limit_choices(run) } else { Value::Null };
-        self.emit(Some(&run.task_id), Some(&run.id), "trouble", "daemon", "exact", json!({"kind": kind, "reason": reason, "offers": offers, "choices": choices, "resets_at_ms": resets_at_ms, "resets_text": resets_text}))?;
+        self.emit(Some(&run.task_id), Some(&run.id), "trouble", "daemon", "exact", json!({"kind": kind, "reason": reason, "offers": offers, "none_usable": none_usable, "choices": choices, "resets_at_ms": resets_at_ms, "resets_text": resets_text}))?;
         // With no allowed account available, waiting for the reset is the default:
         // Overseer retries the turn on the same account when its limit resets, unless the owner
         // picks another choice on the card first.
@@ -258,6 +263,49 @@ impl Daemon {
             [run_id], |r| Ok((r.get::<_, Option<i64>>(0)?, r.get::<_, Option<String>>(1)?))).unwrap_or((None, None))
     }
 
+    /// When this run's limit lifts, in words: the harness's own, else the time on this Mac's clock.
+    fn limit_reset_words(&self, run_id: &str) -> Option<String> {
+        let (resets_at_ms, resets_text) = self.limit_reset_of(run_id);
+        resets_text.or_else(|| resets_at_ms.map(|at| format!("at {}", crate::handoff::reset_clock(at, crate::daemon::now()))))
+    }
+
+    /// A retry on the same account cannot work now: the agent stopped at a usage limit that has
+    /// not reset. The refusal says when it resets and what the owner can do.
+    pub(crate) fn limit_holds_now(&self, run: &Run) -> Option<crate::server::ProtoError> {
+        if run.status != "failed" { return None; }
+        let ended = run.ended_ms.unwrap_or(0).to_string();
+        let at_limit = {
+            let store = self.store.lock().unwrap();
+            ensure(&store.conn).is_ok() && store.conn.query_row("SELECT EXISTS(SELECT 1 FROM overseer_trouble WHERE run_id=?1 AND kind='limit' AND key=?2)",
+                rusqlite::params![run.id, ended], |r| r.get::<_, bool>(0)).unwrap_or(false)
+        };
+        if !at_limit { return None; }
+
+        let (resets_at_ms, resets_text) = self.limit_reset_of(&run.id);
+        if resets_at_ms.is_some_and(|at| at <= crate::daemon::now()) { return None; }
+
+        let when = self.limit_reset_words(&run.id).map(|words| format!(" It resets {words}.")).unwrap_or_default();
+        let (_, none_usable) = self.trouble_offers_now(run, "limit");
+        let help = none_usable["words"].as_str().map(|words| format!(" {words}")).unwrap_or_default();
+        let message = format!("{} was not sent again: its account's usage limit has not reset, so the turn would fail at once.{when}{help}", run.title);
+        let data = json!({"agent": run.id, "resets_at_ms": resets_at_ms, "resets_text": resets_text, "none_usable": none_usable});
+        Some(crate::server::ProtoError::new(LIMIT_HOLDS_CODE, message).with_data(data))
+    }
+
+    /// A retry, or a continue that stays on the same account, while the limit holds. `owner`: the
+    /// owner's own request still goes when the reset time is not known.
+    pub(crate) fn limit_refusal_now(&self, a: &Value, run: &Run, owner: bool) -> Option<crate::server::ProtoError> {
+        let mine = crate::account_groups::run_account(run);
+        let named = a["profile"].as_str().or(a["profile_id"].as_str()).filter(|p| !p.is_empty());
+        let harness = a["harness"].as_str().filter(|h| !h.is_empty());
+        let elsewhere = a["action"] == "continue" && (named.is_some_and(|p| p != mine) || harness.is_some_and(|h| h != run.harness));
+        if elsewhere { return None; }
+        let refusal = self.limit_holds_now(run)?;
+        let unknown_reset = refusal.data["resets_at_ms"].is_null();
+        if owner && unknown_reset { return None; }
+        Some(refusal)
+    }
+
     /// Whether a retry at the limit's reset was scheduled for this run since `since_ms` (B5).
     pub(crate) fn limit_retry_since(&self, run_id: &str, since_ms: i64) -> bool {
         let store = self.store.lock().unwrap();
@@ -271,7 +319,7 @@ impl Daemon {
         let run_id = p["run_id"].as_str().ok_or_else(|| anyhow!("missing string parameter run_id"))?;
         let run = self.run(run_id)?;
         if !self.is_plain_agent(&run) || self.store.lock().unwrap().is_swarm_linked_run(&run.id)? {
-            bail!("only an agent of yours can be retried or continued from its chat");
+            return Err(crate::server::ProtoError::new("not_your_agent", "only an agent of yours can be retried or continued from its chat").into());
         }
         let by = p["by"].as_str().filter(|b| !b.is_empty()).unwrap_or("owner");
         let out = match p["action"].as_str().unwrap_or("") {
@@ -298,41 +346,6 @@ impl Daemon {
                 json!({"scheduled_ms": at})
             }
             "cancel_retry" => json!({"cancelled": self.cancel_limit_retry(&run, Some(by))?}),
-            // Another group allowed from the card: the task may use it from now
-            // on, and its next turn goes at once to the account of the same agent Continuity's path
-            // picks there, when one is available.
-            "allow_group" => {
-                if !Self::by_owner(by) {
-                    bail!("only you can allow another group for a task");
-                }
-                let group = p["group"].as_str().filter(|g| !g.is_empty()).ok_or_else(|| anyhow!("missing string parameter group"))?;
-                let (groups, accounts) = {
-                    let store = self.store.lock().unwrap();
-                    let mut ids = crate::account_groups::switch_groups(&store.conn, &run.task_id)?;
-                    if !ids.iter().any(|g| g == group) { ids.push(group.to_string()); }
-                    let kept = crate::account_groups::set_task_groups(&store.conn, &run.task_id, &ids)?;
-                    // Named accounts would keep the new group's out: its accounts join them.
-                    let accounts = match crate::account_groups::task_accounts(&store.conn, &run.task_id)? {
-                        Some(mut named) => {
-                            for id in crate::account_groups::members(&store.conn, group)? { if !named.contains(&id) { named.push(id); } }
-                            crate::account_groups::set_task_accounts(&store.conn, &run.task_id, Some(&named))?
-                        }
-                        None => None,
-                    };
-                    (kept, accounts)
-                };
-                self.emit(Some(&run.task_id), None, "account_switch_policy", "user", "exact", json!({"groups": groups, "accounts": accounts}))?;
-                let moved = match crate::handoff::same_agent_target(self, &run) {
-                    Some(t) if !crate::daemon::ACTIVE.contains(&run.status.as_str()) || crate::handoff::WAITING.contains(&run.status.as_str()) => {
-                        let a = json!({"action": "continue", "agent": run.id, "profile": t.profile_id, "harness": t.harness});
-                        let (successor, label) = self.continue_run(&a, &run.title, true)?;
-                        self.cancel_limit_retry(&run, None)?;
-                        json!({"successor": successor.id, "label": label})
-                    }
-                    _ => Value::Null,
-                };
-                json!({"groups": groups, "accounts": accounts, "moved": moved})
-            }
             "continue" => {
                 // Already there (a move Continuity made meanwhile): nothing to do.
                 if let Some(pid) = p["profile"].as_str().filter(|pid| run.profile_id.as_deref() == Some(*pid)) {
@@ -340,17 +353,7 @@ impl Daemon {
                     return Ok(json!({"same": run.id, "label": ""}));
                 }
                 if crate::daemon::ACTIVE.contains(&run.status.as_str()) && !crate::handoff::WAITING.contains(&run.status.as_str()) {
-                    bail!("{} is still working; stop it first", run.title);
-                }
-                // An account outside the task's allowed set, picked on the card, is allowed for
-                // this task first; only the owner's own pick may do that.
-                if p["allow"] == true {
-                    if !Self::by_owner(by) {
-                        bail!("only you can allow another account for a task");
-                    }
-                    let pid = p["profile"].as_str().filter(|x| !x.is_empty()).ok_or_else(|| anyhow!("missing string parameter profile"))?;
-                    let (groups, accounts) = crate::account_groups::allow_account_for_task(&self.store.lock().unwrap().conn, &run.task_id, pid)?;
-                    self.emit(Some(&run.task_id), None, "account_switch_policy", "user", "exact", json!({"groups": groups, "accounts": accounts}))?;
+                    return Err(crate::server::ProtoError::new("agent_working", format!("{} is still working; stop it first", run.title)).into());
                 }
                 let a = json!({"action": "continue", "agent": run.id, "profile": p["profile"], "harness": p["harness"], "model": p["model"]});
                 let (successor, label) = self.continue_run(&a, &run.title, Self::by_owner(by))?;
@@ -402,66 +405,31 @@ impl Daemon {
         Ok(())
     }
 
-    /// What can be done, best first: another account (signed in) or the same account again for a
-    /// limit or a sign-in; a retry for a failure; a stop or a question for one that is stuck.
-    fn trouble_offers(&self, run: &Run, kind: &str) -> Vec<Value> {
-        let mut offers = Vec::new();
-        match kind {
-            "limit" | "signed_out" => {
-                for (id, name, harness) in self.other_accounts(run) {
-                    offers.push(json!({"action": "continue", "profile": id, "harness": harness, "label": format!("Continue on {name}")}));
-                }
-                // The task's own accounts that are off are shown dimmed with why, and can't be
-                // chosen (AC-313); accounts outside its set are never offered (AC-326).
-                for (id, name, harness, why) in self.off_accounts_in_set(run) {
-                    offers.push(json!({"action": "continue", "profile": id, "harness": harness, "label": format!("Continue on {name}"), "unusable": why}));
-                }
-                if kind == "limit" {
-                    offers.push(json!({"action": "retry", "label": "Retry later on the same account"}));
-                }
-            }
-            "failed" => offers.push(json!({"action": "retry", "label": "Retry"})),
-            _ => {
-                offers.push(json!({"action": "message", "label": "Ask what it is doing"}));
-                offers.push(json!({"action": "stop", "label": "Stop it"}));
-            }
-        }
-        offers
-    }
-
-    /// The limit card's one button and its select: `next` is the account
-    /// Continuity's own path would pick, inside the task's allowed set (`switch_targets`, the same
-    /// order a move takes by itself), and `accounts` is every account as the Accounts section
-    /// draws it, under its groups and providers, each with what keeps it from being picked and
-    /// `outside` when it is not in the task's allowed set; `groups` says which groups are
-    /// `allowed`. When nothing in the set is available, `why` says so ("No other account this task may
-    /// use (in Work) is on.") and there is no `next`: the card then offers the accounts outside the
-    /// set too, another group, a local model, or the wait for the reset.
+    /// The limit card's one button and its select: `next` is the account Continuity's own path
+    /// would pick (`switch_targets`, the same order a move takes by itself), and `accounts` is
+    /// every account as the Accounts section draws it, under its groups and providers, each with
+    /// what keeps it from being picked. When none is available, `why` says so and there is no
+    /// `next`: the card then offers a local model or the wait for the reset.
     pub(crate) fn limit_choices(&self, run: &Run) -> Value {
         let next = crate::handoff::switch_targets(self, run).into_iter().find(|t| t.difference.is_none() && t.profile_id.is_some());
         let mine = run.profile_id.clone().unwrap_or_default();
-        let (all_groups, set, rows) = {
+        let (all_groups, rows) = {
             let store = self.store.lock().unwrap();
             let conn = &store.conn;
             let all = crate::account_groups::groups(conn).unwrap_or_default();
-            let set = crate::account_groups::switch_groups(conn, &run.task_id).unwrap_or_default();
-            let named = crate::account_groups::task_accounts(conn, &run.task_id).ok().flatten();
             let mut profiles: Vec<crate::store::Profile> = store.profiles().unwrap_or_default().into_iter()
                 .filter(|p| ["claude", "codex", "opencode"].contains(&p.harness.as_str()) && p.id != crate::continuity::LOCAL_CODEX_PROFILE).collect();
             profiles.sort_by_key(|p| (!p.is_system, p.created_ms));
-            // The task's allowed set, and every other account too, marked `outside` (with no allowed account available, the card's select also offers the accounts
-            // outside the task's groups; picking one allows it for the task).
-            let rows: Vec<(crate::store::Profile, crate::account_groups::Group, bool, bool)> = profiles.into_iter()
+            let rows: Vec<(crate::store::Profile, crate::account_groups::Group, bool)> = profiles.into_iter()
                 .filter_map(|p| crate::account_groups::group_of(conn, &p.id).ok().map(|g| (p, g)))
                 .map(|(p, g)| {
-                    let inside = set.contains(&g.id) && (p.id == mine || named.as_ref().is_none_or(|ids| ids.contains(&p.id)));
                     let on = crate::account_groups::account_enabled(conn, &p.id).unwrap_or(true);
-                    (p, g, on, inside)
+                    (p, g, on)
                 })
                 .collect();
-            (all, set, rows)
+            (all, rows)
         };
-        let accounts: Vec<Value> = rows.into_iter().map(|(p, g, on, inside)| {
+        let accounts: Vec<Value> = rows.into_iter().map(|(p, g, on)| {
             let current = p.id == mine;
             // An account that is off is never read, not even its sign-in (AC-324).
             let installed = crate::adapters::resolve_program(&p.harness).is_some();
@@ -469,54 +437,18 @@ impl Daemon {
             let provider = match p.harness.as_str() { "claude" => "anthropic", "codex" => "openai", _ => "local" };
             let name = p.name.clone();
             json!({"id": p.id, "name": name, "account": p.account, "words": crate::account_groups::account_words(&p), "provider": provider, "harness": p.harness, "group_id": g.id,
-                   "enabled": on, "installed": installed, "signed_in": signed_in, "current": current, "outside": !inside,
+                   "enabled": on, "installed": installed, "signed_in": signed_in, "current": current,
                    "tip": if p.is_system { json!(crate::accounts::COMPUTER_SIGN_IN) } else { Value::Null },
                    "next": next.as_ref().and_then(|t| t.profile_id.as_deref()) == Some(p.id.as_str())})
         }).collect();
-        let groups: Vec<Value> = all_groups.iter().map(|g| json!({"id": g.id, "name": g.name, "enabled": g.enabled, "allowed": set.contains(&g.id)})).collect();
+        let groups: Vec<Value> = all_groups.iter().map(|g| json!({"id": g.id, "name": g.name, "enabled": g.enabled})).collect();
         let next = next.map(|t| {
             let pid = t.profile_id.clone().unwrap_or_default();
             let (group, words) = { let store = self.store.lock().unwrap(); (crate::account_groups::group_of(&store.conn, &pid).map(|g| g.name).unwrap_or_default(), crate::account_groups::words_for(&store.conn, &pid)) };
             json!({"profile": pid, "harness": t.harness, "group": group, "account": words})
         });
-        let why = if next.is_none() { Value::String(crate::handoff::lost_account_why(self, run)) } else { Value::Null };
+        let why = if next.is_none() { json!(crate::handoff::LOST_ACCOUNT_WHY) } else { Value::Null };
         json!({"next": next, "groups": groups, "grouped": all_groups.len() > 1, "accounts": accounts, "why": why})
-    }
-
-    /// Signed-in accounts other than the run's, on its harness first.
-    pub(crate) fn other_accounts(&self, run: &Run) -> Vec<(String, String, String)> {
-        let family = crate::daemon::profile_harness(&run.harness).to_string();
-        let mine = run.profile_id.clone().unwrap_or_else(|| format!("system-{family}"));
-        let mut profiles: Vec<crate::store::Profile> = self.store.lock().unwrap().profiles().unwrap_or_default().into_iter().filter(|p| p.id != mine && ["claude", "codex", "opencode"].contains(&p.harness.as_str())).collect();
-        profiles.sort_by_key(|p| (p.harness != family, !p.is_system, p.created_ms));
-        // Only accounts the task may move to: usable, in its groups (AC-313, AC-322). The sign-in
-        // read never runs on one that is off (AC-324).
-        profiles
-            .into_iter()
-            .filter(|p| crate::account_groups::usable_for_task(&self.store.lock().unwrap().conn, &run.task_id, &p.id))
-            .filter(|p| crate::adapters::resolve_program(&p.harness).is_some() && self.profile_status(&p.id).map(|s| s["logged_in"] == true).unwrap_or(false))
-            .take(3)
-            .map(|p| { let name = crate::account_groups::account_words(&p); (p.id, name, p.harness) })
-            .collect()
-    }
-
-    /// Accounts in the task's allowed set (its groups, and its accounts when it names them) that
-    /// are off or in a group that is off, with the picker's words ("Work is off", "Off").
-    pub(crate) fn off_accounts_in_set(&self, run: &Run) -> Vec<(String, String, String, String)> {
-        let mine = run.profile_id.clone().unwrap_or_default();
-        let store = self.store.lock().unwrap();
-        let conn = &store.conn;
-        let groups = crate::account_groups::switch_groups(conn, &run.task_id).unwrap_or_default();
-        let named = crate::account_groups::task_accounts(conn, &run.task_id).ok().flatten();
-        let mut profiles: Vec<crate::store::Profile> = store.profiles().unwrap_or_default().into_iter()
-            .filter(|p| p.id != mine && ["claude", "codex", "opencode"].contains(&p.harness.as_str())).collect();
-        profiles.sort_by_key(|p| (!p.is_system, p.created_ms));
-        profiles.into_iter()
-            .filter(|p| crate::account_groups::group_of(conn, &p.id).is_ok_and(|g| groups.contains(&g.id)))
-            .filter(|p| named.as_ref().is_none_or(|ids| ids.contains(&p.id)))
-            .filter_map(|p| crate::account_groups::picker_notice(conn, &p.id).ok().flatten().map(|why| { let name = crate::account_groups::account_words(&p); (p.id, name, p.harness, why) }))
-            .take(3)
-            .collect()
     }
 
     /// What Overseer reads about an agent in trouble, for its turn.
@@ -530,9 +462,20 @@ impl Daemon {
             rows
         };
         let Some((kind, reason)) = rows.into_iter().find(|(k, _)| kinds.contains(&k.as_str())) else { return Ok(None) };
+        // Overseer reads when the limit lifts with the reason, as the agent's card shows it.
+        let resets = if kind == "limit" && !reason.contains("resets") { self.limit_reset_words(run_id) } else { None };
+        let reason = match resets {
+            Some(words) => format!("{reason}; it resets {words}"),
+            None => reason,
+        };
         let account = run.profile_id.as_deref().and_then(|p| self.profile(p).ok()).map(|p| p.name);
-        let others: Vec<Value> = self.other_accounts(&run).into_iter().map(|(id, name, harness)| json!({"id": id, "name": name, "harness": harness})).collect();
-        Ok(Some(json!({"id": run.id, "title": run.title, "status": run.status, "kind": kind, "reason": reason, "harness": run.harness, "model": run.model, "account": account, "other_accounts": others, "offers": self.trouble_offers(&run, &kind).into_iter().filter(|o| o["unusable"].is_null()).collect::<Vec<_>>()})))
+        let (mut offers, none_usable) = self.trouble_offers_now(&run, &kind);
+        // A retry that would fail at once is never among what Overseer reads.
+        let limit_holds = self.limit_holds_now(&run).is_some();
+        if limit_holds { offers.retain(|o| o["action"] != "retry"); }
+        let others: Vec<Value> = offers.iter().filter(|o| o["action"] == "continue").map(|o| json!({"id": o["profile"], "name": o["name"], "harness": o["harness"], "group": o["group"], "own_group": o["own_group"]})).collect();
+        let group = crate::account_groups::group_of(&self.store.lock().unwrap().conn, &crate::account_groups::run_account(&run)).map(|g| g.name).unwrap_or_default();
+        Ok(Some(json!({"id": run.id, "title": run.title, "status": run.status, "kind": kind, "reason": reason, "harness": run.harness, "model": run.model, "account": account, "group": group, "other_accounts": others, "offers": offers, "none_usable": none_usable, "limit_holds": limit_holds})))
     }
 }
 

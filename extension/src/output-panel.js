@@ -5,6 +5,10 @@ const vscode = require('vscode');
 const { RunFeed, runMessage } = require('./run-feed');
 const { handleRunMessage, changesFetcher } = require('./run-actions');
 const { page, localRoots } = require('./webview-html');
+const Plain = require('../media/plain-words.js');
+
+// What the chat of an agent whose folder was deleted may still do: read, and Remove agent.
+const READS = new Set(['ready', 'ownerInput', 'raw', 'copy', 'openExternal', 'openEdit', 'removeAgent']);
 
 class OutputPanels {
   constructor(context, client, model) {
@@ -12,18 +16,24 @@ class OutputPanels {
     this.panels = new Map();
     this.chatStates = new Map(Object.entries(context.workspaceState?.get('overseer.agentChat', {}) || {}));
     this.changes = changesFetcher(client);
-    model.onDidChange(() => { for (const [runId, entry] of this.panels) this.pushRun(runId, entry); });
+    model.onDidChange(() => { for (const [runId, entry] of this.panels) this.pushRun(runId, entry, { changed: true }); });
     client.on('event', event => {
       if (!['file_activity', 'turn_done', 'status'].includes(event.kind)) return;
       for (const [runId, entry] of this.panels) if (entry.feed.roots.get(runId)?.has(event.run_id)) this.pushChanges(runId, entry);
     });
   }
 
-  pushRun(runId, entry) {
+  /** `changed`: after a model change, sent only when this agent's own message differs. */
+  pushRun(runId, entry, { changed = false } = {}) {
     const msg = runMessage(this.model, runId, this.steering);
     if (!msg) return;
     entry.feed.refreshDescendants();
-    entry.panel.title = msg.run.title.slice(0, 40) || 'Agent';
+    // The Agent view keeps its own title when it shows the chat of an agent whose folder was deleted.
+    if (!entry.keepsTitle) entry.panel.title = msg.run.title.slice(0, 40) || 'Agent';
+
+    const text = JSON.stringify(msg);
+    if (changed && text === entry.sentRun) return;
+    entry.sentRun = text;
     entry.panel.webview.postMessage({ type: 'run', ...msg });
   }
 
@@ -64,14 +74,24 @@ class OutputPanels {
     let closed = false;
     const send = message => { if (!closed) post(message); };
     const feed = new RunFeed(this.client, this.model, send, { thread: true });
-    const push = () => { const msg = runMessage(this.model, runId, this.steering); if (msg) { feed.refreshDescendants(); send({ type: 'run', ...msg }); } };
+    let sentRun;
+    const push = ({ changed = false } = {}) => {
+      const msg = runMessage(this.model, runId, this.steering);
+      if (!msg) return;
+      feed.refreshDescendants();
+
+      const text = JSON.stringify(msg);
+      if (changed && text === sentRun) return;
+      sentRun = text;
+      send({ type: 'run', ...msg });
+    };
     const changes = async force => {
       const run = this.model.run(runId);
       if (!run || run.parent_run_id) return;
       const value = await this.changes(run.workspace_id, { force });
       if (value) send({ type: 'changes', runId, changes: value });
     };
-    const subscription = this.model.onDidChange(push);
+    const subscription = this.model.onDidChange(() => push({ changed: true }));
     const listener = event => { if (['file_activity', 'turn_done', 'status'].includes(event.kind) && feed.roots.get(runId)?.has(event.run_id)) changes().catch(() => {}); };
     this.client.on('event', listener);
     return {
@@ -86,21 +106,25 @@ class OutputPanels {
     };
   }
 
-  async attach(runId, panel) {
+  /** The agent's chat in `panel`, read-only when its folder was deleted. The entry's dispose() takes the chat out again. */
+  async attach(runId, panel, { folderDeleted = false } = {}) {
     const feed = new RunFeed(this.client, this.model, m => panel.webview.postMessage(m), { thread: true });
-    const entry = { panel, feed };
+    const entry = { panel, feed, keepsTitle: folderDeleted, folderDeleted };
     this.panels.set(runId, entry);
     // A panel view (Talk to Overseer) has no tab icon.
     if (!('onDidChangeVisibility' in panel)) panel.iconPath = vscode.Uri.joinPath(this.context.extensionUri, 'media', 'overseer-logo.png');
-    panel.onDidDispose(() => { feed.dispose(); if (this.panels.get(runId) === entry) this.panels.delete(runId); });
-    panel.webview.onDidReceiveMessage(message => this.receive(runId, message).catch(error => panel.webview.postMessage({ type: 'notice', message: error.message })));
+    const messages = panel.webview.onDidReceiveMessage(message => this.receive(runId, message).catch(error => { this.client.log?.('agent chat: ' + error.message); return panel.webview.postMessage({ type: 'notice', message: Plain.failure(error) }); }));
+    const closed = panel.onDidDispose(() => entry.dispose());
+    entry.dispose = () => { feed.dispose(); messages?.dispose?.(); closed?.dispose?.(); if (this.panels.get(runId) === entry) this.panels.delete(runId); };
     panel.webview.options = { enableScripts: true, localResourceRoots: localRoots(this.context.extensionUri) };
     panel.webview.html = page(panel.webview, this.context.extensionUri, { title: 'Agent', chat: true, js: ['run-panel.js'], css: ['run-panel.css'],
-      body: '<main id="app"></main>', bodyAttrs: `data-run-id="${runId.replace(/[^A-Za-z0-9_-]/g, '')}"` });
+      body: '<main id="app"></main>', bodyAttrs: `data-run-id="${runId.replace(/[^A-Za-z0-9_-]/g, '')}"${folderDeleted ? ' data-folder-deleted="1"' : ''}` });
+    return entry;
   }
 
   async receive(runId, message) {
     if (message?.type === 'ownerInput') { this.onOwnerInput?.(message.at); return; }
+    if (this.panels.get(runId)?.folderDeleted && !READS.has(message?.type)) { this.client.log?.(`agent chat: ${message?.type} refused, the agent's folder was deleted`); return; }
     // Hooks for Talk to Overseer (AC-107): a proposal answered in its chat, and its messages wrapped with the agents' state.
     if (this.onMessage && await this.onMessage(runId, message)) return;
     if (this.transform) message = this.transform(runId, message);

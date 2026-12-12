@@ -4,6 +4,11 @@ const vscode = require('vscode');
 
 const CONTROL = ['followUp', 'interrupt', 'retryTurn', 'permission', 'nativeAnswer', 'nativeOpenExternal', 'mergeBack', 'signIn', 'openPullRequest', 'cleanup', 'steer', 'cancelMerge', 'publishToGitHub', 'setGoal', 'goalAnswer', 'goalClear', 'limitAction', 'setupAction', 'rewind', 'fork'];
 const drafts = require('./drafts');
+const GroupWords = require('../media/account-groups-text.js');
+const Plain = require('../media/plain-words.js');
+
+// A chat message that is not one the chat's own cards send: said by its code's words (plain-words.js FAILURES).
+const invalidRequest = message => Object.assign(new Error(message), { code: 'request_invalid' });
 
 const firstLine = (text, max) => { const line = String(text || '').split('\n').find(l => l.trim()) || ''; return line.length > max ? line.slice(0, max - 1) + '…' : line; };
 
@@ -84,6 +89,20 @@ class Steering {
   }
 }
 
+/**
+ * The owner's tick or untick of an account or a group for one agent, from its account picker:
+ * `{ ok }`, or `{ ok: false, refused }` with why in plain words, for the picker to show.
+ */
+async function allowAccount(client, runId, { kind, id, allowed }) {
+  const params = { run_id: runId, kind: kind === 'group' ? 'group' : 'account', id: String(id || ''), allowed: !!allowed };
+  try {
+    await client.request('run.accounts.allow', params);
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, refused: GroupWords.allowRefusal(error) };
+  }
+}
+
 /** Handles one chat message for runId. reply(msg) answers the webview. Returns true if handled. */
 async function handleRunMessage({ client, model, steering }, runId, message, reply) {
   if (!message || typeof message !== 'object') return false;
@@ -138,22 +157,17 @@ async function handleRunMessage({ client, model, steering }, runId, message, rep
       return true;
     }
     case 'interrupt': await client.request('run.interrupt', { run_id: runId }); return true;
-    // The task's account menu (AC-315, AC-322, AC-326): the owner's own move to another account,
-    // the groups and accounts it may use, and whether Overseer may switch it.
-    case 'switchAccount': {
-      const run = model.run(runId);
-      await client.request('run.limit_action', { run_id: runId, action: 'continue', by: 'owner', profile: String(message.profileId || '') });
-      model.scheduleRefresh(); return !!run;
+    // The agent's account picker: the accounts this agent may use. The picker hears a refusal.
+    case 'agentAccounts': {
+      if (!vscode.workspace.isTrusted) throw new Error('Trust this workspace to change accounts.');
+      const result = await allowAccount(client, runId, message);
+      reply({ type: 'accountAllowed', runId, ok: result.ok, refused: result.refused });
+      await model.refresh?.();
+      model.scheduleRefresh?.();
+      return true;
     }
-    case 'taskGroups': {
-      const run = model.run(runId); if (!run) return true;
-      const params = { task_id: run.task_id, groups: (message.groups || []).map(String) };
-      if (Array.isArray(message.accounts)) params.accounts = message.accounts.map(String);
-      await client.request('task.account_groups.set', params);
-      await model.refresh?.(); return true;
-    }
-    // A group's or an account's own checkbox in the one accounts tree (the switcher, the limit
-    // card's select): the same switch as the Accounts side bar's.
+    // A group's or an account's own checkbox in the limit card's select: the same switch as the
+    // Accounts side bar's.
     case 'accountEnabled': {
       if (!vscode.workspace.isTrusted) throw new Error('Trust this workspace to change accounts.');
       if (message.kind === 'group') await client.request('account_group.set_enabled', { id: String(message.id || ''), enabled: !!message.enabled });
@@ -167,23 +181,21 @@ async function handleRunMessage({ client, model, steering }, runId, message, rep
     case 'setupAction': {
       // A worktree setup that failed (or did not finish in time): the owner's answer.
       const action = String(message.action || '');
-      if (!['continue', 'retry', 'stop'].includes(action)) throw new Error('Unknown setup action.');
+      if (!['continue', 'retry', 'stop'].includes(action)) throw invalidRequest('Unknown setup action.');
       await client.request('run.setup.resolve', { run_id: runId, action });
       model.scheduleRefresh();
       return true;
     }
     case 'limitAction': {
       const action = String(message.action || '');
-      if (!['retry_now', 'retry_at', 'cancel_retry', 'continue', 'allow_group'].includes(action)) throw new Error('Unknown limit action.');
+      if (!['retry_now', 'retry_at', 'cancel_retry', 'continue'].includes(action)) throw invalidRequest('Unknown limit action.');
       const params = { run_id: runId, action, by: 'owner' };
       if (action === 'retry_at') params.at_ms = Number(message.at_ms);
-      // An account outside the task's groups, picked on the card, is allowed for it too.
-      if (action === 'continue') { params.profile = String(message.profile || ''); if (message.harness) params.harness = String(message.harness); if (message.allow === true) params.allow = true; }
-      if (action === 'allow_group') params.group = String(message.group || '');
+      if (action === 'continue') { params.profile = String(message.profile || ''); if (message.harness) params.harness = String(message.harness); }
       const result = await client.request('run.limit_action', params);
       model.scheduleRefresh();
       // A switch keeps the task's thread (the same run); only a move to a successor opens it.
-      const moved = result?.successor || result?.moved?.successor;
+      const moved = result?.successor;
       if (moved && moved !== runId) await vscode.commands.executeCommand('overseer.selectRun', moved);
       return true;
     }
@@ -194,8 +206,9 @@ async function handleRunMessage({ client, model, steering }, runId, message, rep
       if (mode && !vscode.workspace.isTrusted) throw new Error('Controlling agents requires a trusted workspace.');
       const run = model.run(runId);
       if (!run || !['claude', 'codex', 'codex-app'].includes(run.harness)) return true;
-      const result = await client.request('run.mode', mode ? { run_id: runId, mode } : { run_id: runId }).catch(error => ({ error: error.message }));
-      if (result?.error && mode) vscode.window.showWarningMessage(`Permission mode not changed: ${result.error}`);
+      const result = await client.request('run.mode', mode ? { run_id: runId, mode } : { run_id: runId }).catch(error => ({ error }));
+      // Said under the reply box, where the owner chose the mode.
+      if (result?.error && mode) reply({ type: 'notice', message: Plain.failure(result.error, 'The permission mode was not changed. Try again.') });
       reply({ type: 'runMode', runId, mode: result?.mode || '' });
       if (mode) model.scheduleRefresh();
       return true;
@@ -247,14 +260,14 @@ async function handleRunMessage({ client, model, steering }, runId, message, rep
     case 'nativeAnswer': {
       let sent = false;
       try {
-      const invalid = () => { throw new Error('Invalid native choice or authority fields.'); };
+      const invalid = () => { throw invalidRequest('Invalid native choice or authority fields.'); };
       if (Object.keys(message).some(k => !['type', 'request_key', 'revision', 'answer', 'runId', 'scope'].includes(k)) ||
           message.runId !== undefined && message.runId !== runId || message.scope !== undefined && !['chat', 'grid', 'tile'].includes(message.scope) ||
           typeof message.request_key !== 'string' || !Number.isSafeInteger(message.revision) || message.revision < 1) invalid();
       const run = model.run(runId);
       const request = run?.pending_requests?.find(p => p.key === message.request_key && p.run_id === runId);
-      if (!request || request.revision !== message.revision || request.lifecycle !== 'pending') throw new Error('The native request changed or is no longer pending. Refresh its card.');
-      if (client.connected === false) throw new Error('The connection changed. Refresh the native request before answering.');
+      if (!request || request.revision !== message.revision || request.lifecycle !== 'pending') throw new Error('This request changed or was already answered. Refresh its card.');
+      if (client.connected === false) throw new Error('The connection changed. Refresh the request before answering.');
       const answer = message.answer;
       if (!answer || typeof answer !== 'object' || Array.isArray(answer) || answer.kind !== 'choice' ||
           Object.keys(answer).some(k => !['kind', 'choice_key', 'fields'].includes(k))) invalid();
@@ -272,19 +285,19 @@ async function handleRunMessage({ client, model, steering }, runId, message, rep
       return true;
       } catch (error) {
         nativeStatus(sent ? 'uncertain' : 'not_sent');
-        if (sent) throw new Error('Native answer delivery is uncertain. Refresh the request before another answer.');
+        if (sent) throw new Error('It is uncertain whether the answer reached the agent. Refresh the request before answering again.');
         throw error;
       }
     }
     case 'nativeOpenExternal': {
-      const invalid = () => { throw new Error('Invalid native external-step authority fields.'); };
+      const invalid = () => { throw invalidRequest('Invalid native external-step authority fields.'); };
       if (Object.keys(message).some(k => !['type', 'request_key', 'revision', 'runId', 'scope'].includes(k)) ||
           message.runId !== undefined && message.runId !== runId || message.scope !== undefined && !['chat', 'grid', 'tile'].includes(message.scope) ||
           typeof message.request_key !== 'string' || !Number.isSafeInteger(message.revision) || message.revision < 1) invalid();
       const request = model.run(runId)?.pending_requests?.find(p => p.key === message.request_key && p.run_id === runId);
       if (!request || request.revision !== message.revision || request.lifecycle !== 'pending' || request.family !== 'url' || request.external_step?.kind !== 'url')
-        throw new Error('The external native request changed or is no longer pending. Refresh its card.');
-      if (client.connected === false) throw new Error('Reconnect before opening the external step.');
+        throw new Error('This request changed or was already answered. Refresh its card.');
+      if (client.connected === false) throw new Error('Overseer is reconnecting. Open the link again in a moment.');
       const result = await client.request('run.request.external', { run_id: runId, request_key: request.key, revision: request.revision });
       if (result?.request_key !== request.key || result?.revision !== request.revision || typeof result?.url !== 'string') invalid();
       let url;
@@ -297,7 +310,7 @@ async function handleRunMessage({ client, model, steering }, runId, message, rep
       if (Object.keys(message).some(k => !['type', 'request_key', 'revision', 'runId', 'scope'].includes(k)) ||
           message.runId !== undefined && message.runId !== runId || message.scope !== undefined && !['chat', 'grid', 'tile'].includes(message.scope) ||
           typeof message.request_key !== 'string' || !Number.isSafeInteger(message.revision) || message.revision < 1 || !model.run(runId))
-        throw new Error('Invalid native refresh authority fields.');
+        throw invalidRequest('Invalid native refresh authority fields.');
       try {
         if (client.connected === false) throw new Error('Reconnect before refreshing the native request.');
         const result = await client.request('run.requests', { run_id: runId });
@@ -306,12 +319,12 @@ async function handleRunMessage({ client, model, steering }, runId, message, rep
         model.scheduleRefresh();
       } catch {
         reply({ type: 'nativeRefreshFailed', run_id: runId, request_key: message.request_key, revision: message.revision });
-        throw new Error('Unable to refresh the native request. Reconnect and refresh again.');
+        throw new Error('The request could not be refreshed. Try again in a moment.');
       }
       return true;
     }
     case 'permission':
-      if (model.run(runId)?.attention?.typed_native) throw new Error('Use the typed native request card and its exact offered choice.');
+      if (model.run(runId)?.attention?.typed_native) throw Object.assign(new Error('a typed native request takes its own card\'s answer'), { plain: 'Answer this request on its own card.' });
       // Allow once, Allow for this session (the harness's rule) or Deny with a note (AC-241).
       await client.request('run.permission', { run_id: runId, request_id: String(message.request_id), allow: !!message.allow || !!message.always,
         ...(message.always ? { always: true } : {}), ...(!message.allow && message.message ? { message: String(message.message).slice(0, 4000) } : {}) });
@@ -320,7 +333,9 @@ async function handleRunMessage({ client, model, steering }, runId, message, rep
     case 'raw': reply({ type: 'raw', raw: await client.request('run.raw_output', { run_id: runId, max_bytes: 512 * 1024 }) }); return true;
     case 'signIn': {
       const run = model.rootRun(model.run(runId) || {}) || model.run(runId);
-      const profile = run?.profile_id && model.profile(run.profile_id);
+      // An account the card names (no account can take the agent), else the agent's own.
+      const named = typeof message.profileId === 'string' && message.profileId ? model.profile(message.profileId) : undefined;
+      const profile = named || (run?.profile_id && model.profile(run.profile_id));
       if (!profile) throw new Error('This agent has no account to sign in.');
       await vscode.commands.executeCommand('overseer.signIn', { profile });
       return true;
@@ -338,6 +353,7 @@ async function handleRunMessage({ client, model, steering }, runId, message, rep
     case 'cleanup': await vscode.commands.executeCommand('overseer.cleanupWorkspace', runId); return true;
     case 'openPanel': await vscode.commands.executeCommand('overseer.showOutput', runId); return true;
     case 'archive': await client.request('task.archive', { task_id: String(message.taskId), archived: message.archived !== false }); await model.refresh(); return true;
+    case 'removeAgent': await removeAgent(model, runId); return true;
     case 'copy': await vscode.env.clipboard.writeText(String(message.text || '')); return true;
     case 'openExternal': {
       const url = String(message.url || '');
@@ -359,4 +375,11 @@ function changesFetcher(client) {
   };
 }
 
-module.exports = { handleRunMessage, changesFetcher, Steering, rewindWords };
+/** Remove agent (its folder was deleted): the agents list's own Archive, never Restore for one already archived. */
+async function removeAgent(model, runId) {
+  const run = model.run(runId);
+  const task = run && model.task((model.rootRun?.(run) || run).task_id);
+  if (task && !task.archived_ms) await vscode.commands.executeCommand('overseer.archiveAgent', runId);
+}
+
+module.exports = { handleRunMessage, allowAccount, changesFetcher, Steering, rewindWords, removeAgent };

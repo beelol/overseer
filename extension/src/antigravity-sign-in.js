@@ -1,6 +1,6 @@
 // Signs in an Antigravity account without a terminal. agy's own `acp --login` prints a Google link and
 // waits for the code Google shows at the end; Overseer opens the link and hands agy the code the
-// person pastes. The code works only for that one agy process, and Overseer keeps it nowhere. agy does
+// person pastes into the sign-in window (sign-in-window.js). The code works only for that one agy process, and Overseer keeps it nowhere. agy does
 // the sign-in and stores it.
 const { spawn } = require('child_process');
 
@@ -66,4 +66,4 @@ async function signIn(command, { open = openPage, askCode }) {
   }
 }
 
-module.exports = { signIn };
+module.exports = { signIn, openPage };

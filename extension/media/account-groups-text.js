@@ -7,6 +7,8 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   /** A signed-out account, in the Accounts list's words, on every surface that lists accounts. */
   const NOT_SIGNED_IN = 'Not signed in';
+  /** The account an agent runs on now, on its row in the agent's account picker. */
+  const THIS_AGENTS_ACCOUNT = 'This agent\'s account';
   /** One status bar item per group: together they read "Personal · Work off" (AC-317). */
   function statusItem(group, first) {
     const state = group.enabled ? 'on' : 'off';
@@ -103,24 +105,16 @@
     if (!from || from.enabled || !to || !to.enabled) return undefined;
     return { text: `${name} is in ${from.name}, which is off. Moving it to ${to.name} lets Overseer and your agents use it again.`, yes: `Move to ${to.name}` };
   }
-  /** The two answers to "New tasks can use" (AC-326), the default first. */
-  function newTasksChoices() {
-    return [
-      { value: 'start_group', label: 'Only the group a task starts in', detail: 'A task started on a Work account stays on Work accounts. You can allow more for one task from its account menu.' },
-      { value: 'all_on', label: 'Every group that is on', detail: 'A task may move to an account in any group that is on. Turning a group off still keeps everything out of it.' },
-    ];
+  const PROVIDER_SHORT = { openai: 'ChatGPT', anthropic: 'Claude', local: 'OpenCode', antigravity: 'Antigravity' };
+  const PROVIDERS = [{ id: 'openai', label: 'OpenAI', available: true }, { id: 'anthropic', label: 'Anthropic', available: true }, { id: 'local', label: 'Local models', available: true }];
+  /** The Add account list: one line per provider, its tool in gray ("Codex", or "Codex · not installed"). */
+  function addAccountRows(providers, toolName) {
+    return (providers || []).map(provider => {
+      const tool = toolName((provider.harnesses || [])[0]);
+      const description = provider.available ? tool : `${tool} · not installed`;
+      return { label: provider.label, description, provider };
+    });
   }
-  /** The question asked once when the second group is made (AC-326), in the owner's words: two
-   *  choices, each with what it means; Yes is chosen first. */
-  function newTasksQuestion() {
-    return { text: 'Should your tasks use all available groups?', yes: 'Yes', no: 'No', detail: 'Yes: new tasks may use every group that is on. No: a task uses only the group it starts in.',
-      options: [
-        { value: 'all_on', label: 'Yes', hint: 'New tasks may use every group that is on.' },
-        { value: 'start_group', label: 'No', hint: 'A task uses only the group it starts in.' },
-      ] };
-  }
-  const PROVIDER_SHORT = { openai: 'ChatGPT', anthropic: 'Claude', local: 'OpenCode', google: 'Gemini', antigravity: 'Antigravity' };
-  const PROVIDERS = [{ id: 'openai', label: 'OpenAI / ChatGPT', available: true }, { id: 'anthropic', label: 'Anthropic / Claude', available: true }, { id: 'local', label: 'OpenCode (local models)', available: true }];
   /**
    * The Accounts section's tree (AC-310) as plain rows, for the Accounts view and for every select
    * drawn like it (the limit card's), so the two can't drift: groups at the top,
@@ -165,27 +159,37 @@
    * select (the limit card, an agent's switcher): each group and account with its checkbox, its
    * icon, and only the words a checkbox can't say: "signed
    * out", "not installed", "reached its usage limit", and "Work is off" on an account whose group
-   * is off. `check` is 'switch' (a group's or account's own on/off) or 'allowed' (whether the task
-   * may use it, with `allowed(row)` and `fixed(row)`); `pick(account)` says whether an account can
-   * be picked and whether it is the one the button picks; `detail(account)` its status words.
+   * is off. A checkbox is the group's or the account's own on/off; `pick(account)` says whether an
+   * account can be picked and whether it is the one the button picks; `detail(account)` its status
+   * words; `offWord` is said on an account that is turned off (nothing by default), after
+   * `ownWord(account)` when it has one (the agent's own account).
    */
-  function treeRows(rows, { check = 'switch', allowed, fixed, pick, detail } = {}) {
+  /** The usage an account row shows, in the Accounts side bar and an agent's picker alike: what its
+   *  harness reported while it is signed in and on, else that none was; nothing while off or signed out. */
+  function rowUsage({ signedIn, off, usage }) {
+    if (!signedIn || off) return undefined;
+    return usage && usage.reported ? usage : { reported: false };
+  }
+  function treeRows(rows, { pick, detail, offWord = '', ownWord } = {}) {
     const conv = r => {
       const kids = (r.children || []).map(conv);
       if (r.kind === 'group') {
         const g = r.group;
-        const box = check === 'allowed' ? { checked: !!allowed(r), disabled: !g.enabled || !!(fixed && fixed(r)), label: `${g.name}: this agent may use it` } : { checked: !!g.enabled, label: `${g.name}: turn ${g.enabled ? 'off' : 'on'}` };
+        const box = { checked: !!g.enabled, label: `${g.name}: turn ${g.enabled ? 'off' : 'on'}` };
         return { id: r.id, kind: 'group', label: r.label, icon: 'folder-opened', dim: !g.enabled, check: box, children: kids, data: { group: g.id } };
       }
       if (r.kind === 'provider') return { id: r.id, kind: 'provider', label: r.label, icon: r.icon, description: r.description || '', children: kids };
       if (r.kind === 'account') {
         const a = r.account, p = pick ? pick(a, r) : {};
         const ownOff = a.enabled === false, groupOff = !r.group.enabled;
-        const words = [ownOff ? '' : (detail ? detail(a) : a.detail || ''), !ownOff && groupOff ? `${r.group.name} is off` : ''].filter(Boolean).join(' · ');
+        const offWords = [ownWord && offWord ? ownWord(a) : '', offWord].filter(Boolean).join(' · ');
+        const words = [ownOff ? offWords : (detail ? detail(a) : a.detail || ''), !ownOff && groupOff ? `${r.group.name} is off` : ''].filter(Boolean).join(' · ');
         const usable = !ownOff && !groupOff && !p.blocked;
-        const box = check === 'allowed' ? { checked: !!allowed(r), disabled: groupOff || !!(fixed && fixed(r)), label: `${a.name}: this agent may use it` } : { checked: !ownOff, label: `${a.name}: turn ${ownOff ? 'on' : 'off'}` };
+        const box = { checked: !ownOff, label: `${a.name}: turn ${ownOff ? 'on' : 'off'}` };
+        // A list that carries usage draws it under the name, as the Accounts side bar does.
+        const usage = 'usage' in a ? rowUsage({ signedIn: a.signedIn, off: ownOff || groupOff, usage: a.usage }) : undefined;
         // Its plan chip and gray email, as the Accounts side bar draws them.
-        return { id: r.id, kind: 'account', label: r.label, plan: a.account?.plan || '', email: a.account?.email || '', icon: usable ? 'account' : 'circle-slash', dim: !usable || !!p.dim,
+        return { id: r.id, kind: 'account', label: r.label, plan: a.account?.plan || '', email: a.account?.email || '', ...(usage ? { usage } : {}), icon: usable ? 'account' : 'circle-slash', dim: !usable || !!p.dim,
           description: words, title: [r.label + (a.tip ? ` (${a.tip.replace(/^./, c => c.toLowerCase())})` : ''), ownOff ? 'Turned off: it can\'t be used now' : groupOff ? `${r.group.name} is off: it can't be used now` : words].filter(Boolean).join(' — '),
           check: box, pickable: !!p.pickable, selected: !!p.selected, data: { account: a.id, harness: a.harness } };
       }
@@ -195,69 +199,112 @@
   }
   /**
    * The limit card's one button and its select, from the daemon's `choices`:
-   * `next` is the account Continuity's own path picks in the task's allowed set; `rows` is that set
-   * as the one accounts tree draws it, each account pickable only when it is on, signed in and not
-   * the one that hit its limit; `why` is the line shown instead of the button when none is on.
+   * `next` is the account Continuity's own path picks; `rows` is every account as the one accounts
+   * tree draws it, each account pickable only when it is on, signed in and not the one that hit
+   * its limit; `why` is the line shown instead of the button when none is on.
    */
   function limitChoices(choices, style) {
     if (!choices) return undefined;
     const n = choices.next;
-    // With an allowed account available: the task's allowed set only (AC-313). With none available: every
-    // signed-in account, those outside the task's groups too; picking one allows it for the task.
-    const wide = !n;
-    const all = (choices.accounts || []).filter(a => wide || !a.outside);
-    const grouped = wide ? (choices.groups || []).length > 1 : choices.grouped;
-    const groups = (choices.groups || []).filter(g => wide ? all.some(a => a.group_id === g.id) : g.allowed !== false)
-      .map(g => ({ ...g, accounts: all.filter(a => a.group_id === g.id).map(a => a.id) }));
+    const all = choices.accounts || [];
+    const grouped = choices.grouped;
+    const groups = (choices.groups || []).map(g => ({ ...g, accounts: all.filter(a => a.group_id === g.id).map(a => a.id) }));
     // An account that is off is never read (AC-324): only why it can't be used shows.
     const groupOff = a => (choices.groups || []).some(g => g.id === a.group_id && g.enabled === false);
-    const accounts = all.map(a => ({ ...a, detail: a.why ? a.why : a.current ? 'reached its usage limit' : a.enabled === false || groupOff(a) ? '' : !a.installed ? 'not installed' : !a.signed_in ? NOT_SIGNED_IN : a.outside ? 'not allowed yet' : '' }));
+    const accounts = all.map(a => ({ ...a, detail: a.why ? a.why : a.current ? 'reached its usage limit' : a.enabled === false || groupOff(a) ? '' : !a.installed ? 'not installed' : !a.signed_in ? NOT_SIGNED_IN : '' }));
     const shape = tree({ groups, accounts, style, adds: false, grouped: !!grouped });
-    const rows = treeRows(shape, { check: 'switch', pick: (a, r) => ({ pickable: !r.off && !a.current && a.installed !== false && !!a.signed_in, selected: !!a.next, blocked: a.current || a.installed === false || !a.signed_in }) });
+    const rows = treeRows(shape, { pick: (a, r) => ({ pickable: !r.off && !a.current && a.installed !== false && !!a.signed_in, selected: !!a.next, blocked: a.current || a.installed === false || !a.signed_in }) });
     const label = n ? `Continue on ${grouped && n.group ? `${n.group} · ${n.account}` : n.account}` : '';
     const free = accounts.filter(a => !a.current && a.enabled !== false && !groupOff(a) && a.installed !== false && a.signed_in);
-    const current = (choices.accounts || []).find(a => a.current);
-    // The groups the task may not use yet, for "Allow another group".
-    const more = (choices.groups || []).filter(g => g.allowed === false).map(g => ({ id: g.id, name: g.name, enabled: g.enabled !== false }));
-    return { rows, next: n, label, why: n ? '' : (choices.why || 'No other account this agent may use is on.'), free: free.length, current: current ? (current.words || current.name) : '', groups: more,
-      outside: id => !!(choices.accounts || []).find(a => a.id === id && a.outside) };
+    const current = all.find(a => a.current);
+    return { rows, next: n, label, why: n ? '' : (choices.why || 'No other account can take this agent right now.'), free: free.length, current: current ? (current.words || current.name) : '' };
   }
   /**
-   * The one limit card's words when no allowed account is available: what it says,
-   * when the limit resets, and its four choices, waiting for the reset first (the default).
+   * The one limit card's words when Overseer has no account to send the agent on to by itself:
+   * what it says, and its choices, waiting for the reset first (the default). `helped`: the
+   * daemon's none-usable words follow, so the line stops at the limit.
    */
-  function noneFreeWords({ account, resetClock, retryClock, free, groups, scheduled }) {
+  function noneFreeWords({ account, resetClock, retryClock, free, scheduled, helped }) {
+    const who = account || 'This agent\'s account';
+    const alone = !free && !helped;
     return {
-      title: 'No allowed account is available',
-      text: `${account ? `${account} reached its usage limit` : 'This agent\'s account reached its usage limit'}, and no other account it may use is available.`,
+      title: 'Usage limit reached',
+      text: `${who} reached its usage limit${alone ? ', and no other account can take this agent right now' : ''}.`,
       wait: { label: 'Wait for the reset', hint: scheduled ? (retryClock ? `Overseer retries at ${retryClock}` : 'Overseer retries when it resets') : resetClock ? `Retry at ${resetClock}` : 'Retry later from here', selected: !!scheduled },
-      now: { label: 'Run it now on another account', hint: free ? `${free} signed-in account${free === 1 ? '' : 's'}; picking one allows it for this agent` : 'No other account is signed in', disabled: !free },
-      group: { label: 'Allow another group', hint: groups.length ? groups.map(g => g.name).join(', ') : 'This agent may use every group', disabled: !groups.length },
+      // Offered only when an account can take the agent now.
+      now: free ? { label: 'Run it now on another account', hint: `${free} signed-in account${free === 1 ? '' : 's'}` } : undefined,
       local: { label: 'Use a local model', hint: 'On this computer, with Ollama' },
     };
   }
   /**
-   * An agent's account switcher (AC-315, AC-322, AC-326), from its account menu
-   * (run-feed.js accountMenuFor): "Switch to", the task's allowed set only, off accounts dimmed with
-   * why, picking one moves the task there; and "This agent may use", every group and account with a
-   * checkbox for whether the task may use it (a group's checkbox takes the whole group; its starting
-   * group can't be left out).
+   * No account can take an agent (the daemon's `none_usable`): its words, and one button for each
+   * thing the owner can do about it (turn a group or an account on, sign in).
+   */
+  function noneUsable(none) {
+    if (!none || typeof none !== 'object') return undefined;
+    const known = { turn_on_group: 'group', turn_on_account: 'account', sign_in: 'sign_in' };
+    const fixes = (Array.isArray(none.fixes) ? none.fixes : [])
+      .filter(f => f && known[f.fix] && f.name && (f.group_id || f.profile_id))
+      .map(f => ({ kind: known[f.fix], id: String(f.group_id || f.profile_id), label: f.fix === 'sign_in' ? `Sign in to ${f.name}` : `Turn on ${f.name}` }));
+    return { words: String(none.words || 'No other account can take this agent right now.'), fixes };
+  }
+  /** The agent's account picker's heading, and the hint on the one account it can't lose. */
+  const PICKER_HEAD = 'Accounts this agent may use';
+  const LAST_ACCOUNT = 'An agent needs at least one account';
+  /**
+   * An agent's account picker, from its account menu (run-feed.js accountMenuFor): every group and
+   * account, each checkbox this agent's own (`menu.allowed`, every account while it is null), never
+   * the global switches. An account that can't be used anyway says why and its box is disabled;
+   * so is the last ticked one it can use. A row's click flips its box.
    */
   function switcherRows(menu, style) {
-    const groups = (menu.groups || []).map(g => ({ ...g, accounts: (menu.accounts || []).filter(a => a.group_id === g.id).map(a => a.id) }));
-    const allowedGroups = menu.taskGroups || groups.map(g => g.id);
-    const narrowed = menu.taskAccounts;
-    const inSet = a => (!a.group_id || allowedGroups.includes(a.group_id)) && (!narrowed || narrowed.includes(a.id));
-    const accounts = (menu.accounts || []).map(a => ({ ...a, name: a.short || a.name, provider: a.provider || 'openai', detail: a.current ? 'runs on it now' : (a.usable || a.enabled === false || /is off$|^Off$/.test(a.why || '')) ? '' : (a.why || '') }));
-    const grouped = groups.length > 1;
-    const switchShape = tree({ groups: groups.filter(g => allowedGroups.includes(g.id)).map(g => ({ ...g, accounts: g.accounts.filter(id => inSet(accounts.find(a => a.id === id) || {})) })),
-      accounts: accounts.filter(inSet), style, adds: false, grouped });
-    const switchTo = treeRows(switchShape, { check: 'switch', pick: (a, r) => ({ pickable: !r.off && !a.current && a.usable !== false, selected: !!a.current, blocked: a.usable === false && !r.off }) });
-    const allShape = tree({ groups, accounts, style, adds: false, grouped });
-    const mayUse = treeRows(allShape, { check: 'allowed',
-      allowed: r => r.kind === 'group' ? allowedGroups.includes(r.group.id) : inSet(r.account),
-      fixed: r => r.kind === 'group' ? r.group.id === menu.startGroup : !!r.account.started });
-    return { switchTo, mayUse, allowedGroups, narrowed, inSetIds: accounts.filter(inSet).map(a => a.id) };
+    const listed = menu.accounts || [];
+    const groups = (menu.groups || []).map(g => ({ ...g, accounts: listed.filter(a => a.group_id === g.id).map(a => a.id) }));
+    const offReason = why => /is off$|^off$/i.test(why || '');
+    const ticked = id => !Array.isArray(menu.allowed) || menu.allowed.includes(id);
+    const groupOn = a => !(menu.groups || []).some(g => g.id === a.group_id && g.enabled === false);
+    const usable = a => a.enabled !== false && groupOn(a) && !a.why;
+    const live = listed.filter(a => usable(a) && ticked(a.id));
+    const last = live.length === 1 ? live[0].id : '';
+    const accounts = listed.map(a => {
+      const other = offReason(a.why) ? '' : (a.why || '');
+      const leaving = a.current && !ticked(a.id) ? 'moves at its next turn' : '';
+      const detail = [a.current ? THIS_AGENTS_ACCOUNT : '', other, leaving].filter(Boolean).join(' · ');
+      return { ...a, name: a.short || a.name, provider: a.provider || 'openai', other, detail };
+    });
+    const shape = tree({ groups, accounts, style, adds: false, grouped: groups.length > 1 });
+    const rows = treeRows(shape, { offWord: 'Turned off', ownWord: a => (a.current ? THIS_AGENTS_ACCOUNT : ''), pick: a => ({ blocked: !!a.other }) });
+    const byId = new Map(listed.map(a => [a.id, a]));
+    const own = r => {
+      if (r.kind === 'account') {
+        const a = byId.get(r.data.account), can = !!a && usable(a), on = can && ticked(a.id);
+        r.check = { checked: on, disabled: !can || a.id === last, label: a && a.id === last ? LAST_ACCOUNT : `${r.label}: ${on ? 'stop this agent using it' : 'let this agent use it'}` };
+        if (a && a.id === last) r.description = [r.description, LAST_ACCOUNT].filter(Boolean).join(' · ');
+      } else if (r.kind === 'group') {
+        const mine = listed.filter(a => a.group_id === r.data.group && usable(a));
+        const on = mine.length > 0 && mine.every(a => ticked(a.id));
+        const all = on && live.every(a => a.group_id === r.data.group);
+        r.check = { checked: on, disabled: !mine.length || all, label: all ? LAST_ACCOUNT : `${r.label}: ${on ? 'stop this agent using its accounts' : 'let this agent use its accounts'}` };
+      }
+      (r.children || []).forEach(own);
+      return r;
+    };
+    return rows.map(own);
   }
-  return { NOT_SIGNED_IN, tree, treeRows, switcherRows, accountDescription, limitChoices, noneFreeWords, PROVIDER_SHORT, newTasksQuestion, newTasksChoices, shown, prefixed, startedOn, useLabel, useMenuRows, moveConfirm, statusItem, statusLine, unusable, groupOf, taskLabel, nameProblem, notDeletable, nothingUsable };
+  /** The menu after the owner ticked or unticked an account or a group, before the daemon answers. */
+  function allowedAfter(menu, kind, id, allowed) {
+    const all = (menu.accounts || []).map(a => a.id);
+    const picked = kind === 'group' ? (menu.accounts || []).filter(a => a.group_id === id).map(a => a.id) : [id];
+    const now = Array.isArray(menu.allowed) ? menu.allowed : all;
+    return { ...menu, allowed: allowed ? [...new Set([...now, ...picked])] : now.filter(a => !picked.includes(a)) };
+  }
+  /** Why the daemon refused a tick, in plain words from its typed refusal, never its own text. */
+  function allowRefusal(error) {
+    switch (error && error.code) {
+      case 'agent_needs_an_account': return LAST_ACCOUNT;
+      case 'account_unavailable': return 'That account was removed from Overseer';
+      default: return 'Overseer could not change this agent\'s accounts';
+    }
+  }
+  return { NOT_SIGNED_IN, addAccountRows, tree, treeRows, rowUsage, switcherRows, allowedAfter, allowRefusal, PICKER_HEAD, LAST_ACCOUNT, accountDescription, limitChoices, noneFreeWords, noneUsable, PROVIDER_SHORT, shown, prefixed, startedOn, useLabel, useMenuRows, moveConfirm, statusItem, statusLine, unusable, groupOf, taskLabel, nameProblem, notDeletable, nothingUsable };
 });

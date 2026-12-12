@@ -490,7 +490,8 @@ fn t22_open_a_pull_request_with_the_users_git_and_gh() {
     let arg = |k: &str| args.iter().position(|a| a == k).map(|i| args[i + 1].clone()).unwrap_or_default();
     assert_eq!((arg("--repo"), arg("--head"), arg("--base"), arg("--title")), ("test-owner/pr-demo".into(), "overseer/add-notes".into(), "main".into(), "Add notes".into()));
     let body = arg("--body");
-    assert!(body.contains(&format!("Opened by Overseer from run `{run}` (generic)")) && body.contains("> Add notes") && body.contains("`A` NOTES.md") && body.contains("never merges automatically"), "{body}");
+    // The body is the task, its commits and its files: no line about who opened it (pr.rs).
+    assert!(body.contains("**Task**\n\n> Add notes") && body.contains("- add NOTES.md") && body.contains("`A` NOTES.md") && !body.contains("Overseer"), "{body}");
     tui.until(10, |_| d.events(&run).iter().any(|e| e["kind"] == "pull_request" && e["payload"]["number"] == 7));
     assert_eq!(git(&repo, &["rev-parse", "main"]), main_before, "nothing merged");
     d.ctl("run.interrupt", json!({ "run_id": busy }));

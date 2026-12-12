@@ -4,7 +4,7 @@
 // window. Restored after reloads by a webview serializer.
 const vscode = require('vscode');
 const { RunFeed, runMessage } = require('./run-feed');
-const { handleRunMessage, changesFetcher } = require('./run-actions');
+const { handleRunMessage, changesFetcher, removeAgent } = require('./run-actions');
 const { page, localRoots } = require('./webview-html');
 const { ACTIVE, accountLabel, accountShort } = require('./views');
 const { resolveOverseerAccount } = require('./overseer-account');
@@ -19,8 +19,8 @@ const { center: noticeCenter } = require('./notice-center');
 // Auto settings, run control in run-actions.js) are not repeated here.
 const NEEDS_TRUST = new Set([
   'overseerSend', 'overseerAccount', 'overseerEffort', 'overseerAnswer', 'answerQuestion', 'goalNeedAnswer', 'conflictAction',
-  'overseerStop', 'overseerPermission', 'overseerRetry', 'overseerSignIn', 'overseerLevel', 'overseerFresh',
-  'overseerUndoStart', 'composerSendTo', 'composerDefaults', 'composerAddRepo', 'pin', 'archive',
+  'overseerStop', 'overseerPermission', 'overseerRetry', 'overseerSignIn', 'overseerLevel', 'overseerChatTools', 'overseerFresh',
+  'overseerUndoStart', 'composerSendTo', 'composerDefaults', 'composerAddRepo', 'pin', 'archive', 'removeAgent',
   'cleanupArchived', 'voiceMute', 'voiceToggle', 'voiceTarget', 'voiceCancel', 'voiceAnswer', 'voiceSet', 'voicePreview',
 ]);
 const restricted = () => vscode.workspace?.isTrusted === false;
@@ -35,14 +35,14 @@ class CommandCenter {
     if (!this.gridOnly) this.primaryEditor = new PrimaryEditor(this);
     this.mode = this.gridOnly ? 'grid' : 'chat';
     this.activity = {}; // root run id -> { text, at }: what each agent is doing now (AC-228)
-    model.onDidChange(() => { if (this.primaryChatIntent && !this.chatRun) this.showChat(this.primaryChatIntent).catch(error => this.handlers.log?.('primary restore: ' + error.message)); this.push(); });
+    model.onDidChange(() => this.push({ changed: true }));
     this.client.on('event', event => {
       this.noteActivity(event);
       if (event.kind === 'task_mode' && event.payload?.mode) this.taskMode = String(event.payload.mode);
       if (!this.panel) return;
       // A pinned tool was installed (or could not be): the composer's agents follow.
       if (event.kind === 'harness_install') {
-        if (event.payload && (event.payload.installed || event.payload.failed)) this.pushComposerData().catch(error => this.handlers.log?.('home: ' + error.message));
+        if (event.payload && (event.payload.installing || event.payload.installed || event.payload.failed)) this.pushComposerData({ changed: true }).catch(error => this.handlers.log?.('home: ' + error.message));
         return;
       }
       // The permission mode is one, saved in the daemon (AC-328): a change made in any composer
@@ -50,9 +50,10 @@ class CommandCenter {
       if (event.kind === 'task_mode' && event.payload?.mode) { this.taskMode = String(event.payload.mode); this.panel.webview.postMessage({ type: 'taskMode', mode: this.taskMode }); }
       if (['file_activity', 'turn_done', 'status'].includes(event.kind) && this.chatRun && this.chatFeed?.roots.get(this.chatRun)?.has(event.run_id)) this.pushChanges();
       // Home's conversation (AC-182): what the daemon's session gained.
-      if (['overseer_message', 'proposal', 'proposal_answered', 'overseer_level', 'overseer_session', 'client_preferences'].includes(event.kind)) this.pushOverseer();
+      if (['overseer_message', 'proposal', 'proposal_answered', 'overseer_level', 'overseer_chat_tools', 'overseer_session', 'client_preferences'].includes(event.kind)) this.pushOverseer();
       // A card's rows advance on its agents' turns, and a request's stage on their status (AC-228).
-      else if (['turn_started', 'turn_done', 'queued', 'status', 'permission', 'permission_answered', 'task_created', 'pending_request', 'pending_request_changed'].includes(event.kind)) this.pushOverseerSoon();
+      // A trouble card's offers are made again when the accounts change (`trouble`).
+      else if (['turn_started', 'turn_done', 'queued', 'status', 'permission', 'permission_answered', 'task_created', 'pending_request', 'pending_request_changed', 'trouble'].includes(event.kind)) this.pushOverseerSoon();
     });
     // Overseer's reply while it is written (three dots, then the words as they come).
     this.client.on('overseer_partial', partial => this.panel?.webview.postMessage({ type: 'overseerPartial', partial }));
@@ -66,12 +67,12 @@ class CommandCenter {
         const panel = this.panel;
         this.pushComposerData().catch(error => {
           this.handlers.log?.('home: ' + error.message);
-          if (this.panel === panel) panel.webview.postMessage({ type: 'notice', scope: 'composer', kind: 'error', message: Plain.plain(error.message, 300) });
+          if (this.panel === panel) panel.webview.postMessage({ type: 'notice', scope: 'composer', kind: 'error', message: Plain.failure(error) });
         });
       }
     });
     const trust = vscode.workspace.onDidGrantWorkspaceTrust?.(() => {
-      this.pushComposerData().catch(error => this.handlers.log?.('home: ' + error.message));
+      this.pushComposerData({ changed: true }).catch(error => this.handlers.log?.('home: ' + error.message));
     });
     if (trust) context.subscriptions?.push(trust);
   }
@@ -89,17 +90,29 @@ class CommandCenter {
     }, () => undefined);
   }
 
-  pushComposerData() {
+  /** "Follow Overseer's agents" changed (here or in another window): the eye shows it. */
+  followOverseerAgents(on) {
+    this.panel?.webview.postMessage({ type: 'followOverseerAgents', on: on === true });
+  }
+
+  /** `changed`: the daemon's state changed, so a read already under way may be older; read again after it. */
+  pushComposerData({ changed = false } = {}) {
     const panel = this.panel;
     if (!panel) { this.composerWaitingPanel = undefined; return Promise.resolve(); }
     if (!this.client.connected) { this.composerWaitingPanel = panel; return Promise.resolve(); }
-    if (this.composerLoading?.panel === panel) return this.composerLoading.promise;
+    const current = this.composerLoading;
+    if (current?.panel === panel) {
+      if (!changed) return current.promise;
+      current.again ||= current.promise.catch(() => {}).then(() => this.pushComposerData());
+      return current.again;
+    }
     this.composerWaitingPanel = undefined;
     const loading = { panel };
     this.composerLoading = loading;
     loading.promise = Promise.resolve().then(() => this.handlers.launcher.data()).then(data => {
       // The mode saved since the data was read wins: a composer never shows an older one.
       if (this.panel === panel) panel.webview.postMessage({ type: 'composerData', data: { ...data, ...(this.taskMode ? { taskMode: this.taskMode } : {}),
+        followOverseerAgents: this.handlers.overseerAgentFollow?.on() === true,
         sendTo: vscode.workspace.getConfiguration('overseer').get('home.sendTo', 'overseer') === 'agent' ? 'agent' : 'overseer' } });
     }).catch(error => {
       if (!this.client.connected && this.panel === panel) { this.composerWaitingPanel = panel; return; }
@@ -180,10 +193,12 @@ class CommandCenter {
     const answerer = (runId, message) => handleRunMessage(this.handlers, runId, message, post);
     if (!this.gridOnly) noticeCenter.answerer = answerer;
     noticeCenter.on('bubbled', bubbled);
+    const line = () => this.showLine();
+    noticeCenter.on('line', line);
     // Remembered for the next start (AC-80): was the Overseer editor open when VS Code closed?
     if (!this.gridOnly) this.context.workspaceState.update('overseer.editorOpen', true);
     panel.onDidDispose(() => {
-      this.chatFeed.dispose(); this.gridFeed.dispose(); noticeCenter.off('bubbled', bubbled); if (noticeCenter.answerer === answerer) noticeCenter.answerer = undefined; if (this.gridOnly) this.handlers.surfaces?.hide();
+      this.chatFeed.dispose(); this.gridFeed.dispose(); noticeCenter.off('bubbled', bubbled); noticeCenter.off('line', line); if (noticeCenter.answerer === answerer) noticeCenter.answerer = undefined; if (this.gridOnly) this.handlers.surfaces?.hide();
       // Closing the window also disposes panels; only a user's close (window still running) counts.
       setTimeout(() => { if (!this.gridOnly && !this.shuttingDown && !this.panel) this.context.workspaceState.update('overseer.editorOpen', false); }, 1500);
       if (this.panel === panel) { this.panel = undefined; this.chatRun = undefined; }
@@ -194,11 +209,11 @@ class CommandCenter {
       if (!visible) { this.gridFeed.set([]).catch(error => this.handlers.log?.(error.message)); this.handlers.surfaces?.hide(); }
       panel.webview.postMessage({ type: 'gridVisibility', visible });
     });
-    if (!this.gridOnly) panel.onDidChangeViewState(e => vscode.commands.executeCommand('setContext', 'overseer.dashboardFocus', e.webviewPanel.active));
+    if (!this.gridOnly) panel.onDidChangeViewState(e => { vscode.commands.executeCommand('setContext', 'overseer.dashboardFocus', e.webviewPanel.active); this.showLine(); });
     if (!this.gridOnly) vscode.commands.executeCommand('setContext', 'overseer.dashboardOpen', true);
     panel.webview.onDidReceiveMessage(message => this.receive(message).catch(error => {
-      if (['start', 'composerData', 'composerAutoRouting', 'composerAutoAccount'].includes(message?.type)) post({ type: 'notice', scope: 'composer', message: Plain.plain(error.message, 300), ...(message.type === 'composerAutoAccount' ? { id: message.id } : {}) });
-      else post({ type: 'notice', message: Plain.plain(error.message, 300) });
+      if (['start', 'composerData', 'composerAutoRouting', 'composerAutoAccount'].includes(message?.type)) post({ type: 'notice', scope: 'composer', message: Plain.failure(error), ...(message.type === 'composerAutoAccount' ? { id: message.id } : {}) });
+      else post({ type: 'notice', message: Plain.failure(error) });
     }));
   }
 
@@ -221,9 +236,15 @@ class CommandCenter {
       if (m.type === 'agentSurfaceRetry') { await this.handlers.surfaces?.retry(m); return; }
       if (m.type === 'agentSurfaceAction') { await this.handlers.surfaces?.receive(m); return; }
     }
+    // A trouble card's "Turn on" in Overseer chat (an agent's own chat names its run): the Accounts view's switch.
+    if (m.type === 'accountEnabled' && !m.runId) {
+      if (restricted()) throw new Error('Trust this workspace to change accounts.');
+      await this.client.request(m.kind === 'group' ? 'account_group.set_enabled' : 'account.set_enabled', { id: String(m.id || ''), enabled: m.enabled === true });
+      await this.model.refresh(); await this.pushOverseer(); return;
+    }
     switch (m.type) {
       // Opening home is a visit: what happened while the owner was away leads (AC-253).
-      case 'ready': if (this.pendingTarget) post({ type: 'composerTarget', target: this.pendingTarget }); if (this.pendingRepo) { post({ type: 'notice', scope: 'composer', kind: 'repo', repo: this.pendingRepo }); this.pendingRepo = undefined; } await this.push(); await this.pushComposerData(); await this.client.request('overseer.visit', { surface: 'vscode' }).catch(() => undefined); await this.pushOverseer(); this.pushVoice(); this.voiceSource?.refresh(); this.pushActivity(); if (this.inDashboard) post({ type: 'dashboard', on: true }); if (this.aside) post({ type: 'aside', on: true }); if (this.head) post({ type: 'headAgent', agent: this.head }); return;
+      case 'ready': this.showLine(); if (this.pendingTarget) post({ type: 'composerTarget', target: this.pendingTarget }); if (this.pendingRepo) { post({ type: 'notice', scope: 'composer', kind: 'repo', repo: this.pendingRepo }); this.pendingRepo = undefined; } await this.push(); await this.pushComposerData(); await this.client.request('overseer.visit', { surface: 'vscode' }).catch(() => undefined); await this.pushOverseer(); this.pushVoice(); this.voiceSource?.refresh(); this.pushActivity(); if (this.inDashboard) post({ type: 'dashboard', on: true }); if (this.aside) post({ type: 'aside', on: true }); if (this.head) post({ type: 'headAgent', agent: this.head }); return;
       // The same current state as ready, without recording a visit: a renderer (or the release
       // audit's presentation capture) asks again without changing what home shows.
       case 'windowWidth': this.handlers.windowWidth?.(m.width); return;
@@ -236,7 +257,7 @@ class CommandCenter {
       case 'voiceAnswer': await this.voiceSource?.answer(!!m.yes); return;
       // Voice settings in the view (AC-218, AC-222, AC-223): only these three, each checked by the daemon.
       case 'voiceSettings': {
-        const list = await this.client.request('voice.voices').catch(error => ({ error: error.message }));
+        const list = await this.client.request('voice.voices').catch(error => ({ error: Plain.failure(error, 'Try again in a moment.') }));
         this.postVoice({ type: 'voices', list: list && !list.error ? list : null });
         if (list && list.error) this.postVoice({ type: 'voiceNote', text: `The voices could not be listed: ${list.error}` });
         return;
@@ -249,7 +270,7 @@ class CommandCenter {
         if (typeof want.lower_others === 'boolean') settings.lower_others = want.lower_others;
         if (!Object.keys(settings).length) return;
         try { await this.client.request('voice.set', settings); }
-        catch (error) { this.postVoice({ type: 'voiceNote', text: error.message }); }
+        catch (error) { this.postVoice({ type: 'voiceNote', text: Plain.failure(error, 'That voice setting was not saved. Try again.') }); }
         await this.voiceSource?.refresh();
         return;
       }
@@ -257,7 +278,7 @@ class CommandCenter {
         try {
           const r = await this.client.request('voice.preview', typeof m.voice === 'string' && m.voice ? { voice: m.voice } : {});
           this.postVoice({ type: 'voiceNote', text: r.voice ? `Playing a line in ${r.voice}.` : 'Playing a line in the Mac\'s default voice.' });
-        } catch (error) { this.postVoice({ type: 'voiceNote', text: error.message }); }
+        } catch (error) { this.postVoice({ type: 'voiceNote', text: Plain.failure(error, 'The line could not be played. Try again.') }); }
         return;
       }
       // A card, a stage or a Needs-you item opens its agent or its work (AC-226, AC-227).
@@ -265,7 +286,7 @@ class CommandCenter {
       // A bubbled notice's answer (Allow once, an option): the agent's own card's path (notice-center.js answer).
       case 'noticeAction': {
         try { await noticeCenter.answer(String(m.noticeId || ''), String(m.action || '')); }
-        catch (error) { post({ type: 'noticeStatus', noticeId: m.noticeId, message: error.message }); this.handlers.log?.('notice: ' + error.message); }
+        catch (error) { post({ type: 'noticeStatus', noticeId: m.noticeId, message: Plain.failure(error) }); this.handlers.log?.('notice: ' + error.message); }
         return;
       }
       // AC-257: the conversation's way back to the agent shown beside it.
@@ -288,11 +309,6 @@ class CommandCenter {
         await this.model.refresh(); await this.pushOverseer(); return;
       }
       // The groups checked under Overseer's composer (AC-321), kept by the daemon.
-      // The answer to "Should your tasks use all available groups?" (AC-326), asked once.
-      case 'newTasksAnswer': {
-        await this.client.request('account_group.new_tasks.set', { value: m.value === 'all_on' ? 'all_on' : 'start_group' });
-        await this.model.refresh(); return;
-      }
       case 'overseerUseGroups': {
         await this.client.request('account_group.overseer_use.set', { groups: (m.groups || []).map(String), ...(Array.isArray(m.accounts) ? { accounts: m.accounts.map(String) } : {}) });
         await this.model.refresh(); return;
@@ -390,6 +406,7 @@ class CommandCenter {
         return;
       }
       case 'overseerLevel': await this.client.request('overseer.level', { level: String(m.level || '') }); await this.pushOverseer(); return;
+      case 'overseerChatTools': await this.client.request('overseer.chat_tools', { mode: String(m.mode || '') }); await this.pushOverseer(); return;
       case 'overseerFresh': await this.client.request('overseer.fresh', {}); await this.pushOverseer(); return;
       case 'overseerUndoStart': {
         // Meant for Overseer: stop the agent just started, remove its untouched worktree, and put the words back for Overseer.
@@ -407,7 +424,7 @@ class CommandCenter {
         return;
       }
       case 'measured': { const done = this.measuring?.get(m.id); if (done) { this.measuring.delete(m.id); done({ w: Number(m.w), h: Number(m.h) }); } return; }
-      case 'select': if (typeof m.runId === 'string') { if (m.restore && m.primaryChat === true) { if (!this.primaryEditor?.hostWinsRestore()) await this.showChat(m.runId); } else { if (m.restore) this.setMode('composer'); await this.handlers.select(m.runId); } } return;
+      case 'select': if (typeof m.runId === 'string') await this.handlers.select(m.runId); return;
       case 'mode': { if (this.primaryEditor?.staleRestore()) return; const was = this.mode; this.mode = m.mode; if (m.mode === 'composer') this.rememberPrimaryIntent(false, { restored: this.primaryEditor?.initialRestore() === true }); if (was !== m.mode) await this.handlers.onMode?.(m.mode, was); return; }
       case 'focusComposer': post({ type: 'mode', mode: 'composer' }); return;
       case 'gridEmpty': if (this.mode === 'grid') await this.handlers.gridEmpty?.(); return;
@@ -425,7 +442,7 @@ class CommandCenter {
       case 'composerAutoRouting': {
         await this.handlers.launcher.setAutoRouting(m.enabled);
         post({ type: 'notice', scope: 'composer', kind: 'autoRouting', enabled: m.enabled });
-        post({ type: 'composerData', data: { ...await this.handlers.launcher.data(), ...(this.taskMode ? { taskMode: this.taskMode } : {}), sendTo: vscode.workspace.getConfiguration('overseer').get('home.sendTo', 'overseer') === 'agent' ? 'agent' : 'overseer' } }); return;
+        post({ type: 'composerData', data: { ...await this.handlers.launcher.data(), ...(this.taskMode ? { taskMode: this.taskMode } : {}), followOverseerAgents: this.handlers.overseerAgentFollow?.on() === true, sendTo: vscode.workspace.getConfiguration('overseer').get('home.sendTo', 'overseer') === 'agent' ? 'agent' : 'overseer' } }); return;
       }
       case 'composerAutoAccount': {
         await this.handlers.launcher.setAutoAccount(m.id, m.allowed); return;
@@ -438,12 +455,13 @@ class CommandCenter {
       // The repository chip's own picker (AC-260): a typed path, and its Tab completions; no dialog.
       case 'composerAddRepo': {
         try { post({ type: 'notice', scope: 'composer', kind: 'repo', repo: await this.handlers.launcher.addRepo(m.path) }); }
-        catch (error) { post({ type: 'notice', scope: 'composer', kind: 'repoError', path: m.path, message: Plain.plain(error.message, 300) }); }
+        catch (error) { post({ type: 'notice', scope: 'composer', kind: 'repoError', path: m.path, message: Plain.failure(error, 'That folder could not be added.') }); }
         return;
       }
       case 'composerPathHints': post({ type: 'notice', scope: 'composer', kind: 'pathHints', input: m.input, hints: await this.handlers.launcher.pathHints(m.input) }); return;
       // The permission mode tasks start in (AC-328), the select in Overseer's chat.
       case 'taskMode': if (vscode.workspace.isTrusted) await this.handlers.launcher.client.request('permission.task_mode', { mode: String(m.mode || '') }); return;
+      case 'followOverseerAgents': await this.handlers.overseerAgentFollow?.set(m.on === true); return;
       case 'composerBranches': post({ type: 'notice', scope: 'composer', kind: 'branches', branches: await this.handlers.launcher.branches(m.repo) }); return;
       case 'composerModel': {
         const model = await vscode.window.showInputBox({ title: 'Model', prompt: 'Any model name this harness accepts. Leave empty for the default.', value: m.current || '' });
@@ -454,10 +472,8 @@ class CommandCenter {
         const runId = await this.handlers.launcher.start(m.form || {});
         if (!runId) { post({ type: 'notice', scope: 'composer', message: 'Not started.' }); return; }
         post({ type: 'notice', scope: 'composer', kind: 'started', runId });
-        await this.handlers.select(runId, { follow: vscode.workspace.getConfiguration('overseer').get('followNewRuns', true), keepConversation: false });
-        // Restore only this reply after the final layout handoff. A native picker
-        // or a newer renderer selection retains keyboard ownership.
-        this.focus('chat', { restoreOnly: true });
+        // The owner started it: its own Agent view opens, and Overseer chat stays Overseer's.
+        await this.handlers.select(runId, { follow: vscode.workspace.getConfiguration('overseer').get('followNewRuns', true) });
         return;
       }
       case 'mentionFiles': await handleRunMessage(this.handlers, this.chatRun, { ...m, scope: m.scope || 'composer' }, x => post(x)); return;
@@ -471,6 +487,7 @@ class CommandCenter {
       }
       case 'pin': await this.handlers.setPinned(m.runId, !!m.on); await this.push(); return;
       case 'archive': await this.client.request('task.archive', { task_id: String(m.taskId), archived: m.archived !== false }); await this.model.refresh(); return;
+      case 'removeAgent': await removeAgent(this.model, String(m.runId || '')); return;
       case 'search': post({ type: 'searchHits', q: m.q, taskIds: await this.handlers.search(String(m.q || '')) }); return;
       // Only named actions with checked arguments (AC-333), never an arbitrary command id.
       case 'command': { const { command, args } = webviewCommand(m, { trusted: !restricted() }); await vscode.commands.executeCommand(command, ...args); return; }
@@ -550,6 +567,13 @@ class CommandCenter {
     this.pushChanges(true);
   }
 
+  /** The window's line (notice-center.js `say`), under home's composer while home is on screen. */
+  showLine() {
+    if (this.gridOnly || !this.panel?.visible) return;
+    const line = noticeCenter.takeLine();
+    if (line) this.panel.webview.postMessage({ type: 'notice', scope: 'composer', kind: 'line', message: line.text, error: line.error });
+  }
+
   /** A line under the dashboard chat, when it shows that agent (AC-243's merge results). */
   notice(runId, text) { if (this.chatRun === runId) this.panel?.webview.postMessage({ type: 'notice', message: text, info: true }); }
 
@@ -560,7 +584,8 @@ class CommandCenter {
     if (changes) this.panel?.webview.postMessage({ type: 'changes', runId: run.id, changes });
   }
 
-  async push() {
+  /** `changed`: after a model change, each message goes only when it differs from the last one sent. */
+  async push({ changed = false } = {}) {
     if (!this.panel) return;
     // Ordinary sidebar lists hide Swarm members; the grid watches those actual agents too.
     const source = this.gridOnly && this.model.all ? { ...this.model.all,
@@ -576,11 +601,21 @@ class CommandCenter {
     const overseerAccount = shown ? { id: shown.id, harness: shown.harness, harnesses: shown.harnesses, label: shown.label || accountLabel(shown), short: shown.short || accountShort(shown), signedIn: shown.signedIn !== false } : undefined;
     const overseerModel = this.overseerModel(shown, ovRun, choices);
     const overseerEffort = this.overseerEffort(ovRun);
-    const state = { loaded: this.model.loaded !== false, tasks, runs: this.gridOnly ? runs.map(run => ({ ...run, last_activity_ms: Math.max(Number(run.updated_ms || run.ended_ms || run.created_ms || 0), Number(this.activity[run.id]?.at || 0)) })) : runs, workspaces, profiles, overseerAccount, overseerModel, overseerEffort, overseerSelectedAccount: selected?.id, overseerAccounts: choices, accountGroups: this.model.state.account_groups || [], accountGroupSettings: this.model.state.account_group_settings || {}, oversight: this.model.state.oversight || {}, overseer: this.model.state.overseer || {}, landings: this.model.state.landings || {}, accounts: choices, attention: this.handlers.attention(), rollup: this.handlers.rollup?.(), pinned: this.handlers.pinned(), sharedManual: this.model.clientPreferences?.agentManual,
+    const state = { loaded: this.model.loaded !== false, tasks, runs: this.gridOnly ? runs.map(run => ({ ...run, last_activity_ms: Math.max(Number(run.updated_ms || run.ended_ms || run.created_ms || 0), Number(this.activity[run.id]?.at || 0)) })) : runs, workspaces, profiles, overseerAccount, overseerModel, overseerEffort, overseerSelectedAccount: selected?.id, overseerAccounts: choices, accountGroups: this.model.state.account_groups || [], oversight: this.model.state.oversight || {}, overseer: this.model.state.overseer || {}, landings: this.model.state.landings || {}, accounts: choices, attention: this.handlers.attention(), rollup: this.handlers.rollup?.(), pinned: this.handlers.pinned(), sharedManual: this.model.clientPreferences?.agentManual,
       archived: this.handlers.archived() };
-    await this.panel.webview.postMessage({ type: 'state', state, selected: this.handlers.selected() });
-    if (this.chatRun) { const msg = runMessage(this.model, this.chatRun, this.handlers.steering); if (msg) { this.chatFeed.refreshDescendants(); this.panel.webview.postMessage({ type: 'run', channel: 'chat', ...msg }); } }
-    for (const id of this.gridFeed?.roots.keys() || []) { const msg = runMessage(this.model, id, this.handlers.steering); if (msg) this.panel.webview.postMessage({ type: 'run', channel: 'grid', ...msg }); }
+    const before = this.sent?.panel === this.panel ? this.sent : { messages: new Map() };
+    const sent = { panel: this.panel, messages: new Map() };
+    this.sent = sent;
+    const differs = (key, message) => {
+      const text = JSON.stringify(message);
+      sent.messages.set(key, text);
+      return !changed || before.messages.get(key) !== text;
+    };
+
+    const stateMessage = { type: 'state', state, selected: this.handlers.selected() };
+    if (differs('state', stateMessage)) await this.panel.webview.postMessage(stateMessage);
+    if (this.chatRun) { const msg = runMessage(this.model, this.chatRun, this.handlers.steering); if (msg) { this.chatFeed.refreshDescendants(); if (differs('chat:' + this.chatRun, msg)) this.panel.webview.postMessage({ type: 'run', channel: 'chat', ...msg }); } }
+    for (const id of this.gridFeed?.roots.keys() || []) { const msg = runMessage(this.model, id, this.handlers.steering); if (msg && differs('grid:' + id, msg)) this.panel.webview.postMessage({ type: 'run', channel: 'grid', ...msg }); }
   }
 
   /** The owner picked Overseer's account (AC-107). With the daemon's shared store, that store is the
@@ -660,13 +695,6 @@ class CommandCenter {
     await prefs.choose({ account: manual.account, harness: manual.harness, model: manual.model || '', efforts });
   }
 
-  /** Shows an agent's chat (host-driven selection from the side bar, commands or keys). */
-  async select(runId) {
-    if (!this.panel) return;
-    this.rememberPrimaryIntent(runId);
-    this.panel.webview.postMessage({ type: 'selected', runId, primaryChat: true });
-    await this.showChat(runId);
-  }
   selected(runId) { this.panel?.webview.postMessage({ type: 'selected', runId }); }
   setDashboard(on) { this.inDashboard = on; this.panel?.webview.postMessage({ type: 'dashboard', on }); }
 
@@ -731,7 +759,7 @@ class CommandCenter {
   async deserializeWebviewPanel(panel, state) {
     // One Overseer view per window: a second restored copy (from an earlier session) is closed.
     if (this.panel && this.panel !== panel) { panel.dispose(); return; }
-    this.rememberPrimaryIntent(typeof state?.primaryChatRunId === 'string' ? state.primaryChatRunId : false);
+    this.rememberPrimaryIntent(false);
     this.attach(panel);
   }
 

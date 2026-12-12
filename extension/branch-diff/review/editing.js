@@ -6,6 +6,8 @@ const vscode = require('vscode');
 const fs = require('fs').promises;
 const path = require('path');
 const { digest, contains } = require('./comparison');
+const Plain = require('../../media/plain-words.js');
+const SAVE_FAILED = 'The edit could not be saved. Try again.';
 
 const LIMIT = 2 * 1024 * 1024;
 const stamp = stat => [stat.size, stat.mtimeMs, stat.ctimeMs, stat.mode].join(':');
@@ -38,7 +40,7 @@ class Editing {
       if (!record) return;
       const operation = this.queues.get(record.repository + ':' + record.id);
       Promise.resolve(operation).catch(() => {}).then(() => this.backup(record)).catch(error =>
-        vscode.window.showErrorMessage('Overseer review could not retain the unsaved recovery copy: ' + error.message));
+        require('../../src/notice-center').center.say('Overseer could not keep a recovery copy of your unsaved edit. Save the file to keep it.', { error: true }));
     };
     context.subscriptions.push(vscode.workspace.onDidChangeTextDocument(e => changed(e.document)),
       vscode.workspace.onDidSaveTextDocument(changed),
@@ -96,7 +98,7 @@ class Editing {
           waiting[0].message.sequence === batch.at(-1).sequence + 1) batch.push(waiting.shift().message);
         try { await this.process(next.session, next.message, next.send, batch); }
         catch (error) { next.send({ type: 'editRejected', id: next.message.id, stream: next.message.stream,
-          sequence: batch.at(-1).sequence, message: error.message }); }
+          sequence: batch.at(-1).sequence, message: Plain.failure(error, SAVE_FAILED) }); }
       }
     });
     this.queues.set(key, operation);
@@ -243,7 +245,7 @@ class Editing {
       catch (error) {
         if (!textValid(message.before)) throw error;
         stream = { token: message.stream, repository: message.repository, id: message.id, sequence: 0,
-          before: message.before, text: message.before, failed: error.message };
+          before: message.before, text: message.before, failed: Plain.failure(error, SAVE_FAILED) };
       }
       stream.generation = message.generation;
       this.streams.set(token, stream);
@@ -307,7 +309,7 @@ class Editing {
       send({ type: 'editAccepted', id: stream.id, stream: message.stream, sequence: stream.sequence,
         documentVersion: stream.version, unsaved: stream.doc.isDirty, saved: message.type === 'save' });
       session.invalidate(false, stream.uri);
-    } catch (error) { stream.failed = error.message; stream.sequence = message.sequence; throw error; }
+    } catch (error) { stream.failed = Plain.failure(error, SAVE_FAILED); stream.sequence = message.sequence; throw error; }
   }
 
   async recoverStored(session) {

@@ -11,9 +11,10 @@
 // `Rollup.attention` (media/rollup.js), called with the same state and Continuity's waiting agent
 // as extension.js calls it; the test fails if extension.js stops calling it that way. The reviewed
 // marks are handed to the list as extension.js hands them (`reviewed`: run id to when its review
-// was opened). Two things are VS Code's alone for now and are
+// was opened). Three things are VS Code's alone for now and are
 // given as empty: Continuity's waiting agents (from the daemon's `continuity.ui`, which the phone
-// does not ask for yet) and the agents a spoken request is for (Voice Mode is on the Mac).
+// does not ask for yet), the agents a spoken request is for (Voice Mode is on the Mac), and the
+// To review group at the top (`toReview`), which the phone's list does not have yet.
 //
 // The tree is then walked the way VS Code walks it (getChildren, then the children of every open
 // row) and each row is read from its tree item.
@@ -67,7 +68,8 @@ const Rollup = require(path.join(repoRoot, 'extension/media/rollup.js')) as unkn
 interface Node { item: TreeItem; run?: { id: string }; task?: { id: string }; repo?: string }
 interface SideBar {
   filter: { query: string; taskIds: Set<string> } | undefined;
-  showArchived: boolean;
+  /** The Archived group at the bottom of the list (extension.js sets it from overseer.sideBar.showArchived). */
+  archivedGroup: boolean;
   getChildren(node?: Node): Node[];
   decorations: { provideFileDecoration(uri: unknown): { badge: string; color: ThemeColor | undefined; tooltip: string } | undefined };
 }
@@ -115,7 +117,7 @@ export async function sideBar(state: State, options: SideBarOptions = {}): Promi
   const attention = (): Array<{ run_id: string; rank: number; label: string; detail: string }> => (Rollup as { attention(state: unknown, waiting: unknown): Array<{ run_id: string; rank: number; label: string; detail: string }> }).attention(model.state, continuity.attention());
   const memento = { get: (_key: string, fallback: unknown) => (options.collapsed ? options.collapsed : fallback), update: () => {} };
   const provider = new views.AgentsProvider(model, memento, { path: '/extension' }, { attention, pinned: () => options.pinned ?? [], reviewed: () => reviewed });
-  provider.showArchived = !!options.showArchived;
+  provider.archivedGroup = !!options.showArchived;
   provider.filter = options.filter ? { query: options.filter.query, taskIds: new Set(options.filter.taskIds) } : undefined;
   const rows: SideBarRow[] = [];
   const walk = (node: Node | undefined, depth: number): void => {

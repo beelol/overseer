@@ -8,16 +8,7 @@
   const ui = window.OverseerUI;
   const el = ui.el;
   // The words and tables, with no DOM (conversation-text.js, loaded before this file).
-  const { LIMIT, ERROR_TITLES, SPAWN_TOOLS, QUIET, FROM_PHONE, CARD_ICON, parseInput, lines, host } = window.OverseerConversationText;
-  /** "3:00 PM", or "Tomorrow 3:00 PM" / "Mon 3:00 PM" when it is not today. */
-  function resetClock(ms, now = Date.now()) {
-    const d = new Date(ms), today = new Date(now);
-    const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-    if (d.toDateString() === today.toDateString()) return time;
-    const tomorrow = new Date(now); tomorrow.setDate(tomorrow.getDate() + 1);
-    if (d.toDateString() === tomorrow.toDateString()) return `tomorrow ${time}`;
-    return `${d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })} ${time}`;
-  }
+  const { LIMIT, ERROR_TITLES, SPAWN_TOOLS, QUIET, FROM_PHONE, CARD_ICON, parseInput, lines, host, resetClock } = window.OverseerConversationText;
   /** "Continue on Work"; this computer's own sign-in reads by its account, as the daemon names it, and another harness says which ("Continue on sam…@work.example (Codex)"). */
   function continueLabel(o, runHarness) {
     const name = String(o.label || '').replace(/^Continue on /, '') || 'another account';
@@ -175,12 +166,13 @@
      * on (a new turn, or a continuation elsewhere).
      */
     renderError(card) {
+      if (this.readOnly) card.closed = true;
       const e = card.el;
       const words = window.AccountGroupsText;
       const style = document.body && document.body.dataset.accountsTree === 'full' ? 'full' : 'short';
       const choices = card.limit && card.offers && !card.closed && words ? words.limitChoices(card.choices || choicesFromOffers(card.offers, this.harness), style) : undefined;
-      // No allowed account is available: one card, with when the limit resets and
-      // the four choices, the wait for the reset first, never a second "waiting" card beside it.
+      // Overseer has no account to send it on to: one card, with when the limit resets and its
+      // choices, the wait for the reset first, never a second "waiting" card beside it.
       if (choices && !choices.next && card.choices) return this.renderNoneFree(card, choices);
       // A limit reads as the account's limit, however the harness classed it (its words say "usage limit").
       const title = card.limit ? ERROR_TITLES.quota : [...card.classes].map(c => ERROR_TITLES[c]).find(Boolean) || 'Error';
@@ -203,18 +195,18 @@
           button('Cancel retry', 'limit-cancel', () => act('cancel_retry'), 'Cancel the retry when the limit resets');
         } else if (card.resetsAt && card.resetsAt > Date.now()) button('Retry when it resets', 'primary limit-retry', () => act('retry_at', { at_ms: card.resetsAt }), `Retry at ${resetClock(card.resetsAt)}, when the limit resets`);
         else button('Retry now', 'primary limit-retry', () => act('retry_now'), 'Retry now on the same account');
-        // One button: "Continue on <next>", the account Continuity's own path
-        // picks inside the task's allowed set; its chevron opens that set as a select drawn like the
-        // Accounts tree, those that can't be used dimmed with why. None on: the line says so.
+        // One button: "Continue on <next>", the account Continuity's own path picks; its chevron
+        // opens every account as a select drawn like the Accounts tree, those that can't be used
+        // dimmed with why. None on: the line says so.
         if (choices && choices.next) {
           const split = el('span', 'split-btn limit-continue-split'); split.setAttribute('role', 'group'); split.setAttribute('aria-label', choices.label);
           const main = button(choices.label, 'limit-continue', () => act('continue', { profile: choices.next.profile, harness: choices.next.harness }));
           // The one accounts tree (account-tree.js), as the Accounts side bar draws it.
-          const more = button('', 'limit-continue-more', () => window.OverseerAccountTree.popup(more, [{ rows: choices.rows, label: 'Accounts this agent may use',
+          const more = button('', 'limit-continue-more', () => window.OverseerAccountTree.popup(more, [{ rows: choices.rows, label: 'Accounts to continue on',
             idFor: r => (r.kind === 'account' ? `limit-pick-${r.data.account}` : undefined),
             onPick: r => act('continue', { profile: r.data.account, harness: r.data.harness }),
             onCheck: (r, enabled) => this.opts.post(r.kind === 'group' ? { type: 'accountEnabled', runId: card.run, kind: 'group', id: r.data.group, enabled } : { type: 'accountEnabled', runId: card.run, kind: 'account', id: r.data.account, enabled }) }],
-            { label: 'Accounts this agent may use', returnFocus: more, avoid: e }), 'Continue on another account this agent may use');
+            { label: 'Accounts to continue on', returnFocus: more, avoid: e }), 'Continue on another account');
           more.append(ui.icon('chevron-down', 'xs')); more.setAttribute('aria-haspopup', 'tree'); more.setAttribute('aria-expanded', 'false');
           split.append(main, more); row.append(split);
         } else if (choices) row.append(el('span', 'limit-none', choices.why));
@@ -233,6 +225,8 @@
         show.addEventListener('click', () => { card.exactOpen = !card.exactOpen; this.renderError(card); });
         row.append(show);
       }
+      const fixes = this.noneUsableBlock(card);
+      if (fixes) parts.push(fixes);
       if (row.children.length) parts.push(row);
       if (card.exactOpen) parts.push(exact);
       e.replaceChildren(...parts);
@@ -240,12 +234,33 @@
     }
 
     /**
-     * The one usage-limit card when no account the task may use is available: it
-     * says so and when the limit resets, and offers, in this order, waiting for the reset (the
-     * default: Overseer retries then), running it now on another signed-in account (the one
-     * accounts tree as a select, accounts outside the task's groups too; picking one allows it for
-     * this task), allowing another group, or a local model. The harness's exact words stay one
-     * click away.
+     * No account can take the agent: what the owner can do, in the daemon's words, with a button
+     * for each (turn a group or an account on, sign in). Nothing when some account can.
+     */
+    noneUsableBlock(card) {
+      const none = !card.closed && window.AccountGroupsText && window.AccountGroupsText.noneUsable(card.noneUsable);
+      if (!none) return undefined;
+      const block = el('div', 'none-usable'); block.setAttribute('role', 'group'); block.setAttribute('aria-label', 'What you can do');
+      block.append(el('div', 'none-usable-words', none.words));
+      const row = el('div', 'limit-actions none-usable-fixes');
+      for (const fix of none.fixes) {
+        const b = el('button', 'btn sm none-usable-fix', fix.label); b.type = 'button'; b.dataset.fix = `${fix.kind}:${fix.id}`;
+        b.addEventListener('click', () => {
+          b.disabled = true;
+          this.opts.post(fix.kind === 'sign_in' ? { type: 'signIn', profileId: fix.id } : { type: 'accountEnabled', runId: card.run, kind: fix.kind, id: fix.id, enabled: true });
+        });
+        row.append(b);
+      }
+      if (row.children.length) block.append(row);
+      return block;
+    }
+
+    /**
+     * The one usage-limit card when Overseer has no account to send the agent on to: it says so
+     * once, what would help (the daemon's none-usable words and a button each), when the limit
+     * resets, and offers, in this order, waiting for the reset (the default: Overseer retries
+     * then), running it now on another account when one can take it (the one accounts tree as a
+     * select), or a local model. The harness's exact words stay one click away.
      */
     renderNoneFree(card, choices) {
       const e = card.el, W = window.AccountGroupsText;
@@ -255,11 +270,15 @@
       e.setAttribute('role', 'alert'); e.setAttribute('data-class', 'quota');
       const resetsAt = card.resetsAt;
       const retryAt = card.scheduled || (card.parked && card.parked.retryAt) || undefined;
+      // The daemon's one check decides: when it says no account is usable, none is offered.
+      const fixes = this.noneUsableBlock(card);
+      const free = fixes ? 0 : choices.free;
       const said = W.noneFreeWords({ account: choices.current, resetClock: resetsAt ? resetClock(resetsAt) : card.resetsText || '', retryClock: retryAt ? resetClock(retryAt) : '',
-        free: choices.free, groups: choices.groups, scheduled: !!(card.parked || card.scheduled) });
+        free, scheduled: !!(card.parked || card.scheduled), helped: !!fixes });
       e.title = said.title;
       const head = el('div', 'error-head'); head.append(ui.icon('watch', 'sm'), el('strong', null, said.title));
       const parts = [head, el('div', 'text', said.text)];
+      if (fixes) parts.push(fixes);
       if (resetsAt || card.resetsText) {
         const when = resetsAt ? `Resets at ${resetClock(resetsAt)}` + (resetsAt > Date.now() ? ` (in ${ui.duration(resetsAt - Date.now()).replace(/ \d+s$/, '')})` : '') : `Resets ${card.resetsText}`;
         const r = el('div', 'limit-reset', when); r.dataset.resetsAt = resetsAt || ''; parts.push(r);
@@ -278,13 +297,11 @@
       };
       // Waiting is the default: a retry at the reset is already set (the daemon's, or Continuity's wait).
       choice('wait', 'clock', said.wait, () => { if (!said.wait.selected && resetsAt && resetsAt > Date.now()) act('retry_at', { at_ms: resetsAt }); });
-      choice('now', 'account', said.now, b => window.OverseerAccountTree.popup(b, [{ rows: choices.rows, label: 'Accounts to run it on',
+      if (said.now) choice('now', 'account', said.now, b => window.OverseerAccountTree.popup(b, [{ rows: choices.rows, label: 'Accounts to run it on',
         idFor: r => (r.kind === 'account' ? `limit-pick-${r.data.account}` : undefined),
-        onPick: r => act('continue', { profile: r.data.account, harness: r.data.harness, ...(choices.outside(r.data.account) ? { allow: true } : {}) }),
+        onPick: r => act('continue', { profile: r.data.account, harness: r.data.harness }),
         onCheck: (r, enabled) => this.opts.post(r.kind === 'group' ? { type: 'accountEnabled', runId: card.run, kind: 'group', id: r.data.group, enabled } : { type: 'accountEnabled', runId: card.run, kind: 'account', id: r.data.account, enabled }) }],
         { label: 'Accounts to run it on', returnFocus: b, avoid: e }), { more: 'tree' });
-      choice('group', 'organization', said.group, b => ui.menu(b, [{ head: 'Let this agent use' }, ...choices.groups.map(g => ({ id: `limit-group-${g.id}`, label: g.name, icon: 'folder-opened',
-        disabled: !g.enabled, why: g.enabled ? undefined : `${g.name} is off`, run: () => act('allow_group', { group: g.id }) }))], { label: 'Allow another group' }), { more: 'menu' });
       choice('local', 'server', said.local, () => { card.pending = true; this.renderError(card); this.opts.post({ type: 'continuity', action: 'handoff', to: 'local' }); setTimeout(() => { if (card.pending) { card.pending = false; this.renderError(card); } }, 5000); });
       parts.push(list);
       const row = el('div', 'limit-actions');
@@ -314,7 +331,7 @@
     /** An error card is a Notice: a usage limit, or a failure. */
     errorNotice(card) {
       if (!card.noticeId) card.noticeId = `${card.limit ? 'limit' : 'error'}:${card.run}:${++Conversation.noticeSerial}`;
-      // No account it may use is available (the one none-free card): out of usage, not a passing limit.
+      // Overseer has no account to send it on to (the one none-free card): out of usage, not a passing limit.
       const kind = card.limit ? (card.el.classList.contains('limit-none-free') ? 'out_of_usage' : 'limit') : 'failed';
       this.asNotice(card.el, { id: card.noticeId, run_id: card.run, kind, title: card.limit ? 'Usage limit' : 'Error', resolved: card.closed ? 'closed' : false });
     }
@@ -348,6 +365,9 @@
       card.waitKey = key;
       this.renderError(card);
     }
+
+    /** An agent whose folder was deleted: its history only, with nothing that sends it a turn. */
+    get readOnly() { return !!this.opts.readOnly?.(); }
 
     /** G4: whether your messages offer Rewind to here and Fork from here (the chat says, per agent). */
     set turnActions(on) { this.root.classList.toggle('no-turn-actions', !on); }
@@ -422,7 +442,7 @@
         box.append(p);
         // An earlier run's turn in this thread (a move to or from a local model, run-feed.js) has
         // no Rewind or Fork: those act on this run's own turns.
-        if (!implicit && t.id && !this.opts.compact && !fromOverseer && !(ev && ev.payload && (ev.payload.copied || ev.payload.earlier_run))) box.append(this.turnActionsFor(t));
+        if (!implicit && t.id && !this.opts.compact && !fromOverseer && !this.readOnly && !(ev && ev.payload && (ev.payload.copied || ev.payload.earlier_run))) box.append(this.turnActionsFor(t));
       }
       box.append(body, foot);
       this.list.append(box);
@@ -666,7 +686,8 @@
         case 'turn_started': if (!child) { this.dropRetry(); if (this.limitCard && !this.limitCard.closed) { this.limitCard.closed = true; this.renderError(this.limitCard); } this.stopping = false; this.newTurn(p.turn || { n: this.turns.length + 1, prompt: '' }, false, ev); this.active = true; this.updateWorking('Working…'); } break;
         case 'interrupt_requested': if (!child) this.stopping = true; break;
         // Retry on a failed turn: the same turn again, said once under it.
-        case 'turn_retry': if (!child) { this.dropRetry(); const t = this.turn(); t.ended = false; t.done.replaceChildren(ui.icon('sync', 'xs'), el('span', null, 'Sent again')); t.done.className = 'done retried'; this.active = true; this.updateWorking('Working…'); } break;
+        // Its time is the retry's own: measured from here, not from the failed attempt's start.
+        case 'turn_retry': if (!child) { this.dropRetry(); const t = this.turn(); t.ended = false; t.started = ev.ts_ms || ev.ts; t.dur.textContent = ''; t.done.replaceChildren(ui.icon('sync', 'xs'), el('span', null, 'Sent again')); t.done.className = 'done retried'; this.active = true; this.updateWorking('Working…'); } break;
         // G4: Rewind and Fork.
         case 'rewind': if (!child) this.rewound(ev, p); break;
         case 'forked': if (!child) { const s = el('div', 'sys forked'); s.append(ui.icon('repo-forked', 'xs'), el('span', null, `Forked from ${p.from_title || 'another agent'} · new worktree`)); s.title = p.conversation_text || ''; this.container(ev).append(s); } break;
@@ -771,11 +792,18 @@
         }
         // The daemon's reading of the failure (AC-239): for a limit, what can be done in place (B5).
         case 'trouble': {
-          if (child || p.kind !== 'limit') break;
+          if (child) break;
+          // A sign-in's trouble adds only what the owner can do when no account can take the agent.
+          if (p.kind !== 'limit') {
+            const failed = this.turn().errorCard;
+            if (failed && p.kind === 'signed_out') { failed.noneUsable = p.none_usable || undefined; this.renderError(failed); }
+            break;
+          }
           const t = this.turn();
           if (!t.errorCard) { t.errorCard = { el: el('div', 'error-block'), classes: new Set(['quota']), messages: [], plain: window.OverseerPlain ? window.OverseerPlain.plain('usage limit', 600) : 'It hit its usage limit.', limit: true, run: this.rootId }; this.container(ev).append(t.errorCard.el); }
           const card = t.errorCard;
           card.limit = true; card.offers = Array.isArray(p.offers) ? p.offers : []; card.choices = p.choices || undefined;
+          card.noneUsable = p.none_usable || undefined;
           if (Number.isFinite(p.resets_at_ms)) card.resetsAt = p.resets_at_ms;
           if (p.resets_text) card.resetsText = String(p.resets_text);
           this.limitCard = card;
@@ -812,12 +840,12 @@
           if (child) break;
           const s = el('div', 'sys account-off'); s.setAttribute('role', 'status');
           s.append(ui.icon('circle-slash', 'xs'), el('span', null, p.notice || 'Not allowed to use this account'));
-          // Why it did not go on by itself: nothing else it may use is on (AC-314).
+          // Why it did not go on by itself: no other account can take it (AC-314).
           if (p.why) s.append(el('div', 'account-why', p.why));
           for (const text of (p.messages || [])) {
             const again = el('button', 'link account-resend', 'Send again'); again.type = 'button'; again.title = text;
             again.addEventListener('click', () => { again.disabled = true; this.opts.post({ type: 'followUp', text }); });
-            const row = el('div', 'account-unsent'); row.append(el('span', 'ellipsis', window.OverseerPlain ? window.OverseerPlain.turnPrompt(text) : text), again);
+            const row = el('div', 'account-unsent'); row.append(el('span', 'ellipsis', window.OverseerPlain ? window.OverseerPlain.turnPrompt(text) : text), ...(this.readOnly ? [] : [again]));
             s.append(row);
           }
           this.container(ev).append(s);
@@ -871,7 +899,7 @@
           // message). Only the latest turn has it; a new turn or the retry itself takes it away.
           this.dropRetry();
           // Not a refused one: sent again, it is refused again.
-          if (!refused && !p.ok && !stopped && !(this.limitCard && !this.limitCard.closed)) {
+          if (!refused && !p.ok && !stopped && !this.readOnly && !(this.limitCard && !this.limitCard.closed)) {
             const retry = el('button', 'link turn-retry', 'Retry'); retry.type = 'button'; retry.dataset.action = 'retry-turn';
             retry.title = 'Send this turn again'; retry.setAttribute('aria-label', 'Retry: send this turn again');
             retry.addEventListener('click', () => { retry.disabled = true; this.opts.post({ type: 'retryTurn' }); });
@@ -930,7 +958,7 @@
             row.append(retry); c.append(row);
           }
           // An agent's own question, relayed: one button per option; free text goes in the composer.
-          if (k.kind === 'needs' && k.need === 'question' && k.state === 'asked' && (k.questions || []).length === 1) {
+          if (k.kind === 'needs' && k.need === 'question' && k.state === 'asked' && !this.readOnly && (k.questions || []).length === 1) {
             h.querySelector('.card-text').textContent = String(m.text || '').split('\n')[0];
             const row = el('div', 'question-options'); row.setAttribute('role', 'group');
             (k.questions[0].options || []).forEach((o, i) => {

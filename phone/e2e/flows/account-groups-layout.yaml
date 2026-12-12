@@ -1,6 +1,6 @@
 # Account groups on the phone, for the layout previews (AC-320, AC-321, AC-324, AC-326): the
 # Accounts screen grouped with each group's and account's checkbox and Move, Overseer's "Use" chip and its sheet,
-# and an agent's "Groups and accounts" sheet from its More menu.
+# and an agent's header.
 appId: ${APP}
 ---
 - launchApp:
@@ -63,13 +63,3 @@ appId: ${APP}
       id: "agent.more"
     timeout: 30000
 - takeScreenshot: agent-head-${THEME}
-- tapOn:
-    id: "agent.more"
-    retryTapIfNoChange: true
-- tapOn:
-    id: "agent.more.accounts"
-- extendedWaitUntil:
-    visible:
-      id: "agent.accounts.group.${WORK}"
-    timeout: 10000
-- takeScreenshot: agent-accounts-${THEME}

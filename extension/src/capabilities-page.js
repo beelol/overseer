@@ -5,11 +5,6 @@ const vscode = require('vscode');
 const SCHEME = 'overseer-capabilities';
 const PAGE = vscode.Uri.parse(`${SCHEME}:/Harness capabilities.md`);
 
-const NOT_INTEGRATED = `## Not integrated
-
-- **Devin**: skipped — no account-login CLI path without API keys/personal access tokens was available.
-`;
-
 function harnessSection(harness) {
   const installed = harness.installed ? 'installed' : 'not installed';
   const capabilities = Object.entries(harness.capabilities)
@@ -27,7 +22,7 @@ function pageText(harnesses) {
   const title = '# Harness capabilities (reported by this Overseer build)';
   const sections = harnesses.map(harnessSection);
 
-  return [title, ...sections, NOT_INTEGRATED].join('\n\n');
+  return [title, ...sections].join('\n\n');
 }
 
 class CapabilitiesPage {

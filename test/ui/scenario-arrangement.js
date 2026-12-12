@@ -1,5 +1,5 @@
-// AC-72/73: explicit direct-agent launches keep the primary chat layout and first-edit
-// behavior. Managed selection instead opens Chat beside the unchanged conversation.
+// AC-72/73: an agent started from the composer opens in the Agent view, beside Overseer chat,
+// with the first-edit behavior. Picking another agent leaves Overseer chat as it is.
 // Fixture harnesses only; retain latency, editable-file, close, reload and settings checks.
 const fs = require('fs');
 const path = require('path');
@@ -54,15 +54,14 @@ const { Session, makeRepo, latestVsix, delay, until, repoRoot } = require('./har
     check('no agent selected: New Agent opens an empty Agent view and the composer on the right', kind(l0) === 'new+chat' && composerShown && emptyShown, l0);
     await s.screenshot('composer-alone');
 
-    // Starting directly is a deliberate primary-chat action, unlike managed selection.
+    // Starting from the composer is the owner's own action: the new agent opens in the Agent view.
     fs.writeFileSync(modeFile, 'permission');
     await dash.eval(`window.overseerApi.postMessage({type:'start',form:${JSON.stringify({ repo, harness: 'claude', account: 'system-claude', mode: 'worktree', prompt: 'Write perm.txt' })}})`);
     const direct = await until(() => s.ctl('state').runs.find(r => r.start?.summary === 'Write perm.txt' || r.title === 'Write perm.txt'), r => !!r, 20000, 100);
     if (!direct) throw Error('direct launch did not create the permission fixture');
     await waitStatus(direct.id, /waiting_for_user/);
-    dash = await s.editorView(`window.__overseer.selected() === ${JSON.stringify(direct.id)} && window.__overseer.mode() === 'chat'`);
     const l1 = await until(layout, l => kind(l) === 'review+chat', 10000, 100);
-    check('explicit direct agent with no changes: center inspection and right primary chat', kind(l1) === 'review+chat', l1);
+    check('an agent started from the composer opens in the Agent view, Overseer chat stays on the right', kind(l1) === 'review+chat' && await dash.eval(`window.__overseer.mode() === 'composer'`), l1);
     const primaryBefore = (await s.hostProbe.tabs()).find(t => /overseer\.center$/.test(t.viewType || ''));
     if (!primaryBefore) throw Error('Native primary tab identity unavailable');
     const follow = await s.agentView(direct.id);
@@ -85,8 +84,6 @@ const { Session, makeRepo, latestVsix, delay, until, repoRoot } = require('./har
       seen.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
       return true;
     })()`);
-    await dash.waitFor(`Array.from(document.querySelectorAll('button[data-permission="allow"]'))
-      .some(button => !button.disabled && button.getClientRects().length > 0)`, 15000);
     await cdp.focusWorkbench();
     await cdp.waitFor(`document.activeElement && !['BODY', 'IFRAME'].includes(document.activeElement.tagName)`,
       5000, 'workbench focus before approval shortcut');
@@ -99,17 +96,13 @@ const { Session, makeRepo, latestVsix, delay, until, repoRoot } = require('./har
       await cdp.key('2',{meta:true});
       // A synthesized click does not always move keyboard focus into the webview (AC-73 driver gap):
       // after the click, focus the composer's frame and then its prompt, the way a real click lands.
-      const focusPrompt=async()=>{const p=await s.webviewPoint(dash,'#prompt');await cdp.click(p.x,p.y);
+      const focusPrompt=async()=>{const p=await s.webviewPoint(dash,'#task');await cdp.click(p.x,p.y);
         await cdp.evalWorkbench(`[...document.querySelectorAll('iframe.webview')].find(f=>f.src.startsWith(${JSON.stringify(dash.context.origin)}+'/'))?.focus()`);
-        await dash.eval(`document.getElementById('prompt').focus()`);};
+        await dash.eval(`document.getElementById('task').focus()`);};
       await focusPrompt();await cdp.type('Before edit | ');
-      result.typingBaseline=await dash.eval(`({focused:document.activeElement===document.getElementById('prompt'),documentFocused:document.hasFocus(),disabled:document.getElementById('prompt').disabled,draft:document.getElementById('prompt').value})`);
+      result.typingBaseline=await dash.eval(`({focused:document.activeElement===document.getElementById('task'),documentFocused:document.hasFocus(),disabled:document.getElementById('task').disabled,draft:document.getElementById('task').value})`);
       if (!result.typingBaseline.focused || result.typingBaseline.draft !== 'Before edit | ') throw Error('Real primary typing baseline unavailable before the file write: '+JSON.stringify(result.typingBaseline));
-      const scrollPoint=await s.webviewPoint(dash,'#scroll');
-      await cdp.call('Input.dispatchMouseEvent',{type:'mouseWheel',x:scrollPoint.x,y:scrollPoint.y,deltaX:0,deltaY:-300},cdp.workbench);
-      await dash.waitFor(`(()=>{const s=document.getElementById('scroll');return s.scrollTop>0&&s.scrollHeight-s.clientHeight-s.scrollTop>40})()`,10000);
-      readingBefore=await dash.eval(`({scrollTop:document.getElementById('scroll').scrollTop,draft:document.getElementById('prompt').value,selected:window.__overseer.selected()})`);
-      await focusPrompt();
+      readingBefore=await dash.eval(`({draft:document.getElementById('task').value})`);
       fs.writeFileSync(writeBarrier,'release');
     }
     // This deliberately includes discovery/CDP/capture overhead. It is an upper
@@ -159,9 +152,8 @@ const { Session, makeRepo, latestVsix, delay, until, repoRoot } = require('./har
     const shownAt = await follow.eval('window.__reviewShownAt');
     if (typingCheck) {
       await cdp.type('after render');
-      const readingAfter=await dash.eval(`({scrollTop:document.getElementById('scroll').scrollTop,draft:document.getElementById('prompt').value,selected:window.__overseer.selected(),focused:document.activeElement===document.getElementById('prompt')})`);
-      check('real typing before, during and after the file update retains exact primary draft and keyboard focus',readingAfter.draft==='Before edit | while edit arrives | after render'&&readingAfter.focused&&readingAfter.selected===direct.id,{before:readingBefore,after:readingAfter});
-      check('real scrolled primary reading position is retained through the file update',readingBefore.scrollTop>0&&Math.abs(readingBefore.scrollTop-readingAfter.scrollTop)<=1,{before:readingBefore.scrollTop,after:readingAfter.scrollTop});
+      const readingAfter=await dash.eval(`({draft:document.getElementById('task').value,focused:document.activeElement===document.getElementById('task')})`);
+      check('real typing in Overseer chat before, during and after the file update retains the exact draft and keyboard focus',readingAfter.draft==='Before edit | while edit arrives | after render'&&readingAfter.focused,{before:readingBefore,after:readingAfter});
     }
     result.followPresentation = await follow.eval(`({observedAt:Date.now(),monacoReadyAt:document.body.dataset.monacoReady ? performance.timeOrigin + Number(document.body.dataset.monacoReady) : null,shownAt:window.__reviewShownAt})`);
     const lag = shownAt ? Math.round(shownAt - written) : undefined;
@@ -191,41 +183,36 @@ const { Session, makeRepo, latestVsix, delay, until, repoRoot } = require('./har
     const chatTab = await cdp.evalWorkbench(`(() => { const t = [...document.querySelectorAll('.tab')].find(t => /^Overseer/.test(t.getAttribute('aria-label') || '')); return t && { cls: t.className, italic: getComputedStyle(t.querySelector('.label-name') || t).fontStyle }; })()`);
     check('the chat is a normal tab after moving (not a preview another file would replace)', chatTab && !/\bpreview\b/.test(chatTab.cls) && chatTab.italic !== 'italic', chatTab);
     check('closing the Agent view gives Overseer chat its width (AC-66: no empty Agent view)', kind(l3) === 'chat', l3);
-    // A subsequent explicit direct launch retains the deliberately closed inspection.
+    // The next agent started from the composer opens in the Agent view again.
     fs.writeFileSync(modeFile, 'showcase');
     await dash.eval(`window.overseerApi.postMessage({type:'start',form:${JSON.stringify({ repo, harness: 'claude', account: 'system-claude', mode: 'worktree', prompt: 'Refresh sessions once' })}})`);
     const other = await until(() => s.ctl('state').runs.find(r => r.id !== direct.id), r => !!r, 20000, 100);
     if (!other) throw Error('second direct launch did not create an agent');
     await waitStatus(other.id, /completed/);
-    dash = await s.editorView(`window.__overseer.selected() === ${JSON.stringify(other.id)} && window.__overseer.mode() === 'chat'`);
-    const l4 = await layout();
-    check('another direct launch with changes keeps the chosen chat-only layout (AC-66)', kind(l4) === 'chat', l4);
+    await s.agentView(other.id);
+    const l4 = await until(layout, l => kind(l) === 'review+chat', 10000, 100);
+    check('another agent started from the composer opens in the Agent view again', kind(l4) === 'review+chat' && await dash.eval(`window.__overseer.mode() === 'composer'`), l4);
 
-    // AC-72: the primary conversation's reading position and draft survive switching managed agents.
-    // A short window, so the primary conversation scrolls in either host.
-    await cdp.call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 520, deviceScaleFactor: 0, mobile: false }, cdp.workbench);
-    await dash.waitFor(`(() => { const el = document.getElementById('scroll'); return el.scrollHeight - el.clientHeight > 20; })()`, 10000).catch(() => {});
-    const managedPrimaryBefore = await dash.eval(`(() => { const el = document.getElementById('scroll'), p = document.getElementById('prompt');
-      el.scrollTop = Math.max(1, Math.floor((el.scrollHeight - el.clientHeight) / 2)); p.value = 'Keep this primary draft'; p.dispatchEvent(new Event('input', { bubbles: true }));
-      return { scrollTop: el.scrollTop, scrollable: el.scrollHeight - el.clientHeight, draft: p.value }; })()`);
+    // AC-72: the draft in Overseer chat survives switching agents.
+    const overseerDraft = () => dash.eval(`document.querySelector('.view-composer:not([hidden]) #task').value`);
+    await dash.eval(`(() => { const p = document.querySelector('.view-composer:not([hidden]) #task'); p.value = 'Keep this draft'; p.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     // A fresh managed agent opens Chat even when it has no file changes.
     const fresh = s.ctl('task.create', { repo, harness: 'generic', workspace_mode: 'worktree', program: '/bin/echo', args: ['audit only'], prompt: 'Inspect without edits', title: 'Inspect without edits' });
     await waitStatus(fresh.run.id, /completed/);
     await s.selectAgent('Inspect without edits', { settle: 500 });
     const freshAudit = await cdp.webview(`document.body.dataset.runId === ${JSON.stringify(fresh.run.id)} && !!document.getElementById('audit-view')`, 15000);
     await freshAudit.waitFor(`document.body.dataset.view === 'chat'`, 10000);
-    check('managed agent without changes opens Chat beside the unchanged primary chat', kind(await layout()) === 'review+chat' && await dash.eval(`window.__overseer.selected() === ${JSON.stringify(other.id)} && window.__overseer.mode() === 'chat'`));
+    check('an agent without changes opens Chat beside the unchanged Overseer chat', kind(await layout()) === 'review+chat' && await dash.eval(`window.__overseer.mode() === 'composer'`));
 
-    // Inspecting a managed agent deliberately opens Chat without stealing that primary chat.
+    // Picking another agent shows its Chat and leaves Overseer chat alone.
     await s.selectAgent('Write perm.txt', { settle: 500 });
     const audit = await cdp.webview(`document.body.dataset.runId === ${JSON.stringify(direct.id)} && !!document.getElementById('audit-view')`, 15000);
     await audit.waitFor(`document.body.dataset.view === 'chat'`, 10000);
     const managedLayout = await layout();
     check('switching managed agents retains the wide Agent column', kind(managedLayout) === 'review+chat' && managedLayout[0].share >= 0.6 && managedLayout[0].share <= 0.72, managedLayout);
-    check('managed selection opens Chat beside the unchanged direct conversation', kind(managedLayout) === 'review+chat' && await dash.eval(`window.__overseer.selected() === ${JSON.stringify(other.id)} && window.__overseer.mode() === 'chat'`));
-    const managedPrimaryAfter = await dash.eval(`({ scrollTop: document.getElementById('scroll').scrollTop, draft: document.getElementById('prompt').value })`);
-    check('switching managed agents keeps the primary conversation\'s reading position and draft', managedPrimaryBefore.scrollTop > 0 && Math.abs(managedPrimaryAfter.scrollTop - managedPrimaryBefore.scrollTop) <= 1 && managedPrimaryAfter.draft === managedPrimaryBefore.draft, { managedPrimaryBefore, managedPrimaryAfter });
-    await cdp.call('Emulation.clearDeviceMetricsOverride', {}, cdp.workbench);
+    const draftAfter = await overseerDraft();
+    check('switching agents keeps Overseer chat and the draft in it', kind(managedLayout) === 'review+chat' && await dash.eval(`window.__overseer.mode() === 'composer'`) && draftAfter === 'Keep this draft', { draftAfter });
+    await dash.eval(`(() => { const p = document.querySelector('.view-composer:not([hidden]) #task'); p.value = ''; p.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     // Test a real closed-to-open transition, not an already visible Agent pane.
     await s.hostProbe.closeEditors('^Agent:', true);
     const closedAgain = await until(layout, l => kind(l) === 'chat', 10000, 100);
@@ -270,7 +257,7 @@ const { Session, makeRepo, latestVsix, delay, until, repoRoot } = require('./har
       delete value['overseer.chat.account'];
       return JSON.stringify(value, Object.keys(value).sort());
     };
-    dash = await s.editorView(`window.__overseer.selected() === ${JSON.stringify(other.id)} && window.__overseer.mode() === 'chat'`);
+    dash = await s.editorView();
     const resolvedAccount = await dash.eval(`window.__overseer.state().overseerSelectedAccount`);
     check('intentional open remembers sidebar; shared authority retains exact resolved account without unrelated settings writes',
       expectedSettingsWritten(settingsAfterText)

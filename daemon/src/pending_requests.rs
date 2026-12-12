@@ -1007,7 +1007,7 @@ pub fn refresh_attention(store: &Store, run: &Run) -> Result<()> {
 pub fn collection(store: &Store, run: Option<&str>, include_hidden: bool) -> Result<Value> {
     if let Some(id) = run {
         if store.run(id)?.is_none() {
-            return Err(anyhow!("unknown run"));
+            return Err(crate::server::unknown_run(""));
         }
     }
     let mut stmt = store.conn.prepare("SELECT p.projection FROM native_pending_requests p JOIN runs r ON r.id=p.process_run_id

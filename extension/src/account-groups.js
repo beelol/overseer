@@ -4,20 +4,14 @@
 // daemon's: this file only asks it, and redraws from its state.
 const vscode = require('vscode');
 const Words = require('../media/account-groups-text.js');
+const Plain = require('../media/plain-words.js');
 
 const MIME = 'application/vnd.code.tree.overseer.accounts';
 
 function groupsOf(model) { return model.state.account_groups || model.all?.account_groups || []; }
 
-/** The default for new tasks (AC-326): asked once when the second group is made, in these
- *  words, and changeable later from the Accounts view's "New Tasks Can Use…". */
-async function askNewTasks(client, after) {
-  const answer = (await vscode.window.showQuickPick(Words.newTasksChoices().map(c => ({ label: c.label, detail: c.detail, value: c.value })), { title: 'New tasks can use' }))?.value;
-  if (!answer) return;
-  const value = answer === 'all_on' ? 'all_on' : 'start_group';
-  await client.request('account_group.new_tasks.set', { value });
-  await after();
-}
+/** The Add account list's rows: each provider, then its tool by its plain name. */
+function addAccountRows(providers) { return Words.addAccountRows(providers, Plain.harness); }
 
 /** Moving an account out of a group that is off makes it usable again: asked first (AC-324). */
 async function confirmMove(from, to, name) {
@@ -98,10 +92,7 @@ function activate({ context, client, model, accounts, refreshAccounts, guard }) 
       const name = await vscode.window.showInputBox({ title: 'Add group', prompt: 'For example: Work', validateInput: v => Words.nameProblem(v, groupsOf(model)) });
       if (!name) return;
       await client.request('account_group.add', { name: name.trim() }); await after();
-      // The second group's question (AC-326) is asked in Overseer's chat, once: the daemon says it
-      // has not been answered, wherever the group was made (the Mac or the phone).
     })),
-    vscode.commands.registerCommand('overseer.newTasksCanUse', guard(async () => askNewTasks(client, after))),
     vscode.commands.registerCommand('overseer.renameAccountGroup', guard(async node => {
       const g = await arg(node, 'Rename which group?'); if (!g) return;
       const name = await vscode.window.showInputBox({ title: `Rename ${g.name}`, value: g.name, validateInput: v => Words.nameProblem(v, groupsOf(model), g.id) });
@@ -110,7 +101,7 @@ function activate({ context, client, model, accounts, refreshAccounts, guard }) 
     })),
     vscode.commands.registerCommand('overseer.deleteAccountGroup', guard(async node => {
       const g = await arg(node, 'Delete which group?', g => g.deletable); if (!g) return;
-      if (!g.deletable) { vscode.window.showInformationMessage(Words.notDeletable(g)); return; }
+      if (!g.deletable) { require('./notice-center').center.say(Words.notDeletable(g)); return; }
       await client.request('account_group.delete', { id: g.id }); await after();
     })),
     // An account's own switch (AC-324): off, nothing runs on it, not even background reads.
@@ -139,4 +130,4 @@ async function groupForNewAccount(model, node) {
   return pick?.id;
 }
 
-module.exports = { activate, dragController, groupForNewAccount, groupsOf, MIME };
+module.exports = { activate, addAccountRows, dragController, groupForNewAccount, groupsOf, MIME };

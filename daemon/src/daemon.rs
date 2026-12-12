@@ -35,6 +35,8 @@ fn require_review_parent(store: &Store, parent_id: &str, generation: Option<i64>
     Ok(())
 }
 
+/// A turn for an agent whose folder was deleted (typed, so every surface says it the same way).
+pub const AGENT_FOLDER_DELETED: &str = "agent_folder_deleted";
 const MANUAL_POOL_CONFLICT: &str = "automatic account pool is in use; retry the manual turn after it settles";
 
 #[derive(Debug)]
@@ -208,6 +210,14 @@ fn codex_turn_request(app: &Value, thread: &str) -> Value {
         Some("workspace-write") => params["sandboxPolicy"] = json!({"type": "workspaceWrite"}),
         _ => {}
     }
+    // Overseer's chat in full: this turn's own policy, and the project folders it may write in.
+    if let Some(policy) = app["chat_policy"].as_object() {
+        params["approvalPolicy"] = policy["approval"].clone();
+        params["sandboxPolicy"] = match policy["sandbox"].as_str() {
+            Some("workspace-write") => json!({"type": "workspaceWrite", "writableRoots": policy["writable_roots"]}),
+            _ => json!({"type": "readOnly"}),
+        };
+    }
     if let Some(model) = app["model"].as_str() {
         params["model"] = json!(model);
     }
@@ -273,6 +283,8 @@ pub struct TurnOpts {
     pub(crate) goal: Option<crate::overseer::goals::Intent>,
     /// Daemon-owned continuation that delivers one settled Auto child result.
     pub(crate) auto_result_delivery: bool,
+    /// Overseer's chat: what led to this turn, recorded as its origin before it launches.
+    pub(crate) overseer_cause: Option<String>,
 }
 
 impl TurnOpts {
@@ -297,7 +309,7 @@ impl TurnOpts {
             }
         }
         Ok(Self { model: text("model"), effort: text("effort"), mode: text("permission_mode"), images,
-            retry_of: None, handoff: false, goal: None, auto_result_delivery: false, clear_model: false, clear_effort: false })
+            retry_of: None, handoff: false, goal: None, auto_result_delivery: false, clear_model: false, clear_effort: false, overseer_cause: None })
     }
 }
 
@@ -1016,9 +1028,13 @@ impl Daemon {
         if let Some(last) = deferred_status()? { return early(last); }
         let env = Self::profile_env(&profile);
         let Some(program) = adapters::resolve_program(&profile.harness) else {
-            // A pinned tool on its way (harness_pins): installing, not "not installed".
-            if crate::harness_pins::pinned(&profile.harness).is_some() {
-                return early(json!({"profile_id": id, "installed": false, "installing": true, "logged_in": false, "detail": "installing"}));
+            // A pinned tool (harness_pins) is installing or could not be installed, never "not installed".
+            if let Some(tool) = crate::harness_pins::pinned(&profile.harness) {
+                let pin = crate::harness_pins::status(tool);
+                let failed = pin["state"] == "failed";
+                let install = json!({"tool": tool, "state": if failed { "failed" } else { "installing" }, "reason": pin["reason"]});
+                return early(json!({"profile_id": id, "installed": false, "installing": !failed, "install": install, "logged_in": false,
+                    "detail": if failed { "could not be installed" } else { "installing" }}));
             }
             return early(json!({"profile_id": id, "installed": false, "logged_in": false, "detail": format!("{} not installed", profile.harness)}));
         };
@@ -1081,7 +1097,7 @@ impl Daemon {
     }
 
     pub fn run(&self, id: &str) -> Result<Run> {
-        self.store.lock().unwrap().run(id)?.ok_or_else(|| anyhow!("unknown run {id}"))
+        self.store.lock().unwrap().run(id)?.ok_or_else(|| crate::server::unknown_run(id))
     }
 
     pub fn task(&self, id: &str) -> Result<Task> {
@@ -1129,9 +1145,11 @@ impl Daemon {
         if !["codex-app", "claude", "opencode", "opencode-serve", "gemini", "antigravity", "generic"].contains(&harness) {
             bail!("unknown harness {harness}");
         }
+        // A tool whose install failed starts nothing until the owner's Try again.
+        crate::harness_pins::refuse_failed(harness)?;
         // Gemini has no desktop login Overseer follows: a Gemini task names one of its own accounts.
         if harness == crate::gemini_bridge::HARNESS && p["profile_id"].as_str().is_none_or(str::is_empty) {
-            bail!("choose a Gemini account: Gemini runs only on an account added in Overseer (Accounts, Add account, Google / Gemini)");
+            bail!("choose a Gemini account: Gemini runs only on an account added in Overseer");
         }
         // AC-328: an ordinary task runs in Overseer's mode, the same on every harness. A mode
         // named here is kept with the task; with none, it launches in the owner's default (the
@@ -1239,30 +1257,24 @@ impl Daemon {
         } else { None };
         let mut include_report = None;
         let mut start_note: Option<String> = None;
-        // Who starts it decides the groups it may use, kept with it for good (AC-321, AC-322):
-        // Overseer's starts take the groups checked under its composer ("Use:") now; a watcher,
-        // the watched task's; one the owner starts, its starting account's group unless the
-        // owner ticks more (AC-1 of the plan review). Overseer's own run follows "Use:" per turn.
-        let by_overseer = p["started_by"] == "overseer" || matches!(p["role"].as_str(), Some("watcher"));
-        let explicit_groups: Option<Vec<String>> = match p.get("allowed_groups").filter(|v| !v.is_null()) {
-            Some(v) => Some(serde_json::from_value(v.clone()).map_err(|_| anyhow!("allowed_groups must be a list of group ids"))?),
-            None => None,
-        };
-        let watched_groups = match p["watch_subject_task"].as_str() {
-            Some(t) if p["role"] == "watcher" => Some(crate::account_groups::switch_groups(&self.store.lock().unwrap().conn, t)?),
-            _ => None,
-        };
-        let (overseer_groups, overseer_accounts) = if by_overseer && explicit_groups.is_none() && watched_groups.is_none() {
+        // Where it may begin (AC-321): Overseer's starts, in the groups checked under its composer
+        // ("Use:"); a watcher, in any group. The switches decide the rest, then and afterwards.
+        let by_overseer = p["started_by"] == "overseer";
+        let watcher_groups = if p["role"] == "watcher" {
+            let groups = crate::account_groups::groups(&self.store.lock().unwrap().conn)?;
+            Some(groups.into_iter().map(|g| g.id).collect::<Vec<String>>())
+        } else { None };
+        let (overseer_groups, overseer_accounts) = if by_overseer && watcher_groups.is_none() {
             let (g, a) = crate::account_groups::overseer_allowed(&self.store.lock().unwrap().conn)?;
             (Some(g), a)
         } else { (None, None) };
-        let chosen_groups = explicit_groups.clone().or(watched_groups).or(overseer_groups);
+        let chosen_groups = watcher_groups.or(overseer_groups);
         let profile = match p["profile_id"].as_str().filter(|id| !id.is_empty()) {
             // Local runs use Overseer's own OpenCode profile, never the user's own configuration; it is made on first use.
             Some(crate::opencode_bridge::LOCAL_PROFILE) | None if harness == "opencode-serve" => Some(crate::opencode_bridge::local_profile(self)?),
             Some(id) => Some(self.profile(id)?),
             // A task Overseer starts without naming an account takes one it may use (AC-321):
-            // the Mac's default login when it is in the allowed groups, else the first usable,
+            // the Mac's default login when it is in "Use:", else the first usable,
             // signed-in account of that harness there. Never a refused default login.
             None if harness != "generic" && chosen_groups.is_some() && p["role"] != "overseer" =>
                 Some(self.allowed_account(harness, chosen_groups.as_deref().unwrap_or_default(), overseer_accounts.as_deref())?),
@@ -1278,15 +1290,8 @@ impl Daemon {
             if p["role"] == "overseer" { crate::account_groups::require_overseer_account(&self.store.lock().unwrap().conn, &prof.id)?; }
             else { self.require_account_usable(&prof.id)?; }
         }
-        let allowed_groups: Option<Vec<String>> = match (&chosen_groups, &profile) {
-            (Some(g), _) => Some(g.clone()),
-            // "New tasks can use" fills it (AC-326): the starting group, or every group that is on.
-            (None, Some(prof)) if p["role"] != "overseer" => Some(crate::account_groups::groups_for_new_task(&self.store.lock().unwrap().conn, &prof.id)?),
-            _ => None,
-        };
-        if let (Some(prof), Some(allowed)) = (&profile, &allowed_groups) {
-            let whose = if by_overseer { "the groups checked for Overseer's" } else { "this task's" };
-            crate::account_groups::require_in_groups(&self.store.lock().unwrap().conn, &prof.id, allowed, whose)?;
+        if let (Some(prof), Some(allowed)) = (&profile, &chosen_groups) {
+            crate::account_groups::require_in_groups(&self.store.lock().unwrap().conn, &prof.id, allowed, "the groups checked for Overseer's")?;
             if let Some(accounts) = &overseer_accounts {
                 if !accounts.iter().any(|a| a == crate::account_groups::canonical(&prof.id)) {
                     return Err(crate::server::ProtoError::new(crate::account_groups::NOT_ALLOWED_CODE, format!("{} is not checked under Use", prof.name)).into());
@@ -1697,19 +1702,12 @@ impl Daemon {
             let hold = slot.as_ref().and_then(|reservation| reservation.hold.clone());
             self.store.lock().unwrap().insert_task_and_run_holding(&task, &run, attempt, director, bind, hold.as_deref())?;
             if let Some(reservation) = slot.as_mut() { reservation.consumed(); }
-            // The account it started on, for good (AC-318), and whether Overseer may switch it
-            // and to which groups (AC-322): a task Overseer starts may, within the groups checked
-            // for its message (AC-321); one the owner starts keeps its account.
+            // The account it started on, for good (AC-318).
             if let Some(pid) = run.profile_id.as_deref() {
                 let store = self.store.lock().unwrap();
                 if let Some(started) = store.profile(pid)? {
                     crate::account_groups::record_started_on(&store.conn, &task.id, pid, &crate::account_groups::account_words(&started))?;
                 }
-            }
-            {
-                let store = self.store.lock().unwrap();
-                crate::account_groups::set_policy(&store.conn, &task.id, by_overseer, allowed_groups.as_deref())?;
-                if let Some(accounts) = &overseer_accounts { crate::account_groups::set_task_accounts(&store.conn, &task.id, Some(accounts))?; }
             }
             // A run of the daemon's own (Overseer, a watcher) carries its role from the start.
             if let Some(role) = p["role"].as_str().filter(|r| ["overseer", "watcher"].contains(r)) {
@@ -1779,7 +1777,7 @@ impl Daemon {
             if let Ok(run) = daemon.run(&id) {
                 let _ = daemon.emit(Some(&run.task_id), Some(&id), "harness_install", "daemon", "exact",
                     json!({"phase": if waited.is_ok() { "installed" } else { "failed" }, "tool": tool,
-                        "text": if waited.is_ok() { format!("Installed {name}") } else { format!("{name} needs installing") }}));
+                        "text": if waited.is_ok() { format!("Installed {name}") } else { format!("{name} could not be installed") }}));
                 if run.status != "queued" {
                     return; // stopped meanwhile
                 }
@@ -2481,7 +2479,16 @@ impl Daemon {
         if ws.removed_ms.is_some() {
             bail!("workspace was removed");
         }
-        Ok(ws)
+        if follow_up { self.require_folder(ws) } else { Ok(ws) }
+    }
+
+    /// The agent's folder, found again when its project moved; refused when it was deleted.
+    fn require_folder(&self, ws: Workspace) -> Result<Workspace> {
+        if Path::new(&ws.path).is_dir() { return Ok(ws); }
+        self.reconcile_missing_projects()?;
+        let ws = self.workspace(&ws.id)?;
+        if Path::new(&ws.path).is_dir() { return Ok(ws); }
+        Err(crate::server::ProtoError::new(AGENT_FOLDER_DELETED, format!("this agent's folder was deleted ({})", ws.path)).into())
     }
 
     fn start_turn_internal(self: &Arc<Self>, run_id: &str, prompt: &str, follow_up: bool, opts: &TurnOpts, swarm_identity: Option<&SwarmLaunchIdentity<'_>>) -> Result<Turn> {
@@ -2657,6 +2664,29 @@ impl Daemon {
         // Overseer's chat is never started in a plan agent or mode (tool_offer::require_chat_launch):
         // one an older Overseer kept with a chat Continuity moved is not read.
         let mode = mode.filter(|m| !(coordinating && m == "plan"));
+        // Overseer's chat on Codex: read-only when restricted; in full, each turn carries the
+        // owner's default mode as its own policy (chat_tools.rs).
+        let chat_full = coordinating && self.chat_is_full();
+        let codex_chat = coordinating && run.harness == "codex-app";
+        let mode = match (codex_chat, chat_full) {
+            (true, true) => None,
+            (true, false) => Some("read-only".to_string()),
+            _ => mode,
+        };
+        // Codex keeps a turn's policy for later turns: the first restricted turn after a full one
+        // sets the thread's own back, and later restricted turns send what they always did.
+        let chat_policy = match (codex_chat, chat_full) {
+            (true, true) => {
+                generic_meta["chat_full_turn"] = json!(true);
+                let task_mode = crate::overseer::modes::task_default(&self.store.lock().unwrap().conn);
+                Some(crate::overseer::chat_tools::codex_turn_policy(task_mode, &self.chat_folders()))
+            }
+            (true, false) if generic_meta["chat_full_turn"] == true => {
+                generic_meta["chat_full_turn"] = json!(false);
+                Some(json!({"approval": generic_meta["approval"].as_str().unwrap_or("on-request"), "sandbox": "read-only", "writable_roots": []}))
+            }
+            _ => None,
+        };
         let mode = if generic_meta["audit_read_only"] == true {
             let required = crate::swarm::audit::permission_mode(&run.harness)
                 .ok_or_else(|| anyhow!("this harness has no qualified audit boundary"))?;
@@ -2675,6 +2705,10 @@ impl Daemon {
             ordinary.then(|| crate::overseer::modes::harness_mode(&run.harness,
                 crate::overseer::modes::task_default(&self.store.lock().unwrap().conn)))
         });
+        // Overseer's chat in full runs in the owner's default mode, as its tool takes it.
+        let launch_mode = if chat_full && matches!(run.harness.as_str(), "claude" | "opencode-serve") {
+            Some(crate::overseer::modes::harness_mode(&run.harness, crate::overseer::modes::task_default(&self.store.lock().unwrap().conn)))
+        } else { launch_mode };
         adapters::check_turn_options(&run.harness, effort.as_deref(), mode.as_deref(), opts.images.len())?;
         let saved_sandbox = generic_meta["sandbox"].as_str().unwrap_or("workspace-write");
         if !matches!(saved_sandbox, "read-only" | "workspace-write") {
@@ -2902,14 +2936,17 @@ impl Daemon {
             // Overseer's own run takes its tools only from this turn's native launch; this build
             // saves no launch arguments for it, so any an older Overseer saved are not read. A
             // harness that can't show the model its tools refuses here (tool_offer), never runs.
-            let (native_args, native_env) = self.native_overseer_launch(&run.harness, run_id, &turn.id, run.process_generation + 1)?;
+            if let Some(cause) = &opts.overseer_cause { self.record_carried_origin(run_id, &turn.id, cause)?; }
+            let (native_args, native_env) = self.native_overseer_launch(&run.harness, run_id, &turn.id, run.process_generation + 1, chat_full)?;
             extra_args = native_args;
             for (key, value) in native_env {
                 // OpenCode's inline config may already hold the run's local provider: the tools join it.
                 let merged = match (key.as_str(), profile_env.get(&key).and_then(|v| serde_json::from_str::<Value>(v).ok())) {
                     ("OPENCODE_CONFIG_CONTENT", Some(mut base)) => {
                         let ours: Value = serde_json::from_str(&value)?;
-                        for part in ["mcp", "tools"] {
+                        for part in ["mcp", "tools", "permission"] {
+                            // One word for every permission already covers the folders.
+                            if base[part].is_string() { continue; }
                             for (k, v) in ours[part].as_object().cloned().unwrap_or_default() { base[part][k] = v; }
                         }
                         base.to_string()
@@ -2958,6 +2995,8 @@ impl Daemon {
         if !matches!(sandbox.as_str(), "read-only" | "workspace-write") {
             bail!("saved run sandbox is unsupported");
         }
+        let policy_of = |part: &str| chat_policy.as_ref().and_then(|policy| policy[part].as_str()).map(str::to_string);
+        let sandbox = policy_of("sandbox").unwrap_or(sandbox);
         if let Some(mods) = &mut turn_mods {
             crate::mods::transform::configure(self, &run, &turn.id, &mut mods.saved)?;
             crate::mods::skills::configure(self, &run, &turn.id, &mut mods.saved)?;
@@ -3040,7 +3079,9 @@ impl Daemon {
             None
         };
         if let Some(tools) = &overseer_tools_due {
-            if coordinating {
+            if chat_full {
+                crate::overseer::tool_offer::require_full_chat_launch(&run.harness, &launch, Path::new(&ws.path), tools)?;
+            } else if coordinating {
                 crate::overseer::tool_offer::require_chat_launch(&run.harness, &launch, Path::new(&ws.path), tools)?;
             } else {
                 crate::overseer::tool_offer::require_shown(&run.harness, &launch, Path::new(&ws.path), tools)?;
@@ -3168,8 +3209,8 @@ impl Daemon {
         };
         let app = json!({"native_skills":native_skills,"prompt": prompt, "cwd": ws.path,
             "developer_instructions": developer_instructions, "inject_instructions": inject_instructions,
-            "config": launch.thread_config, "images": images, "turn_mode": mode, "model": run.model, "effort": effort.as_deref().or(run.effort.as_deref()), "resume": resume, "approval": generic_meta["approval"].as_str().unwrap_or("on-request"),
-            "sandbox":sandbox,
+            "config": launch.thread_config, "images": images, "turn_mode": mode, "model": run.model, "effort": effort.as_deref().or(run.effort.as_deref()), "resume": resume, "approval": policy_of("approval").unwrap_or_else(|| generic_meta["approval"].as_str().unwrap_or("on-request").to_string()),
+            "sandbox":sandbox, "chat_policy": chat_policy,
             "required_tools":generic_meta["required_tools"], "auto_selected":generic_meta["auto_selected"],
             "expected_account_generation":generic_meta["expected_account_generation"]});
         external_effect_attempted = true;
@@ -3402,11 +3443,20 @@ impl Daemon {
         if turn.status != "failed" {
             bail!("its last turn did not fail, so nothing is sent again");
         }
+        self.require_folder(self.workspace(&run.workspace_id)?)?;
+        // Its account was unticked for it: it moves to a ticked one first.
+        let moved = self.move_if_unticked(&run)?;
+        if let Some(successor) = moved.as_ref().filter(|m| m.id != run.id) {
+            self.queue_message(&successor.id, &turn.prompt, "owner", json!({}))?;
+            return Ok(json!({"run_id": successor.id, "turn": turn.id, "retried": true}));
+        }
+        let switched = moved.is_some();
+        let run = moved.unwrap_or(run);
         self.emit(Some(&run.task_id), Some(run_id), "turn_retry", "user", "exact", json!({"turn": turn.id, "by": "owner"}))?;
         // Retry is the owner's word that it should run: a Stop's pause no longer holds its queue.
         self.store.lock().unwrap().conn.execute("UPDATE queue_states SET paused=0 WHERE run_id=?1", [run_id])?;
-        let opts = TurnOpts { retry_of: Some(turn.id.clone()), ..Default::default() };
-        self.start_turn(run_id, &turn.prompt, run.native_id.is_some(), &opts)?;
+        let opts = TurnOpts { retry_of: Some(turn.id.clone()), overseer_cause: self.overseer_retry_cause(run_id, &turn.id), ..Default::default() };
+        self.start_turn(run_id, &turn.prompt, run.native_id.is_some() || switched, &opts)?;
         Ok(json!({"run_id": run_id, "turn": turn.id, "retried": true}))
     }
 
@@ -3628,7 +3678,7 @@ impl Daemon {
         let by = crate::server::actor().unwrap_or_else(|| "the Mac".to_string());
         let (run, claimed) = {
             let store = self.store.lock().unwrap();
-            let run = store.run(run_id)?.ok_or_else(|| anyhow!("unknown run {run_id}"))?;
+            let run = store.run(run_id)?.ok_or_else(|| crate::server::unknown_run(run_id))?;
             if run.attention.as_ref().is_some_and(|a| a["typed_native"] == true
                 && a["request_id"].as_str() == Some(request_id)) {
                 return Err(crate::server::ProtoError::new("typed_delivery_unavailable",
@@ -4808,7 +4858,7 @@ impl Daemon {
         let reason = error.to_string();
         let data = error.downcast_ref::<crate::server::ProtoError>().map(|p| p.data.clone()).unwrap_or(Value::Null);
         // Why it did not go on elsewhere (AC-314).
-        let why = crate::handoff::lost_account_why(self, run);
+        let why = crate::handoff::LOST_ACCOUNT_WHY;
         self.emit(Some(&run.task_id), Some(&run.id), "account_group_off", "daemon", "exact",
             json!({"notice": reason, "group": data["group"], "group_id": data["group_id"], "messages": messages, "why": why}))?;
         // Settled here without the process gates: this is called from the queue's delivery, which
@@ -5206,14 +5256,15 @@ impl Daemon {
     }
 
     pub fn reconcile(self: &Arc<Self>) -> Result<Value> {
-        match self.file_worktrees_under_repositories() {
-            Ok(0) => {}
-            Ok(moved) => crate::log(&format!("projects: {moved} worktree roots filed under their repositories")),
-            Err(error) => crate::log(&format!("projects: worktree roots not refiled: {}", redact(&error.to_string()))),
+        match self.reconcile_projects() {
+            Ok((0, 0)) => {}
+            Ok((filed, moved)) => crate::log(&format!("projects: {filed} worktree roots filed under their repositories, {moved} moved projects found again")),
+            Err(error) => crate::log(&format!("projects: not reconciled: {}", redact(&error.to_string()))),
         }
         self.store.lock().unwrap().release_stale_unstarted_auto_pool_claims()?;
         let mut report = self.store.lock().unwrap().reconcile_shared_launches_on_start()?;
         self.reconcile_overseer()?;
+        self.resume_jobs()?;
         self.overseer_global_goal_reconcile_permission_answers()?;
         let runs = self.store.lock().unwrap().runs()?;
         for run in runs.iter().filter(|r| (r.parent_run_id.is_none() || matches!(r.relation_source.as_deref(), Some("managed-delegation" | "managed-continuation"))) && (ACTIVE.contains(&r.status.as_str()) || r.status == "disconnected")) {
@@ -5601,7 +5652,7 @@ impl Daemon {
         let reviewed = crate::menubar::reviewed_marks(&store.conn)?;
         let client_preferences = crate::client_preferences::read(&store)?;
         // The account each task started on and runs on now, "<Group> · <Account>" (AC-318),
-        // whether Overseer may switch it (AC-322), and the groups (AC-311).
+        // and the groups (AC-311).
         let mut task_values = serde_json::to_value(&tasks)?;
         let profiles = store.profiles()?;
         for task in task_values.as_array_mut().expect("tasks serialize as an array") {
@@ -5610,15 +5661,14 @@ impl Daemon {
             let profile_of = |r: &&Run| r.profile_id.as_deref().and_then(|pid| profiles.iter().find(|p| p.id == pid));
             let first = mine.iter().filter(|r| r.parent_run_id.is_none()).min_by_key(|r| r.created_ms).and_then(profile_of);
             if let Some(started) = group_snapshot.started_on(&id, first) { task["started_on"] = started; }
+            if let Some(ids) = group_snapshot.agent_accounts(&id) { task["allowed_accounts"] = json!(ids); }
             if let Some(p) = mine.iter().filter(|r| r.parent_run_id.is_none() || r.relation_source.as_deref() == Some("managed-continuation"))
                 .max_by_key(|r| r.created_ms).and_then(profile_of) {
                 task["account"] = group_snapshot.current(p);
             }
-            task["account_switch"] = group_snapshot.policy(&id);
         }
         let account_groups = crate::account_groups::listing(&store.conn)?;
-        let account_group_settings = json!({"new_tasks": crate::account_groups::new_tasks(&store.conn)?, "new_tasks_asked": crate::account_groups::new_tasks_asked(&store.conn)?});
-        Ok(json!({"cursor": store.max_seq()?, "tasks": task_values, "account_groups": account_groups, "account_group_settings": account_group_settings, "task_mode": crate::overseer::modes::task_default(&store.conn), "runs": run_values, "workspaces": workspaces, "profiles": store.profiles()?, "turns": turns, "oversight": oversight, "overseer": overseer, "landings": landings, "reviewed": reviewed, "client_preferences": client_preferences,
+        Ok(json!({"cursor": store.max_seq()?, "tasks": task_values, "account_groups": account_groups, "task_mode": crate::overseer::modes::task_default(&store.conn), "runs": run_values, "workspaces": workspaces, "profiles": store.profiles()?, "turns": turns, "oversight": oversight, "overseer": overseer, "landings": landings, "reviewed": reviewed, "client_preferences": client_preferences,
             "daemon": {"pid": std::process::id(), "started_ms": self.started_ms, "version": env!("CARGO_PKG_VERSION"), "parser_version": adapters::PARSER_VERSION,
                 "swarm_storage": if self.swarm_storage_blocked.load(std::sync::atomic::Ordering::SeqCst) { "blocked" } else { "ready" }}}))
     }
@@ -5626,7 +5676,7 @@ impl Daemon {
     pub fn raw_output(&self, run_id: &str, max_bytes: usize) -> Result<Value> {
         let (process, harness) = {
             let store = self.store.lock().unwrap();
-            let run = store.run(run_id)?.ok_or_else(|| anyhow!("unknown run"))?;
+            let run = store.run(run_id)?.ok_or_else(|| crate::server::unknown_run(""))?;
             (store.run_process(run_id)?, run.harness)
         };
         let Some((dir, _, _)) = process else { return Ok(json!({"lines": [], "truncated": false})) };
@@ -6140,6 +6190,30 @@ mod codex_instructions_tests {
     fn recorded(method: &str) -> Value {
         let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/codex-instructions/rpc.jsonl")).unwrap();
         text.lines().map(|l| serde_json::from_str::<Value>(l).unwrap()).find(|m| m["method"] == method).unwrap()
+    }
+
+    /// Overseer's chat on Codex (chat_tools.rs): in full a turn carries the owner's mode as its
+    /// own policy with the project folders writable; restricted sends only what it always did.
+    #[test]
+    fn a_codex_chat_turn_carries_its_policy_and_folders_only_in_full() {
+        let full = json!({"prompt": "What is everyone doing?", "chat_policy": {"approval": "never", "sandbox": "workspace-write", "writable_roots": ["/work/shop-api"]}});
+        let turn = codex_turn_request(&full, "t-1");
+        assert_eq!(turn["params"]["approvalPolicy"], "never", "{turn}");
+        assert_eq!(turn["params"]["sandboxPolicy"], json!({"type": "workspaceWrite", "writableRoots": ["/work/shop-api"]}), "{turn}");
+        conforms(&turn, "TurnStartParams");
+        // The pinned Codex's schema names the policy's own fields too.
+        let write = schema("TurnStartParams")["definitions"]["SandboxPolicy"]["oneOf"].as_array().unwrap().iter()
+            .find(|kind| kind["properties"]["type"]["enum"][0] == "workspaceWrite").cloned().expect("workspaceWrite");
+        assert!(write["properties"]["writableRoots"].is_object(), "{write}");
+
+        let asks = json!({"prompt": "What is everyone doing?", "chat_policy": {"approval": "on-request", "sandbox": "read-only", "writable_roots": ["/work/shop-api"]}});
+        let turn = codex_turn_request(&asks, "t-1");
+        assert_eq!((&turn["params"]["approvalPolicy"], &turn["params"]["sandboxPolicy"]), (&json!("on-request"), &json!({"type": "readOnly"})), "{turn}");
+
+        let restricted = json!({"prompt": "What is everyone doing?", "turn_mode": "read-only", "chat_policy": null});
+        let turn = codex_turn_request(&restricted, "t-1");
+        assert_eq!(turn["params"]["sandboxPolicy"], json!({"type": "readOnly"}), "{turn}");
+        assert!(turn["params"].get("approvalPolicy").is_none(), "{turn}");
     }
 
     #[test]

@@ -10,6 +10,7 @@ import { StatisticsWorker } from './statistics-client';
 import { EditingClient, replaceText } from './editing-client';
 import { matching, treeOf, step } from './file-filter';
 import { hunkKey, changeLines, acceptedBaseline, keysFromRanges, baselineFromRanges, leftInFile, leftText } from './hide-accepted';
+import { RENAMED_ONLY, fileTitle, renamedOnly, noChangesText } from './file-change';
 // A harness by name in tooltips (AC-245), never its lowercase id.
 const HARNESS_NAME = { claude: 'Claude Code', codex: 'Codex', 'codex-app': 'Codex', opencode: 'OpenCode', 'opencode-serve': 'Local model', generic: 'Program' };
 
@@ -636,7 +637,7 @@ function makeRow(entry) {
   const element = node('article', 'diff-file'); element.dataset.id = entry.id;
   const header = node('header', 'file-header'); header.tabIndex = -1;
   const toggle = node('button', 'fold'); toggle.setAttribute('aria-label', 'Collapse or expand ' + entry.path); toggle.title = 'Collapse or expand'; toggle.setAttribute('aria-expanded', 'true');
-  const title = node('a', 'file-path', entry.path); title.setAttribute('role', 'link');
+  const title = node('a', 'file-path', fileTitle(entry)); title.setAttribute('role', 'link');
   const status = node('span', 'status'); const unsaved = node('span', 'unsaved');
   const stats = node('span', 'stats', '…');
   const open = node('button', 'open-native', '↗'); open.title = 'Open in native diff (undo, redo, Git gutters)'; open.setAttribute('aria-label', 'Open ' + entry.path + ' in native diff');
@@ -765,7 +766,7 @@ async function prepare(job) {
       if (valid(job)) applyBody(body);
     }
   } catch (error) {
-    if (valid(job)) showProblem(job.row, job.revision, `Diff preview failed: ${error.message || error}. Open in Native Diff to inspect it.`);
+    if (valid(job)) { console.error(error); showProblem(job.row, job.revision, 'This diff could not be drawn. Open in Native Diff to inspect it.'); }
   } finally { classifying = false; finish(job); }
 }
 function showCounts(row, stats) {
@@ -846,6 +847,21 @@ function showProblem(row, revision, problem) {
   showCounts(row); row.renderedRevision = revision; row.element.dataset.loadState = 'unsupported';
   loading(row, false); restoreAnchor(position); trackScroll();
 }
+// A file renamed without edits: one plain line, not the whole file.
+function showRenamedOnly(row, body) {
+  if (editing.held(row)) return;
+  const position = anchor();
+  release(row);
+  row.original?.dispose(); row.modified?.dispose(); row.original = undefined; row.modified = undefined;
+
+  row.host.style.height = '64px';
+  row.host.replaceChildren(node('p', 'file-note', RENAMED_ONLY));
+  showCounts(row, row.classification);
+
+  row.renderedRevision = body.revision;
+  row.element.dataset.revision = body.revision; row.element.dataset.loadState = 'rendered'; row.element.dataset.hunks = '0';
+  loading(row, false); restoreAnchor(position); trackScroll();
+}
 // A text file not in UTF-8 shows in the encoding it was read in, read only, with a small note.
 function showEncoding(row, body) {
   let note = row.header.querySelector('.file-encoding');
@@ -861,6 +877,9 @@ function applyBody(body) {
   if (!row.nearby || closedFiles.has(row.entry.id)) return;
   if (body.problem) {
     showProblem(row, body.revision, body.problem); return;
+  }
+  if (renamedOnly(row.entry, body)) {
+    showRenamedOnly(row, body); return;
   }
   row.progress.hidden = false; row.progress.textContent = row.editor ? 'Updating…' : 'Loading diff…';
   row.element.setAttribute('aria-busy', 'true');
@@ -1223,7 +1242,7 @@ function applySnapshot(next) {
   if (next.version < Math.max(snapshot?.version || 0, nextSnapshot?.version || 0)) return;
   // Coalesce snapshots while yielding to paint. Never interleave two DOM reconciliations.
   nextSnapshot = next;
-  if (!rendering) reconcile().catch(error => { message('File list failed to render: ' + error.message); });
+  if (!rendering) reconcile().catch(error => { console.error(error); message('The file list could not be drawn. Refresh to try again.'); });
 }
 async function reconcile() {
   rendering = true;
@@ -1267,7 +1286,7 @@ async function reconcile() {
         row.element.classList.toggle('browsed', !!entry.browsed); row.close.hidden = !entry.browsed;
         if (row.editor && wasBrowsed !== !!entry.browsed) row.editor.updateOptions(options(row));
         if (row.editor) editing.update(row);
-        if (row.title.textContent !== entry.path) row.title.textContent = entry.path;
+        if (row.title.textContent !== fileTitle(entry)) row.title.textContent = fileTitle(entry);
         if (row.status.textContent !== entry.status) { row.status.textContent = entry.status; row.status.className = 'status status-' + entry.status; }
         const unsaved = entry.unsaved ? 'Unsaved' : '';
         if (row.unsaved.textContent !== unsaved) row.unsaved.textContent = unsaved;
@@ -1286,7 +1305,7 @@ async function reconcile() {
           batchStart = performance.now();
         }
       }
-      if (!changedCount && !next.entries.length) diffs.append(node('p', 'empty', next.error ? 'Comparison unavailable: ' + next.error : next.checking ? 'Checking files…' : 'No changes for this comparison. Pre-existing dirty work stays listed in the Workspace Dirty view.'));
+      if (!changedCount && !next.entries.length) diffs.append(node('p', 'empty', next.error ? 'Comparison unavailable: ' + next.error : next.checking ? 'Checking files…' : noChangesText(!!identity.runId)));
       if (restoring) {
         diffs.scrollTop = saved.scrollTop || 0; restoreAnchor(saved.anchor); pursueRestore(); restoring = false;
       } else { restoreAnchor(previousAnchor); pursueRestore(); }
@@ -1339,17 +1358,15 @@ function renderAgentAccount(label, menu) {
   const modeText = menu && menu.mode ? menu.mode : '';
   if (modeEl) { if (modeEl.textContent !== modeText) modeEl.textContent = modeText; modeEl.hidden = !modeText; modeEl.title = modeText ? `Permission mode: ${modeText}, the same on every harness` : ''; }
 }
-// The task's groups-and-accounts dropdown (AC-326): its allowed groups, its accounts, and "Overseer
-// may switch accounts" (AC-322). The daemon keeps the choice; this only asks.
 let agentMenu = null;
-// The task's switcher (AC-315, AC-322, AC-326): the one accounts tree, as the Accounts side bar
-// draws it (account-tree.js): "Switch to" its allowed set, and "This agent may use".
+// The agent's account picker: the accounts this agent may use, in the accounts tree
+// (account-tree.js). The daemon keeps the ticks; this only asks.
 function closeAgentMenu() { window.OverseerAccountTree?.close(); }
 function openAgentMenu() {
   const m = agentMenu; if (!m || !window.OverseerAccountTree) return;
   const button = document.getElementById('agent-groups');
   const style = document.body.dataset.accountsTree === 'full' ? 'full' : 'short';
-  window.OverseerAccountTree.taskMenu(button, m, a => vscode.postMessage({ type: 'accountMenu', ...a }), { style, idPrefix: 'agent-menu' });
+  window.OverseerAccountTree.taskMenu(button, m, a => vscode.postMessage({ type: 'accountMenu', ...a }), { style, idPrefix: 'agent-menu', owner: 'agent-view', run: activityRun });
 }
 document.getElementById('agent-groups')?.addEventListener('click', e => { e.stopPropagation(); openAgentMenu(); });
 function applyOverseer(o) {
@@ -1362,6 +1379,8 @@ function applyOverseer(o) {
   }
   if (!o) return;
   renderAgentAccount(o.account, o.accountMenu);
+  // Its open picker follows what changed: a tick, a sign-in, the account it runs on.
+  window.OverseerAccountTree?.taskMenuUpdate(o.accountMenu, { owner: 'agent-view', run: activityRun });
   if (Array.isArray(o.idleWrites)) {
     const next = new Set(o.idleWrites.filter(p => typeof p === 'string'));
     const changed = next.size !== idleWrites.size || [...next].some(p => !idleWrites.has(p));
@@ -1818,7 +1837,7 @@ async function applyFollowFile(value) {
 }
 window.addEventListener('message', event => {
   const value = event.data;
-  if (value.type === 'fileShow') { showSurfaceFile(value).catch(error => fileState(error.message, 'error')); return; }
+  if (value.type === 'fileShow') { showSurfaceFile(value).catch(error => { console.error(error); fileState('This file could not be shown.', 'error'); }); return; }
   // Back to Follow from Manual edit (⌥⌘E): the file view closes, unsaved edits asked about as on Back.
   if (value.type === 'fileHide') { closeFile(); return; }
   if (value.type === 'fileSaved') {
@@ -1865,9 +1884,10 @@ window.addEventListener('message', event => {
   if (editing.receive(value)) return;
   if (value.type === 'snapshot') { applyOverseer(value.overseer); applySnapshot(value); }
   else if (value.type === 'overseer') applyOverseer(value.overseer);
+  else if (value.type === 'accountAllowed') window.OverseerAccountTree?.taskMenuResult(value);
   else if (value.type === 'reveal') applyReveal(value);
   else if (value.type === 'followTrail') { followTrail.queued = Number(value.queued) || 0; renderFollowTrail(); }
-  else if (value.type === 'followFile') applyFollowFile(value).catch(error => showFollowProblem('This file could not be shown: ' + (error.message || error)));
+  else if (value.type === 'followFile') applyFollowFile(value).catch(error => { console.error(error); showFollowProblem('This file could not be shown.'); });
   else if (value.type === 'body' && snapshot) {
     const job = requests.get(value.request);
     if (!job) return;

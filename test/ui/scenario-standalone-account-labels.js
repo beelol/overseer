@@ -3,7 +3,7 @@
 // (fixtures/fake-harness/account-cli.js; no real login, harness or model is used). This computer's
 // sign-in starts labelled by its provider and is labelled by its account's email once it is read;
 // the owner renames it like any account. Every account row is its label, then its plan as an
-// outlined chip, then its email in gray at the end, with no " · " between them: the Accounts list
+// outlined chip, then its email in gray at the end of that line (its usage under it), with no " · " between them: the Accounts list
 // and the "Use" menu; every plan chip has the one accent colour. Adding an
 // account asks for a label and refuses an empty one. Pictures of the Accounts list, the "Use" menu
 // and the label field. OVERSEER_LAYOUT_THEME is "Overseer Dark" (default) or "Overseer Light". Hidden
@@ -63,13 +63,13 @@ const { Session, makeRepo, latestVsix, delay, until, repoRoot } = require('./har
 
     // ---------- The Accounts list: label, plan chip, email in gray at the end; no " · ".
     const av = await s.accountsView(20000);
-    const rows = () => av.eval(`[...document.querySelectorAll('#accounts .atree-row[data-row^="profile:"]')].filter(r => r.offsetParent).map(r => { const chip = r.querySelector('.plan-tag'), email = r.querySelector('.account-email'); const kids = [...r.children].map(c => c.classList[0]); return { label: r.querySelector('.atree-label')?.textContent, plan: chip?.textContent || null, chipColor: chip ? getComputedStyle(chip).color : null, chipBorder: chip ? getComputedStyle(chip).borderTopStyle : null, email: email?.textContent || null, emailColor: email ? getComputedStyle(email).color : null, last: kids.filter(k => !['atree-actions'].includes(k)).pop(), text: r.textContent }; })`);
+    const rows = () => av.eval(`[...document.querySelectorAll('#accounts .atree-row[data-row^="profile:"]')].filter(r => r.offsetParent).map(r => { const chip = r.querySelector('.plan-tag'), email = r.querySelector('.account-email'); const line = r.querySelector('.atree-line') || r, kids = [...line.children].map(c => c.classList[0]); return { label: r.querySelector('.atree-label')?.textContent, plan: chip?.textContent || null, chipColor: chip ? getComputedStyle(chip).color : null, chipBorder: chip ? getComputedStyle(chip).borderTopStyle : null, email: email?.textContent || null, emailColor: email ? getComputedStyle(email).color : null, last: kids.filter(k => !['atree-actions'].includes(k)).pop(), under: line.nextElementSibling?.classList[0] || null, text: r.textContent }; })`);
     const want = ['Personal Claude', 'Work Claude', 'ChatGPT Pro', 'Family'];
     const drawn = await until(rows, list => want.every(l => list.some(r => r.label === l && r.plan && r.email)), 20000, 300).catch(rows);
     const by = l => drawn.find(r => r.label === l) || {};
     check('each account row is its label, its plan chip and its email', want.every(l => by(l).plan && by(l).email), drawn);
     check('the plans read as Claude Code and Codex name them: Max, Team, Pro, Plus', [by('Personal Claude').plan, by('Work Claude').plan, by('ChatGPT Pro').plan, by('Family').plan].join() === 'Max,Team,Pro,Plus', drawn.map(r => [r.label, r.plan]));
-    check("the email is always there, this computer's sign-in's too, at the end of the row", by('Personal Claude').email === 'des…@example.invalid' && want.every(l => by(l).last === 'account-email'), drawn.map(r => [r.label, r.email, r.last]));
+    check("the email is always there, this computer's sign-in's too, at the end of the row's first line, its usage on the line under it", by('Personal Claude').email === 'des…@example.invalid' && want.every(l => by(l).last === 'account-email' && by(l).under === 'usage-chips'), drawn.map(r => [r.label, r.email, r.last, r.under]));
     const accent = await av.eval(`(() => { const t = document.createElement('span'); t.style.color = 'var(--ov-accent)'; document.body.append(t); const c = getComputedStyle(t).color; t.remove(); return c; })()`);
     const chips = drawn.filter(r => r.plan);
     check('every plan chip is outlined in the one accent colour, and the email is gray', want.every(l => by(l).chipBorder === 'solid') && chips.length >= 4 && chips.every(r => r.chipColor === accent) && by('Family').emailColor === by('ChatGPT Pro').emailColor && by('Family').emailColor !== accent, { accent, rows: drawn.map(r => [r.label, r.chipColor, r.emailColor]) });
@@ -81,10 +81,6 @@ const { Session, makeRepo, latestVsix, delay, until, repoRoot } = require('./har
     // ---------- The "Use" menu draws the same row (it shows once there is more than Personal).
     const work = s.ctl('account_group.add', { name: 'Work' });
     s.ctl('account.move', { id: team.id, group_id: work.group.id });
-    // The second group asks its one question (the groups scenarios check it); answered, it covers nothing.
-    await home.waitFor(`!!document.getElementById('groups-question')`, 15000).catch(() => {});
-    await home.eval(`document.getElementById('groups-question-ok')?.click()`);
-    await home.waitFor(`!document.getElementById('groups-question')`, 10000).catch(() => {});
     await home.waitFor(`document.getElementById('composer-use') && !document.getElementById('composer-use').hidden`, 15000).catch(() => {});
     if (await home.eval(`!!document.getElementById('composer-use') && !document.getElementById('composer-use').hidden`)) {
       await home.eval(`document.getElementById('composer-use').click()`);

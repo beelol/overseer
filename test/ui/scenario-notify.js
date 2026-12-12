@@ -47,7 +47,8 @@ const { Session, makeRepo, latestVsix, delay } = require('./harness');
     s.launch(repo, { OVERSEER_NOTIFIER_APP: fake, OVERSEER_TEST_NOTIFIER_DIRECT: '1', OVERSEER_NOTIFY_FALLBACK: fallback });
     const cdp = await s.connect();
     await cdp.waitFor(`[...document.querySelectorAll('.statusbar-item')].some(e => /Overseer (?:dev-standalone-shell12 )?\\d+ active/.test(e.textContent))`, 60000, 'status bar');
-    const toast = pattern => cdp.waitFor(`[...document.querySelectorAll('.notification-toast')].map(t => t.innerText).find(t => ${pattern}.test(t)) || null`, 20000).catch(() => null);
+    // The result is the window's own line (home's composer note), never a VS Code toast.
+    const toast = pattern => s.windowLine(pattern);
 
     // Allowed: Overseer-native delivery, with the click link.
     await cdp.command('Overseer: Test Notification');

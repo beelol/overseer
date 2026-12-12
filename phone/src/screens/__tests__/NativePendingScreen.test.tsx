@@ -146,7 +146,10 @@ test('actual phone screen renders two native requests and posts exact B choice u
 test('explicit refresh is not discarded by unrelated global state activity', async () => {
   const { app, run } = await open((r) => [offer(r)]);
   app.connection.answers['run.request.answer'] = () => ({
-    request_key: 'native-a', revision: 4, delivery: 'uncertain', lifecycle: 'uncertain',
+    request_key: 'native-a',
+    revision: 4,
+    delivery: 'uncertain',
+    lifecycle: 'uncertain',
   });
   await fireEvent.press(screen.getByTestId(id('native-a', 'choice.choice-0')));
   await app.settle();
@@ -298,6 +301,31 @@ test('external URL is inert and only original qualified negative choices are ren
   expect(screen.queryByTestId(id('native-a', 'choice.choice-0'))).toBeNull();
   expect(openURL).not.toHaveBeenCalled();
   expect(app.connection.calls('run.request.answer')).toEqual([]);
+});
+test('the card names what is asked and what was decided in the words of the Mac', async () => {
+  const { run, replace } = await open((r) => [offer(r)]);
+  const words = () => wordsOf(screen.getByTestId(id('native-a')));
+  expect(words()).toContain('asks to use browser_capture');
+  expect(words()).not.toContain('tool request');
+  expect(screen.getByTestId(id('native-a', 'status'))).toHaveTextContent('Needs your answer');
+  await replace([
+    {
+      ...offer(run),
+      revision: 5,
+      lifecycle: 'native_resolved',
+      decided: { effect: 'allow_once' },
+      actor: { origin: 'device' },
+    },
+  ]);
+  expect(screen.getByTestId(id('native-a', 'status'))).toHaveTextContent(
+    'You allowed this once from the phone',
+  );
+  // Settled: its one line, and no choice left to draw (no dead buttons).
+  expect(screen.queryByTestId(id('native-a', 'choice.choice-0'))).toBeNull();
+  await replace([{ ...offer(run), revision: 6, lifecycle: 'cancelled', choices: [] }]);
+  expect(screen.getByTestId(id('native-a', 'status'))).toHaveTextContent(
+    'The agent cancelled this request',
+  );
 });
 test.each([{ scope: 'watch' as const }, { offline: true }])(
   'native controls refuse watch/offline phone state %j',

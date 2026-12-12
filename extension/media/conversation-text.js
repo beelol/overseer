@@ -16,11 +16,11 @@
     // Auto's account and budget records, the run's own housekeeping, Swarm and review records,
     // goals (the goal card), and daemon-wide events (devices, gateway, pairing, settings).
     'auto_account_timeout', 'auto_account_unknown', 'auto_execution_budget_exhausted', 'handoff_created', 'turn_replaced', 'quota',
-    'managed_child_created', 'managed_child_interrupt_failed', 'managed_child_result_available', 'account_switch_policy', 'account_groups',
+    'managed_child_created', 'managed_child_interrupt_failed', 'managed_child_result_available', 'account_groups',
     'goal_check', 'goal_cleared', 'goal_set', 'goal_state', 'review_mark', 'review_reject', 'review_seen', 'task_archived', 'task_mode',
     'swarm_attention', 'swarm_audit_source_changed', 'swarm_completed', 'swarm_route_decision', 'swarm_tool_call', 'client_preferences', 'daemon_started',
     'device_paired', 'device_revoked', 'device_scope', 'gateway_address_request', 'gateway_sessions', 'gateway_state', 'mlx_install', 'mlx_server',
-    'overseer_level', 'overseer_session', 'overseer_turn_processed', 'pairing_closed', 'pairing_opened', 'pairing_request', 'power', 'profile', 'voice_settings']);
+    'overseer_chat_tools', 'overseer_level', 'overseer_session', 'overseer_turn_processed', 'pairing_closed', 'pairing_opened', 'pairing_request', 'power', 'profile', 'voice_settings']);
   // What was done from a phone, in the owner's words (the event names the phone as its source).
   const FROM_PHONE = { 'run.follow_up': 'Message', 'run.permission': 'Answered', 'run.interrupt': 'Stopped', 'task.create': 'Started' };
   // What Overseer and the daemon do to an agent, as one quiet line each in its chat (AC-199).
@@ -40,5 +40,19 @@
   const lines = t => (t ? String(t).split('\n').length - (String(t).endsWith('\n') ? 1 : 0) : 0);
   const host = u => { try { return new URL(u).host; } catch { return u; } };
 
-  return { LIMIT, ERROR_TITLES, SPAWN_TOOLS, QUIET, FROM_PHONE, CARD_ICON, parseInput, lines, host };
+  const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  /** "3:00 PM", "tomorrow 3:00 PM" or "Mon, Dec 14 3:00 PM": the daemon writes the same (handoff.rs reset_clock). */
+  function resetClock(ms, now = Date.now()) {
+    const d = new Date(ms), today = new Date(now);
+    const time = `${d.getHours() % 12 || 12}:${String(d.getMinutes()).padStart(2, '0')} ${d.getHours() < 12 ? 'AM' : 'PM'}`;
+    if (d.toDateString() === today.toDateString()) return time;
+
+    const tomorrow = new Date(now); tomorrow.setDate(tomorrow.getDate() + 1);
+    if (d.toDateString() === tomorrow.toDateString()) return `tomorrow ${time}`;
+
+    return `${DAYS[d.getDay()]}, ${MONTHS[d.getMonth()]} ${d.getDate()} ${time}`;
+  }
+
+  return { LIMIT, ERROR_TITLES, SPAWN_TOOLS, QUIET, FROM_PHONE, CARD_ICON, parseInput, lines, host, resetClock };
 });

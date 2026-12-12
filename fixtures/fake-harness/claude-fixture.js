@@ -1260,11 +1260,16 @@ async function mcpClient(requestTimeoutMs = 0) {
       const lines = [];
       for (const t of list) {
         let action, offer;
-        if ((t.kind === 'limit' || t.kind === 'signed_out') && t.other_accounts.length) { const o = t.other_accounts[0]; action = { action: 'continue', agent: t.id, profile: o.id }; offer = `I can continue it on ${o.name}`; }
-        else if (t.kind === 'failed' || t.kind === 'limit') { action = { action: 'retry', agent: t.id }; offer = 'I can retry it'; }
+        // Another group's account is the owner's to ask for: Overseer only says it is there.
+        const own = (t.other_accounts || []).find(o => o.own_group !== false), elsewhere = (t.other_accounts || []).find(o => o.own_group === false);
+        const said = elsewhere ? ` ${elsewhere.name} in ${elsewhere.group} can take it if you ask.` : '';
+        if ((t.kind === 'limit' || t.kind === 'signed_out') && own) { action = { action: 'continue', agent: t.id, profile: own.id }; offer = `I can continue it on ${own.name}`; }
+        else if ((t.offers || []).some(o => o.action === 'retry')) { action = { action: 'retry', agent: t.id }; offer = 'I can retry it'; }
+        // Nothing can work now: Overseer says the daemon's words and proposes nothing.
+        else if (t.kind === 'limit') { lines.push(`${t.title} ${t.reason}. ${t.none_usable ? t.none_usable.words : said.trim()}`.trim()); continue; }
         else { action = { action: 'stop', agent: t.id }; offer = 'I can stop it'; }
         const outcome = await call('propose', { actions: [action] }).catch(e => 'refused: ' + e.message);
-        lines.push(`${t.title} ${t.reason}. ${offer}${/^Done/.test(outcome) ? ', and did.' : '; say yes to go ahead.'}`);
+        lines.push(`${t.title} ${t.reason}. ${offer}${/^Done/.test(outcome) ? ', and did.' : '; say yes to go ahead.'}${own ? '' : said}`);
       }
       return lines;
     };

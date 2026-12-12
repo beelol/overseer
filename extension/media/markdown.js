@@ -11,9 +11,15 @@
   /** Renders Markdown into `target` (replacing its content). Falls back to plain text. */
   function render(target, text, { post } = {}) {
     const source = String(text || '');
+    growing.delete(target);
     if (!md || !window.DOMPurify) { target.textContent = source; return; }
     let html;
     try { html = window.DOMPurify.sanitize(md.parse(source), PURIFY); } catch { target.textContent = source; return; }
+    fill(target, html, post);
+  }
+
+  /** Puts sanitized HTML into `target` with the links, code blocks and long words as Overseer shows them. */
+  function fill(target, html, post) {
     target.innerHTML = html;
     for (const a of target.querySelectorAll('a[href]')) {
       const href = a.getAttribute('href');
@@ -24,6 +30,64 @@
     for (const pre of target.querySelectorAll('pre')) decorate(pre, post);
     shortenLong(target, post);
     for (const table of target.querySelectorAll('table')) { const wrap = ui.el('div', 'md-table'); table.replaceWith(wrap); wrap.append(table); }
+  }
+
+  // Text that only grows (a reply as it is written): target -> { links, blocks: [{ raw, nodes }] }.
+  const growing = new WeakMap();
+
+  /** The top-level blocks of a lexed text, each rendered by itself (marked joins text tokens that touch). */
+  function blocksOf(tokens) {
+    const blocks = [];
+    for (const token of tokens) {
+      const last = blocks[blocks.length - 1];
+      const joins = last && token.type === 'text' && last.tokens[last.tokens.length - 1].type === 'text';
+      if (joins) { last.tokens.push(token); last.raw += token.raw; }
+      else blocks.push({ raw: token.raw, tokens: [token] });
+    }
+    return blocks;
+  }
+
+  /** Raw HTML can reach past its own block, so a text with any is rendered whole. */
+  function hasHtml(tokens) {
+    let found = false;
+    md.walkTokens(tokens, token => { if (token.type === 'html') found = true; });
+    return found;
+  }
+
+  /**
+   * Renders a text that grows, with the same result as render(): the blocks already drawn and
+   * unchanged keep their elements, and only the changed end is parsed and drawn again.
+   */
+  function renderGrowing(target, text, { post } = {}) {
+    const source = String(text || '');
+    let tokens;
+    try { tokens = md && md.lexer && window.DOMPurify ? md.lexer(source) : undefined; } catch { tokens = undefined; }
+    if (!tokens || hasHtml(tokens)) { render(target, source, { post }); return; }
+
+    const links = JSON.stringify(tokens.links || {});
+    const blocks = blocksOf(tokens);
+    const before = growing.get(target);
+    const drawn = before && before.links === links ? before.blocks : [];
+
+    // The last block may still grow: it is always drawn again.
+    let kept = 0;
+    while (kept < drawn.length && kept < blocks.length - 1 && drawn[kept].raw === blocks[kept].raw) kept++;
+
+    try {
+      const fresh = blocks.slice(kept).map(block => {
+        const part = block.tokens.slice();
+        part.links = tokens.links;
+        const holder = document.createElement('div');
+        fill(holder, window.DOMPurify.sanitize(md.parser(part), PURIFY), post);
+        return { raw: block.raw, nodes: [...holder.childNodes] };
+      });
+
+      if (!before || !kept) target.replaceChildren();
+      else for (const block of drawn.slice(kept)) for (const node of block.nodes) node.remove();
+      for (const block of fresh) target.append(...block.nodes);
+
+      growing.set(target, { links, blocks: [...drawn.slice(0, kept), ...fresh] });
+    } catch { render(target, source, { post }); }
   }
 
   /** Long paths and other unbroken tokens in prose become a short label; the full value is the tooltip and a click copies it. */
@@ -98,5 +162,5 @@
     pre.replaceWith(card);
   }
 
-  window.OverseerMarkdown = { render };
+  window.OverseerMarkdown = { render, renderGrowing };
 })();

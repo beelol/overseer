@@ -33,7 +33,7 @@
       this.stopBtn = ui.iconButton('debug-stop', 'Stop', { action: 'interrupt', shortcut: '⌘.' }); this.stopBtn.id = 'interrupt';
       this.moreBtn = ui.iconButton('ellipsis', 'More actions', { action: 'more' }); this.moreBtn.id = 'more'; this.moreBtn.setAttribute('aria-haspopup', 'menu');
       // No "Where am I" pin (AC-66): Overseer › Jump To and ⌥⌘M go to each piece.
-      actions.append(this.stopBtn, this.reviewBtn, this.moreBtn);
+      actions.append(this.stopBtn, this.reviewBtn, this.moreBtn); this.actionsEl = actions;
       // AC-264: the Overseer view shows an agent's chat in place of home; back returns to Overseer.
       this.backBtn = ui.iconButton('arrow-left', 'Back to Overseer', { action: 'back', shortcut: '⌥⌘U' }); this.backBtn.id = 'back-to-overseer';
       if (this.opts.mode !== 'dashboard') this.backBtn.hidden = true;
@@ -69,7 +69,7 @@
       this.slash = window.OverseerSlash.create(this.prompt, { idPrefix: this.opts.idPrefix || '', harness: () => this.msg?.run.harness, runId: () => this.runId, post: m => this.post(m) });
       this.contextEl = el('span', 'meta-item context-meter'); this.contextEl.id = this.elementId('context-meter'); this.contextEl.hidden = true;
       this.why = el('div', 'composer-note'); this.why.id = 'send-why';
-      inner.append(this.permBar, this.landBar, this.queuedEl, this.noticeEl, this.tray, composer, this.why);
+      inner.append(this.permBar, this.landBar, this.queuedEl, this.noticeEl, this.tray, composer, this.why); this.bottomInner = inner;
       // The jump sits on top of the bottom area, whatever it holds (a permission, the land bar, a
       // queue), so it never covers their buttons.
       bottom.append(this.jump, inner);
@@ -95,16 +95,57 @@
         else if (e.key === 'Escape' && !e.isComposing && !e.defaultPrevented && !this.stopBtn.hidden) { e.preventDefault(); this.post({ type: 'interrupt' }); }
       });
       this.prompt.addEventListener('input', () => { this.grow(); if (this.runId) this.drafts.set(this.runId, this.prompt.value); this.renderSend(); this.opts.onState && this.opts.onState(); });
-      this.scroll.addEventListener('scroll', () => {
-        const atEnd = this.scroll.scrollTop + this.scroll.clientHeight >= this.scroll.scrollHeight - 40;
-        this.stick = atEnd; this.jump.hidden = atEnd || !this.runId;
-        this.opts.onState && this.opts.onState();
-      });
+      this.scroll.addEventListener('scroll', () => this.scrolled());
+      this.watchSize(col);
+    }
+
+    /** Whether the chat still follows the newest message after a scroll: the end pins it, only scrolling up lets go. */
+    static follows(was, at) {
+      const atEnd = at.top + at.height >= at.full - 40;
+      if (atEnd) return true;
+
+      return was && at.top >= at.lastTop;
+    }
+
+    scrolled() {
+      const top = this.scroll.scrollTop;
+      const at = { top, lastTop: this.lastTop || 0, height: this.scroll.clientHeight, full: this.scroll.scrollHeight };
+
+      this.stick = Chat.follows(this.stick, at);
+      this.lastTop = top;
+      this.jump.hidden = this.stick || !this.runId;
+      this.opts.onState && this.opts.onState();
+    }
+
+    /** The messages or the bottom bar changed size: a chat at the end stays at the end. */
+    resized() {
+      if (this.stick) this.toBottom();
+      this.lastTop = this.scroll.scrollTop;
+    }
+
+    watchSize(column) {
+      if (!window.ResizeObserver) return;
+
+      const sizes = new window.ResizeObserver(() => this.resized());
+      sizes.observe(this.scroll);
+      sizes.observe(column);
     }
 
     grow() { this.prompt.style.height = 'auto'; this.prompt.style.height = Math.min(240, this.prompt.scrollHeight) + 'px'; }
-    toBottom() { this.scroll.scrollTop = this.scroll.scrollHeight; this.jump.hidden = true; }
+    toBottom() { this.scroll.scrollTop = this.scroll.scrollHeight; this.lastTop = this.scroll.scrollTop; this.jump.hidden = true; }
     scheduleBottom() { if (!this.stick || this.queued) return; this.queued = true; requestAnimationFrame(() => { this.queued = false; if (this.stick) this.toBottom(); }); }
+
+    /** Its folder was deleted: its history only, and one line with Remove agent in place of the reply box. */
+    folderDeleted() {
+      const words = window.OverseerPlain.FOLDER_DELETED;
+      this.deleted = true; this.root.classList.add('folder-deleted');
+      this.removeBtn = el('button', 'btn sm remove-agent', words.remove); this.removeBtn.type = 'button'; this.removeBtn.id = 'remove-agent';
+      this.removeBtn.addEventListener('click', () => this.post({ type: 'removeAgent' }));
+      const bar = el('div', 'folder-deleted-bar'); bar.id = 'folder-deleted'; bar.setAttribute('role', 'status');
+      bar.append(el('span', null, words.line), this.removeBtn);
+      this.bottomInner.replaceChildren(bar);
+      this.actionsEl.replaceChildren();
+    }
 
     /** Starts showing a run (clears the previous one). */
     reset(runId) {
@@ -113,7 +154,7 @@
       this.conversation?.dispose();
       this.runId = runId; this.all = []; this.labels = new Map(); this.logBuilt = false; this.stick = true; this.restored = false; this.recallAt = undefined;
       this.slash.reset(); this.contextSeq = 0; this.commandsSeq = 0; window.OverseerContextMeter.render(this.contextEl, undefined);
-      this.conversation = new window.OverseerConversation(this.convEl, { post: m => this.post(m) });
+      this.conversation = new window.OverseerConversation(this.convEl, { post: m => this.post(m), readOnly: () => !!this.deleted });
       this.logEl.replaceChildren(); this.rawEl.hidden = true; this.details.hidden = true;
       this.prompt.value = this.drafts.get(runId) || ''; this.grow();
       this.permBar.hidden = true; this.noticeEl.textContent = '';
@@ -134,14 +175,15 @@
       // the account's own name; this computer's sign-in says so in the tooltip.
       const items = [];
       // The account it runs on, its group as a prefix once there is more than Personal (AC-318):
-      // "Work · ChatGPT A". A click opens the task's account menu: the accounts it may move to and
-      // whether Overseer may switch it (AC-315, AC-322).
+      // "Work · ChatGPT A". A click opens the agent's account picker (AC-315).
       const menu = msg.accountMenu;
       const acct = el(menu ? 'button' : 'span', 'meta-item meta-account'); acct.dataset.account = msg.profile || '';
       if (menu) { acct.type = 'button'; acct.id = this.elementId('meta-account'); acct.setAttribute('aria-haspopup', 'menu'); acct.setAttribute('aria-expanded', 'false'); acct.addEventListener('click', () => this.accountMenu(acct)); }
       const shownName = msg.profile || ui.HARNESS[run.harness] || run.harness;
       acct.append(ui.harnessMark(run.harness), el('span', 'ellipsis', menu && menu.group ? `${menu.group} · ${shownName}` : shownName));
       acct.title = `${ui.HARNESS[run.harness] || run.harness}${run.harness_version ? ' ' + run.harness_version : ''}${msg.profile ? '\nAccount: ' + (menu && menu.group ? `${menu.group} · ` : '') + msg.profile : ''}${msg.profileTip ? ` (${msg.profileTip.replace(/^./, c => c.toLowerCase())})` : ''}${menu && menu.startedOn ? '\n' + menu.startedOn : ''}`;
+      // Its open picker follows what changed: a tick, a sign-in, the account it runs on.
+      window.OverseerAccountTree?.taskMenuUpdate(menu, { owner: this, run: run.id, anchor: acct });
       items.push(acct);
       if (run.model) { const m = el('span', 'meta-item', run.model); m.title = 'Model'; items.push(m); }
       if (msg.workspace) {
@@ -168,6 +210,7 @@
       this.metaEl.replaceChildren(...items.flatMap((x, i) => (i ? [el('span', 'sep', '·'), x] : [x])), this.contextEl);
       if ((run.plain_reason || run.exit_reason) && /failed|interrupted|disconnected/.test(run.status)) this.metaEl.title = run.plain_reason || (window.OverseerPlain ? window.OverseerPlain.plain(run.exit_reason, 400) : run.exit_reason); else this.metaEl.removeAttribute('title');
 
+      if (this.removeBtn) this.removeBtn.hidden = !!msg.archived;
       this.canStop = !child && !!msg.active && !!msg.interruptSupported && !!msg.trusted;
       this.stopBtn.hidden = !this.canStop;
       const worktree = msg.workspace && msg.workspace.kind === 'worktree';
@@ -203,18 +246,19 @@
       this.opts.onState && this.opts.onState();
     }
 
-    /** The task's account menu (AC-315, AC-322): its harness's accounts, those it can't use dimmed
-     *  with why, and the groups and accounts it may use. Choosing an account moves the task there
-     *  for its next turn; that is the owner's own choice. */
+    /** The agent's account picker: the accounts this agent may use, ticked in the Accounts tree. */
     accountMenu(anchor) {
       const menu = this.msg && this.msg.accountMenu; if (!menu) return;
-      // The one accounts tree (account-tree.js), as the Accounts side bar draws it.
       const style = document.body.dataset.accountsTree === 'full' ? 'full' : 'short';
       window.OverseerAccountTree.taskMenu(anchor, menu, a => {
-        if (a.action === 'switch') this.post({ type: 'switchAccount', profileId: a.profile });
-        else if (a.action === 'enable') this.post({ type: 'accountEnabled', kind: a.kind, id: a.id, enabled: a.enabled });
-        else if (a.action === 'groups') this.post({ type: 'taskGroups', groups: a.groups, ...(a.accounts ? { accounts: a.accounts } : {}) });
-      }, { style, idPrefix: this.elementId('account') });
+        if (a.action === 'allow') this.post({ type: 'agentAccounts', kind: a.kind, id: a.id, allowed: a.allowed });
+      }, { style, idPrefix: this.elementId('account'), owner: this, run: this.runId });
+    }
+
+    /** A refused tick: the open picker says why. */
+    accountAllowed(msg) {
+      const tree = window.OverseerAccountTree;
+      if (tree.taskMenuOpen(this, msg.runId || this.runId)) tree.taskMenuResult(msg);
     }
 
     renderGoal() {
@@ -499,7 +543,7 @@
       this.root.dataset.historyMs = String(Math.round(performance.now() - t0)); this.root.dataset.historyEvents = String(events.length);
       document.body.dataset.historyMs = this.root.dataset.historyMs; document.body.dataset.historyEvents = this.root.dataset.historyEvents;
       this.restored = true;
-      if (restore && restore.stick === false && typeof restore.scrollTop === 'number') { this.stick = false; this.scroll.scrollTop = restore.scrollTop; this.jump.hidden = false; }
+      if (restore && restore.stick === false && typeof restore.scrollTop === 'number') { this.stick = false; this.scroll.scrollTop = restore.scrollTop; this.lastTop = this.scroll.scrollTop; this.jump.hidden = false; }
       else this.toBottom();
       // An unsent message comes back after a reload or restart (AC-49), unless one was typed since.
       if (restore && restore.draft && !this.prompt.value) { this.prompt.value = restore.draft; this.drafts.set(this.runId, restore.draft); this.grow(); }
@@ -512,7 +556,7 @@
     }
     events(items) { for (const x of items) this.add(x.event, x.label); }
     notice(text, info) { this.noticeEl.textContent = text || ''; this.noticeEl.classList.toggle('error', !!text && !info); }
-    raw(raw) { this.rawEl.hidden = false; this.rawEl.textContent = (raw.truncated ? `[${raw.note}]\n` : '') + raw.lines.map(l => `[${l.s}] ${l.d}`).join('\n'); this.rawEl.scrollIntoView({ block: 'start' }); }
+    raw(raw) { this.stick = false; this.rawEl.hidden = false; this.rawEl.textContent = (raw.truncated ? `[${raw.note}]\n` : '') + raw.lines.map(l => `[${l.s}] ${l.d}`).join('\n'); this.rawEl.scrollIntoView({ block: 'start' }); }
     // AC-100: the changed files are listed in the review only; the Review button says how many.
     changes(c) {
       const n = c && c.files || 0;

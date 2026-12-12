@@ -30,7 +30,7 @@ fn cmd(bin: &Path, home: &Path, args: &[&str], env: &[(&str, &str)]) -> Command 
     for key in LEAKY {
         c.env_remove(key);
     }
-    for key in ["OVERSEER_CODEX_PATH", "OVERSEER_CLAUDE_PATH", "OVERSEER_OPENCODE_PATH"] {
+    for key in ["OVERSEER_CODEX_PATH", "OVERSEER_CLAUDE_PATH", "OVERSEER_OPENCODE_PATH", "OVERSEER_ANTIGRAVITY_PATH"] {
         c.env(key, "/nonexistent/harness-disabled-in-tests");
     }
     for (k, v) in env {

@@ -4,6 +4,9 @@ const vscode = require('vscode');
 const fs = require('fs');
 const net = require('net');
 const { standaloneWindowOwner } = require('./standalone');
+const Plain = require('../media/plain-words.js');
+const { center: noticeCenter } = require('./notice-center');
+const WINDOW_FAILED = 'That window could not be arranged. Try again.';
 const KEY = 'overseer.standalone.windows';
 // The Agent view (VIEW, 'agentview') is the per-agent surface with Audit, Follow, Diffs and Chat. Popped
 // out, it is one native window for the selected Agent's Agent view (and the editors it opens); it
@@ -60,7 +63,7 @@ const pieceTitle = (role, model) => role === VIEW ? 'Agent view' : role === 'gri
 const viewTypeFor = role => role === 'overseer' ? 'overseer.center' : role === 'grid' ? 'overseer.grid' : role === CHAT ? 'overseer.agentChat' : 'overseer.review';
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 // Tool windows' pages (each a window of its own, never a slot), as the workbench restores them.
-const TOOL_VIEW_TYPES = ['overseer.pairing', 'overseer.mods', 'overseer.voicePack', 'overseer.compatibility'];
+const TOOL_VIEW_TYPES = ['overseer.pairing', 'overseer.mods', 'overseer.voicePack', 'overseer.compatibility', 'overseer.signIn'];
 
 class StandaloneWindows {
   constructor({ context, center, grid, review, model, arrangement, log, viewChanges, chrome, outputs }) {
@@ -141,9 +144,10 @@ class StandaloneWindows {
   /** A tool window (Mods, Pair a Phone, Extension compatibility, Settings): always its own native
    * window with the system window buttons, never a slot of the main window. Closing it is the way
    * out; the main window's three pieces never move. Opening it again focuses the open window.
-   * create(viewColumn) makes the tool's webview in the new window's editor group and returns it. */
-  openTool(tool, title, create) { return this.enqueue(() => this.toolWindow(tool, title, create), { propagate: true }); }
-  async toolWindow(tool, title, create) {
+   * create(viewColumn) makes the tool's webview in the new window's editor group and returns it.
+   * `size` is the window's first size; the owner's own size and place are remembered after that. */
+  openTool(tool, title, create, { size } = {}) { return this.enqueue(() => this.toolWindow(tool, title, create, size), { propagate: true }); }
+  async toolWindow(tool, title, create, size) {
     if (!/^[a-z-]+$/.test(tool)) throw new Error('Unknown Overseer tool window.');
     this.tools ||= new Map();
     const role = `tool:${tool}`, open = this.tools.get(tool);
@@ -166,10 +170,11 @@ class StandaloneWindows {
     this.tools.set(tool, panel);
     panel.onDidDispose(() => { if (this.tools.get(tool) === panel) this.tools.delete(tool); this.request('forget', { role }).catch(() => {}); this.toolClosed?.(tool); });
     // The coordinator names the window, restores its saved display and size, and remembers changes.
-    let bound = await this.request('bind', { role, title }).catch(error => ({ error }));
+    const binding = size ? { role, title, size } : { role, title };
+    let bound = await this.request('bind', binding).catch(error => ({ error }));
     for (let i = 0; i < 32 && !bound.detached; i++) {
       await new Promise(resolve => setTimeout(resolve, 250));
-      bound = await this.request('bind', { role, title }).catch(error => ({ error }));
+      bound = await this.request('bind', binding).catch(error => ({ error }));
     }
     if (!bound.detached) this.log(`standalone windows: ${title} opened in its own window, which the coordinator has not confirmed yet${bound.error ? ': ' + bound.error.message : ''}`);
     return panel;
@@ -187,8 +192,11 @@ class StandaloneWindows {
   /** Whether this editor group is a tool window's own (never one of the main window's slots). */
   toolGroup(group) {
     for (const panel of (this.tools || new Map()).values()) { try { if (panel.viewColumn === group.viewColumn) return true; } catch {} }
+    if (this.ownGroups?.has(group)) return true;
     return !!this.files?.holds(group);
   }
+  /** A second editor group of a tool window (the sign-in window's prompt): that window's own, never a slot. */
+  ownGroup(group) { (this.ownGroups ||= new WeakSet()).add(group); }
   /** Code OSS's Settings, asked for by an Overseer control: a tab of the File window, never a slot. */
   openSettingsWindow(query) {
     return this.files.openPage('workbench.action.openSettings', query === undefined ? [] : [query]);
@@ -214,7 +222,7 @@ class StandaloneWindows {
     next.then(() => { this.busy--; }, () => { this.busy--; });
     this.operation = next;
     if (propagate) return next; // Internal transactions must fail closed before changing main.
-    return next.catch(error => { this.log('standalone windows: ' + error.message + (/disposed/i.test(error.message) ? ' ' + String(error.stack || '').split('\n').slice(1, 6).join(' | ') : '')); vscode.window.showWarningMessage(`Overseer windows: ${error.message}`); });
+    return next.catch(error => { this.log('standalone windows: ' + error.message + (/disposed/i.test(error.message) ? ' ' + String(error.stack || '').split('\n').slice(1, 6).join(' | ') : '')); noticeCenter.say(/disposed/i.test(error.message) ? WINDOW_FAILED : Plain.failure(error, WINDOW_FAILED), { error: true }); });
   }
   /** The window operations queued so far, finished (failed ones included). */
   settled() { return this.operation.catch(() => {}); }
@@ -580,18 +588,20 @@ class StandaloneWindows {
   async retarget(id, { follow } = {}) {
     if (!id || !this.roles.has(VIEW) || !this.model.run(id)) return;
     const current = this.panel(VIEW);
-    if (this.agentViewRun === id) {
-      if (current && follow !== undefined) await this.review.open(id, { viewColumn: current.viewColumn, preserveFocus: true, follow });
+    if (this.agentViewRun === id && current) {
+      if (follow !== undefined) await this.review.open(id, { viewColumn: current.viewColumn, preserveFocus: true, follow });
       return;
     }
     if (this.roles.has(`agent:${id}`)) return; // That Agent has its own pinned window already.
     const group = this.roleGroup(VIEW);
-    if (!current || !group) { this.log('standalone windows: the Agent view window is still restoring; it keeps showing its Agent'); return; }
+    if (!group && this.restoring) { this.log('standalone windows: the Agent view window is still restoring; it keeps showing its Agent'); return; }
+    // The window is gone: the Agent shows in the Agent view's slot instead.
+    if (!group) { this.agentViewLost(id); return; }
     const old = this.agentViewRun;
     // The new Agent opens in the Agent view window before the old one closes, so the window never empties.
     await this.review.open(id, { viewColumn: group.viewColumn, preserveFocus: true, follow });
     this.agentViewRun = id; await this.saveAgentView();
-    if (this.review.manager.panelFor(old)?.panel === current) {
+    if (current && old !== id && this.review.manager.panelFor(old)?.panel === current) {
       this.arrangement.quiet++;
       try { current.dispose(); } finally { this.arrangement.quiet--; }
     }
@@ -600,12 +610,16 @@ class StandaloneWindows {
   /** The owner closed the Agent view window itself: its Agent comes back to the Agent view slot. */
   agentViewClosed(id) {
     if (!this.agentViewShows(id) || this.restoring) return false;
+    this.log(`standalone windows: the Agent view window closed; ${id} returns to its slot`);
+    this.agentViewLost(id);
+    return true;
+  }
+  /** The Agent view has no window any more: `id` shows in the Agent view's slot. */
+  agentViewLost(id) {
     this.roles.delete(VIEW); this.agentViewPinned = false;
     Promise.all([this.save(), this.saveAgentView()]).catch(() => {});
     this.request('forget', { role: VIEW }).catch(() => {});
-    this.log(`standalone windows: the Agent view window closed; ${id} returns to its slot`);
     setTimeout(() => { if (this.arrangement.runId === id && this.model.run(id)) this.arrangement.split(id).catch(error => this.log('standalone windows: ' + error.message)); }, 0);
-    return true;
   }
   /** Send back the Agent view: its window closes and it is in its slot, left of the grid and the chat. */
   async returnAgentView() {

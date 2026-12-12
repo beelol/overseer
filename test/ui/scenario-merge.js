@@ -43,7 +43,6 @@ const MODEL = process.env.CODEX_MODEL || 'gpt-6-luna';
       await delay(1000);
       return d.text;
     };
-    const toast = pattern => cdp.waitFor(`[...document.querySelectorAll('.notification-toast')].map(t => t.innerText).find(t => ${pattern}.test(t)) || null`, 60000).catch(() => null);
     const clearToasts = async () => { await cdp.command('Notifications: Clear All Notifications'); await delay(400); };
 
     // Two live runs; the target branch moves on under the second one.
@@ -61,7 +60,7 @@ const MODEL = process.env.CODEX_MODEL || 'gpt-6-luna';
     await clickMerge(clean.run.id);
     // AC-243: one confirmation that lists the files that land, then the merge.
     const confirmText = await dialog('Merge into main');
-    await toast('/Merged into main/');
+    await s.windowLine('/Merged into main/', 60000);
     check('clean merge: one confirmation listing the files, then merged',
       /b\.txt/.test(confirmText) && /feature from agent/.test(fs.readFileSync(path.join(repo, 'b.txt'), 'utf8')) && /Overseer merge back/.test(git(repo, 'log', '-1', '--format=%s')) && git(repo, 'status', '--porcelain') === '',
       { confirmText, log: git(repo, 'log', '--oneline', '-4') });
@@ -97,8 +96,11 @@ const MODEL = process.env.CODEX_MODEL || 'gpt-6-luna';
     const before = fingerprint(repo);
     await selectRun('merge dirty target');
     await clickMerge(dirty.run.id);
-    const blocked = await dialog('OK');
-    check('dirty target checkout: refused with an explanation, checkout untouched', /Cannot merge into main yet/.test(blocked) && /never disturbs/.test(blocked || '') && fingerprint(repo) === before, { blocked });
+    // The refusal is a card in the agent's own chat, never a dialog.
+    const dirtyChat = await s.agentView(dirty.run.id, { view: 'chat' });
+    const blocked = await dirtyChat.waitFor(`[...document.querySelectorAll('.notice-card[data-notice-kind="problem"]')].map(c => c.textContent).find(t => /Cannot merge into main yet/.test(t)) || null`, 30000).catch(() => null);
+    const dialogs = await cdp.evalWorkbench(`document.querySelectorAll('.monaco-dialog-box').length`);
+    check('dirty target checkout: refused with an explanation in its chat, no dialog, checkout untouched', /Cannot merge into main yet/.test(blocked || '') && /never disturbs/.test(blocked || '') && dialogs === 0 && fingerprint(repo) === before, { blocked, dialogs });
     await clearToasts();
     fs.writeFileSync(path.join(repo, 'README.md'), fs.readFileSync(path.join(repo, 'README.md'), 'utf8').replace('user work in progress\n', ''));
 

@@ -73,7 +73,7 @@ async fn ac128_the_phone_continues_overseers_daemon_owned_conversation() {
     assert!(full.call("overseer.session", json!({})).await["id"].is_string(), "watch-only can read");
     let refused = full.act("overseer.send", json!({"text":"must not send"})).await;
     assert_eq!(Phone::code(&refused), "watch_only");
-    for method in ["overseer.level", "overseer.auto_repos", "overseer.fresh"] {
+    for method in ["overseer.level", "overseer.chat_tools", "overseer.auto_repos", "overseer.fresh"] {
         assert_eq!(Phone::code(&full.act(method, json!({})).await), "mac_only", "{method}");
     }
 }

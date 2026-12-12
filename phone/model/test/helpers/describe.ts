@@ -17,13 +17,13 @@ function line(row: Row, c: Conversation): Line {
     case 'user': return { ...at, kind: 'user', label: row.label, text: row.text };
     case 'message': return { ...at, kind: 'message', label: row.label, ...(row.markdown ? { markdown: describeMarkdown(markdownOf(row, c)) } : { text: row.text }) };
     case 'thinking': return { ...at, kind: 'thinking', label: row.label, icon: row.icon, markdown: describeMarkdown(markdownOf(row, c)) };
-    case 'steps': return { ...at, kind: 'steps', icon: row.icon, label: row.label, summary: row.summary, failed: row.failedText, tooltip: row.tooltip };
+    case 'steps': return { ...at, kind: 'steps', icon: row.icon, label: row.label, summary: row.summary, failed: row.failedText, exited: row.exitedText, tooltip: row.tooltip };
     case 'tool': {
       const d = toolDetail(row);
       const r = row.result;
       return {
         ...at, kind: 'tool', id: row.id, name: row.name, icon: row.icon, verb: row.verb, target: row.target, code: row.code, full: row.full,
-        result: r.state === 'failed' ? `failed: ${r.text}` : r.state === 'changed' ? `${r.addedText} ${r.removedText}` : r.state,
+        result: r.state === 'failed' ? `failed: ${r.text}` : r.state === 'exited' ? `exited: ${r.text}` : r.state === 'changed' ? `${r.addedText} ${r.removedText}` : r.state,
         input: d.input, output: d.output ? { label: d.output.label, text: d.output.text } : null, outputIsError: !!d.output?.error, note: d.note,
       };
     }

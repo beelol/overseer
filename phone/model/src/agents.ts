@@ -2,7 +2,7 @@
 //
 // "Needs you" comes first, then the agents by repository,
 // newest activity first, each with its native children and their children under it. Archived
-// agents are hidden until asked for. An agent at its end that was not looked at since carries its
+// agents are hidden until asked for, then listed in an Archived group at the bottom. An agent at its end that was not looked at since carries its
 // own mark, "to review" (AC-254), counted on its repository too (AC-256). The labels, the words
 // for a status, the marks and the logos are the side bar's; the counts are extension/media/rollup.js's.
 // There is no counts line ("1 working · 2 needs you · …"): the owner removed it from every surface.
@@ -15,22 +15,19 @@
 import { harnessName, plain } from './plain.ts';
 import { childrenOf, profile as profileOf, rows as rowsOfTable, run as runOf, task as taskOf, workspace as workspaceOf } from './store.ts';
 import type { PhoneState } from './store.ts';
-import { ago, basename, continuityState, firstLine, listStatusText, PHONE_ONLY, statusText, TEXT } from './text.ts';
+import { ago, basename, continuityState, firstLine, listStatusText, PHONE_ONLY, statusText, TEXT, wantsWords } from './text.ts';
 import { isActive, record } from './types.ts';
 import type { Profile, Run, Task } from './types.ts';
 
-/**
- * A harness's existing sign-in on the Mac is named by its own account, the shortened email the
- * daemon read, or "Not signed in" (no hard-coded "Mac's default login");
- * `COMPUTER_SIGN_IN` is what it is, for an accessibility hint or a tooltip (views.js `accountTip`).
- */
+/** Every account is named by its own label, this computer's sign-in too (views.js `accountName`). */
 export const NOT_SIGNED_IN = 'Not signed in';
+/** What this computer's sign-in is, for an accessibility hint or a tooltip (views.js `accountTip`). */
 export const COMPUTER_SIGN_IN = "This computer's sign-in";
 /** This computer's own sign-in (not an account Overseer keeps in its own folder). */
 export function isComputerSignIn(p: Pick<Profile, 'is_system' | 'name'> | undefined): boolean {
   return !!p && (p.is_system || / \(existing login\)$/.test(p.name || ''));
 }
-/** The name of this computer's sign-in: its account's shortened email, or "Not signed in". */
+/** This computer's sign-in in a pick of accounts: its account's shortened email, or "Not signed in". */
 export function computerSignInName(email: unknown): string {
   return typeof email === 'string' && email ? email : NOT_SIGNED_IN;
 }
@@ -40,10 +37,9 @@ export function goalWords(state: string): string {
   return ({ working: 'Working', done: 'Done', stuck: 'Stuck', waiting_on_you: 'Waiting on you', cleared: 'Cleared', paused: 'Paused', partial: 'Partly done' } as Readonly<Record<string, string>>)[state] || 'Goal';
 }
 
-/** An account's own name: this computer's sign-in by its account ("sam…@work.example"), never "claude (existing login)". */
+/** An account's own name: the label the daemon keeps for it. */
 export function accountName(p: Profile | undefined): string {
-  if (p === undefined) return '';
-  return isComputerSignIn(p) ? computerSignInName(p.account?.email) : p.name;
+  return p === undefined ? '' : p.account?.name || p.name || '';
 }
 
 /** The account an agent runs on, in full (AC-235): "Claude Max · sam…@work.example". */
@@ -118,6 +114,7 @@ export interface AgentsOptions {
   readonly query?: string;
   /** Task ids the daemon's `search` returned for `query` (message text, files, status). */
   readonly matches?: Iterable<string>;
+  /** Adds the Archived group at the bottom of the list (the Mac's setting `overseer.sideBar.showArchived`). */
   readonly showArchived?: boolean;
   /** Rows closed by the owner, by id. */
   readonly collapsed?: ReadonlySet<string>;
@@ -127,12 +124,12 @@ export interface AgentsOptions {
    */
   readonly seen?: Readonly<Record<string, number>>;
   readonly pinned?: ReadonlyArray<string>;
-  /** Said in place of the list when the daemon cannot be reached. */
+  /** A plain sentence, said in place of the list when the daemon cannot be reached. */
   readonly error?: string;
 }
 
 export interface AgentRow {
-  /** VS Code's tree item id: section:needs, needs:<run>, repo:<path>, agent:<task>, run:<run>. */
+  /** VS Code's tree item id: section:needs, needs:<run>, repo:<path>, agent:<task>, run:<run>, section:archived. */
   readonly id: string;
   readonly kind: 'section' | 'needs' | 'repo' | 'agent' | 'child' | 'notice';
   readonly depth: number;
@@ -158,7 +155,7 @@ export interface AgentRow {
   readonly repo: string | null;
   readonly expandable: boolean;
   readonly expanded: boolean;
-  /** VS Code's context value: agent-active, agent-done-archived, agent-child, needs, repo, section-needs. */
+  /** VS Code's context value: agent-active, agent-done-archived, agent-child, needs, repo, section-needs, section-archived. */
   readonly context: string;
   readonly active: boolean;
   readonly archived: boolean;
@@ -216,7 +213,7 @@ export function needsYou(state: PhoneState, _options: Pick<AgentsOptions, 'now' 
   for (const r of listedRoots(state)) {
     if (r.status !== 'waiting_for_user') continue;
     const asks = r.attention?.kind === 'permission';
-    out.push({ run_id: r.id, rank: 0, label: asks ? t.approve : t.reply, detail: asks ? t.wantsToUse(String(r.attention?.tool || 'a tool')) : t.waitingForReply });
+    out.push({ run_id: r.id, rank: 0, label: asks ? t.approve : t.reply, detail: asks ? wantsWords(r.attention) : t.waitingForReply });
   }
   return out;
 }
@@ -262,9 +259,14 @@ export function searchLocally(state: PhoneState, query: string): ReadonlyArray<s
   }).map(t => t.id);
 }
 
-function visibleTasks(state: PhoneState, options: AgentsOptions, roots: Map<string, Run>, needs: ReadonlyArray<NeedsYou>): Task[] {
+/** The task ids a search shows: what the phone finds and what the daemon found; undefined while nothing is searched. */
+function foundTasks(state: PhoneState, options: AgentsOptions): Set<string> | undefined {
   const query = (options.query ?? '').trim();
-  const found = query ? new Set([...searchLocally(state, query), ...(options.matches ?? [])]) : undefined;
+  return query ? new Set([...searchLocally(state, query), ...(options.matches ?? [])]) : undefined;
+}
+
+function visibleTasks(state: PhoneState, options: AgentsOptions, roots: Map<string, Run>, needs: ReadonlyArray<NeedsYou>): Task[] {
+  const found = foundTasks(state, options);
   const needing = new Set(needs.map(n => runOf(state, n.run_id)?.task_id));
   const last = (t: Task): number => {
     const r = roots.get(t.id);
@@ -272,10 +274,20 @@ function visibleTasks(state: PhoneState, options: AgentsOptions, roots: Map<stri
   };
   return rowsOfTable(state.tasks)
     .filter(t => roots.has(t.id))
-    // Search looks within the list shown: active agents, or archived ones when those are shown.
-    .filter(t => (found === undefined || found.has(t.id)) && (options.showArchived ? !!t.archived_ms : !t.archived_ms))
+    // An archived agent leaves the list; the Archived group shows it when asked for.
+    .filter(t => (found === undefined || found.has(t.id)) && !t.archived_ms)
     .filter(t => (options.filter === 'active' ? isActive(roots.get(t.id)?.status) : options.filter === 'needs' ? needing.has(t.id) : true))
     .map(t => ({ t, at: last(t) })).sort((a, b) => b.at - a.at).map(x => x.t);
+}
+
+/** The Archived group's agents (views.js `archivedTasks`): the search and the filter apply, the latest archived first. */
+function archivedTasks(state: PhoneState, options: AgentsOptions, roots: Map<string, Run>): Task[] {
+  if (!options.showArchived) return [];
+  const found = foundTasks(state, options);
+  return rowsOfTable(state.tasks)
+    .filter(t => roots.has(t.id) && !!t.archived_ms && (found === undefined || found.has(t.id)))
+    .filter(t => options.filter !== 'active' || isActive(roots.get(t.id)?.status))
+    .sort((a, b) => (b.archived_ms || 0) - (a.archived_ms || 0));
 }
 
 /**
@@ -342,7 +354,7 @@ const rootRows = new WeakMap<Run, {
 function build(state: PhoneState, options: AgentsOptions, key: string): AgentRow[] {
   const t = TEXT.agents;
   if (options.error) {
-    return [{ id: 'notice:daemon', kind: 'notice', depth: 0, label: t.unavailable(options.error), description: '', tooltip: '', accessibilityLabel: t.unavailable(options.error), icon: 'warning', ...NO_MARK, ...HEADING, repo: null, expandable: false, expanded: false, context: '', active: false }];
+    return [{ id: 'notice:daemon', kind: 'notice', depth: 0, label: options.error, description: '', tooltip: '', accessibilityLabel: options.error, icon: 'warning', ...NO_MARK, ...HEADING, repo: null, expandable: false, expanded: false, context: '', active: false }];
   }
   const out: AgentRow[] = [];
   const roots = rootsOf(state);
@@ -350,7 +362,7 @@ function build(state: PhoneState, options: AgentsOptions, key: string): AgentRow
   const pinned = options.pinned ?? [];
   const query = (options.query ?? '').trim();
   const all = needsYou(state, options);
-  const needs = query || options.showArchived ? [] : options.filter === 'active' ? all.filter(n => isActive(runOf(state, n.run_id)?.status)) : all;
+  const needs = query ? [] : options.filter === 'active' ? all.filter(n => isActive(runOf(state, n.run_id)?.status)) : all;
   if (needs.length) {
     const open = !collapsed.has('section:needs');
     out.push({ id: 'section:needs', kind: 'section', depth: 0, label: t.needsYou, description: String(needs.length), tooltip: '', accessibilityLabel: t.needsYouCount(needs.length), icon: 'bell-dot', ...NO_MARK, ...HEADING, badgeTone: 'orange', repo: null, expandable: true, expanded: open, context: 'section-needs', active: false });
@@ -378,6 +390,34 @@ function build(state: PhoneState, options: AgentsOptions, key: string): AgentRow
     out.push({ id, kind: 'child', depth, label: run.title, description: listActive(run.status) ? '' : ago(run.ended_ms || run.created_ms, options.now), tooltip: `${run.title}\n${status} · ${t.nativeChild}${run.relation_confidence?.startsWith('exact') ? '' : t.inferred}`, accessibilityLabel: `${run.title}, ${status}, ${t.nativeChild}`, ...picture(run.harness), ...mark(run, options), runId: run.id, taskId: run.task_id, repo: taskOf(state, run.task_id)?.repo_root ?? null, expandable: kids.length > 0, expanded: open, context: 'agent-child', active: isActive(run.status), archived: false, pinned: false });
     if (open) for (const kid of kids) child(kid, depth + 1);
   };
+  // An agent's row with its children under it: in its repository, or in the Archived group.
+  const agent = (task: Task): void => {
+    const run = roots.get(task.id) as Run;
+    const kids = childrenOf(state, run.id);
+    const rowId = 'agent:' + task.id;
+    const expanded = kids.length > 0 && !collapsed.has(rowId);
+    const account = profileOf(state, run.profile_id);
+    const ws = workspaceOf(state, run.workspace_id);
+    const going = listActive(run.status);
+    const age = going ? '' : ago(run.ended_ms || run.created_ms, options.now);
+    const cached = rootRows.get(run);
+    if (cached && cached.task === task && cached.account === account && cached.workspace === ws && cached.key === key && cached.age === age && cached.row.toReview === unreviewed(run, options.seen, options.now) && cached.hasChildren === (kids.length > 0)) {
+      out.push(cached.row);
+    } else {
+      const status = listStatusText(run.status);
+      const isPinned = pinned.includes(run.id);
+      const marked = mark(run, options);
+      const harness = harnessName(run.harness);
+      const goal = run.goal;
+      const goalState = goal && goalWords(goal.state);
+      const tooltip = [task.title, `${status}${run.exit_reason && !going ? ` — ${plain(run.exit_reason, 200)}` : ''}`, goal && `Goal · ${goalState}: ${goal.condition}${goal.reason ? ` — ${goal.reason}` : ''}`, [harness, withGroup(state, task, accountLabel(account)), run.model].filter(Boolean).join(' · '), state.accountGroups.length > 1 ? startedOn(task) : '', ws ? `${ws.kind === 'current' ? t.currentCheckout : ws.branch} · ${basename(task.repo_root)}` : ''].filter(Boolean).join('\n');
+      // The ✦ badge marks it; the accessible name says "to review" too.
+      const row: AgentRow = { id: rowId, kind: 'agent', depth: 1, label: task.title, description: [goalState && `Goal: ${goalState}`, age, withGroup(state, task, accountBrief(account))].filter(Boolean).join(' · '), tooltip, accessibilityLabel: `${task.title}, ${status}${goalState ? `, goal ${goalState}` : ''}${!going && marked.toReview ? t.toReview : ''}, ${harness}${account ? ', ' + accountLabel(account) : ''}`, ...picture(run.harness), ...marked, runId: run.id, taskId: task.id, repo: task.repo_root, expandable: kids.length > 0, expanded, context: `agent-${going ? 'active' : 'done'}${task.archived_ms ? '-archived' : ''}${isPinned ? '-pinned' : ''}`, active: going, archived: !!task.archived_ms, pinned: isPinned };
+      rootRows.set(run, { task, account, workspace: ws, key, age, hasChildren: kids.length > 0, row });
+      out.push(row);
+    }
+    if (expanded) for (const kid of kids) child(kid, 2);
+  };
   const byRepo = new Map<string, Task[]>();
   for (const x of tasks) {
     const list = byRepo.get(x.repo_root);
@@ -397,33 +437,14 @@ function build(state: PhoneState, options: AgentsOptions, key: string): AgentRow
     const tooltip = [repo, active && t.repoWorking(active), toReview && t.repoDoneToReview(toReview), failed && t.repoFailedToReview(failed)].filter(Boolean).join('\n');
     out.push({ id, kind: 'repo', depth: 0, label: basename(repo), description, tooltip, accessibilityLabel: t.repoLabel(basename(repo), mine.length, active, toReview, failed), icon: 'repo', ...NO_MARK, ...HEADING, repo, expandable: true, expanded: open, context: 'repo', active: active > 0 });
     if (!open) continue;
-    for (const task of mine) {
-      const run = roots.get(task.id) as Run;
-      const kids = childrenOf(state, run.id);
-      const rowId = 'agent:' + task.id;
-      const expanded = kids.length > 0 && !collapsed.has(rowId);
-      const account = profileOf(state, run.profile_id);
-      const ws = workspaceOf(state, run.workspace_id);
-      const going = listActive(run.status);
-      const age = going ? '' : ago(run.ended_ms || run.created_ms, options.now);
-      const cached = rootRows.get(run);
-      if (cached && cached.task === task && cached.account === account && cached.workspace === ws && cached.key === key && cached.age === age && cached.row.toReview === unreviewed(run, options.seen, options.now) && cached.hasChildren === (kids.length > 0)) {
-        out.push(cached.row);
-      } else {
-        const status = listStatusText(run.status);
-        const isPinned = pinned.includes(run.id);
-        const marked = mark(run, options);
-        const harness = harnessName(run.harness);
-        const goal = run.goal;
-        const goalState = goal && goalWords(goal.state);
-        const tooltip = [task.title, `${status}${run.exit_reason && !going ? ` — ${plain(run.exit_reason, 200)}` : ''}`, goal && `Goal · ${goalState}: ${goal.condition}${goal.reason ? ` — ${goal.reason}` : ''}`, [harness, withGroup(state, task, accountLabel(account)), run.model].filter(Boolean).join(' · '), state.accountGroups.length > 1 ? startedOn(task) : '', ws ? `${ws.kind === 'current' ? t.currentCheckout : ws.branch} · ${basename(task.repo_root)}` : ''].filter(Boolean).join('\n');
-        // The ✦ badge marks it; the accessible name says "to review" too.
-        const row: AgentRow = { id: rowId, kind: 'agent', depth: 1, label: task.title, description: [goalState && `Goal: ${goalState}`, age, withGroup(state, task, accountBrief(account))].filter(Boolean).join(' · '), tooltip, accessibilityLabel: `${task.title}, ${status}${goalState ? `, goal ${goalState}` : ''}${!going && marked.toReview ? t.toReview : ''}, ${harness}${account ? ', ' + accountLabel(account) : ''}`, ...picture(run.harness), ...marked, runId: run.id, taskId: task.id, repo, expandable: kids.length > 0, expanded, context: `agent-${going ? 'active' : 'done'}${task.archived_ms ? '-archived' : ''}${isPinned ? '-pinned' : ''}`, active: going, archived: !!task.archived_ms, pinned: isPinned };
-        rootRows.set(run, { task, account, workspace: ws, key, age, hasChildren: kids.length > 0, row });
-        out.push(row);
-      }
-      if (expanded) for (const kid of kids) child(kid, 2);
-    }
+    for (const task of mine) agent(task);
+  }
+  // At the bottom, when asked for: the archived agents.
+  const archived = archivedTasks(state, options, roots);
+  if (archived.length) {
+    const open = !collapsed.has('section:archived');
+    out.push({ id: 'section:archived', kind: 'section', depth: 0, label: t.archived, description: String(archived.length), tooltip: '', accessibilityLabel: t.archivedCount(archived.length), icon: 'archive', ...NO_MARK, ...HEADING, repo: null, expandable: true, expanded: open, context: 'section-archived', active: false });
+    if (open) for (const task of archived) agent(task);
   }
   return out;
 }
@@ -432,7 +453,6 @@ function build(state: PhoneState, options: AgentsOptions, key: string): AgentRow
 export function emptyText(state: PhoneState, options: AgentsOptions): string | null {
   if (agentRows(state, options).length) return null;
   if ((options.query ?? '').trim()) return PHONE_ONLY.noMatches;
-  if (options.showArchived) return PHONE_ONLY.noArchived;
   if (options.filter === 'active') return PHONE_ONLY.noActive;
   if (options.filter === 'needs') return PHONE_ONLY.nothingNeedsYou;
   return TEXT.agents.empty;

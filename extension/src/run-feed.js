@@ -11,10 +11,10 @@ const { center: noticeCenter } = require('./notice-center');
 const PROVIDER_SHORT = { openai: 'ChatGPT', anthropic: 'Claude', local: 'OpenCode' };
 
 /**
- * The task's account line and menu (AC-318, AC-322, AC-326): the account it started on and the one
- * it runs on now, its group as a prefix once there is more than Personal; its allowed groups and
- * accounts (every account, across harnesses: Overseer may move it across them inside the set), and
- * whether Overseer may switch it.
+ * The agent's account line and picker (AC-318): the account it started on and the one it runs on
+ * now, its group as a prefix once there is more than Personal, every group and account (across
+ * harnesses) with why it can't be used when it can't, and `allowed`, the accounts ticked for this
+ * agent (null: every account).
  */
 function accountMenuFor(model, runId) {
   const run = model.run?.(runId);
@@ -37,9 +37,11 @@ function accountMenuFor(model, runId) {
     nowTip: accountTip(profile),
     // The permission mode it runs in, Overseer's, the same on every harness (AC-328).
     mode: run.permission_mode?.label || '',
-    startGroup: started?.group_id, active: ['queued', 'starting', 'running'].includes(run.status), taskGroups: task.account_switch?.groups || null, taskAccounts: task.account_switch?.accounts || null,
+    active: ['queued', 'starting', 'running'].includes(run.status),
+    allowed: Array.isArray(task.allowed_accounts) ? task.allowed_accounts : null,
     groups: groups.map(g => ({ id: g.id, name: g.name, enabled: g.enabled })),
-    accounts: (model.accounts || []).filter(a => a.id !== 'local-ollama-codex').map(a => { const why = accountBlock(model, a); return { id: a.id, name: nameOf(a), short: a.name, account: a.account, tip: accountTip(a), group_id: a.group_id, group: a.group, provider: a.provider, enabled: a.enabled !== false, usable: !why, why, current: a.id === profile.id, started: a.id === started?.profile_id, harnesses: a.harnesses || [] }; }) };
+    accounts: (model.accounts || []).filter(a => a.id !== 'local-ollama-codex').map(a => { const why = accountBlock(model, a); return { id: a.id, name: nameOf(a), short: a.name, account: a.account, tip: accountTip(a), group_id: a.group_id, group: a.group, provider: a.provider, enabled: a.enabled !== false, usable: !why, why, current: a.id === profile.id, harnesses: a.harnesses || [],
+      signedIn: model.profileStatus?.get?.(a.id)?.logged_in === true, usage: model.accountUsage?.get?.(a.id) || null }; }) };
 }
 
 /** The group the account is in, from the accounts the daemon lists. */
@@ -48,10 +50,9 @@ function ownGroup(model, profileId) {
 }
 
 /**
- * Why an account can't be switched to now, in the Accounts view's words, or '': its group or its
- * own switch is off, its harness is not installed, or it is signed out (review:
- * "Switch to" offered OpenCode's default login, which was not installed). An account whose status
- * has not been read yet is not refused for it.
+ * Why an account can't be used now, in the Accounts view's words, or '': its group or its own
+ * switch is off, its harness is not installed, or it is signed out. An account whose status has
+ * not been read yet is not refused for it.
  */
 function accountBlock(model, a) {
   if (a.usable === false) return a.unusable_reason || 'off';

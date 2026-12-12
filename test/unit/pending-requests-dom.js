@@ -9,8 +9,7 @@ const root = path.resolve(__dirname, '../..');
 const dom = new JSDOM('<main id="host"></main>', { runScripts: 'outside-only' });
 try {
   const { window } = dom;
-  window.eval(fs.readFileSync(path.join(root, 'extension/media/ui.js'), 'utf8'));
-  window.eval(fs.readFileSync(path.join(root, 'extension/media/pending-requests.js'), 'utf8'));
+  for (const name of ['ui.js', 'notice-model.js', 'plain-words.js', 'pending-requests.js']) window.eval(fs.readFileSync(path.join(root, 'extension/media', name), 'utf8'));
   const posted = [];
   const requests = new window.OverseerNativeRequests(
     window.document.getElementById('host'),
@@ -76,7 +75,8 @@ try {
   }]);
   const unsupportedText = window.document.getElementById('host').textContent;
   assert.match(unsupportedText, /cannot be answered in Overseer yet/i);
-  assert.match(unsupportedText, /update Overseer or continue this step in the harness directly/i);
+  assert.match(unsupportedText, /Update Overseer, or answer this step in Claude Code itself/);
+  assert.doesNotMatch(unsupportedText, /harness|native/i, 'the tool by its name, no internal words');
   assert.doesNotMatch(unsupportedText, /choose explicitly/i);
   assert.equal(window.document.querySelectorAll('button[data-native-choice]').length, 0);
   assert.deepEqual(posted, []);

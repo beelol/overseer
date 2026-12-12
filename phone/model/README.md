@@ -223,10 +223,10 @@ The clock is set, so "7m" and "to review" are the same on both sides.
 | Nine agents as the list opens (the rollup, Needs you, two repositories with what is to review, a child with a child) | 15 | 0 |
 | Some agents reviewed, two pinned, two rows closed | 10 | 0 |
 | Needs you closed | 14 | 0 |
-| Archived agents | 2 | 0 |
-| 11 searches, each in the list and in the archive, with what the daemon's `search` found | 43 | 0 |
+| Archived agents, in the Archived group at the bottom | 16 | 0 |
+| 11 searches, each without and with the Archived group, with what the daemon's `search` found | 78 | 0 |
 | The daemon cannot be reached | 1 | 0 |
-| Every moment of every recording, the list and the archive (186 lists) | 402 | 0 |
+| Every moment of every recording, without and with the Archived group (186 lists) | 610 | 0 |
 | Every status (VS Code's, Continuity's, one never heard of), just ended, reviewed, and ended over a week ago | 39 | 0 |
 
 The agents that need the owner, their order and their reasons are compared too (3 cases, 0
@@ -267,7 +267,7 @@ compared in Changes only.
 | What | Compared | Differences |
 | --- | --- | --- |
 | The changed files of the recording, as VS Code's tree lists them | 2 lists, 17 rows | 0 |
-| Changed files made for the test: folders in folders, a search, folders closed, conflicts | 7 lists, 63 rows | 0 |
+| Changed files made for the test: folders in folders, the filter (a name before a folder, every word, a path), folders closed, conflicts | 20 lists, 140 rows | 0 |
 | The letter of every status | 9 | 0 |
 | The comparison choices, with the items of the real picker | 6 | 0 |
 | The keys of hunks, with the daemon's and with `hunkHash` | 10 | 0 |

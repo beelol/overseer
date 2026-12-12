@@ -53,7 +53,9 @@ class MergeDialog {
     this.panel = panel;
     return new Promise(resolve => {
       let done = false;
-      const end = answer => { if (done) return; done = true; this.finish = undefined; resolve(answer); if (this.panel === panel) { this.panel = undefined; panel.dispose(); } };
+      // What the commit-message ask waits on: ended with the dialog.
+      const waits = new Set();
+      const end = answer => { if (done) return; done = true; for (const stop of [...waits]) stop(); this.finish = undefined; resolve(answer); if (this.panel === panel) { this.panel = undefined; panel.dispose(); } };
       this.finish = end;
       panel.onDidDispose(() => { if (this.panel === panel) this.panel = undefined; end(undefined); });
       panel.webview.onDidReceiveMessage(async m => {
@@ -67,33 +69,58 @@ class MergeDialog {
           end({ message, strategy });
         } else if (m?.type === 'ask') {
           try {
-            const written = await this.askAgent(spec);
+            const written = await this.askAgent(spec, { closed: () => done, waits });
             if (!done) panel.webview.postMessage({ type: 'asked', message: written?.message || '', source: written?.source || 'agent' });
           } catch (error) {
             this.log?.('merge message: ' + error.message);
-            if (!done) panel.webview.postMessage({ type: 'asked', error: error.message });
+            if (!done) panel.webview.postMessage({ type: 'asked', error: require('../media/plain-words.js').failure(error, 'The agent did not write a message. Edit the proposed one instead.') });
           }
         }
       });
     });
   }
 
-  /** One short turn to the agent; waits for it to finish, then reads its reply. */
-  async askAgent(spec) {
+  /** One short turn to the agent; waits for it to finish, then reads its reply. Nothing once the dialog closed. */
+  async askAgent(spec, { closed = () => false, waits } = {}) {
     const asked = await this.client.request('workspace.merge_message_ask', { workspace_id: spec.workspaceId });
     const runId = asked.run_id || spec.runId;
-    const deadline = Date.now() + 180000;
-    await new Promise(r => setTimeout(r, 500));
-    for (;;) {
-      await this.model.refresh?.();
-      const run = this.model.run?.(runId);
-      if (run && !ACTIVE.has(run.status)) break;
-      if (Date.now() > deadline) throw new Error('The agent did not answer within three minutes. Edit the proposed message instead.');
-      await new Promise(r => setTimeout(r, 700));
-    }
+
+    await this.pause(500, waits);
+    if (closed()) return undefined;
+    await this.model.refresh?.();
+
+    const answered = await this.turnOver(runId, 180000, waits);
+    if (closed()) return undefined;
+    if (!answered) throw new Error('The agent did not answer within three minutes. Edit the proposed message instead.');
+
     const reply = await this.client.request('workspace.merge_message', { workspace_id: spec.workspaceId, after_seq: asked.after_seq });
     if (reply.source !== 'agent') throw new Error('The agent did not reply with a message. The proposed one is kept.');
     return reply;
+  }
+
+  /** Waits `ms`, or until the dialog closes. */
+  pause(ms, waits) {
+    return new Promise(resolve => {
+      const stop = () => { clearTimeout(timer); waits?.delete(stop); resolve(); };
+      const timer = setTimeout(stop, ms);
+      waits?.add(stop);
+    });
+  }
+
+  /** True once the agent's turn is over (its status event reloads the model); false after `ms` or when the dialog closes. */
+  turnOver(runId, ms, waits) {
+    const over = () => { const run = this.model.run?.(runId); return !!run && !ACTIVE.has(run.status); };
+    if (over()) return Promise.resolve(true);
+
+    return new Promise(resolve => {
+      let subscription, timer;
+      const finish = value => { subscription?.dispose?.(); clearTimeout(timer); waits?.delete(stop); resolve(value); };
+      const stop = () => finish(false);
+
+      subscription = this.model.onDidChange?.(() => { if (over()) finish(true); });
+      timer = setTimeout(stop, ms);
+      waits?.add(stop);
+    });
   }
 
   close() { if (this.finish) this.finish(undefined); }

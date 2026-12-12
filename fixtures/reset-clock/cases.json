@@ -1,0 +1,14 @@
+{
+  "about": "A reset time as the limit card and Overseer's chat both write it. Times are local wall-clock [year, month, day, hour, minute].",
+  "cases": [
+    { "now": [2026, 12, 9, 9, 0], "at": [2026, 12, 9, 10, 0], "says": "10:00 AM" },
+    { "now": [2026, 12, 9, 9, 0], "at": [2026, 12, 9, 15, 5], "says": "3:05 PM" },
+    { "now": [2026, 12, 9, 9, 0], "at": [2026, 12, 9, 12, 0], "says": "12:00 PM" },
+    { "now": [2026, 12, 9, 0, 1], "at": [2026, 12, 9, 0, 30], "says": "12:30 AM" },
+    { "now": [2026, 12, 9, 23, 30], "at": [2026, 12, 10, 0, 15], "says": "tomorrow 12:15 AM" },
+    { "now": [2026, 12, 31, 20, 0], "at": [2027, 1, 1, 8, 0], "says": "tomorrow 8:00 AM" },
+    { "now": [2026, 12, 9, 9, 0], "at": [2026, 12, 14, 10, 0], "says": "Mon, Dec 14 10:00 AM" },
+    { "now": [2026, 12, 9, 9, 0], "at": [2027, 1, 3, 23, 59], "says": "Sun, Jan 3 11:59 PM" },
+    { "now": [2026, 12, 9, 9, 0], "at": [2026, 12, 8, 10, 0], "says": "Tue, Dec 8 10:00 AM" }
+  ]
+}

@@ -6,7 +6,7 @@ let homeState;
 let saved={gridQuery:{page:1,sort:'name',search:'Navigation',status:'all'}};
 w.acquireVsCodeApi=()=>({getState:()=>saved,setState:value=>{saved={...value}},postMessage(){}});
 w.OverseerChat=class{constructor(){this.prompt=w.document.createElement('textarea')}state(){return{}}};
-w.OverseerComposer={create:()=>({open(){},onState(){},startWith(){}})};
+w.OverseerComposer={create:()=>({open(){},onState(){}})};
 w.OverseerHome={create:(_host,options)=>{homeState=options.getState;return{current:{},state(){assert(Array.isArray(homeState().attention),'Home receives a defined state while the grid waits')}}}};
 for(const file of ['ui.js','agent-grid-state.js','agent-grid.js','dashboard.js'])w.eval(fs.readFileSync(path.join(__dirname,'../../extension/media',file),'utf8'));
 const send=state=>w.dispatchEvent(new w.MessageEvent('message',{data:{type:'state',state}}));

@@ -7,6 +7,7 @@ const Rollup = require('../media/rollup.js');
 const Plain = require('../media/plain-words.js');
 const Goal = require('../media/goal-text.js');
 const GroupWords = require('../media/account-groups-text.js');
+const ToolInstall = require('./harness-alerts');
 const OneThread = require('./shared/one-thread');
 
 const STATUS_ICON = {
@@ -76,17 +77,43 @@ class Model {
     this.hidden = new Set();
     this.emitter = new vscode.EventEmitter();
     this.onDidChange = this.emitter.event;
+    // A change told from outside a load (a sign-in, a mark) makes the next load tell again.
+    this.onDidChange(() => { if (!this.announcing) this.announced = undefined; });
     this.profileStatus = new Map();
+    // Accounts whose sign-in is open now (the Accounts view says "Signing in…").
+    this.signingIn = new Set();
     this.swarms = [];
     this.swarmFetchMs = 0;
     // Repositories added to Overseer's projects (repo.add: the composer's repository chip or
     // Overseer chat's add_repo), shown as project folders before they have an agent.
     this.addedRepos = [];
   }
-  async refresh(forceSwarm = false) {
+  /** One `state` request at a time: calls made while it runs share the one after it. */
+  refresh(forceSwarm = false) {
+    if (!this.loading) return this.startLoad(forceSwarm);
+
+    this.queuedSwarm ||= forceSwarm;
+    this.queued ||= this.loading.then(() => this.startLoad(this.queuedSwarm));
+    return this.queued;
+  }
+  startLoad(forceSwarm) {
+    this.queued = undefined;
+    this.queuedSwarm = false;
+
+    const load = this.load(forceSwarm);
+    this.loading = load;
+
+    const finished = () => { if (this.loading === load) this.loading = undefined; };
+    load.then(finished, finished);
+    return load;
+  }
+  async load(forceSwarm) {
+    const before = [this.loaded, this.error];
+    let received;
     try {
       const [all, added] = await Promise.all([this.client.request('state', { include_hidden: true }),
         this.client.request('repo.added', {}).then(r => r, () => undefined)]);
+      received = JSON.stringify({ ...all, cursor: undefined });
       this.all = all; for (const p of this.all.profiles || []) p.name = accountName(p);
       if (added) this.addedRepos = (Array.isArray(added.repos) ? added.repos : []).filter(r => typeof r?.path === 'string' && r.path);
       this.state = this.visible(this.all); this.loaded = true; this.error = undefined;
@@ -105,7 +132,7 @@ class Model {
           const previous = new Map(this.swarms.map(run => [run.id, run]));
           let page, listError;
           try { page = await this.client.request('swarm.list', { limit: 20 }); }
-          catch (error) { page = { runs: [] }; listError = error.message; }
+          catch (error) { page = { runs: [] }; listError = Plain.failure(error, 'The swarms could not be listed.'); }
           const instances = new Map((page.runs || []).map(run => [run.id, run]));
           // Resolve active memberships and the one explicitly inspected instance
           // outside recent summaries. Stalled work can have no active processes.
@@ -122,7 +149,7 @@ class Model {
             } catch (error) {
               // Keep a real last-known name when available; otherwise show the actual ID.
               // Never claim an invented current status or hide its still-active actors.
-              instances.set(id, { ...previous.get(id), id, unavailable: true, lookupError: Plain.plain(error.message, 300) });
+              instances.set(id, { ...previous.get(id), id, unavailable: true, lookupError: Plain.failure(error, 'Its details could not be read.') });
             }
           }));
           // A newer explicit selection can finish while this older refresh is
@@ -135,7 +162,7 @@ class Model {
           this.swarms = [...instances.values()];
           this.swarmError = listError || this.swarms.find(run => run.unavailable)?.lookupError;
         } catch (error) {
-          this.swarmError = error.message;
+          this.swarmError = Plain.failure(error, 'The swarms could not be listed.');
         }
         this.swarmFetchMs = Date.now();
       } else if (membersChanged && !this.swarmTimer) {
@@ -146,8 +173,22 @@ class Model {
         this.swarmTimer.unref?.();
       }
     }
-    catch (error) { this.error = error.message; }
-    this.emitter.fire();
+    catch (error) { this.client.log?.('agents list: ' + error.message); this.error = Plain.failure(error, 'Overseer could not load its agents. Reload the list to try again.'); }
+    this.announce(before, received);
+  }
+  /** Tells the listeners, unless this load read exactly what they were last told. */
+  announce(before, received) {
+    // Relative times on rows move in 30-second steps.
+    const step = Math.floor(Date.now() / 30000);
+    const shown = received === undefined ? undefined
+      : JSON.stringify([step, received, this.addedRepos, this.swarms, this.swarmError]);
+    const same = shown !== undefined && shown === this.announced
+      && before[0] === this.loaded && before[1] === this.error;
+    if (same) return;
+
+    this.announcing = true;
+    try { this.emitter.fire(); } finally { this.announcing = false; }
+    this.announced = shown;
   }
   // Coalesces bursts without starving: a steady stream of events still refreshes every 120 ms.
   scheduleRefresh() { if (!this.timer) this.timer = setTimeout(() => { this.timer = undefined; this.refresh(); }, 120); }
@@ -522,7 +563,7 @@ class AgentsProvider {
   rows(node) {
     const m = this.model;
     if (!node) {
-      if (m.error) return [{ item: Object.assign(new vscode.TreeItem(`Daemon unavailable: ${m.error}`), { iconPath: new vscode.ThemeIcon('warning') }) }];
+      if (m.error) return [{ item: Object.assign(new vscode.TreeItem(m.error), { iconPath: new vscode.ThemeIcon('warning') }) }];
       const out = [];
       const plain = !this.filter && this.statusFilter === 'all';
       const needs = plain ? (this.handlers.attention?.() || []) : [];
@@ -983,6 +1024,8 @@ class AgentsProvider {
 }
 
 const SHORT = { openai: 'ChatGPT', anthropic: 'Claude', local: 'OpenCode' };
+/** An account whose sign-in is open, on its row in the Accounts view. */
+const SIGNING_IN = 'Signing in…';
 
 class AccountsProvider {
   constructor(model, extensionUri) {
@@ -1010,6 +1053,7 @@ class AccountsProvider {
     const row = node => {
       const { label, description, tooltip, contextValue, iconPath, accessibilityInformation, collapsibleState, id, checkboxState } = node.item;
       return { id, label, description, tooltip: tooltip?.value ?? tooltip, contextValue, iconPath, accessibilityInformation, collapsibleState, checkbox: checkboxState?.state,
+        plan: node.plan, email: node.email, usage: node.usage,
         profile: node.profile && { id: node.profile.id, name: node.profile.name, harness: node.profile.harness, is_system: node.profile.is_system } };
     };
     try { return JSON.stringify(this.getChildren().map(node => [row(node), this.getChildren(node).map(child => [row(child), this.getChildren(child).map(row)])])); } catch { return undefined; }
@@ -1036,7 +1080,7 @@ class AccountsProvider {
    */
   getChildren(node) {
     const accounts = this.model.accounts || this.model.state.profiles.map(p => ({ id: p.id, name: p.name, provider: { codex: 'openai', claude: 'anthropic', opencode: 'local', antigravity: 'antigravity' }[p.harness], kind: p.is_system ? 'follows-app' : 'fixed', harnesses: [p.harness] }));
-    const providers = this.model.providers || [{ id: 'openai', label: 'OpenAI / ChatGPT', available: true }, { id: 'anthropic', label: 'Anthropic / Claude', available: true }, { id: 'local', label: 'OpenCode (local models)', available: true }];
+    const providers = this.model.providers;
     const style = this.treeStyle();
     const groups = this.groups();
     // Which rows, in which order, under which group: the shared tree, which every select drawn
@@ -1080,14 +1124,13 @@ class AccountsProvider {
         return { item, group: g, rows: row.children };
       }
       if (row.kind === 'provider') {
-        // Providers without an account login (Devin) are listed in Add Account, not here; added
-        // accounts stay discoverable when their harness is missing (their status explains it).
+        // Added accounts stay discoverable when their harness is missing (their status explains it).
         const pr = row.provider, g = row.group;
         const item = new vscode.TreeItem(row.label, row.expanded ? vscode.TreeItemCollapsibleState.Expanded : vscode.TreeItemCollapsibleState.None);
         item.id = row.id;
         item.iconPath = new vscode.ThemeIcon(row.icon);
         item.description = row.description;
-        item.tooltip = pr.available ? `${pr.label}${groups.length > 1 ? ' in ' + g.name : ''}\nAccount login only; no API keys.` : Plain.plain(pr.why, 200);
+        item.tooltip = pr.available ? `${pr.label}${groups.length > 1 ? ' in ' + g.name : ''}` : Plain.plain(pr.why, 200);
         // The short tree adds accounts from its one "Add account" row; the full tree from each provider.
         item.contextValue = pr.available && pr.id !== 'local' && style === 'full' ? 'provider' : 'provider-unavailable';
         return { item, provider: pr, inGroup: g, rows: row.children };
@@ -1119,6 +1162,7 @@ class AccountsProvider {
       if (it.command) row.command = it.command.command;
       const actions = [], menu = [];
       if (n.account) {
+        if (n.retryInstall) actions.push({ id: 'overseer.retryToolInstall', icon: 'refresh', label: ToolInstall.TRY_AGAIN });
         if (/^profile-.*-signedout-on$/.test(c)) actions.push({ id: 'overseer.signIn', icon: 'sign-in', label: 'Sign In' });
         if (/^profile-/.test(c)) menu.push({ id: 'overseer.signIn', label: 'Sign In…' });
         if (/^profile-/.test(c)) menu.push({ id: 'overseer.renameProfile', label: 'Rename Account…' });
@@ -1160,12 +1204,17 @@ class AccountsProvider {
       const own = a.enabled === false, waits = a.needs_group;
       const onOff = own ? '-off' : '-on';
       let detail = 'status not checked';
+      // Its tool is being installed, or could not be (Try again on the row).
+      const install = ToolInstall.row(st, Plain.harness(st?.install?.tool || p.harness));
       if (st) {
-        if (!st.installed) detail = st.installing ? 'installing' : 'not installed'; // the Agent menu's words for it too (B9)
+        if (!st.installed) detail = install ? install.text : 'not installed'; // the Agent menu's words for it too (B9)
         // The plan and the email say which account it is (AC-235): they are the row's own chip and
         // gray email, so the words here are only what they can't say.
         else detail = ''; // signed out or not yet read: its email's place says Not signed in
       }
+      // Its sign-in is open: the row says so until its own status says it is signed in.
+      const signingIn = !!this.model.signingIn?.has(a.id) && !st?.logged_in;
+      if (signingIn) detail = SIGNING_IN;
       // Local models run through Ollama on this machine: there is no account to sign in to (AC-95).
       if (a.id === 'local-ollama') {
         item.description = 'no account needed';
@@ -1184,17 +1233,27 @@ class AccountsProvider {
       item.tooltip = new vscode.MarkdownString(`**${a.name}** — ${node.provider.label}${(p.account || a.account)?.email ? `\n\n${(p.account || a.account).label}` : ''}\n\n${a.kind === 'follows-app' ? `${COMPUTER_SIGN_IN}: it follows ${a.follows}. It changes when that app switches accounts; Overseer never signs it out.` : `Fixed account with its own credential folder: \`${p.home || ''}\`. The desktop app switching accounts does not change it.`}\n\nUsable by: ${(a.harnesses || []).map(h => HARNESS_NAME[h] || h).join(', ')}${a.last_used_ms ? `\n\nLast used ${new Date(a.last_used_ms).toLocaleString()}` : ''}\n\n${usage?.reported ? `Usage (${usage.source}): ${(usage.windows || []).map(w => `${w.label} ${Math.round(w.used * 100)}%${w.resets_at_ms ? `, resets ${new Date(w.resets_at_ms).toLocaleString()}` : ''}`).join('; ')}` : 'Usage: not reported by this harness yet'}`);
       // The sign-in state picks the menu: Sign In for a signed-out account, Sign Out only for a signed-in one.
       item.contextValue = `${a.kind === 'follows-app' ? 'profile-system' : 'profile-isolated'}-${st?.logged_in ? 'signedin' : 'signedout'}${onOff}`;
+      if (install) item.tooltip.appendMarkdown(`\n\n${install.tip}`);
       // An account that is off, or whose group is off, can't be used (AC-313, AC-324): it says so,
       // and its logo dims. Off means no background reads either, so its status is not shown.
       // Off, or in a group that is off (AC-313, AC-324): its own checkbox, or its group's, says so,
       // and it dims; the tooltip says why. An account that is off is never read, so no status shows.
-      if (row.off) { item.description = own ? '' : GroupWords.accountDescription(item.description, row); item.iconPath = new vscode.ThemeIcon('circle-slash', new vscode.ThemeColor('disabledForeground')); item.tooltip.appendMarkdown(`\n\n${row.off === 'off' ? 'Turned off' : row.off}: it can't be used now.`); }
+      if (row.off) { item.description = own ? '' : GroupWords.accountDescription(st ? item.description : '', row); item.iconPath = new vscode.ThemeIcon('circle-slash', new vscode.ThemeColor('disabledForeground')); item.accessibilityInformation = { label: `${a.name}, ${row.off === 'off' ? 'turned off' : row.off}` }; item.tooltip.appendMarkdown(`\n\n${row.off === 'off' ? 'Turned off' : row.off}: it can't be used now.`); }
       if (waits) { item.description = `${item.description} · pick its group`; item.iconPath = new vscode.ThemeIcon('warning', new vscode.ThemeColor('list.warningForeground')); item.tooltip.appendMarkdown(`\n\n${waits}`); }
       else if ((a.duplicates || []).length) item.tooltip.appendMarkdown('\n\nThe same account is also listed as ' + a.duplicates.map(id => accounts.find(x => x.id === id)?.name || id).join(', ') + '.');
       // A signed-in account that is on shows its usage, or that its harness reported none; one that is off is never read.
-      const shown = st?.logged_in && !row.off ? { usage: usage?.reported ? usage : { reported: false } } : {};
-      return { item, profile: p, account: a, inGroup, ...this.planAndEmail(p, a, st), ...shown };
+      const rowUsage = GroupWords.rowUsage({ signedIn: !!st?.logged_in, off: !!row.off, usage });
+      const shown = rowUsage ? { usage: rowUsage } : {};
+      // Off is never read: only a sign-in already seen is shown, never "Not signed in".
+      const tail = signingIn ? { plan: '', email: '' } : row.off && !st?.logged_in ? this.storedPlanAndEmail(p, a) : this.planAndEmail(p, a, st);
+      return { item, profile: p, account: a, inGroup, ...tail, ...shown, ...(install?.retry && !row.off ? { retryInstall: true } : {}) };
     }
+  }
+
+  /** The plan and email Overseer keeps for the account, with no sign-in state. */
+  storedPlanAndEmail(p, a) {
+    const shown = p.account || a.account || {};
+    return { plan: shown.plan || '', email: shown.email || '' };
   }
 
   /** An account row's plan chip and gray email: the plan and email the daemon

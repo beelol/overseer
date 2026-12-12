@@ -171,7 +171,6 @@
       { "command": "overseer.accountGroupOff", "title": "Turn Group Off", "category": "Overseer", "icon": "$(pass-filled)" },
       { "command": "overseer.toggleAccountGroup", "title": "Turn Account Group On or Off", "category": "Overseer" },
       { "command": "overseer.moveAccountToGroup", "title": "Move to Group…", "category": "Overseer" },
-      { "command": "overseer.newTasksCanUse", "title": "New Tasks Can Use…", "category": "Overseer" },
       { "command": "overseer.turnAccountOff", "title": "Turn Account Off", "category": "Overseer" },
       { "command": "overseer.turnAccountOn", "title": "Turn Account On", "category": "Overseer" },
       { "command": "overseer.addProfile", "title": "Add Account…", "category": "Overseer", "icon": "$(person-add)" },
@@ -278,7 +277,6 @@
         { "command": "overseer.stopAll", "when": "view == overseer.agents", "group": "9_stop@1" },
         { "command": "overseer.addProfile", "when": "view == overseer.accounts", "group": "navigation@1" },
         { "command": "overseer.refreshAccounts", "when": "view == overseer.accounts", "group": "navigation@2" },
-        { "command": "overseer.newTasksCanUse", "when": "view == overseer.accounts", "group": "groups@1" },
         { "command": "overseer.pairPhone", "when": "view == overseer.devices", "group": "navigation@1" },
         { "command": "overseer.turnOnPhoneAccess", "when": "view == overseer.devices && !overseer.phoneAccessOn", "group": "1_access@1" },
         { "command": "overseer.turnOffPhoneAccess", "when": "view == overseer.devices && overseer.phoneAccessOn", "group": "1_access@1" },
@@ -397,7 +395,9 @@
     "configurationDefaults": {
       "chat.titleBar.signIn.enabled": false,
       "workbench.editor.useModal": "off",
+      "workbench.editor.mouseBackForwardToNavigate": false,
       "terminal.integrated.defaultLocation": "editor",
+      "terminal.integrated.showExitAlert": false,
       "[overseer-inspection]": {
         "editor.lineNumbers": "off", "editor.minimap.enabled": false, "editor.renderLineHighlight": "none", "editor.folding": false,
         "editor.glyphMargin": false, "editor.wordWrap": "on", "editor.guides.indentation": false, "editor.stickyScroll.enabled": false,
@@ -448,9 +448,9 @@
         "overseer.agent.openIn": { "type": "string", "enum": ["chat", "follow", "diffs", "audit"], "enumDescriptions": ["Chat: the agent's own chat.", "Code: the review shows the file the agent is in, live, following it by default, its changes marked, with all its worktree's files beside it.", "Diffs only: the review of what the agent changed, with the changed files beside it.", "Audit: recorded turns, actions and results, without the agent chat."], "default": "chat", "markdownDescription": "Where the Agent view opens. Managed-agent inspection starts in Chat and preserves Overseer’s conversation. Each agent remembers the last choice you toggled (**Overseer: Switch Between Code and Diffs Only**)." },
         "overseer.worktree.setup": { "type": "string", "default": "", "scope": "resource", "markdownDescription": "A command that sets up a new agent worktree, run there before the agent's first turn (like a Codex local environment's setup script), for example `npm ci`. It runs in your login shell with `OVERSEER_WORKTREE` and `OVERSEER_REPO_ROOT` set; its progress is in the agent's Audit. If it fails, the agent waits: continue without it, run it again, or stop. Gitignored files such as `.env` come from the repository's `.worktreeinclude`, as in Claude Code. Set it per folder in a multi-root window. Empty: nothing runs." },
         "overseer.worktree.setupTimeoutSeconds": { "type": "integer", "default": 600, "minimum": 1, "maximum": 7200, "scope": "resource", "markdownDescription": "How long **Worktree: Setup** may run before it is stopped and the agent waits for you." },
+        "overseer.chat.followOverseerAgents": { "type": "boolean", "default": false, "markdownDescription": "The eye in Overseer chat. On: the Agent view shows the agent Overseer last started or sent a turn to, and the keyboard stays in Overseer chat. Off: Overseer starting or messaging an agent changes no view. This is not an Agent view's own Follow, which shows the file an agent edits." },
         "overseer.followNewRuns": { "type": "boolean", "default": true, "markdownDescription": "Turn Follow on for agents you start from this window. Opening an agent that already exists never turns Follow on." },
         "overseer.home.sendTo": { "type": "string", "enum": ["overseer", "agent"], "enumDescriptions": ["Overseer reads it and starts, steers or answers.", "Start an agent directly with the task (repository, agent, model and workspace choices)."], "default": "overseer", "scope": "application", "markdownDescription": "Where home's box sends what you type. Home's **Send to** choice changes it and remembers it." },
-        "overseer.showStartedAgent": { "type": "boolean", "default": true, "markdownDescription": "**Show the agent I start.** When something you ask Overseer (typed or spoken) starts a single agent, the conversation slides aside, with the mark on the right, and shows that agent working beside it. Off: the conversation stays as it is." },
         "overseer.notifications.needsYou": { "type": "boolean", "default": true, "markdownDescription": "A Mac notification when an agent needs your permission or has a question, while Overseer is not in front or is closed. Clicking it opens that agent." },
         "overseer.notifications.finished": { "type": "boolean", "default": true, "markdownDescription": "A Mac notification when an agent finishes, while Overseer is not in front or is closed. Clicking it opens that agent." },
         "overseer.notifications.failed": { "type": "boolean", "default": true, "markdownDescription": "A Mac notification when an agent stops with an error, while Overseer is not in front or is closed. Clicking it opens that agent." }

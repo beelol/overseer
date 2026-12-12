@@ -71,9 +71,8 @@ function AccountSelect({ id, accounts, groups, grouped, why, onPick, onCheck, wa
         const a = byId.get(row.id);
         if (!a) return null;
         const said0 = why(a, group);
-        // An account that is off says so with its checkbox alone: no "off" beside it. One outside
-        // the agent's groups can be picked, which allows it.
-        const said = said0 === 'off' ? null : said0 ?? (a.outside ? text.LIMIT.notAllowedYet : null);
+        // An account that is off says so with its checkbox alone: no "off" beside it.
+        const said = said0 === 'off' ? null : said0;
         return (
           <View key={a.id} style={styles.row}>
             {onCheck ? (
@@ -125,7 +124,7 @@ export interface LimitControlsProps {
  */
 export function LimitControls({ id, offer, onAction, onCheck, watch = false }: LimitControlsProps) {
   const styles = useStyles();
-  const [open, setOpen] = useState<'continue' | 'now' | 'group' | null>(null);
+  const [open, setOpen] = useState<'continue' | 'now' | null>(null);
   const now = useMinute();
   const resets = offer.resetsAt !== null && offer.resetsAt > now;
   // A checkbox answers at once; the daemon's next card carries what it saved.
@@ -137,7 +136,7 @@ export function LimitControls({ id, offer, onAction, onCheck, watch = false }: L
   };
   const pick = (a: conversation.LimitAccount): void => {
     setOpen(null);
-    onAction('continue', { profile: a.id, harness: a.harness, ...(a.outside ? { allow: true } : {}) });
+    onAction('continue', { profile: a.id, harness: a.harness });
   };
   if (offer.noneFree) return <NoneFreeChoices id={id} offer={offer} none={offer.noneFree} now={now} open={open} setOpen={setOpen} onAction={onAction} onCheck={onCheck} watch={watch} on={on} check={check} pick={pick} />;
   return (
@@ -148,12 +147,12 @@ export function LimitControls({ id, offer, onAction, onCheck, watch = false }: L
         <View style={styles.split}>
           <Button testID={`${id}.continue`} label={`Continue on ${offer.next.label}`} haptic="selection"
             onPress={() => onAction('continue', { profile: offer.next?.profile, harness: offer.next?.harness })} />
-          <Tap testID={`${id}.continue.more`} accessibilityRole="button" accessibilityLabel="Continue on another account this agent may use" haptic="selection" scales={false} onPress={() => setOpen('continue')} style={styles.more}>
+          <Tap testID={`${id}.continue.more`} accessibilityRole="button" accessibilityLabel="Continue on another account" haptic="selection" scales={false} onPress={() => setOpen('continue')} style={styles.more}>
             <Icon name="chevron-down" size="md" tone="text" />
           </Tap>
         </View>
       ) : (
-        <Txt testID={`${id}.none`} kind="small" tone="muted">{offer.why ?? 'No other account this agent may use is on.'}</Txt>
+        <Txt testID={`${id}.none`} kind="small" tone="muted">{offer.why ?? 'No other account can take this agent right now.'}</Txt>
       )}
       <Sheet testID={`${id}.accounts`} open={open === 'continue'} onClose={() => setOpen(null)} title="Continue on">
         <ScrollView style={styles.list}>
@@ -167,18 +166,17 @@ export function LimitControls({ id, offer, onAction, onCheck, watch = false }: L
 }
 
 /**
- * No account the agent may use is available: when the limit resets, then four
- * choices in this order, as on the Mac: wait for the reset (the default, chosen once Overseer set
- * the retry), run it now on another signed-in account (the Accounts tree as a select, accounts
- * outside the agent's groups too; picking one allows it), allow another group, a local model.
+ * No other account takes the agent by itself: when the limit resets, then the choices in this
+ * order, as on the Mac: wait for the reset (the default, chosen once Overseer set the retry), run
+ * it now on another account when one can take it (the Accounts tree as a select), a local model.
  */
 function NoneFreeChoices({ id, offer, none, now, open, setOpen, onAction, onCheck, watch, on, check, pick }: {
   readonly id: string;
   readonly offer: conversation.LimitOffer;
   readonly none: conversation.NoneFree;
   readonly now: number;
-  readonly open: 'continue' | 'now' | 'group' | null;
-  readonly setOpen: (which: 'continue' | 'now' | 'group' | null) => void;
+  readonly open: 'continue' | 'now' | null;
+  readonly setOpen: (which: 'continue' | 'now' | null) => void;
   readonly onAction: LimitControlsProps['onAction'];
   readonly onCheck: LimitControlsProps['onCheck'];
   readonly watch: boolean;
@@ -209,8 +207,7 @@ function NoneFreeChoices({ id, offer, none, now, open, setOpen, onAction, onChec
       {reset ? <Txt testID={`${id}.reset`} kind="small" tone="muted" style={styles.reset}>{reset}</Txt> : null}
       <View accessibilityRole="radiogroup" accessibilityLabel={L.choices} style={styles.choices}>
         {choice('wait', 'clock', L.wait, waitHint, () => { if (!waiting && offer.resetsAt !== null && offer.resetsAt > now) onAction('retry_at', { at_ms: offer.resetsAt }); }, { selected: waiting })}
-        {choice('now', 'account', L.now, none.free ? L.nowFree(none.free) : L.nowNone, () => setOpen('now'), { disabled: !none.free, more: true })}
-        {choice('group', 'organization', L.group, none.more.length ? none.more.map((g) => g.name).join(', ') : L.groupEvery, () => setOpen('group'), { disabled: !none.more.length, more: true })}
+        {none.free ? choice('now', 'account', L.now, L.nowFree(none.free), () => setOpen('now'), { more: true }) : null}
         {choice('local', 'server', L.local, L.localHint, () => onAction('local'))}
       </View>
       <Sheet testID={`${id}.accounts`} open={open === 'now'} onClose={() => setOpen(null)} title={L.runOn}>
@@ -218,21 +215,6 @@ function NoneFreeChoices({ id, offer, none, now, open, setOpen, onAction, onChec
           <AccountSelect id={id} accounts={none.accounts} groups={none.groups} grouped={none.grouped}
             why={limitWhy} onPick={pick} onCheck={onCheck} watch={watch} flipped={on} check={check} />
         </ScrollView>
-      </Sheet>
-      <Sheet testID={`${id}.groups`} open={open === 'group'} onClose={() => setOpen(null)} title={L.letUse}>
-        <View style={styles.list}>
-          {none.more.map((g) => (
-            <Tap key={g.id} testID={`${id}.groups.${g.id}`} accessibilityRole="button" accessibilityLabel={g.enabled ? g.name : `${g.name}, ${ACCOUNTS.isOff(g.name)}`}
-              accessibilityState={{ disabled: !g.enabled }} disabled={!g.enabled} haptic="selection" scales={false}
-              onPress={() => { setOpen(null); onAction('allow_group', { group: g.id }); }} style={[styles.row, g.enabled ? null : styles.off]}>
-              <Icon name="folder-opened" size="md" tone="text" />
-              <View style={styles.texts}>
-                <Txt kind="body">{g.name}</Txt>
-                {g.enabled ? null : <Txt kind="small" tone="muted">{ACCOUNTS.isOff(g.name)}</Txt>}
-              </View>
-            </Tap>
-          ))}
-        </View>
       </Sheet>
     </View>
   );

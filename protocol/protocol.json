@@ -25,7 +25,7 @@
       "archived_ms": "number?",
       "started_on": "StartedOn?",
       "account": "json?",
-      "account_switch": "json?"
+      "allowed_accounts": "string[]?"
     },
     "StartedOn": {
       "group_id": "string?",
@@ -215,7 +215,6 @@
       "cursor": "number",
       "tasks": "Task[]",
       "account_groups": "AccountGroup[]?",
-      "account_group_settings": "json?",
       "task_mode": "string?",
       "runs": "Run[]",
       "workspaces": "Workspace[]",
@@ -262,11 +261,16 @@
       "name": "string?",
       "version": "string?",
       "reports": "string?",
-      "state": "'installed'|'installing'|'failed'|'missing'|'unpinned'",
+      "state": "'installed'|'overridden'|'installing'|'failed'|'missing'|'unpinned'",
+      "reason": "'not_found'|'network'|'checksum_mismatch'|'wrong_version'|'downloads_off'|'other'?",
       "program": "string?",
       "error": "string?",
-      "attempts_failed": "number?",
       "source": "json?"
+    },
+    "ToolInstall": {
+      "tool": "string",
+      "state": "'installing'|'failed'",
+      "reason": "'not_found'|'network'|'checksum_mismatch'|'wrong_version'|'downloads_off'|'other'?"
     },
     "Comparison": {
       "mode": "string",
@@ -534,6 +538,7 @@
       "target": "string?",
       "choices": "PendingChoice[]?",
       "actor": "PendingActor?",
+      "decided": "PendingDecision?",
       "input": "PendingInput?",
       "requested_scope": "PendingPermissionScope?",
       "capability": "PendingCapability?",
@@ -570,6 +575,7 @@
       "family": "'questions'",
       "questions": "PendingQuestionField[]",
       "actor": "PendingActor?",
+      "decided": "PendingDecision?",
       "choices": "PendingChoice[]?",
       "input": "PendingInput?",
       "requested_scope": "PendingPermissionScope?",
@@ -589,6 +595,7 @@
       "bool_compatible": "boolean",
       "family": "'permissions'|'form'|'external_form'|'url'|'verification'|'unsupported'",
       "actor": "PendingActor?",
+      "decided": "PendingDecision?",
       "choices": "PendingChoice[]?",
       "input": "PendingInput?",
       "requested_scope": "PendingPermissionScope?",
@@ -606,6 +613,10 @@
       "origin": "'local_owner'|'device'|'confirmed_voice'|'confirmed_overseer'",
       "device_id": "string?",
       "proposal": "string?"
+    },
+    "PendingDecision": {
+      "effect": "'allow_once'|'allow_session'|'policy_amendment'|'deny'|'cancel'|'submit'",
+      "label": "string?"
     },
     "NativeDecisionAnswer": {
       "kind": "'decision'",
@@ -796,9 +807,7 @@
     "account_groups": {
       "action": "string",
       "detail": "json",
-      "groups": "AccountGroup[]",
-      "new_tasks": "string?",
-      "new_tasks_asked": "boolean?"
+      "groups": "AccountGroup[]"
     },
     "account_group_off": {
       "notice": "string",
@@ -816,10 +825,6 @@
       "why": "string",
       "started_on": "string?",
       "line": "string"
-    },
-    "account_switch_policy": {
-      "groups": "string[]?",
-      "accounts": "string[]?"
     },
     "client_preferences": {
       "changed": "boolean"
@@ -983,6 +988,7 @@
       "reason": "string",
       "offers": "json?",
       "choices": "json?",
+      "none_usable": "json?",
       "resets_at_ms": "number?",
       "resets_text": "string?"
     },
@@ -1207,7 +1213,7 @@
     },
     "harness.install": {
       "class": "mac_only",
-      "summary": "Retry installing a pinned agent tool after its bounded attempts failed",
+      "summary": "Try installing a pinned agent tool again after its install failed",
       "phone": "mac_only",
       "reason": "It downloads and installs a program on the Mac",
       "params": "json",
@@ -1230,6 +1236,8 @@
       "result": {
         "profile_id": "string",
         "installed": "boolean",
+        "installing": "boolean?",
+        "install": "ToolInstall?",
         "logged_in": "boolean",
         "program": "string?",
         "version": "string?",
@@ -1714,7 +1722,6 @@
         "images": "json[]?",
         "worktree_setup": "string?",
         "worktree_setup_timeout_ms": "number?",
-        "allowed_groups": "string[]?",
         "started_by": "'overseer'?"
       },
       "result": {
@@ -2047,8 +2054,6 @@
       "params": {},
       "result": {
         "groups": "AccountGroup[]",
-        "new_tasks": "'start_group'|'all_on'",
-        "new_tasks_asked": "boolean",
         "overseer_use": "string[]"
       }
     },
@@ -2138,6 +2143,21 @@
         "groups": "AccountGroup[]"
       }
     },
+    "run.accounts.allow": {
+      "class": "control",
+      "summary": "Tick or untick an account, or a whole group, for one agent (the accounts it may use); the last one it can use stays",
+      "phone": "available",
+      "params": {
+        "run_id": "string",
+        "kind": "string",
+        "id": "string",
+        "allowed": "boolean"
+      },
+      "result": {
+        "groups": "AccountGroup[]",
+        "accounts": "string[]"
+      }
+    },
     "account.set_enabled": {
       "class": "control",
       "summary": "Turn one account on or off",
@@ -2148,33 +2168,6 @@
       },
       "result": {
         "groups": "AccountGroup[]"
-      }
-    },
-    "task.account_groups.set": {
-      "class": "control",
-      "summary": "Set the groups and accounts one task may use",
-      "phone": "available",
-      "params": {
-        "task_id": "string",
-        "groups": "string[]",
-        "accounts": "string[]?"
-      },
-      "result": {
-        "task_id": "string",
-        "groups": "string[]",
-        "accounts": "string[]?"
-      }
-    },
-    "account_group.new_tasks.set": {
-      "class": "control",
-      "summary": "Whether new tasks may use every group that is on, or only the one they start in",
-      "phone": "available",
-      "params": {
-        "value": "'start_group'|'all_on'"
-      },
-      "result": {
-        "groups": "AccountGroup[]",
-        "new_tasks": "string"
       }
     },
     "daemon.deploy.prepare": {
@@ -3138,6 +3131,14 @@
     "overseer.level": {
       "class": "mac_only",
       "summary": "Set how much Overseer does on its own",
+      "phone": "not_yet",
+      "reason": "Overseer itself (Gate S) came after the phone's first milestone; Talk to Overseer on the phone (AC-128) opens what it needs",
+      "params": "json",
+      "result": "json"
+    },
+    "overseer.chat_tools": {
+      "class": "mac_only",
+      "summary": "Choose whether Overseer's chat works as its full tool or restricted",
       "phone": "not_yet",
       "reason": "Overseer itself (Gate S) came after the phone's first milestone; Talk to Overseer on the phone (AC-128) opens what it needs",
       "params": "json",

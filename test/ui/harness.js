@@ -360,7 +360,7 @@ class Session {
       fs.mkdirSync(this.standalone.socketDir, { recursive: true, mode: 0o700 });
       fs.mkdirSync(this.standalone.systemHome, { recursive: true });
       const bin = this.daemonBinary();
-      this.fixtureDaemon = cp.spawn(bin, ['serve'], { env: { ...this.baseEnv(), OVERSEER_CLAUDE_PATH: '/nonexistent/fixture-disabled', OVERSEER_CODEX_PATH: '/nonexistent/fixture-disabled', OVERSEER_OPENCODE_PATH: '/nonexistent/fixture-disabled', ...env }, stdio: ['ignore', fs.openSync(path.join(this.root,'standalone-daemon.log'),'a'), fs.openSync(path.join(this.root,'standalone-daemon-error.log'),'a')] });
+      this.fixtureDaemon = cp.spawn(bin, ['serve'], { env: { ...this.baseEnv(), OVERSEER_CLAUDE_PATH: '/nonexistent/fixture-disabled', OVERSEER_CODEX_PATH: '/nonexistent/fixture-disabled', OVERSEER_OPENCODE_PATH: '/nonexistent/fixture-disabled', OVERSEER_ANTIGRAVITY_PATH: '/nonexistent/fixture-disabled', ...env }, stdio: ['ignore', fs.openSync(path.join(this.root,'standalone-daemon.log'),'a'), fs.openSync(path.join(this.root,'standalone-daemon-error.log'),'a')] });
       children.add(this.fixtureDaemon);
       // The scenario's exit stops it (reapAll); it must not keep a finished scenario's process alive.
       this.fixtureDaemon.unref();
@@ -794,6 +794,17 @@ class Session {
       await frame.waitFor(`document.body.dataset.view === ${JSON.stringify(view)}`, ms);
     }
     return frame;
+  }
+
+  /**
+   * The window's own line (home's composer note; notice-center.js `say`) once it matches `pattern`
+   * (a RegExp literal as text), or null. Home is opened first when it is not on screen: the line
+   * waits for it.
+   */
+  async windowLine(pattern, ms = 20000) {
+    const home = `document.body.dataset.gridOnly !== '1' && !!document.querySelector('.composer-note')`;
+    const view = await this.editorView(home, 5000).catch(async () => { await this.cdp.command('Overseer: Open Overseer View'); return this.editorView(home, ms); });
+    return view.waitFor(`[...document.querySelectorAll('.composer-note')].map(n => n.textContent).find(t => ${pattern}.test(t)) || null`, ms).catch(() => null);
   }
 
   /** The Overseer editor view (chat, composer or grid) once it is ready. */

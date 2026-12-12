@@ -3,6 +3,7 @@
   "review/browser.css",
   "review/browser.js",
   "review/editing-client.js",
+  "review/file-change.js",
   "review/file-filter.js",
   "review/hide-accepted.js",
   "review/monaco.css",

@@ -1,6 +1,6 @@
 // Overseer's own chat when its account can't serve a turn (on production build
 // 96c4f5cae Overseer's Claude login could no longer be refreshed and the chat showed only the owner's
-// messages with "Start as an agent" under them, and no reason). Standalone app only, with REPLAYED
+// messages and no reason). Standalone app only, with REPLAYED
 // accounts (fixtures/fake-harness/recorded-account.js): Overseer's chat runs on Personal Claude, whose
 // failure is that run's own recorded answer (oauth-expired.jsonl). No paid turn, login or network.
 // 1. Continuity off: one Notice card, "Overseer couldn't answer: your Claude account Personal Claude
@@ -66,8 +66,6 @@ const { Session, makeRepo, latestVsix, until, delay, repoRoot } = require('./har
     const mode = (label, m) => fs.writeFileSync(path.join(homes[label], 'mode'), m);
     const continuity = on => s.ctl('settings.set', { values: { enabled: on } });
     s.ctl('agent.cadence', { cadence: 'off', by: 'owner' });
-    // AC-326's one-time question would cover the chat: answered as the owner would.
-    s.ctl('account_group.new_tasks.set', { value: 'start_group' });
     s.ctl('client.preferences.set', { manual: { account: ids['Personal Claude'], harness: 'claude', model: '' } });
     const session = () => s.ctl('overseer.session');
     const idle = () => until(session, x => x.run_id && !['queued', 'starting', 'running', 'waiting_for_connection'].includes(x.run_status), 60000, 300);
@@ -99,10 +97,12 @@ const { Session, makeRepo, latestVsix, until, delay, repoRoot } = require('./har
       const text = await home.eval(`document.querySelector('#home-conv').innerText`);
       check("nothing of the harness's own words is on screen", !RAW.test(text), text.slice(-800));
       await crop(home, owner, '.home-own-notice[data-kind="cannot_answer"]', 'after-signed-out-dark');
-      // Sign in opens that account's own sign-in (the Accounts view's flow, a terminal of its own).
+      // Sign in opens that account's own sign-in window (the Accounts view's flow).
       await home.eval(`[...document.querySelectorAll('.home-own-notice[data-kind="cannot_answer"] [data-notice-action^="sign_in:"]')].pop()?.click()`);
-      const terminal = await until(() => cdp.evalWorkbench(`[...document.querySelectorAll('[aria-label], .tabs-container .label-name, .terminal-tab')].some(e => /Sign in: Personal Claude/.test(e.getAttribute('aria-label') || e.textContent || ''))`), x => x === true, 20000, 300).catch(() => false);
-      check("Sign in opens Personal Claude's own sign-in", terminal === true, terminal);
+      const signIn = await cdp.webview(`/^sign-in-/.test(document.body.dataset.tool || '') && !!document.getElementById('sign-in-title')?.textContent`, 20000).catch(() => null);
+      const signInTitle = signIn && await signIn.eval(`document.getElementById('sign-in-title').textContent`);
+      check("Sign in opens Personal Claude's own sign-in", signInTitle === 'Sign in to Personal Claude · Claude Code', signInTitle);
+      await signIn?.eval(`[...document.querySelectorAll('#sign-in-actions button')].find(b => b.textContent === 'Close')?.click()`).catch(() => {});
       await cdp.command('Terminal: Kill All Terminals').catch(() => {});
     }
 

@@ -6,7 +6,7 @@ Module._load=function(name,...args){return name==='vscode'?vscode:original.call(
 const {ReviewManager}=require('../../extension/branch-diff/review/panel');
 const {PresentationCache}=require('../../extension/branch-diff/review/presentation');
 (async()=>{
- const manager=Object.create(ReviewManager.prototype);Object.assign(manager,{context:{extensionUri:'/fixture'},host:{},panels:new Map(),presentations:new PresentationCache(),editing:{receive:()=>false}});
+ const manager=Object.create(ReviewManager.prototype);Object.assign(manager,{context:{extensionUri:'/fixture'},host:{},panels:new Map(),shells:new Map(),presentations:new PresentationCache(),editing:{receive:()=>false}});
  const make=(id,title)=>({overseer:{runId:id,runTitle:title},repo:{rootUri:{toString:()=>'/fixture/'+id}},mode:'workingTree',ready:()=>new Promise(()=>{})});
  const panel=()=>{const value={title:'Agent',onDidChangeViewState:()=>({dispose(){}}),onDidDispose(){},webview:{asWebviewUri:value=>value,onDidReceiveMessage:callback=>{value.receive=callback;return {dispose(){}};},postMessage:async()=>true}};return value;};
  const first=panel(),second=panel();

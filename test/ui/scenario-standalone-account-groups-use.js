@@ -1,11 +1,12 @@
 // Account groups in use, in the standalone app (AC-313, AC-314, AC-316, AC-318, AC-321, AC-323,
-// AC-324, AC-326), with a SYNTHETIC account CLI standing in for Claude Code
+// AC-324), with a SYNTHETIC account CLI standing in for Claude Code
 // (fixtures/fake-harness/account-cli.js: its turns answer at once and fail unless signed in; no
-// real login, harness or model is used). Creating the second group asks once, in Overseer's chat;
+// real login, harness or model is used). Creating the second group asks nothing;
 // a task's label carries its group; an account turned off from the Accounts view moves the task's
-// next turn to another account in its allowed set, with a line in the chat, and with none left the
-// message fails with the reason and a Send again; the task's groups-and-accounts dropdown changes
-// its allowed set; with Work off the pickers dim its accounts with "Work is off" and New Task says
+// next turn to another account that is on, with a line in the chat, and with none left the
+// message fails with the reason and a Send again; the agent's account picker is one list (the
+// Accounts view's tree and switches) that redraws while open and switches the agent to an account
+// of another group; with Work off the pickers dim its accounts with "Work is off" and New Task says
 // no account can start; Overseer's own account off fails its message with a link to the setting;
 // the "Use" chip keeps its choice across a restart. Hidden fixture windows only.
 const fs = require('fs'), path = require('path'), cp = require('child_process');
@@ -39,17 +40,18 @@ const { ACCOUNT_ROWS } = require('./harness');
     let h = await home();
     await h.waitFor('window.__overseer.state().loaded === true', 30000);
 
-    // ---------- AC-326: the second group asks once, in Overseer's chat; No keeps tasks in their group.
+    // ---------- A second group asks nothing: a task may use every account that is on.
     await cdp.host.begin('overseer.addAccountGroup', []).catch(() => {});
     await cdp.input('Add group', 'Work');
-    await h.waitFor(`!!document.getElementById('groups-question')`, 20000);
-    const yesFirst = await h.eval(`document.getElementById('groups-question-all_on').checked`);
-    await h.eval(`document.getElementById('groups-question-start_group').click(); document.getElementById('groups-question-ok').click()`);
-    await until(() => s.ctl('account_group.list', {}), l => l.new_tasks_asked === true, 15000, 200);
-    check('the second group asks once, Yes chosen first; No keeps a task in the group it starts in', yesFirst && s.ctl('account_group.list', {}).new_tasks === 'start_group', s.ctl('account_group.list', {}).new_tasks);
-    const useAfterNo = await until(() => h.eval(`document.getElementById('composer-use')?.querySelector('.chip-label')?.textContent || null`), t => !!t, 15000, 250);
-    check('the "Use" chip starts from the answer: No checks only Personal', useAfterNo === 'Personal', useAfterNo);
-    const work = s.ctl('account_group.list', {}).groups.find(g => g.name === 'Work').id;
+    const work = (await until(() => s.ctl('account_group.list', {}).groups.find(g => g.name === 'Work'), g => !!g, 20000, 250)).id;
+    const useChip = () => h.eval(`document.getElementById('composer-use')?.querySelector('.chip-label')?.textContent || null`);
+    const useFirst = await until(useChip, t => !!t, 15000, 250).catch(() => null);
+    const listed = s.ctl('account_group.list', {});
+    check('the second group asks nothing, and no setting for new tasks is kept', await h.eval(`!document.getElementById('groups-question')`) && !('new_tasks' in listed) && !('new_tasks_asked' in listed), Object.keys(listed));
+    check('the "Use" chip takes the new group in: every group was checked', useFirst === 'Any account', useFirst);
+    // "Use" on Personal only from here, so the chip's own steps below check Work themselves.
+    s.ctl('account_group.overseer_use.set', { groups: ['personal'], accounts: [] });
+    await until(useChip, t => t === 'Personal', 15000, 250).catch(() => null);
 
     // Two Claude accounts in Work, each signed in in its own folder.
     const w1 = s.ctl('account.create', { provider: 'anthropic', name: 'Claude W1', group_id: work }).account;
@@ -65,6 +67,10 @@ const { ACCOUNT_ROWS } = require('./harness');
     const before = await until(rowDesc, d => d && /Work · /.test(d), 20000, 250).catch(() => null);
     check('the agents list labels the task "Work · …" before a switch', !!before, before);
 
+    // This computer's own sign-in is off for the next steps, so Claude W2 is the only other
+    // account that is on.
+    s.ctl('account.set_enabled', { id: 'system-claude', enabled: false });
+
     // ---------- AC-324: one account turned off from the Accounts view says "off".
     // The Accounts side bar is the one accounts tree: the account's own checkbox turns it off.
     const av = await s.accountsView(20000);
@@ -75,7 +81,7 @@ const { ACCOUNT_ROWS } = require('./harness');
     const offRow = await until(() => av.eval(ACCOUNT_ROWS).then(r => r.find(x => x.label === 'Claude W1')), r => r && r.checked === false && r.dim, 15000, 250).catch(() => null);
     check("an account turned off by its own checkbox: unchecked and dimmed in the tree, no \"off\" word", !!offRow && offRow.dim && offRow.description === '', offRow);
 
-    // ---------- AC-314, AC-318: the next turn moves to Claude W2 (Work, the task's set), with a line.
+    // ---------- AC-314, AC-318: the next turn moves to Claude W2, the account that is on, with a line.
     s.ctl('run.follow_up', { run_id: started.run.id, prompt: 'Reply OK again' });
     // The same run on the other account: the task's chat is one thread.
     const successor = await until(() => s.ctl('state').runs.find(r => r.id === started.run.id), r => !!r && r.profile_id === w2.id, 30000, 250);
@@ -91,21 +97,63 @@ const { ACCOUNT_ROWS } = require('./harness');
     check('the label shows the new account, and where it started is kept', task.account?.label === 'Work · Claude W2' && task.started_on?.label === 'Work · Claude W1', { after, account: task.account, started: task.started_on });
     await s.screenshot('switch-line');
 
-    // ---------- AC-314: with no allowed account on, the message fails with the reason and Send again.
+    // ---------- AC-314: with no other account on, the message fails with the reason and Send again.
     s.ctl('account.set_enabled', { id: w2.id, enabled: false });
     try { s.ctl('run.follow_up', { run_id: successor.id, prompt: 'Reply OK once more' }); } catch {}
     const refused = await until(() => view.eval(`(() => { const e = document.querySelector('.sys.account-off'); return e ? { text: e.textContent, resend: !!e.querySelector('.account-resend') } : null; })()`), x => !!x, 20000, 250).catch(() => null);
     check('the chat says "Not allowed to use this account: Work · Claude W2 is off" and offers Send again', !!refused && /Not allowed to use this account: Work · Claude W2 is off/.test(refused.text) && refused.resend, refused);
     await s.screenshot('account-off-line');
 
-    // ---------- AC-326: the task's dropdown ticks Personal into its allowed set.
+    // ---------- The agent's account picker: ONE list, the accounts this agent may use. Its boxes
+    // are this agent's own, never the Accounts view's switches; nothing switches from a click.
+    // The agent sits on Claude W2 (off) in Work; this computer's sign-in, in Personal, is on again.
+    s.ctl('account.set_enabled', { id: 'system-claude', enabled: true });
     view = await s.agentView(successor.id);
     await view.eval(`document.getElementById('agent-groups').click()`);
-    await view.waitFor(`!!document.getElementById('agent-menu-use-personal')`, 10000);
-    await view.eval(`document.getElementById('agent-menu-use-personal').querySelector('.atree-check').click()`);
-    const groupsNow = await until(() => s.ctl('state').tasks.find(t => t.id === taskId)?.account_switch?.groups, g => Array.isArray(g) && g.includes('personal'), 15000, 250).catch(() => null);
-    check("a task's dropdown changes its allowed set", !!groupsNow && groupsNow.includes(work), groupsNow);
-    await view.eval(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+    await view.waitFor(`!!document.querySelector('.atree-popup')`, 10000);
+    const pickRow = id => `document.getElementById('agent-menu-allow-${id}')`;
+    const rowState = id => view.eval(`(() => { const r = ${pickRow(id)}; const b = r && r.querySelector('.atree-check'); return r ? { disabled: b?.getAttribute('aria-disabled') === 'true', says: r.querySelector('.atree-desc')?.textContent || '', checked: b?.getAttribute('aria-checked') } : null; })()`);
+    const pickerKept = () => view.eval(`document.querySelector('.atree-popup')?.dataset.kept === 'yes'`);
+    const shape = await view.eval(`(() => { const p = document.querySelector('.atree-popup'); p.dataset.kept = 'yes'; return { heads: [...p.querySelectorAll('.menu-head')].map(h => h.textContent), trees: p.querySelectorAll('.atree').length, text: p.textContent, groups: [...p.querySelectorAll('.atree-group .atree-label')].map(x => x.textContent) }; })()`);
+    check('the picker is one list: "Accounts this agent may use" with every group, and no "Switch to"', shape.heads.join('|') === 'Accounts this agent may use' && shape.trees === 1 && !/switch to/i.test(shape.text) && shape.groups.includes('Personal') && shape.groups.includes('Work'), shape);
+    const desk = await until(() => rowState('system-claude'), r => !!r && r.checked === 'true', 20000, 300).catch(() => rowState('system-claude'));
+    const [offRowW1, ownRow] = [await rowState(w1.id), await rowState(w2.id)];
+    check('an account that is off is disabled and says "Turned off"; the agent\'s own says "This agent\'s account"', !!offRowW1 && offRowW1.disabled && offRowW1.says === 'Turned off' && offRowW1.checked === 'false' && !!ownRow && ownRow.disabled && ownRow.says.startsWith("This agent's account"), { offRowW1, ownRow });
+    check('the only account it can use is ticked, and its box can\'t be unticked', !!desk && desk.checked === 'true' && desk.disabled && /An agent needs at least one account/.test(desk.says), desk);
+    await delay(400);
+    await s.screenshot('agent-account-picker-one-list');
+    // A click on a disabled row changes nothing and leaves the picker open.
+    await view.eval(`${pickRow(w1.id)}.click()`);
+    await delay(600);
+    check('a disabled row does nothing', !s.ctl('state').tasks.find(t => t.id === taskId)?.allowed_accounts && await view.eval(`!!document.querySelector('.atree-popup')`));
+    // The open picker follows a change made elsewhere, in place: Claude W1 on.
+    s.ctl('account.set_enabled', { id: w1.id, enabled: true });
+    const onAgain = await until(() => rowState(w1.id), r => !!r && !r.disabled && r.checked === 'true', 20000, 300).catch(() => rowState(w1.id));
+    check('the open picker redraws in place when an account is turned on elsewhere', !!onAgain && onAgain.checked === 'true' && await pickerKept(), onAgain);
+    // Work's box unticks its accounts for this agent only: Claude W1 stays on for everyone else.
+    await view.eval(`document.querySelector('.atree-popup .atree-row[data-row="group:${work}"] .atree-check').click()`);
+    const allowed = await until(() => s.ctl('state').tasks.find(t => t.id === taskId)?.allowed_accounts, a => Array.isArray(a) && !a.includes(w1.id) && !a.includes(w2.id), 15000, 250).catch(() => null);
+    const w1Global = s.ctl('account.list', {}).accounts.find(a => a.id === w1.id);
+    check('unticking Work keeps its accounts on globally and leaves them out for this agent', !!allowed && allowed.includes('system-claude') && w1Global.enabled !== false, { allowed, w1: w1Global.enabled });
+    const left = await until(() => rowState('system-claude'), r => !!r && r.disabled, 15000, 300).catch(() => rowState('system-claude'));
+    const w1Row = await rowState(w1.id);
+    check('the picker stays open: Claude W1 unticked, the one account left can\'t be unticked', await pickerKept() && !!w1Row && w1Row.checked === 'false' && !w1Row.disabled && !!left && left.checked === 'true' && left.disabled, { w1Row, left });
+    await delay(400);
+    await s.screenshot('agent-account-picker-one-left');
+    // Its next turn goes on a ticked account: Overseer moves it there, though it started in Work.
+    await view.eval(`window.OverseerAccountTree.close()`);
+    try { s.ctl('run.follow_up', { run_id: successor.id, prompt: 'Reply OK on another account' }); } catch {}
+    const switched = await until(() => s.ctl('state').runs.filter(r => r.task_id === taskId).find(r => r.profile_id === 'system-claude' && r.status !== 'handed_off'), r => !!r, 30000, 300).catch(() => null);
+    check('its next turn moved the agent to the account left ticked for it', !!switched, s.ctl('state').runs.filter(r => r.task_id === taskId).map(r => [r.id, r.profile_id, r.status]));
+    if (switched) {
+      view = await s.agentView(switched.id);
+      const label = await until(() => s.ctl('state').tasks.find(t => t.id === taskId)?.account?.label, l => /^Personal · /.test(l || ''), 15000, 300).catch(() => null);
+      check('the agent is shown on that account', !!label, { label });
+      await s.screenshot('agent-account-switched');
+    }
+
+    // Claude W1 off again, as the "Use" menu below expects.
+    s.ctl('account.set_enabled', { id: w1.id, enabled: false });
 
     // ---------- AC-321: the "Use" chip, checked from its menu, keeps its choice across a restart.
     h = await home();

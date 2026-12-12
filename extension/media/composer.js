@@ -26,9 +26,9 @@
   }
 
 
-  function create(host, { post, onStarted, agents = () => [], draft = '', onDraft = () => {}, targetState, onTarget = () => {} }) {
+  function create(host, { post, agents = () => [], draft = '', onDraft = () => {}, targetState, onTarget = () => {} }) {
     // AC-236: home talks to Overseer first. `remembered` is the owner's choice (overseer.home.sendTo);
-    // New Agent and "Start as an agent" send one task straight to a new agent without changing it.
+    // New Agent sends one task straight to a new agent without changing it.
     let data, form = {}, starting = false, requested = false, remembered = 'overseer', target = 'overseer', explicit = false;
     // A restored draft keeps its destination; legacy drafts use the first configured default.
     let targetInitialized = !!targetState && ['agent', 'overseer'].includes(targetState.target) && typeof targetState.explicit === 'boolean';
@@ -37,8 +37,8 @@
     // AC-259: what was just sent, while the field says so ({ phase: 'sending' | 'started', text }).
     let sent = null, sentTimer = 0;
     // A one-line note from the host ("the grid has nothing to show…") stays until the owner types or sends.
-    let info = '';
-    const showInfo = () => { note.className = 'composer-note'; note.replaceChildren(ui.icon('info', 'sm'), el('span', null, info)); };
+    let info = '', infoError = false;
+    const showInfo = () => { note.className = 'composer-note' + (infoError ? ' error' : ''); note.replaceChildren(ui.icon(infoError ? 'error' : 'info', 'sm'), el('span', null, info)); };
     const PLACEHOLDER = 'Send off a task';
     const TO_OVERSEER = 'Tell Overseer what to do, or ask what is going on';
     const wrap = el('div', 'composer-view');
@@ -107,6 +107,16 @@
       ui.menu(permChip, [{ head: 'Permission mode' }, ...PERMISSIONS.map(([mode, label, hint, icon]) => ({ id: `composer-permission-${mode}`, label, hint: mode === 'auto' ? `${hint} · default` : hint, icon, checked: taskMode === mode,
         run: () => { taskMode = mode; renderPermission(); post({ type: 'taskMode', mode }); } }))], { label: 'Permission mode' });
     });
+    // "Follow Overseer's agents": on, the Agent view shows the agent Overseer last started or sent
+    // a turn to. Not the Agent view's own Follow.
+    const followOverseerAgents = ui.iconButton('eye', 'Follow Overseer\'s agents', { cls: 'sm follow-overseer-agents' }); followOverseerAgents.id = 'follow-overseer-agents';
+    const setFollowOverseerAgents = on => followOverseerAgents.setAttribute('aria-pressed', String(on === true));
+    setFollowOverseerAgents(false);
+    followOverseerAgents.addEventListener('click', () => {
+      const on = followOverseerAgents.getAttribute('aria-pressed') !== 'true';
+      setFollowOverseerAgents(on);
+      post({ type: 'followOverseerAgents', on });
+    });
     let groupsState = [], accountsState = [];
     const toggleUse = ({ group, account }) => {
       const on = groupsState.filter(g => g.enabled);
@@ -159,7 +169,7 @@
     const tray = el('div', 'composer-tray'); tray.hidden = true;
     const more = ui.iconButton('ellipsis', 'More options', { cls: 'sm', action: 'composer-more' }); more.setAttribute('aria-haspopup', 'menu');
     const start = ui.iconButton('arrow-up', 'Start agent', { cls: 'primary send', shortcut: 'Enter' }); start.id = 'start';
-    row.append(toolsBar, el('span', 'spacer'), more, start);
+    row.append(toolsBar, el('span', 'spacer'), followOverseerAgents, more, start);
     box.append(tray, task, generic, row);
     const tools = window.OverseerPromptTools.create(task, toolsBar, tray, { post, noModel: true, harness: () => form.routing === 'auto' ? 'auto' : form.harness,
       // The chosen account's own model list and the model picked in the agent menu, for the efforts it offers.
@@ -362,11 +372,12 @@
     }
     // A pinned tool (harness-pins.json) installs and repairs itself in the background, and an agent
     // started before it is there waits for it ("Installing Codex…" in its own view). So the picker
-    // always offers it and names the version it runs; nothing about the install shows here. A
-    // failed install is one notification with a Retry (harness-alerts.js).
+    // offers it and names the version it runs. One that could not be installed (`unavailable`, from
+    // harness-alerts.js) cannot be picked, and says why; Try again is on its Accounts row.
     const pinnedTool = hx => !!(hx && hx.pin && hx.pin.state !== 'unpinned');
     function pinWords(hx) {
       if (!hx) return '';
+      if (hx.unavailable) return hx.unavailable.hint;
       if (pinnedTool(hx)) return hx.pin.version;
       return hx.installed ? '' : 'not installed';
     }
@@ -388,6 +399,7 @@
       }
       const hx = harness();
       if (!hx) return { text: 'Choose an agent.' };
+      if (hx.unavailable) return { text: hx.unavailable.why };
       if (!hx.installed && !pinnedTool(hx)) return { text: `${ui.HARNESS[hx.harness] || hx.harness} is not installed.`, fix: 'How to install', url: hx.install_url };
       if (form.harness !== 'generic') {
         const a = account();
@@ -556,7 +568,7 @@
             run: () => { form.routing = 'auto'; form.preferredHarness = value; save(); } })), 'sep'];
       // A harness that is not installed cannot run: none of its choices can be picked (B9), in the
       // Accounts view's words ("not installed"), never "offline".
-      const missing = hx => hx.installed || pinnedTool(hx) ? null : { disabled: true, hint: 'not installed', why: pinWhy(hx) };
+      const missing = hx => hx.unavailable ? { disabled: true, ...hx.unavailable } : hx.installed || pinnedTool(hx) ? null : { disabled: true, hint: 'not installed', why: pinWhy(hx) };
       // Each harness's group in this menu. A harness with none here (Gemini, set aside by the owner) is left out, as the Accounts view leaves it out, never filed under Codex.
       const GROUPS = { codex: 'Codex', 'codex-app': 'Codex', claude: 'Claude Code', opencode: 'OpenCode', 'opencode-serve': 'OpenCode', antigravity: 'Antigravity', generic: 'Program' };
       for (const hx of data.harnesses) {
@@ -702,6 +714,8 @@
     // Draw the chips at once, not only when the host's data arrives (the standalone audit's empty chip boxes).
     render();
     renderPermission();
+    // The connection changed: what stops a new agent (the offline reason, or its end) is checked again.
+    window.OverseerContinuity?.watch?.(() => { if (data) render(); });
     return {
       open(opts = {}) {
         if (!requested || opts.refresh) { requested = true; post({ type: 'composerData' }); }
@@ -711,9 +725,12 @@
       focus() { requestFocus(true); },
       /** The saved permission mode changed (here, in another composer or on the phone). */
       setTaskMode(mode) { if (PERMISSIONS.some(p => p[0] === mode)) { taskMode = mode; renderPermission(); } },
+      /** The stored "Follow Overseer's agents" state (changed here or in another window). */
+      setFollowOverseerAgents,
       data(d) {
         data = d;
         if (d.taskMode) { taskMode = d.taskMode; renderPermission(); }
+        if (typeof d.followOverseerAgents === 'boolean') setFollowOverseerAgents(d.followOverseerAgents);
         window.OverseerContinuity?.accountContext({ accounts: d.accounts, trusted: d.trusted,
           continuity: d.continuity,
           onChange: chooseAutomaticAccount,
@@ -724,7 +741,7 @@
         if (form.repo && !d.repos.some(r => r.path === form.repo)) chooseRepo(d.repos[0]?.path);
         // No remembered agent: prefer an installed harness with a signed-in account.
         if (!d.harnesses.some(h => h.harness === form.harness && (h.installed || pinnedTool(h)))) {
-          const usable = d.harnesses.filter(h => (h.installed || pinnedTool(h)) && h.harness !== 'generic' && h.harness !== 'codex-app');
+          const usable = d.harnesses.filter(h => (h.installed || pinnedTool(h)) && !h.unavailable && h.harness !== 'generic' && h.harness !== 'codex-app');
           form.harness = (usable.find(h => d.accounts.some(a => a.signedIn && (a.harnesses || []).includes(h.harness))) || usable[0] || {}).harness;
         }
         const compatible = d.accounts.filter(a => (a.harnesses || []).includes(form.harness));
@@ -739,13 +756,7 @@
       notice(m) {
         // The field was cleared when the task was sent; anything typed since stays (AC-259).
         if (m.kind === 'started') {
-          const currentStart = starting && sent?.phase === 'sending';
-          // A direct start may finish after the owner has entered a native picker,
-          // another editor, or a different control. Only its still-owned input can
-          // hand keyboard focus to the new reply, and only for this pending start.
-          const focusReply = currentStart && document.hasFocus() && box.contains(document.activeElement);
           starting = false; program.value = ''; target = remembered; explicit = false; showSent('started');
-          if (currentStart) onStarted(m.runId, { focusReply });
           return;
         }
         if (m.kind === 'repo') { if (data) data.repos = [m.repo, ...data.repos.filter(r => r.path !== m.repo.path)]; chooseRepo(m.repo.path); if (picker) closeRepoPicker({ focus: 'task' }); save(); return; }
@@ -754,6 +765,8 @@
         if (m.kind === 'branches') { data.branches = m.branches; return; }
         if (m.kind === 'autoRouting') { data.autoEnabled = m.enabled; data.autoRouting = m.enabled; form.routing = m.enabled ? 'auto' : 'manual'; save(); return; }
         if (m.kind === 'model') { form.model = m.model; save(); return; }
+        // The window's own line: something said about no agent, or a command that did not work.
+        if (m.kind === 'line') { info = m.message; infoError = !!m.error; showInfo(); return; }
         // A start that failed puts the words back (unless something new was typed meanwhile).
         autoAccounts.rollback(m.id);
         window.OverseerContinuity?.rollbackAccounts(m.id);
@@ -767,7 +780,7 @@
         if (failedStart && !task.value) { task.value = sent.text; grow(); }
         if (failedStart) { clearTimeout(sentTimer); sent = null; delete box.dataset.sent; render(); }
         starting = false; validate();
-        if (m.kind === 'info') { info = m.message; showInfo(); return; }
+        if (m.kind === 'info') { info = m.message; infoError = false; showInfo(); return; }
         note.className = 'composer-note error'; note.replaceChildren(ui.icon('error', 'sm'), el('span', null, m.message));
       },
       onState(s) {
@@ -787,8 +800,6 @@
       } },
       mentionFiles(m) { tools.files(m); },
       slashCommands(m) { slash.setDescribed(m); },
-      /** Starts an agent from words that went to Overseer by mistake (AC-182's correction). */
-      startWith(text) { targetInitialized = true; target = 'agent'; task.value = text; grow(); render(); go(); },
       /** Where Enter sends this time (New Agent: straight to a new agent), not remembered. */
       setTarget(t) { explicit = true; setTarget(t); requestFocus(); },
       /** Puts words back in the composer for Overseer (after an agent was started by mistake).

@@ -23,6 +23,8 @@ function lint() {
   for (const f of files) {
     fs.readFileSync(path.join(repoRoot, f), 'utf8').split('\n').forEach((line, i) => {
       if (/^\s*(\/\/|\*|\/\*)/.test(line)) return;
+      // GitHub's logo is fixed white or black by its brand rules, not themed.
+      if (/\.logo-github path/.test(line)) return;
       for (const m of line.matchAll(/#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(|\b(?:white|black)\b(?=\s*[;}])/g)) hits.push(`${f}:${i + 1}: ${m[0]}`);
     });
   }

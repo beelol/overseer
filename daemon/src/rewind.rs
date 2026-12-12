@@ -249,6 +249,28 @@ fn handoff(
     Ok(Conversation::Handoff { context, why })
 }
 
+/// A Local agent whose project folder moved (repos.rs): Claude Code finds a session only from the folder it started in, so the next launch is a new session given the conversation so far.
+pub(crate) fn folder_moved(d: &Daemon, run_id: &str, from: &str, to: &str) -> Result<()> {
+    let said = transcript(d, run_id, None)?;
+    let next = if said.trim().is_empty() {
+        Conversation::Fresh
+    } else {
+        let why = format!("This project's folder moved from {from} to {to}, and Claude Code resumes a session only in the folder it started in.");
+        let context = format!(
+            "[From Overseer: this agent's project folder moved from {from} to {to}. Its own session stays with the old folder and cannot be resumed here, so this is the conversation so far, as Overseer recorded it. The files are as the agent left them: check them before editing and do not redo finished work.]\n\n<conversation>\n{said}\n</conversation>");
+        Conversation::Handoff { context, why }
+    };
+
+    let mut launch = launch_meta(d, run_id)?;
+    if launch.get("generic").is_some_and(Value::is_object) {
+        launch["generic"]["rewind"] = next.launch();
+    } else {
+        launch["rewind"] = next.launch();
+    }
+    d.store.lock().unwrap().conn.execute("UPDATE runs SET launch=?2, native_id=NULL WHERE id=?1", rusqlite::params![run_id, launch.to_string()])?;
+    Ok(())
+}
+
 /// The conversation so far for a task that keeps its run while its account changes (the thread stays where it is). The old account's session can't be resumed on the
 /// new one, so a new session gets the conversation as Overseer recorded it, up to (not including)
 /// `before_turn` when that turn is sent again. `None` when nothing was said yet.

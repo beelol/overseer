@@ -12,6 +12,15 @@ function clamp(bounds, frame) {
     y: Math.round(Math.max(frame.y, Math.min(valid(bounds) ? bounds.y : frame.y, frame.y + frame.height - height))),
     width: Math.round(width), height: Math.round(height) };
 }
+// A window's first size, as its extension names it: whole pixels within sensible bounds, else nothing.
+function firstSize(size) {
+  const width = Math.round(Number(size?.width)), height = Math.round(Number(size?.height));
+  return width >= 320 && width <= 2000 && height >= 200 && height <= 1400 ? { width, height } : undefined;
+}
+// `size` centred over `around`, kept inside `frame`.
+function centered(size, around, frame) {
+  return clamp({ x: around.x + (around.width - size.width) / 2, y: around.y + (around.height - size.height) / 2, width: size.width, height: size.height }, frame);
+}
 // Where the saved display's area is now: the same display identifier, else (macOS can renumber an
 // external display after a reconnect) the one connected display with the same work-area size.
 function savedDisplay(record, displays) {
@@ -55,4 +64,4 @@ function pointerMoved(from, to, slop = POINTER_SLOP) {
   if (!from || !to || ![from.x, from.y, to.x, to.y].every(Number.isFinite)) return true;
   return Math.hypot(to.x - from.x, to.y - from.y) > slop;
 }
-module.exports = { valid, reachable, clamp, restore, savedDisplay, workspaceMinimumWidth, pointerMoved, POINTER_SLOP };
+module.exports = { valid, reachable, clamp, restore, savedDisplay, firstSize, centered, workspaceMinimumWidth, pointerMoved, POINTER_SLOP };

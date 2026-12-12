@@ -13,11 +13,12 @@ Module._load = load;
     panels.clear();targetDisposed=false;priorGroupRetained=false;
   const oldSession = { overseer: { runId: 'old' } };
   panels.set(oldSession, { dispose() { panels.delete(oldSession); setImmediate(() => arrangement.onReviewClosed('old')); } });
-  const review = { manager: { panels }, open: async id => {
+  const review = { manager: { panels, shells: new Map(), closeShells() {} }, open: async id => {
     priorGroupRetained = panels.has(oldSession);
     const session = { overseer: { runId: id } };
     panels.set(session, { dispose() { targetDisposed = true; panels.delete(session); } });
   } };
+  review.present = async id => { await review.open(id); return { loaded: Promise.resolve() }; };
   arrangement = new Arrangement({ context: { workspaceState: { get: (_, fallback) => fallback, update: async () => {} } }, center: { open: async () => {} }, review, model: { run: id => ({ id }), rootRun: run => run }, client: new EventEmitter(), log() {} });
   arrangement.defaultWorkspace = defaultWorkspace;
   // Native column acknowledgement has separate workspace tests. This contract

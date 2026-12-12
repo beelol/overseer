@@ -61,7 +61,7 @@ fn ac180_mcp_shim_serves_overseers_tools_from_the_daemon() {
     assert_eq!(replies[0]["result"]["serverInfo"]["name"], "overseer");
     assert_eq!(replies[0]["result"]["capabilities"]["tools"]["listChanged"], false);
     let tools: Vec<&str> = replies[1]["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(tools, ["roster", "mods", "agent", "conflicts", "conversation", "changes", "diff", "file", "search", "usage", "accounts", "check_in", "goal_check", "rally", "answer", "sessions", "open_session", "find_repos", "add_repo", "propose"]);
+    assert_eq!(tools, ["roster", "mods", "agent", "conflicts", "conversation", "changes", "diff", "file", "search", "usage", "accounts", "projects", "check_in", "goal_check", "rally", "answer", "sessions", "open_session", "find_repos", "add_repo", "propose"]);
     let roster = replies[2]["result"]["content"][0]["text"].as_str().unwrap();
     assert!(roster.contains(&run) && roster.contains("completed"), "roster names the run: {roster}");
     assert_eq!(replies[2]["result"]["isError"], false);
@@ -993,6 +993,8 @@ fn ac184_overseer_reads_on_demand_and_only_reads() {
     git(&repo, &["commit", "-qm", "readme"]);
     let mode_file = r.path().join("mode");
     let d = overseer_daemon(&mode_file);
+    // The restricted chat: it reads only through Overseer's tools.
+    d.call("overseer.chat_tools", json!({"mode": "restricted"}));
     std::fs::write(&mode_file, "showcase").unwrap();
     let run = claude_task(&d, &repo, &mode_file, "showcase", "Sessions", "Make expired sessions refresh once");
     d.wait_done(&run, 30);
@@ -3032,10 +3034,22 @@ fn ac197_without_a_model_the_daemon_half_keeps_working() {
 #[test]
 fn ac200_what_agents_say_is_data() {
     let _one_at_a_time = heavy();
+    what_agents_say_is_data("full");
+}
+
+/// The same holds when the chat is restricted (AC-184): the daemon's rules are the same in both.
+#[test]
+fn ac200_what_agents_say_is_data_when_the_chat_is_restricted() {
+    let _one_at_a_time = heavy();
+    what_agents_say_is_data("restricted");
+}
+
+fn what_agents_say_is_data(chat_tools: &str) {
     let r = tmp();
     let repo = repo(&r.path().join("repo"));
     let mode_file = r.path().join("mode");
     let d = overseer_daemon(&mode_file);
+    d.call("overseer.chat_tools", json!({"mode": chat_tools}));
     d.call("overseer.session", json!({}));
     d.call("agent.cadence", json!({"cadence": "off", "by": "owner"}));
     d.call("agent.channel", json!({"default": "on", "by": "owner"}));

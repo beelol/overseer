@@ -357,7 +357,8 @@ fn director_identity_is_durable_before_supervisor_launch() {
     let error = d.try_call("swarm.director.launch", json!({"run_id":id,
         "generation":1,"repo":checkout,"program":"/bin/sleep",
         "args":["300"],"prompt":"Audit backend","title":"Blocked director"})).unwrap_err();
-    assert!(error.contains("fixture launch failure before supervisor"),"{error}");
+    // The injected storage failure is said plainly, never in SQLite's words (server.rs).
+    assert!(error.contains("Unavailable") && !error.contains("fixture"),"{error}");
     let (linked, process, directory): (Option<String>, String, Option<String>) = db.query_row(
         "SELECT o.overseer_run_id,r.id,r.run_dir FROM swarm_director_owners o
          JOIN runs r ON r.title='Blocked director' WHERE o.run_id=?1",
@@ -391,7 +392,8 @@ fn failed_prelaunch_setup_cannot_be_confirmed_dead_by_caller() {
     let error = d.try_call("swarm.director.launch", json!({"run_id":id,
         "generation":1,"repo":checkout,"program":"/bin/sleep",
         "args":["300"],"prompt":"Audit backend","title":"Prelaunch director"})).unwrap_err();
-    assert!(error.contains("fixture failure before task and run"),"{error}");
+    // The injected storage failure is said plainly, never in SQLite's words (server.rs).
+    assert!(error.contains("Unavailable") && !error.contains("fixture"),"{error}");
     let linked: Option<String> = db.query_row(
         "SELECT overseer_run_id FROM swarm_director_owners WHERE run_id=?1",
         [id], |row| row.get(0)).unwrap();

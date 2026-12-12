@@ -1,4 +1,4 @@
-// A tool window open when the app quit (Phone Access, Mods, Extension compatibility) never comes back
+// A tool window open when the app quit (Phone Access, Mods, Extension compatibility, a sign-in) never comes back
 // as an empty window (a blank 1024×768 "Overseer" window with only
 // Lock Group and Close Group after a restart). The standalone windows register a serializer for each
 // tool page; a restored page is closed at once, then any window left empty is closed as a leftover,
@@ -23,8 +23,8 @@ const { StandaloneWindows } = require('../../extension/src/standalone-windows');
   // The constructor registers the serializers for every tool page (and none for the three pieces).
   const source = require('fs').readFileSync(require.resolve('../../extension/src/standalone-windows'), 'utf8');
   const types = JSON.parse(source.match(/const TOOL_VIEW_TYPES = (\[[^\]]*\])/)[1].replace(/'/g, '"'));
-  assert.deepStrictEqual(types.sort(), ['overseer.compatibility', 'overseer.mods', 'overseer.pairing', 'overseer.voicePack']);
-  for (const tool of [['phone-access.js', 'overseer.pairing'], ['mods.js', 'overseer.mods'], ['voice-pack.js', 'overseer.voicePack']]) {
+  assert.deepStrictEqual(types.sort(), ['overseer.compatibility', 'overseer.mods', 'overseer.pairing', 'overseer.signIn', 'overseer.voicePack']);
+  for (const tool of [['phone-access.js', 'overseer.pairing'], ['mods.js', 'overseer.mods'], ['voice-pack.js', 'overseer.voicePack'], ['sign-in-window.js', 'overseer.signIn']]) {
     const text = require('fs').readFileSync(require.resolve('../../extension/src/' + tool[0]), 'utf8');
     assert.ok(text.includes(`createWebviewPanel('${tool[1]}'`), `${tool[1]} is the tool's page`);
     assert.ok(!text.includes(`registerWebviewPanelSerializer('${tool[1]}'`), `${tool[1]} has no second serializer`);

@@ -2357,6 +2357,7 @@ pub fn start_fix(error: &str) -> &'static str {
         || e.contains("no such file")
         || e.contains("does not exist")
         || e.contains("repository")
+        || e.contains("folder is no longer at")
     {
         "check the repository path, or say which repository"
     } else if e.contains("sign")

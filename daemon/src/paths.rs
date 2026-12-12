@@ -46,10 +46,15 @@ fn refuse_standard_from_a_build() {
     }
 }
 
-/// The executable sits in a Cargo target profile folder (`target/debug`, or its `deps`).
+/// The executable sits in a Cargo profile folder (`target/debug`) or under it (`deps`, `build/<package>/<hash>/out`).
 pub fn cargo_build() -> bool {
     let Ok(exe) = std::env::current_exe() else { return false };
-    exe.ancestors().skip(1).take(2).any(|dir| dir.join(".fingerprint").is_dir())
+    exe.ancestors().skip(1).take(5).any(|dir| in_cargo_profile(dir))
+}
+
+/// Cargo's marks in a profile folder: its lock file, or `.fingerprint` (the older layout).
+fn in_cargo_profile(dir: &Path) -> bool {
+    dir.join(".cargo-lock").is_file() || dir.join(".fingerprint").is_dir()
 }
 
 /// The user's home as the system records it, whatever `HOME` says.

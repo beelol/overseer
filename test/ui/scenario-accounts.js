@@ -1,8 +1,8 @@
 // Packaged-UI scenario for AC-46 (and the AC-11 flows) with a SYNTHETIC account CLI
 // (fixtures/fake-harness/account-cli.js stands in for `codex`/`claude` login commands; no real
 // logins are touched). Adds one account per available provider through the UI and signs in
-// through each provider's own flow (browser or device code for ChatGPT), shows Devin as
-// unavailable, checks New Task only offers compatible accounts, shows desktop-linked accounts
+// through each provider's own flow (browser or device code for ChatGPT), checks Add Account
+// lists four providers, New Task only offers compatible accounts, shows desktop-linked accounts
 // following the desktop login while fixed accounts do not, and that sign-out/re-sign-in and
 // removal affect only that account.
 const fs = require('fs');
@@ -15,7 +15,7 @@ const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
   const result = { checks: [] };
   const check = (name, ok, detail) => { result.checks.push({ name, ok: !!ok, detail }); s.note(`${ok ? 'PASS' : 'FAIL'} ${name}`, detail); };
   const cli = path.join(repoRoot, 'fixtures/fake-harness/account-cli.js');
-  // Signed-in accounts show their plan and their shortened email ("Team · wor…@example.invalid", AC-235).
+  // Signed-in accounts show their plan as a chip, then their shortened email ("Team", "wor…@example.invalid", AC-235).
   const SIGNED_IN = /…?@example\.invalid/;
   const sys = path.join(s.root, 'desktop-home');
   const next = path.join(s.root, 'next-login');
@@ -39,11 +39,11 @@ const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
     // The Accounts side bar is the one accounts tree, a webview view.
     const af = await s.accountsView(30000);
     const rows = () => af.eval(`[...document.querySelectorAll('#accounts .atree-row')].map(r => (r.querySelector('.atree-label')?.textContent || '').trim() + ' ' + (r.querySelector('.atree-desc')?.textContent || '').trim())`);
-    // An account row by name, optionally within a provider (both of this computer's sign-ins read DESK).
-    const accountRowProbe = (name, group) => `(() => { let g = ''; for (const r of document.querySelectorAll('#accounts .atree-row')) { const l = (r.querySelector('.atree-label')?.textContent || '').trim(); if (r.classList.contains('atree-provider')) g = l; else if (r.classList.contains('atree-account') && l === ${JSON.stringify(name)} && (!${JSON.stringify(group || '')} || g === ${JSON.stringify(group || '')})) return r.querySelector('.atree-desc')?.textContent || ''; } return null; })()`;
+    // What an account row says after its label (plan chip, words, email), by name, optionally within a provider (both of this computer's sign-ins read DESK).
+    const accountRowProbe = (name, group) => `(() => { let g = ''; for (const r of document.querySelectorAll('#accounts .atree-row')) { const l = (r.querySelector('.atree-label')?.textContent || '').trim(); if (r.classList.contains('atree-provider')) g = l; else if (r.classList.contains('atree-account') && l === ${JSON.stringify(name)} && (!${JSON.stringify(group || '')} || g === ${JSON.stringify(group || '')})) return ['.plan-tag', '.atree-desc', '.account-email'].map(q => (r.querySelector(q)?.textContent || '').trim()).filter(Boolean).join(' '); } return null; })()`;
     const accountRow = (name, group) => af.eval(accountRowProbe(name, group));
     // An account row's tooltip, the same way (the row's own title, or its label's).
-    const accountTitle = (name, group) => af.eval(accountRowProbe(name, group).replace("return r.querySelector('.atree-desc')?.textContent || '';", "return r.title || r.querySelector('.atree-label')?.title || '';"));
+    const accountTitle = (name, group) => af.eval(accountRowProbe(name, group).replace(/return \[.*?\.join\(' '\);/, "return r.title || r.querySelector('.atree-label')?.title || '';"));
     const refresh = () => cdp.command('Overseer: Refresh Account Status');
     const waitAccount = (name, pattern, group) => af.waitFor(`(() => {
       const description = ${accountRowProbe(name, group)};
@@ -80,35 +80,37 @@ const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
     await refresh();
     await waitAccount(DESK, /^Pro\b/, 'ChatGPT');
 
-    // Providers offered by Add Account (Devin shown but unavailable).
+    // Add Account: four providers, one line each, the tool that runs each after its name.
     await cdp.command('Overseer: Add Account');
-    await cdp.waitQuickTitle('Add account: provider');
-    const providerRows = (await cdp.quickInputState()).rows;
-    check('Add Account lists providers: OpenAI/ChatGPT, Anthropic/Claude, OpenCode (local), Devin (unavailable)', ['OpenAI / ChatGPT', 'Anthropic / Claude', 'OpenCode (local models)', 'Devin'].every(p => providerRows.some(r => r.includes(p))) && providerRows.some(r => /Devin.*unavailable/.test(r)), providerRows);
-    await cdp.type('Devin'); await delay(300); await cdp.key('Enter'); await delay(800);
-    const devin = await cdp.waitFor(`[...document.querySelectorAll('.notification-toast')].map(t => t.innerText).find(t => /Devin is not available/.test(t)) || null`, 10000).catch(() => null);
-    check('Devin cannot be added (no account login; no API keys)', !!devin, devin);
+    await cdp.waitQuickTitle('Add account');
+    await delay(300);
+    const offered = await cdp.quickInputState();
+    const lines = ['OpenAI, Codex', 'Anthropic, Claude Code', 'Google, Antigravity', 'Local models, OpenCode'];
+    const asListed = (row, i) => row === lines[i] || (i > 1 && row === `${lines[i]} · not installed`);
+    check('Add Account is titled "Add account" and lists four providers, one line each', offered.title === 'Add account' && offered.rows.length === 4 && offered.rows.every(asListed), offered);
+    await cdp.key('Escape'); await delay(500);
 
     // OpenAI account through the UI, signed in with the device-code flow.
     fs.writeFileSync(next, 'work:team');
     await cdp.command('Overseer: Add Account');
-    await cdp.pick('Add account: provider', 'OpenAI');
+    await cdp.pick('Add account', 'OpenAI');
     await cdp.input('Label for the OpenAI', 'Work ChatGPT');
     await toastButton('/Created Work ChatGPT/', 'Sign In');
-    await cdp.waitQuickTitle('Sign in Work ChatGPT');
-    const methods = (await cdp.quickInputState()).rows;
-    await cdp.type('device code'); await delay(300); await cdp.key('Enter');
+    // Its sign-in window asks how to sign in.
+    const signInChoice = () => cdp.webview(`/^sign-in-/.test(document.body.dataset.tool || '') && document.body.dataset.state === 'choose'`, 20000);
+    const choose = async how => (await signInChoice()).eval(`[...document.querySelectorAll('#sign-in-actions button')].find(b => ${how}.test(b.textContent)).click()`);
+    const methods = await (await signInChoice()).eval(`[...document.querySelectorAll('#sign-in-actions button')].map(b => b.textContent)`);
+    await choose('/device code/');
     const work1 = await waitAccount('Work ChatGPT', SIGNED_IN);
-    const term1 = await cdp.evalWorkbench(`[...document.querySelectorAll('.xterm-rows, .terminal-wrapper')].map(e => e.innerText).join('\\n')`);
-    check('OpenAI account added and signed in via the device-code flow (browser flow also offered)', methods.some(m => /browser/.test(m)) && methods.some(m => /device code/.test(m)) && /^Team · wor…@example\.invalid/.test(work1 || ''), { methods, work1, terminal: term1.slice(0, 200) });
+    check('OpenAI account added and signed in via the device-code flow (browser flow also offered)', methods.some(m => /browser/.test(m)) && methods.some(m => /device code/.test(m)) && /^Team wor…@example\.invalid/.test(work1 || ''), { methods, work1 });
     // Anthropic account through the UI.
     fs.writeFileSync(next, 'claudia:max');
     await cdp.command('Overseer: Add Account');
-    await cdp.pick('Add account: provider', 'Anthropic');
+    await cdp.pick('Add account', 'Anthropic');
     await cdp.input('Label for the Anthropic', 'Claude fixed');
     await toastButton('/Created Claude fixed/', 'Sign In');
     const claude1 = await waitAccount('Claude fixed', SIGNED_IN);
-    check('Anthropic account added and signed in through its own flow', /^Max · cla…@example\.invalid/.test(claude1 || ''), claude1);
+    check('Anthropic account added and signed in through its own flow', /^Max cla…@example\.invalid/.test(claude1 || ''), claude1);
     const desk1 = await accountRow(DESK, 'ChatGPT');
     const tips = { codex: await accountTitle(DESK, 'ChatGPT'), claude: await accountTitle(DESK, 'Claude'), work: await accountTitle('Work ChatGPT') };
     check('this computer\'s sign-ins say so in their tooltip; fixed accounts do not', /This computer's sign-in/.test(tips.codex || '') && /This computer's sign-in/.test(tips.claude || '') && !/This computer's sign-in/.test(tips.work || ''), { desk1, work1, tips });
@@ -149,9 +151,9 @@ const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
     fs.writeFileSync(next, 'work-again:plus');
     await cdp.command('Overseer: Sign In');
     await cdp.pick('', 'Work ChatGPT');
-    await cdp.pick('Sign in Work ChatGPT', 'browser');
+    await choose('/browser/');
     const resigned = await waitAccount('Work ChatGPT', SIGNED_IN);
-    check('sign-out and re-sign-in affect only that account', /Not signed in/.test(signedOut || '') && othersAfterOut[0] === claude1 && othersAfterOut[1] === desk2 && /^Plus · wor…@example\.invalid/.test(resigned || '') && resigned !== work1 &&
+    check('sign-out and re-sign-in affect only that account', /Not signed in/.test(signedOut || '') && othersAfterOut[0] === claude1 && othersAfterOut[1] === desk2 && /^Plus wor…@example\.invalid/.test(resigned || '') && resigned !== work1 &&
       (await accountRow('Claude fixed')) === claude1 && (await accountRow(DESK, 'ChatGPT')) === desk2, { signedOut, resigned, othersAfterOut });
 
     // Removal affects only that account.

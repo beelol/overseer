@@ -5,6 +5,7 @@
 // shows the run's feed and relays what is typed; it keeps no state of its own.
 const vscode = require('vscode');
 const { page, localRoots } = require('./webview-html');
+const Plain = require('../media/plain-words.js');
 const { resolveOverseerAccount } = require('./overseer-account');
 
 class OverseerChat {
@@ -57,7 +58,7 @@ class OverseerChat {
       script: `const api = acquireVsCodeApi(); document.getElementById('first').addEventListener('submit', e => { e.preventDefault(); const t = document.getElementById('prompt').value.trim(); if (t) { document.getElementById('send').disabled = true; api.postMessage({ type: 'first', text: t }); } });
 document.getElementById('prompt').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); document.getElementById('first').requestSubmit(); } });
 window.addEventListener('message', e => { if (e.data.type === 'notice') { document.getElementById('why').textContent = e.data.message; document.getElementById('send').disabled = false; } });` });
-    view.webview.onDidReceiveMessage(m => { if (m?.type === 'first') this.start(String(m.text || '')).catch(error => view.webview.postMessage({ type: 'notice', message: error.message })); });
+    view.webview.onDidReceiveMessage(m => { if (m?.type === 'first') this.start(String(m.text || '')).catch(error => view.webview.postMessage({ type: 'notice', message: Plain.failure(error, 'Overseer did not get that. Send it again.') })); });
   }
 
   /** The first message: the daemon starts Overseer's run; this view then shows its feed. */
@@ -88,7 +89,7 @@ window.addEventListener('message', e => { if (e.data.type === 'notice') { docume
         const r = await this.client.request('overseer.answer', { id: String(message.id || ''), yes: !!message.yes, surface: 'vscode', by: 'owner' });
         this.log('overseer chat: ' + r.result);
       } catch (error) {
-        this.view?.webview.postMessage({ type: 'proposalStatus', id: message.id, text: error.message });
+        this.view?.webview.postMessage({ type: 'proposalStatus', id: message.id, text: Plain.failure(error) });
         this.log('overseer chat: ' + error.message);
       }
       this.model.scheduleRefresh();

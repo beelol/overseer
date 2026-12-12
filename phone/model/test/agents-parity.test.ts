@@ -56,7 +56,7 @@ describe('agents list parity with VS Code', () => {
     expect(r.listed.filter(x => x.id.startsWith('repo:')).map(x => x.description)).toEqual(['1 · 2 failed', '1 · 3 to review · 1 failed']);
     expect(r.listed.filter(x => x.id.startsWith('agent:'))).toHaveLength(8);
     expect(r.listed.filter(x => x.id.startsWith('run:')).map(x => x.depth)).toEqual([2, 3]);
-    console.log(['The side bar, as VS Code lists it:', ...r.listed.map(x => `${'  '.repeat(x.depth)}${x.badge ?? ' '} ${x.label}${x.description ? `  (${x.description})` : ''}  [${x.logo ?? x.icon}]`)].join('\n  '));
+    console.log(['The side bar, as VS Code lists it:', ...r.listed.map(x => `${'  '.repeat(x.depth)}${x.badge ?? ' '} ${x.label}${x.description ? `  (${x.description})` : ''}  [${x.icon}]`)].join('\n  '));
   });
 
   it("counts Overseer's pending decision exactly once, like VS Code and the TUI", async () => {
@@ -79,11 +79,18 @@ describe('agents list parity with VS Code', () => {
     expect(closed.differences).toEqual([]);
   });
 
-  it('lists the same archived agents', async () => {
+  it('lists the same archived agents, in the Archived group at the bottom', async () => {
     const r = await compare(state, { showArchived: true }, { showArchived: true });
     say('archived agents', r);
     expect(r.differences).toEqual([]);
-    expect(r.listed.filter(x => x.id.startsWith('agent:'))).toHaveLength(1);
+    // The list is as it opens, then the group with the one archived agent.
+    const opens = await compare(state, {}, {});
+    expect(r.listed.slice(0, opens.rows)).toEqual(opens.listed);
+    expect(r.listed.slice(opens.rows).map(x => [x.label, x.description, x.context])).toEqual([['Archived', '1', 'section-archived'], ['Echo the prompt', '7m · claude (existing login)', 'agent-done-archived']]);
+    const closed = await compare(state, { showArchived: true, collapsed: new Set(['section:archived']) }, { showArchived: true, collapsed: ['section:archived'] });
+    say('Archived closed', closed);
+    expect(closed.differences).toEqual([]);
+    expect(closed.rows).toBe(opens.rows + 1);
   });
 
   it('lists the same rows for a search, with what the daemon found', async () => {
@@ -116,9 +123,12 @@ describe('agents list parity with VS Code', () => {
   });
 
   it('says the same when the daemon cannot be reached', async () => {
-    const r = await compare(state, { error: 'daemon connection lost; reconnecting' }, { error: 'daemon connection lost; reconnecting' });
+    // The Mac's list says the plain sentence it is given (extension.js, when the connection drops), with nothing before it.
+    const sentence = 'Overseer is reconnecting to its agents.';
+    const r = await compare(state, { error: sentence }, { error: sentence });
     say('daemon unavailable', { rows: r.rows, differences: r.differences.filter(d => !/\.id: |\.context: /.test(d)) });
-    expect(r.listed[0]?.label).toBe('Daemon unavailable: daemon connection lost; reconnecting');
+    expect(r.listed).toHaveLength(1);
+    expect(r.listed[0]?.label).toBe(sentence);
     expect(r.differences.filter(d => !/\.id: /.test(d))).toEqual([]);
   });
 
@@ -182,7 +192,7 @@ describe('agents list parity with VS Code', () => {
     expect(emptyText(empty, { now: NOW })).toBe('No agents yet.');
     expect(emptyText(empty, { now: NOW, filter: 'active' })).toBe('No agents are working.');
     expect(emptyText(empty, { now: NOW, filter: 'needs' })).toBe('Nothing needs you.');
-    expect(emptyText(empty, { now: NOW, showArchived: true })).toBe('No archived agents.');
+    expect(emptyText(empty, { now: NOW, showArchived: true })).toBe('No agents yet.');
     expect(emptyText(load(state), { now: NOW, query: 'no-such-words-anywhere' })).toBe('No agents match.');
     expect(emptyText(load(state), { now: NOW })).toBeNull();
   });
@@ -251,7 +261,7 @@ describe('agents list parity with VS Code', () => {
   it('gives the head of a conversation', () => {
     const s = load(state);
     const waiting = runHeader(s, String(nine.marks['waiting']));
-    expect(waiting).toMatchObject({ title: 'Write the permissions file', statusText: 'Needs you', statusIcon: 'shield', icon: 'hubot', account: 'Not signed in', accountShort: 'Not signed in', branch: 'write-the-permissions-file', branchIcon: 'git-branch', canSend: true, canStop: true, placeholder: 'Message for when it finishes', child: false, active: true });
+    expect(waiting).toMatchObject({ title: 'Write the permissions file', statusText: 'Needs you', statusIcon: 'shield', icon: 'hubot', account: 'claude (existing login)', accountShort: 'claude (existing login)', branch: 'write-the-permissions-file', branchIcon: 'git-branch', canSend: true, canStop: true, placeholder: 'Message for when it finishes', child: false, active: true });
     const done = runHeader(s, String(nine.marks['showcase']));
     expect(done).toMatchObject({ statusText: 'Done', statusIcon: 'check', model: 'fixture-large', canStop: false, placeholder: 'Reply…  (@ to mention a file)', exitReason: null });
     const failed = runHeader(s, String(nine.marks['auth']));

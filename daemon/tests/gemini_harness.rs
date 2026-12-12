@@ -369,10 +369,10 @@ fn gemini_is_listed_with_its_capabilities_and_in_the_mods_harnesses() {
     assert_eq!(gem["version"], "0.71.1");
     assert!(gem["capabilities"]["approvals"].as_str().unwrap().contains("session/request_permission"));
     assert!(gem["capabilities"]["permission_mode"].as_str().unwrap().contains("never yolo"));
+    // Installed or not, Gemini is not a provider the owner can add an account for.
     let providers = g.d.call("account.list", json!({}))["providers"].clone();
-    let google = providers.as_array().unwrap().iter().find(|p| p["id"] == "google").unwrap();
-    assert_eq!(google["available"], true);
-    assert!(google["sign_in"].as_str().unwrap().contains("Antigravity"));
+    assert!(!providers.to_string().to_lowercase().contains("gemini"), "{providers}");
+    assert!(providers.as_array().unwrap().iter().all(|p| p["id"] != "google"), "{providers}");
 }
 
 /// AC-277, AC-279 on Gemini CLI (the ACP shapes of `fake-gemini.js`, from Gemini CLI 0.71's

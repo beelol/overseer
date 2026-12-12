@@ -262,6 +262,8 @@ fn start_files_rows_of_a_linked_worktree_under_its_repository_once() {
         file_under(&watcher, &worktree);
         file_under(&merges_there, &worktree);
         db.execute("UPDATE tasks SET target_ref='quiet-harbor' WHERE id=?1", [task_of(&merges_there)]).unwrap();
+        // Nothing recorded ties the gone root to a live project, so it is not taken for a moved one.
+        db.execute("UPDATE tasks SET fork_commit=NULL WHERE id=?1", [task_of(&stale)]).unwrap();
         db.execute("INSERT INTO run_roles(run_id, role) VALUES(?1, 'watcher')", [run_id(&watcher)]).unwrap();
         let added = json!([{"path": worktree, "added_ms": 3}, {"path": widgets, "added_ms": 2}, {"path": engine, "added_ms": 1}]);
         db.execute("UPDATE meta SET value=?1 WHERE key='repos.added'", [added.to_string()]).unwrap();

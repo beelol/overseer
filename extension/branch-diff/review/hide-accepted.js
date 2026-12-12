@@ -40,8 +40,9 @@ function acceptedBaseline(originalLines, modifiedLines, changes, accepted) {
 
 /**
  * The keys of a file's hunks from the statistics worker's ranges ([originalStart, originalEndExclusive,
- * modifiedStart, modifiedEndExclusive], 1-based), the same algorithm as the diff editor. A new file
- * is drawn as the editor draws it (build-review.js): with a final newline, a pure insertion.
+ * modifiedStart, modifiedEndExclusive], 1-based), the same algorithm as the diff editor. A new or
+ * deleted file is drawn as the editor draws it (empty-sides.js): with a final newline, a pure
+ * insertion or deletion.
  */
 function keysFromRanges(path, original, modified, ranges) {
   const split = text => text.split(/\r\n|\r|\n/);
@@ -49,6 +50,10 @@ function keysFromRanges(path, original, modified, ranges) {
   if (original === '' && modified !== '') {
     const last = after.length > 1 && after[after.length - 1] === '';
     return [hunkKey(path, last ? [] : [''], last ? after.slice(0, -1) : after)];
+  }
+  if (modified === '' && original !== '') {
+    const last = before.length > 1 && before[before.length - 1] === '';
+    return [hunkKey(path, last ? before.slice(0, -1) : before, last ? [] : [''])];
   }
   return ranges.map(([os, oe, ms, me]) => hunkKey(path, before.slice(os - 1, oe - 1), after.slice(ms - 1, me - 1)));
 }

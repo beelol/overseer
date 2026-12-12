@@ -7,6 +7,7 @@
 const vscode = require('vscode');
 const { page, localRoots } = require('./webview-html');
 const AccountGroups = require('./account-groups');
+const Plain = require('../media/plain-words.js');
 
 class AccountsView {
   constructor({ context, client, model, accounts, after, log }) {
@@ -20,10 +21,11 @@ class AccountsView {
     this.view = view;
     view.webview.options = { enableScripts: true, localResourceRoots: localRoots(this.context.extensionUri) };
     view.webview.html = page(view.webview, this.context.extensionUri, { title: 'Accounts', css: ['accounts-view.css'], js: ['account-tree.js', 'accounts-view.js'],
-      bodyAttrs: 'data-view="accounts"', body: '<main id="accounts" aria-label="Accounts"></main>' });
+      bodyAttrs: 'data-view="accounts"', body: '<main id="accounts" aria-label="Accounts"></main><p id="accounts-problem" role="status" hidden></p>' });
     view.onDidDispose(() => { if (this.view === view) this.view = undefined; });
     view.onDidChangeVisibility(() => { if (view.visible) this.push(); });
-    view.webview.onDidReceiveMessage(m => this.receive(m).catch(error => { this.log?.('accounts view: ' + error.message); vscode.window.showErrorMessage(error.message); }));
+    // A failed action is said in the view itself, under the tree.
+    view.webview.onDidReceiveMessage(m => this.receive(m).catch(error => { this.log?.('accounts view: ' + error.message); view.webview.postMessage({ type: 'problem', message: Plain.failure(error, 'That account change did not happen. Try again.') }); }));
   }
 
   push() {
@@ -47,7 +49,7 @@ class AccountsView {
     }
     if (m.type === 'run') {
       const allowed = ['overseer.signIn', 'overseer.renameProfile', 'overseer.signOut', 'overseer.moveAccountToGroup', 'overseer.turnAccountOff', 'overseer.turnAccountOn',
-        'overseer.removeAccount', 'overseer.addProfile', 'overseer.renameAccountGroup', 'overseer.deleteAccountGroup', 'overseer.addAccountGroup'];
+        'overseer.removeAccount', 'overseer.addProfile', 'overseer.renameAccountGroup', 'overseer.deleteAccountGroup', 'overseer.addAccountGroup', 'overseer.retryToolInstall'];
       if (!allowed.includes(m.command)) throw new Error('Unsupported accounts command.');
       const arg = node ? (node.group && !node.inGroup ? { ...node, inGroup: m.command === 'overseer.addProfile' ? node.group : undefined } : node) : undefined;
       return vscode.commands.executeCommand(m.command, arg);

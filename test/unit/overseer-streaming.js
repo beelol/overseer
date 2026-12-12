@@ -1,7 +1,7 @@
 // Overseer's reply as it is written, as Home renders it (no VS Code, no daemon): the three dots until the
 // first words, then the words growing in Overseer's reply bubble with the normal Markdown
-// rendering, redrawn at most about 20 times a second; the finished message takes its place in the
-// same redraw (no duplicate, no gap); a failed turn's words are taken away.
+// rendering, redrawn at most once a frame and about 20 times a second; the finished message takes
+// its place in the same redraw (no duplicate, no gap); a failed turn's words are taken away.
 const assert = require('assert'), fs = require('fs'), path = require('path');
 const { JSDOM } = require(process.env.OVERSEER_JSDOM_PATH || '../../phone/node_modules/jsdom');
 const media = name => fs.readFileSync(path.resolve(__dirname, '../../extension/media', name), 'utf8');
@@ -40,7 +40,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     home.partial({ run_id: 'r-ov', block: 7, state: 'streaming', text: 'Two agents are' });
     home.partial({ run_id: 'r-ov', block: 7, state: 'streaming', text: 'Two agents are **working**' });
     assert.equal(words(), 'Two agents', 'not redrawn more than about 20 times a second');
-    await sleep(80);
+    for (const end = Date.now() + 5000; words() === 'Two agents' && Date.now() < end;) await sleep(10);
     assert.equal(words(), 'Two agents are working', 'then the latest words');
     assert.equal($('.home-msg.streaming .home-text strong')?.textContent, 'working', 'with the normal Markdown rendering');
     assert.equal($('.home-msg.streaming'), bubble, 'the same bubble grows (no flicker)');

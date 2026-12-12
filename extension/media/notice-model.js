@@ -1,11 +1,12 @@
 // Notices: everything an agent needs to tell
 // the owner is one Notice, shown as a card in that agent's chat (notice-card.js). A Notice is
 //   { id, run_id, kind, title, body, actions, created_at, resolved, started_by, data }
-// - kind: permission | question | stopped | finished | failed | out_of_usage | limit | switched | routed | compacted
+// - kind: permission | question | stopped | finished | failed | out_of_usage | limit | switched | routed | compacted | problem
 //   (`limit`: a usage limit as it happens, which Continuity may move past; `out_of_usage`: it did not,
-//   no account the agent may use is available, so the agent is stuck; `routed`: route picking sent a
+//   no other account can take the agent, so the agent is stuck; `routed`: route picking sent a
 //   task or subtask to a model and account, or found none; `compacted`: the agent's own tool compacted
-//   its conversation, said with only what the tool reported)
+//   its conversation, said with only what the tool reported; `problem`: something the owner asked
+//   of this agent did not happen, said in plain words by this window)
 // - actions: [{ id, label, primary?, tip?, message?, todo? }]: `message` is what the agent's own card
 //   sends to answer it (run-actions.js handleRunMessage), so an answer from Overseer's chat takes the
 //   same path; an action with `todo` is planned, not drawn yet.
@@ -21,12 +22,12 @@
 // matches, the adapter to move them onto this list later.
 // Pure functions, no DOM and no VS Code. (UMD: `require` in Node, `window.OverseerNoticeModel` in a webview.)
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory();
-  else root.OverseerNoticeModel = factory();
-})(typeof self !== 'undefined' ? self : this, function () {
-  const KINDS = ['permission', 'question', 'stopped', 'finished', 'failed', 'out_of_usage', 'limit', 'switched', 'routed', 'compacted'];
+  if (typeof module === 'object' && module.exports) module.exports = factory(() => require('./plain-words.js'));
+  else root.OverseerNoticeModel = factory(() => root.OverseerPlain);
+})(typeof self !== 'undefined' ? self : this, function (plainWords) {
+  const KINDS = ['permission', 'question', 'stopped', 'finished', 'failed', 'out_of_usage', 'limit', 'switched', 'routed', 'compacted', 'problem'];
   /** The words under the card's "Notice" label. */
-  const LABELS = { permission: 'Permission', question: 'Question', stopped: 'Stopped', finished: 'Finished', failed: 'Failed', out_of_usage: 'Out of usage', limit: 'Usage limit', switched: 'Account switched', routed: 'Route picked', compacted: 'Conversation compacted' };
+  const LABELS = { permission: 'Permission', question: 'Question', stopped: 'Stopped', finished: 'Finished', failed: 'Failed', out_of_usage: 'Out of usage', limit: 'Usage limit', switched: 'Account switched', routed: 'Route picked', compacted: 'Conversation compacted', problem: 'That did not work' };
   /** The kinds that wait for the owner (Needs you). */
   const WAITS = new Set(['permission', 'question']);
   const FROM_OVERSEER = 'From Overseer: ';
@@ -71,6 +72,78 @@
   }
 
   const requestOf = p => str(p.request_id !== undefined && p.request_id !== null ? p.request_id : p.key);
+
+  /** A tool by its plain name (plain-words.js), where that is loaded. */
+  function toolName(name) {
+    const plain = plainWords();
+    return plain ? plain.tool(name) : str(name);
+  }
+
+  /** What a yes-or-no request is for, after "asks to" or "Wants to": "use Write", "run a command". */
+  function permissionFor(family, tool, plan) {
+    if (family === 'command') return 'run a command';
+    if (family === 'file') return 'change files';
+    if (plan) return 'start its plan';
+    return `use ${toolName(tool) || 'a tool'}`;
+  }
+
+  /** A typed request after the agent's name, per family: "asks to use Write"; `past`: "asked to use Write". */
+  function requestAsks(p, past = false) {
+    const capability = p.capability || {};
+    const forServer = capability.server ? ` for ${capability.server}` : '';
+    const site = str(p.external_step && p.external_step.site);
+    const asks = past ? 'asked' : 'asks';
+    switch (p.family) {
+      case 'tool': case 'command': case 'file':
+        return `${asks} to ${permissionFor(p.family, capability.name, !!p.preview && p.preview.kind === 'plan')}`;
+      case 'permissions': return `${asks} for more access`;
+      case 'questions': return past ? 'had a question' : 'has a question';
+      case 'form': return `${asks} for details${forServer}`;
+      case 'external_form': return `${asks} for a form${forServer} that Overseer cannot show`;
+      case 'verification': return `${asks} you to confirm it is you${forServer}`;
+      case 'url': return `${asks} you to open ${site || 'a web page'}${forServer}`;
+      default: return `${asks} something Overseer cannot answer yet`;
+    }
+  }
+
+  const DECIDED = { allow_once: 'allowed this once', allow_session: 'allowed this for the session', policy_amendment: 'allowed this and set the rule it offered', deny: 'denied this', cancel: 'cancelled this', submit: 'answered this' };
+  const OPEN = ['pending', 'claimed', 'uncertain', 'unsupported'];
+
+  /** Who answered, and where: ["You", " from the phone"]. */
+  function answerer(actor) {
+    const origin = actor && actor.origin;
+    if (origin === 'device') return ['You', ' from the phone'];
+    if (origin === 'confirmed_voice') return ['You', ' by voice'];
+    if (origin === 'confirmed_overseer') return ['Overseer', ', after your yes'];
+    return ['You', ''];
+  }
+
+  /** What was decided, after who decided it: "allowed this once", "approved the plan". */
+  function decisionWords(p, decided) {
+    const plan = !!p.preview && p.preview.kind === 'plan';
+    if (plan && decided === 'allow_once') return 'approved the plan';
+    if (plan && decided === 'deny') return 'chose to keep planning';
+
+    // The offered rule in the choice's own words, unless those are the daemon's general ones.
+    const label = decided === 'policy_amendment' ? str(p.decided.label) : '';
+    if (label && !/native/i.test(label)) return `chose "${label}"`;
+
+    return DECIDED[decided] || 'answered this';
+  }
+
+  /** A request that waits for nobody any more, in one line: what was decided and by whom. '' while it is open. */
+  function settledWords(p) {
+    if (!p || OPEN.includes(p.lifecycle)) return '';
+    const decided = p.decided && p.decided.effect;
+    if (decided || p.lifecycle === 'answered_awaiting_native') {
+      const [who, where] = answerer(p.actor);
+      return `${who} ${decisionWords(p, decided)}${where}`;
+    }
+    if (p.lifecycle === 'cancelled') return 'The agent cancelled this request';
+    if (p.lifecycle === 'process_ended') return 'The agent stopped before this was answered';
+    if (p.lifecycle === 'process_unknown') return 'The agent may have stopped before this was answered';
+    return 'The agent no longer needs this';
+  }
   const time = ev => (Number.isFinite(ev.ts_ms) ? ev.ts_ms : Number.isFinite(ev.ts) ? ev.ts : Date.now());
 
   /**
@@ -103,7 +176,7 @@
         const yesNo = p.bool_compatible === true;
         const q = nativeQuestion(p);
         return make({ ...base, id: `request:${ev.run_id}:${str(p.key)}`, kind: yesNo ? 'permission' : 'question',
-          title: yesNo ? `${who} asks to use ${(p.capability && p.capability.name) || p.tool || 'a tool'}` : q ? `${who} asks: ${q.field.label}` : `${who} has a question`,
+          title: yesNo ? `${who} asks to ${permissionFor(p.family, (p.capability && p.capability.name) || p.tool, !!p.preview && p.preview.kind === 'plan')}` : q ? `${who} asks: ${q.field.label}` : `${who} has a question`,
           actions: nativeActions(p, q), data: { request: str(p.key), ...(p.input && p.input.kind === 'questions' ? { relayed: true } : {}) } });
       }
       case 'status': {
@@ -279,6 +352,8 @@
     // Route picking's picks are the agent's own news: they stay in its chat.
     routed: false,
     compacted: false,
+    // An owner's own action that failed is said where they acted.
+    problem: false,
   };
 
   /**
@@ -319,8 +394,11 @@
     if (!run || run.status !== 'waiting_for_user') return undefined;
     const a = run.attention || {};
     const asks = a.kind === 'permission';
+    // A typed request's `tool` is the daemon's "Native <family> request"; its tool's own name is `native_tool`.
+    const typed = a.typed_native ? /^Native (\w+) request$/.exec(str(a.tool)) : null;
+    const wants = typed ? `Wants to ${permissionFor(typed[1], a.native_tool)}` : `Wants to use ${a.tool || 'a tool'}`;
     return make({ id: `attention:${run.id}:${str(a.request_id)}`, run_id: run.id, kind: asks ? 'permission' : 'question', started_by: ctx.startedBy,
-      title: asks ? `Wants to use ${a.tool || 'a tool'}` : 'Waiting for your reply', created_at: run.created_ms });
+      title: asks ? wants : 'Waiting for your reply', created_at: run.created_ms });
   }
 
   /** A waiting Notice as the side bar's Needs you row (media/rollup.js). */
@@ -352,5 +430,5 @@
     waiting() { return this.all().filter(n => !n.resolved && WAITS.has(n.kind)); }
   }
 
-  return { KINDS, LABELS, WAITS, BUBBLES, ROUTE_WORDS, FROM_OVERSEER, make, routed, accountName, endedWords, startedBy, fromEvent, resolution, bubbles, askedAbout, macKind, fromAttention, needsYouItem, NoticeList };
+  return { KINDS, LABELS, WAITS, BUBBLES, ROUTE_WORDS, FROM_OVERSEER, make, routed, accountName, endedWords, permissionFor, requestAsks, settledWords, startedBy, fromEvent, resolution, bubbles, askedAbout, macKind, fromAttention, needsYouItem, NoticeList };
 });

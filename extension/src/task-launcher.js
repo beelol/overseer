@@ -12,6 +12,7 @@ const features = require('./features');
 const settingsWrites = require('./settings-writes');
 const { execFile } = require('child_process');
 const { ModelDiscovery } = require('./model-discovery');
+const ToolInstall = require('./harness-alerts');
 const WorkspaceChoice = require('../media/workspace-choice.js');
 
 const INSTALL = { claude: 'https://docs.anthropic.com/en/docs/claude-code/setup', codex: 'https://developers.openai.com/codex/cli', opencode: 'https://opencode.ai/docs', antigravity: 'https://antigravity.google/docs/install' };
@@ -142,7 +143,7 @@ class TaskLauncher {
   }
 
   async data() {
-    const harnesses = (await this.client.request('harness.list')).map(h => ({ harness: h.harness, installed: h.installed, version: h.version, pin: h.pin || null, hints: hints(h.capabilities || {}), install_url: INSTALL[h.harness] }));
+    const harnesses = (await this.client.request('harness.list')).map(h => ({ harness: h.harness, installed: h.installed, version: h.version, ...ToolInstall.shown(h), hints: hints(h.capabilities || {}), install_url: INSTALL[h.harness] }));
     await this.refreshAccounts();
     const accounts = await Promise.all(this.accounts().map(async a => ({ ...a, modelCatalog: await this.modelDiscovery.read(a) })));
     const taskMode = (await this.client.request('permission.task_mode', {}).catch(() => ({ mode: 'auto' }))).mode || 'auto';
@@ -227,7 +228,9 @@ class TaskLauncher {
       target_ref: f.mode !== 'current' && f.ref ? f.ref : undefined, model: f.model || undefined, prompt, title: titleFor(prompt, program), program, args,
       // Codex's app server takes Overseer's mode as its policy (AC-328) unless approvals were picked by hand.
       approval_policy: ['codex', 'codex-app'].includes(harness) && f.approval ? f.approval : undefined, unsaved: unsaved.map(d => path.relative(repo, d.uri.fsPath)),
-      effort: f.options?.effort, permission_mode: harness === 'generic' ? undefined : f.options?.permission_mode, images: f.options?.images });
+      effort: f.options?.effort, permission_mode: harness === 'generic' ? undefined : f.options?.permission_mode, images: f.options?.images })
+      // A tool that could not be installed: the typed refusal in plain words.
+      .catch(error => { throw ToolInstall.refusal(error) ? new Error(ToolInstall.refusal(error)) : error; });
     if (created.launch_error) throw new Error(`Could not start ${harness}: ${created.launch_error}`);
     await this.saveDefaults({ repo, routing: 'manual', harness, account: f.account, model: f.model || '',
       effort: f.options?.effort || '', permission_mode: f.options?.permission_mode || '',

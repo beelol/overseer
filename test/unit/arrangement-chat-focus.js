@@ -54,7 +54,7 @@ async function check({ initialChat = true, revealFails = false, switchDuringMove
     const events=[], panel={active:true}, center={panel,focus:(target,options)=>events.push({target,options})};
     const changed=()=>{if(change==='owner')panel.active=false;if(change==='replacement')center.panel={active:true};};
     const arrangement=Object.assign(Object.create(Arrangement.prototype),{
-      center,defaultWorkspace,current:'chat',beside:()=>false,review:{open:async()=>events.push('review')},
+      center,defaultWorkspace,current:'chat',beside:()=>false,review:{open:async()=>events.push('review'),present:async()=>{events.push('review');return{loaded:Promise.resolve()};},manager:{shells:new Map(),closeShells(){}}},
       workspaceLayout:async()=>{events.push('columns');return{inspection:1,conversation:2};},
       closeReviews:async()=>{events.push('closed');if(defaultWorkspace)changed();},
       moveChatRight:async()=>events.push('move'),fitChat:async()=>{events.push('fit');changed();},persist(){}

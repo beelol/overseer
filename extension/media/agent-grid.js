@@ -44,8 +44,8 @@
    const pin=ui.iconButton('pin','Pin to Grid',{cls:'sm agent-grid-pin'});
    pin.addEventListener('click',()=>post({type:'pin',runId:run.id,on:!(getState()?.pinned||[]).includes(run.id)}));
    const mark=el('span','agent-grid-harness');mark.append(ui.harnessMark(run.harness));const voice=el('span','tile-voice');voice.append(ui.icon('mic','sm'));voice.title='Open voice request';voice.setAttribute('aria-label','Open voice request');voice.hidden=!voiceTargets.has(run.id);head.append(mark,name,voice,detail,expand,pin);
-   const frame=document.createElement('iframe');frame.className='agent-surface';frame.title=`Agent: ${run.title||'Agent'}`;frame.setAttribute('sandbox','allow-scripts allow-same-origin');const retry=el('button','btn sm','Retry');retry.hidden=true;retry.addEventListener('click',()=>{retry.hidden=true;frame.hidden=false;post({type:'agentSurfaceRetry',runId:run.id,key:tiles.get(run.id)?.key});});tile.append(head,frame,retry);board.append(tile);
-   return {tile,name,detail,mark,voice,harness:run.harness,expand,pin,frame,retry,key:undefined,ready:false,pending:[]};
+   const frame=document.createElement('iframe');frame.className='agent-surface';frame.title=`Agent: ${run.title||'Agent'}`;frame.setAttribute('sandbox','allow-scripts allow-same-origin');const retry=el('button','btn sm','Retry');retry.hidden=true;retry.addEventListener('click',()=>{retry.hidden=true;frame.hidden=false;post({type:'agentSurfaceRetry',runId:run.id,key:tiles.get(run.id)?.key});});const remove=el('button','btn sm remove-agent');remove.hidden=true;remove.addEventListener('click',()=>post({type:'removeAgent',runId:run.id}));tile.append(head,frame,retry,remove);board.append(tile);
+   return {tile,name,detail,mark,voice,harness:run.harness,expand,pin,frame,retry,remove,key:undefined,ready:false,pending:[]};
   }
   function render(){
    if(!visible)return;
@@ -60,6 +60,7 @@
     const pinned=(state.pinned||[]).includes(run.id);tile.pin.setAttribute('aria-pressed',String(pinned));tile.pin.setAttribute('aria-label',`Pin to Grid: ${tile.name.textContent}`);tile.pin.title=pinned?'Unpin from Grid':'Pin to Grid';
     const ws=(state.workspaces||[]).find(w=>w.id===run.workspace_id),parent=run.parent_run_id&&(state.runs||[]).find(r=>r.id===run.parent_run_id);
     const oversight = state.oversight?.[run.id];
+    if(tile.problem){tile.detail.textContent=tile.problem;tile.detail.title=tile.problem;return;}
     tile.detail.textContent=[oversight?.held && "Held", oversight?.watched && "Watched", oversight?.watching?.length && "Watching", ({codex:'Codex','codex-app':'Codex',claude:'Claude Code',opencode:'OpenCode','opencode-serve':'Local model',generic:'Program'})[run.harness]||run.harness,ui.statusText(run.status),ws?.path?.split('/').filter(Boolean).pop(),parent&&`↳ ${parent.title}`,run.swarm_membership&&`Swarm ${run.swarm_membership.role}${run.swarm_membership.job_id?' · '+run.swarm_membership.job_id:''}`].filter(Boolean).join(' · ');tile.detail.title=tile.detail.textContent;
    });
    board.dataset.count=String(ids.size);board.style.setProperty('--agent-grid-columns',String(ids.size<=1?1:ids.size<=4?2:3));
@@ -71,7 +72,7 @@
   function deliver(tile,message){if(tile.ready)tile.frame.contentWindow?.postMessage({key:tile.key,message},'*');else tile.pending.push(message);}
   function surface(message){
    const tile=tiles.get(message.runId);if(!tile||!visible)return;
-   if(message.type==='agentSurfaceHTML'){tile.retry.hidden=true;tile.frame.hidden=false;tile.key=message.key;tile.ready=false;tile.pending=[];
+   if(message.type==='agentSurfaceHTML'){tile.problem=undefined;delete tile.tile.dataset.problem;tile.retry.hidden=true;tile.remove.hidden=true;tile.frame.hidden=false;tile.key=message.key;tile.ready=false;tile.pending=[];
     // Match VS Code's own webview loader: srcdoc clients have no resource-routing id.
     const url=new URL('./fake.html',location.href);url.search=new URLSearchParams({id:new URL(location.href).searchParams.get('id')||''});
     if(crossOriginIsolated)url.searchParams.set('vscode-coi','3');
@@ -79,7 +80,7 @@
     tile.frame.onload=()=>{if(tile.frame.contentWindow.location.href!==url.href)return;tile.frame.onload=null;setTimeout(()=>{if(tiles.get(message.runId)!==tile||tile.key!==key)return;const doc=tile.frame.contentDocument;doc.open();doc.write(message.html);doc.close();},0);};
     tile.frame.src=url.href;}
    else if(message.key===tile.key&&message.type==='agentSurfaceData')deliver(tile,message.message);
-   else if(message.type==='agentSurfaceError'){tile.key=message.key;tile.retry.hidden=false;tile.frame.hidden=true;tile.detail.textContent=`Agent unavailable: ${message.message}`;}
+   else if(message.type==='agentSurfaceError'){tile.key=message.key;tile.retry.hidden=!!message.folderDeleted;tile.remove.hidden=!message.folderDeleted;if(message.folderDeleted)tile.remove.textContent=window.OverseerPlain.FOLDER_DELETED.remove;tile.frame.hidden=true;tile.tile.setAttribute('aria-busy','false');tile.tile.dataset.problem=message.plain?'plain':'error';tile.problem=message.plain?message.message:`Agent unavailable: ${message.message}`;tile.detail.textContent=tile.problem;tile.detail.title=tile.problem;}
   }
   window.addEventListener('message',event=>{
    const data=event.data;if(!data?.agentSurface)return;

@@ -134,7 +134,7 @@ Home (no agent selected) shows the conversation with Overseer above the composer
   the agents by name above the files it offers today; a named agent reaches Overseer as that
   agent's id, so it never guesses from a title.
 - **Wrong target.** One click corrects it: *Ask Overseer instead* stops the agent that was just
-  started and removes its untouched worktree; *Start as an agent* starts one from the message.
+  started, removes its untouched worktree and puts the words back for Overseer.
 - **What shows in it.** The owner's messages and Overseer's answers, and cards: agent started,
   request, proposal, check-in, conflict, finding, hold, report, rally. Cards carry their own
   buttons, so the common answers need no typing and no model turn.

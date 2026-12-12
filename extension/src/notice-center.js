@@ -1,6 +1,6 @@
 // The window's Notices: one list of everything agents tell the owner, the same
 // shape everywhere (media/notice-model.js). It reads the daemon's events into Notices, holds the ones
-// this window makes itself (`add`; none today), sends those to the agent's chat as `notice` events
+// this window makes itself (`add`: `problem`, an owner's action on an agent that did not happen), sends those to the agent's chat as `notice` events
 // (run-feed.js streams them with the daemon's), and keeps the bubbled list Overseer's own chat shows
 // (media/home.js): every notice of a task Overseer started, and those of a task the owner started
 // once the owner asked Overseer about that agent (`bubbles`).
@@ -9,6 +9,7 @@
 'use strict';
 const { EventEmitter } = require('events');
 const Model = require('../media/notice-model.js');
+const Plain = require('../media/plain-words.js');
 
 class NoticeCenter extends EventEmitter {
   constructor() {
@@ -19,6 +20,8 @@ class NoticeCenter extends EventEmitter {
     this.turns = new Map(); // run id -> turns it started, as seen
     this.model = undefined; this.session = undefined; this.timer = undefined;
     this.answerer = undefined; // (runId, message) => the agent card's handler (run-actions.js)
+    this.problems = 0; this.line = undefined; // the window's last line, until a surface shows it
+    this.shows = undefined; // (runId) => whether that agent's chat is on screen
   }
 
   /** Reads the daemon's events (and their replay on connecting) into the list. */
@@ -58,13 +61,13 @@ class NoticeCenter extends EventEmitter {
     // ends there and never reaches Overseer's chat.
     const moved = (event.kind === 'account_switch' && event.payload?.reason !== 'owner') || (event.kind === 'handoff' && event.payload?.predecessor === event.run_id);
     if (moved && limit && !limit.resolved && limit.kind === 'limit') { this.list.resolve(limitId, 'moved'); this.changed(); }
-    // The run stopped or waits at its limit: no account it may use is available. The limit says it,
+    // The run stopped or waits at its limit: no other account can take it. The limit says it,
     // once, as the agent's stuck notice (its failure is the same news).
     const STUCK = ['failed', 'disconnected', 'interrupted', 'waiting_for_user', 'waiting_for_connection'];
     if (event.kind === 'status' && limit && !limit.resolved && STUCK.includes(event.payload?.status)) {
       if (limit.kind !== 'out_of_usage') {
         const who = this.run(event.run_id)?.title || 'The agent';
-        this.list.add({ ...limit, kind: 'out_of_usage', title: `${who} ran out of usage: no account it may use is available` });
+        this.list.add({ ...limit, kind: 'out_of_usage', title: `${who} reached its usage limit, and no other account can take it right now` });
         this.changed();
       }
       if (['failed', 'disconnected'].includes(event.payload?.status)) return;
@@ -96,6 +99,30 @@ class NoticeCenter extends EventEmitter {
     this.changed();
     return notice;
   }
+
+  /**
+   * Something the owner asked of an agent did not happen: a card in that agent's chat. `title` says
+   * what did not happen; the card's line says why, in plain words, when the error has any.
+   */
+  problem(runId, title, error) {
+    const run = this.run(runId), why = Plain.why(error, 600);
+    const said = title ? (why ? `${title}: ${why}` : `${title}. Try again.`) : Plain.failure(error);
+    if (!run) return this.say(said, { error: true });
+    // Its chat is not on screen: the window's line says it too, naming the agent.
+    if (this.shows && !this.shows(runId)) this.say(`“${run.title}”: ${said}`, { error: true });
+    return this.add({ id: `problem:${runId}:${++this.problems}`, run_id: runId, kind: 'problem', title: String(title || Model.LABELS.problem), body: why, resolved: 'done' });
+  }
+
+  /** A line about no agent: the window's own line (home's composer shows it; command-center.js). */
+  say(text, { error = false } = {}) {
+    const line = { text: String(text || ''), error: !!error };
+    if (!line.text) return undefined;
+    this.line = line;
+    this.emit('line', line);
+    return line;
+  }
+  /** The line a surface that just opened has yet to show, once. */
+  takeLine() { const line = this.line; this.line = undefined; return line; }
 
   /** The notices this window made for these runs, as chat events (a chat opened after them). */
   localEvents(runIds) {

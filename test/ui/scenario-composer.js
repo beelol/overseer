@@ -4,6 +4,7 @@
 // starts); the new agent becomes selected and streams in place; defaults are remembered across a
 // reload; a signed-out account, a missing harness and an untrusted workspace are explained inline
 // with their fix; the full New Task form stays reachable.
+// EXCLUSIVE: keyboard only by design: agents are started with real Tab, arrows and Enter on the chips, which need the keyboard focus only one window on the desktop has.
 const fs = require('fs');
 const path = require('path');
 const cp = require('child_process');
@@ -70,9 +71,11 @@ const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
       await cdp.type(text); await delay(200);
       const before = s.ctl('state').runs.length;
       await key('Enter');
-      let run; for (let i = 0; i < 40 && !run; i++) { await delay(300); run = s.ctl('state').runs.find((r, j) => j >= before && !r.parent_run_id && r.harness === harness); }
+      let run; for (let i = 0; i < 40 && !run; i++) { await delay(300); run = s.ctl('state').runs.find((r, j) => j >= before && !r.parent_run_id && [harness, `${harness}-app`].includes(r.harness)); }
       if (!run) return { run: null, note: await note(), chip: await chip('agent'), program: await dash.eval(`document.querySelector('.view-composer:not([hidden]) #program')?.value`) };
-      const shown = await dash.waitFor(`document.body.dataset.mode === 'chat' && document.getElementById('title')?.textContent === ${JSON.stringify(text)} && document.querySelectorAll('#conv .msg').length >= 1`, 20000).then(() => true, () => false);
+      // The started agent opens in the Agent view; Overseer chat stays as it is.
+      const chat = await s.agentView(run.id, { view: 'chat', ms: 20000 }).catch(() => null);
+      const shown = !!chat && await chat.waitFor(`document.getElementById('title')?.textContent === ${JSON.stringify(text)} && document.querySelectorAll('#conv .msg').length >= 1`, 20000).then(() => true, () => false);
       return { run, shown };
     };
 
@@ -80,7 +83,7 @@ const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
     await pickAgent(SIGN_IN, /Claude/);
     const claudeChip = await chip('agent');
     const c = await start('Say hello from Claude', 'claude');
-    check('Claude agent started keyboard-only from the composer; it becomes selected and streams in place', /Claude Code/.test(claudeChip) && c.run && c.shown, { claudeChip, run: c.run?.id, shown: c.shown });
+    check('Claude agent started keyboard-only from the composer; it opens in the Agent view and streams there', /Claude Code/.test(claudeChip) && c.run && c.shown, { claudeChip, run: c.run?.id, shown: c.shown });
     await s.screenshot('claude-started');
     // AC-72/AC-305: after starting an agent (no changes yet) the center is its Agent inspection and
     // the primary Overseer conversation stays on the right; there is no third group.
@@ -92,7 +95,7 @@ const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
     await dash.waitFor(`document.body.dataset.mode === 'composer'`, 5000);
     await pickAgent(SIGN_IN, /Codex/);
     const x = await start('Say hello from Codex', 'codex');
-    check('Codex agent started keyboard-only', x.run && x.shown, { run: x.run?.id, shown: x.shown });
+    check('Codex agent started keyboard-only', x.run && x.shown, { run: x.run?.id, shown: x.shown, note: x.note, chip: x.chip });
     // One-shot programs remain in the full form, outside the compact harness picker.
     await cdp.command('Overseer: New Agent'); await delay(800);
     await dash.waitFor(`document.body.dataset.mode === 'composer'`, 5000);
