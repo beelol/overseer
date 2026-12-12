@@ -4,6 +4,8 @@
 //! their fixtures, and the installed Codex against a loopback Responses mock. No account, no paid
 //! turn. Every test checks the served sequence, by the served digest in each use file.
 mod common;
+#[path = "common/ollama.rs"]
+mod ollama;
 use common::*;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -186,6 +188,17 @@ fn agent(d: &Daemon, repo: &Path, harness: &str, title: &str) -> String {
             task["model"] = json!("fixture");
             task["sandbox"] = json!("read_only");
             task["approval_policy"] = json!("never");
+        }
+        // agy's recorded prompt; the replay sends agy's recorded read of the served skill first.
+        "antigravity" => {
+            task["profile_id"] = json!("system-antigravity");
+            task["prompt"] = json!("Create b.txt containing the single letter b. Nothing else.");
+            task["permission_mode"] = json!("acceptEdits");
+        }
+        // OpenCode's server, as local models run it: the fixture's script loads the skill.
+        "opencode-serve" => {
+            task["prompt"] = json!(format!("skill {SKILL}; say Used."));
+            task["permission_mode"] = json!("auto");
         }
         _ => {
             task["profile_id"] = json!("system-opencode");
@@ -820,6 +833,22 @@ fn installed_codex_alternates_against_a_loopback_mock() {
 
 #[test]
 fn one_rotation_across_claude_codex_and_opencode_and_a_restart() {
+    mixed_rotation(&["claude", "codex-app", "opencode"], 13);
+}
+
+/// The same with OpenCode's server (`opencode-serve`), the path local models take.
+#[test]
+fn one_rotation_across_claude_codex_and_the_opencode_server_and_a_restart() {
+    mixed_rotation(&["claude", "codex-app", "opencode-serve"], 13);
+}
+
+/// Antigravity between the others: Claude, Antigravity, Codex, Antigravity, through agy's replay.
+#[test]
+fn one_rotation_across_claude_antigravity_and_codex_and_a_restart() {
+    mixed_rotation(&["claude", "antigravity", "codex-app", "antigravity"], 12);
+}
+
+fn mixed_rotation(tools: &[&str], uses: usize) {
     let Some(claude) = real_claude() else {
         eprintln!("skipped: no claude on PATH");
         return;
@@ -831,12 +860,25 @@ fn one_rotation_across_claude_codex_and_opencode_and_a_restart() {
     let capture = t.path().join("capture.jsonl");
     let wrapper = repo_root().join("fixtures/fake-anthropic/claude-wrapper.sh");
     let codex = repo_root().join("fixtures/fake-harness/codex-skills-fixture.mjs");
-    let opencode = repo_root().join("fixtures/fake-harness/opencode-skills-fixture.mjs");
+    let agy = t.path().join("agy");
+    std::fs::write(&agy, format!("#!/bin/sh\n[ \"$1\" = --version ] && {{ echo 1.5.21; exit 0; }}\nAGY_REPLAY_SKILL_USE={SKILL} exec node \"{}\" \"$@\"\n",
+        repo_root().join("fixtures/transcripts/antigravity-acp/replay.js").display())).unwrap();
+    std::fs::set_permissions(&agy, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let opencode = repo_root().join(if tools.contains(&"opencode-serve") {
+        "fixtures/fake-harness/opencode-serve-fixture.js"
+    } else {
+        "fixtures/fake-harness/opencode-skills-fixture.mjs"
+    });
+    let ollama = ollama::Ollama::start();
+    ollama.install(ollama::qwen3_coder_30b());
     let mut d = Daemon::start(&[
+        ("OVERSEER_OLLAMA_URL", &ollama.url()),
+        ("OVERSEER_OLLAMA_CANDIDATES", "/nonexistent/ollama"),
         ("OVERSEER_TEST_AUTO_DISABLED", "1"),
         ("OVERSEER_CLAUDE_PATH", wrapper.to_str().unwrap()),
         ("OVERSEER_CODEX_PATH", codex.to_str().unwrap()),
         ("OVERSEER_OPENCODE_PATH", opencode.to_str().unwrap()),
+        ("OVERSEER_ANTIGRAVITY_PATH", agy.to_str().unwrap()),
         ("FAKE_CLAUDE_BIN", claude.to_str().unwrap()),
         ("FAKE_CLAUDE_URL", &fake.url),
         ("FAKE_CLAUDE_CONFIG", "from-launch"),
@@ -851,14 +893,13 @@ fn one_rotation_across_claude_codex_and_opencode_and_a_restart() {
     install_skill_mod(&d, &t.path().join("mod"));
     add_versions(&d, &BODIES[1..3]);
     let r = repo(&t.path().join("repo"));
-    let tools = ["claude", "codex-app", "opencode"];
-    for n in 0..13 {
+    for n in 0..uses {
         if n == 7 {
             // A SIGKILL partway through: the rotation goes on where it was.
             d.kill9();
             restart(&mut d, None);
         }
-        let run = agent(&d, &r, tools[n % 3], &format!("m{n}"));
+        let run = agent(&d, &r, tools[n % tools.len()], &format!("m{n}"));
         let state = ended(&d, &run);
         assert_eq!(state["status"], "completed", "{state}");
     }
@@ -873,14 +914,14 @@ fn one_rotation_across_claude_codex_and_opencode_and_a_restart() {
     );
     assert_eq!(
         by,
-        (0..13)
-            .map(|n| tools[n % 3].to_string())
+        (0..uses)
+            .map(|n| tools[n % tools.len()].to_string())
             .collect::<Vec<_>>(),
         "one use per agent, in order"
     );
     assert_eq!(
         served(&d),
-        rotation(0, 3, 13),
+        rotation(0, 3, uses),
         "one rotation per skill, whatever the tool"
     );
     assert_eq!(holds(&d), 0);

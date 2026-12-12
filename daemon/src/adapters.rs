@@ -764,7 +764,8 @@ pub fn launch(harness: &str, req: &LaunchReq) -> Result<Launch> {
             if let Some(account) = crate::antigravity::AccountHome::of_env(&req.profile_env, &real_home) {
                 account.unlock()?;
             }
-            let (_, args, start) = crate::gemini_bridge::agy_launch_parts(&program, req.prompt, model, effort, req.permission_mode, req.resume_session, req.images)?;
+            let roots = match req.mods { Some(mods) => crate::mods::skills::antigravity_roots(&mods.saved)?, None => Vec::new() };
+            let (_, args, start) = crate::gemini_bridge::agy_launch_parts(&program, req.prompt, model, effort, req.permission_mode, req.resume_session, req.images, &roots)?;
             (args, Some(start), false)
         }
         "generic" => {
@@ -1954,6 +1955,12 @@ pub(crate) fn opencode_error(message: &str, error: &Value) -> Norm {
     }
 }
 
+/// The skill text in OpenCode's skill tool output (1.15.13 and 1.19.6): after its heading, before
+/// "Base directory for this skill".
+pub fn opencode_skill_body(output: &str) -> Option<&str> {
+    output.split_once("\n\n").map(|(_, rest)| rest).and_then(|rest| rest.rsplit_once("\n\nBase directory for this skill: ")).map(|(body, _)| body)
+}
+
 pub fn parse_opencode(v: &Value) -> Vec<Norm> {
     let ty = v["type"].as_str().unwrap_or_default();
     let part = &v["part"];
@@ -1992,8 +1999,7 @@ pub fn parse_opencode(v: &Value) -> Vec<Norm> {
             // OpenCode's skill tool: the folder it loaded and the text it served.
             if tool == "skill" && status == "completed" {
                 if let (Some(dir), Some(text)) = (state["metadata"]["dir"].as_str(), output) {
-                    let body = text.split_once("\n\n").map(|(_, rest)| rest).and_then(|rest| rest.rsplit_once("\n\nBase directory for this skill: ")).map(|(body, _)| body);
-                    out.push(Norm::SkillServed { dir: dir.to_string(), text: body.map(str::to_string) });
+                    out.push(Norm::SkillServed { dir: dir.to_string(), text: opencode_skill_body(text).map(str::to_string) });
                 }
             }
             if ["edit", "write", "patch", "multiedit"].contains(&tool.as_str()) && status == "completed" {

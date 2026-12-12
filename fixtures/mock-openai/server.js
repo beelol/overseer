@@ -7,6 +7,7 @@
 //   contains "write <file>" -> tool call `write` creating <file> in the working directory, then "done"
 //   contains "bashnoise"     -> one Bash call with large deterministic output, then "done"
 //   contains "slow"         -> streams one word per second for 60 seconds (interrupt tests)
+//   "useskill <name>"      -> tool call `skill` loading <name>, then "done"
 //   contains "sequence N"   -> N `edit` tool calls alternating a.txt/b.txt at distant lines
 //   contains "sequence3 N"  -> the same across a.txt, b.txt and c.txt
 //                              ("L<n>: original" -> "L<n>: agent edit <k>"), paced by MOCK_STEP_DELAY_MS
@@ -59,6 +60,8 @@ function plan(body) {
     if (done === 1) return { tool: 'edit', args: { filePath: `${cwd}/b.txt`, oldString: 'L270: original', newString: 'L270: native grandchild edit' }, gate: process.env.MOCK_CHILD_FOLLOW_GATE + '.edit', pace: true };
     return { text: 'hi from child after its own read and edit' };
   }
+  const skill = user.match(/useskill\s+([\w-]+)/i);
+  if (skill && last.role !== 'tool' && (body.tools || []).some(t => t.function?.name === 'skill')) return { tool: 'skill', args: { name: skill[1] } };
   if (last.role === 'tool') return { text: /roster/i.test(user) ? 'roster says: ' + textOf(last.content).split('\n')[0].slice(0, 120) : 'done' };
   if (/bashnoise/i.test(user) && (body.tools || []).some(t => t.function?.name === 'bash')) {
     return { tool: 'bash', args: { command: "yes 'running tests' | head -n 80; printf 'warning: keep this café λ warning\\ntest result: ok. 120 passed; 0 failed; 3 skipped\\n'", description: 'Emit deterministic test output' } };
