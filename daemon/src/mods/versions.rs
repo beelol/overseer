@@ -528,6 +528,8 @@ fn finish_locked(
         }
     }
     std::fs::remove_file(&path)?;
+    // The folder goes with the last hold (removing a folder that still has files fails).
+    let _ = std::fs::remove_dir(holds_dir(data, skill));
     Ok(())
 }
 
@@ -874,6 +876,10 @@ mod tests {
         assert!(
             holding_runs(data).is_empty(),
             "every turn let go of its version"
+        );
+        assert!(
+            !holds_dir(data, "example-skill").exists(),
+            "and no empty folder is left"
         );
     }
 
