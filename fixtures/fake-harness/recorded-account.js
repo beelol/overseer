@@ -16,6 +16,11 @@
 // $RECORDED_START_LOG gets one JSON line per session process started (which account, harness,
 // prompt, its whole text, and the Overseer tools it was given), so a test can tell that nothing started on an account that is off.
 //
+// $RECORDED_SKILL_USE=<skill>: each recorded turn first uses that skill, reported as each tool
+// reports a use: Claude Code's synthetic message after its Skill tool (the shape the real CLI
+// sends, daemon/tests/skill_versions_proof.rs), Codex's read of the served SKILL.md
+// (../codex-skill-read/command-item.json). The skill is found where Overseer served it.
+//
 //   codex:  --version | login status | app-server (account/read) | exec [resume <id>] --json ... -- <prompt>
 //   claude: --version | auth status  | -p ... [--resume <id>]   (stream-json both ways)
 'use strict';
@@ -103,6 +108,8 @@ function logStart(prompt, flags) {
   if (process.env.RECORDED_START_LOG) fs.appendFileSync(process.env.RECORDED_START_LOG, JSON.stringify({ account: name || null, harness: who, mode, flags: flags || flagsOf(), prompt: prompt.slice(0, 200), text: prompt, system, at: Date.now() }) + '\n');
 }
 const flag = f => { const i = args.indexOf(f); return i >= 0 ? args[i + 1] : undefined; };
+const skillUse = process.env.RECORDED_SKILL_USE;
+const frontless = t => t.replace(/^---\n[\s\S]*?\n---\n/, '');
 const kindFor = () => mode === 'limit' ? 'limit' : mode === 'signed-out' || !name ? 'signed-out' : mode === 'oauth-expired' && who === 'claude' ? 'oauth-expired' : 'turn';
 
 // The Overseer tools Codex 0.165.0-alpha.1.2 shows a thread's model (openai/codex tag
@@ -147,10 +154,15 @@ if (who === 'codex' && args[0] === 'app-server') {
   // Each connection (stdio, or one of `--listen unix://`'s) is its own client with its own thread.
   let threads = 0;
   require('./app-server-transport').serve(args, out => {
-  let thread = `recorded-thread-${process.pid}`, policy = {}, config = {};
+  let thread = `recorded-thread-${process.pid}`, policy = {}, config = {}, roots = [];
   return { close() {}, onLine: line => {
     let m; try { m = JSON.parse(line); } catch { return; }
     if (m.method === 'initialize') out({ id: m.id, result: { userAgent: 'recorded-account' } });
+    else if (m.method === 'skills/extraRoots/set') { roots = m.params?.extraRoots || []; out({ id: m.id, result: {} }); }
+    else if (m.method === 'skills/list') {
+      const skills = roots.flatMap(root => fs.readdirSync(root).map(n => ({ name: n, path: path.join(root, n, 'SKILL.md'), enabled: true, description: 'Recorded catalog entry' })));
+      out({ id: m.id, result: { data: [{ cwd: m.params?.cwds?.[0] || process.cwd(), skills, errors: [] }] } });
+    }
     else if (m.method === 'account/read') out({ id: m.id, result: mode === 'signed-out' || !name ? { account: null, requiresOpenaiAuth: true } : { account: identity.codex_account || { type: 'chatgpt', email: null, planType: null }, requiresOpenaiAuth: true } });
     else if (m.method === 'thread/start' || m.method === 'thread/resume') {
       threads += 1;
@@ -188,6 +200,12 @@ if (who === 'codex' && args[0] === 'app-server') {
         return;
       }
       const reply = () => {
+        const root = skillUse && roots.find(r => fs.existsSync(path.join(r, skillUse, 'SKILL.md')));
+        if (root) {
+          const file = path.join(root, skillUse, 'SKILL.md');
+          out({ method: 'item/completed', params: { threadId: thread, turnId: turn, item: { type: 'commandExecution', id: `skill-${turn}`, command: `/bin/zsh -lc 'cat ${file}'`,
+            cwd: process.cwd(), status: 'completed', exitCode: 0, aggregatedOutput: read(file, ''), commandActions: [{ type: 'read', command: `cat ${file}`, name: 'SKILL.md', path: file }] } } });
+        }
         const lines = answer('turn', thread, null) || [];
         const text = lines.map(l => { try { return JSON.parse(l); } catch { return {}; } }).filter(o => o.item?.type === 'agent_message').map(o => o.item.text).pop() || 'OK';
         out({ method: 'item/completed', params: { threadId: thread, turnId: turn, item: { type: 'agentMessage', id: `msg-${turn}`, text } } });
@@ -237,6 +255,10 @@ if (who === 'claude' && args.includes('-p')) {
     try { const c = JSON.parse(line).message.content; prompt = typeof c === 'string' ? c : c.filter(x => x.type === 'text').map(x => x.text).join('\n'); } catch { prompt = line; }
     logStart(prompt);
     const kind = kindFor();
+    const plugins = args.flatMap((a, i) => a === '--plugin-dir' ? [args[i + 1]] : []);
+    const served = kind === 'turn' && skillUse && plugins.map(p => path.join(p, 'skills', skillUse)).find(d => fs.existsSync(path.join(d, 'SKILL.md')));
+    if (served) out({ type: 'user', isSynthetic: true, parent_tool_use_id: null, session_id: session, message: { role: 'user',
+      content: [{ type: 'text', text: `Base directory for this skill: ${served}\n\n${frontless(read(path.join(served, 'SKILL.md'), ''))}` }] } });
     const lines = answer(kind, session, flag('--model')) || [JSON.stringify({ type: 'result', subtype: 'error_during_execution', is_error: true, result: `no recording ${name}/${who}/${kind}`, session_id: session })];
     for (const l of lines) out(l);
     setTimeout(() => process.exit(kind === 'turn' ? 0 : 1), 100);

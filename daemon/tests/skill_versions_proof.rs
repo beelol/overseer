@@ -817,3 +817,71 @@ fn installed_codex_alternates_against_a_loopback_mock() {
     assert_eq!(served(&d), want);
     assert_eq!(holds(&d), 0);
 }
+
+#[test]
+fn one_rotation_across_claude_codex_and_opencode_and_a_restart() {
+    let Some(claude) = real_claude() else {
+        eprintln!("skipped: no claude on PATH");
+        return;
+    };
+    let t = tmp();
+    let invoke =
+        json!({"tool": {"name": "Skill", "input": {"skill": format!("hello-skills:{SKILL}")}}});
+    let fake = fake_api(t.path(), json!([invoke, {"text": "Done."}]), true);
+    let capture = t.path().join("capture.jsonl");
+    let wrapper = repo_root().join("fixtures/fake-anthropic/claude-wrapper.sh");
+    let codex = repo_root().join("fixtures/fake-harness/codex-skills-fixture.mjs");
+    let opencode = repo_root().join("fixtures/fake-harness/opencode-skills-fixture.mjs");
+    let mut d = Daemon::start(&[
+        ("OVERSEER_TEST_AUTO_DISABLED", "1"),
+        ("OVERSEER_CLAUDE_PATH", wrapper.to_str().unwrap()),
+        ("OVERSEER_CODEX_PATH", codex.to_str().unwrap()),
+        ("OVERSEER_OPENCODE_PATH", opencode.to_str().unwrap()),
+        ("FAKE_CLAUDE_BIN", claude.to_str().unwrap()),
+        ("FAKE_CLAUDE_URL", &fake.url),
+        ("FAKE_CLAUDE_CONFIG", "from-launch"),
+        ("FAKE_CLAUDE_ROOT", "/tmp"),
+        ("OVERSEER_TEST_SYSTEM_HOME", t.path().join("sys").to_str().unwrap()),
+        ("MOD_SKILL_CAPTURE", capture.to_str().unwrap()),
+        ("MOD_SKILL_USE", SKILL),
+        ("MOD_SKILL_MODE", "bare"),
+        ("OPENCODE_CONFIG_CONTENT", r#"{"skills":{"paths":[],"urls":[]}}"#),
+        ("OVERSEER_HARNESS_ENV_PASSTHROUGH", "FAKE_CLAUDE_BIN,FAKE_CLAUDE_URL,FAKE_CLAUDE_CONFIG,FAKE_CLAUDE_ROOT,MOD_SKILL_CAPTURE,MOD_SKILL_USE,MOD_SKILL_MODE,OPENCODE_CONFIG_CONTENT"),
+    ]);
+    install_skill_mod(&d, &t.path().join("mod"));
+    add_versions(&d, &BODIES[1..3]);
+    let r = repo(&t.path().join("repo"));
+    let tools = ["claude", "codex-app", "opencode"];
+    for n in 0..13 {
+        if n == 7 {
+            // A SIGKILL partway through: the rotation goes on where it was.
+            d.kill9();
+            restart(&mut d, None);
+        }
+        let run = agent(&d, &r, tools[n % 3], &format!("m{n}"));
+        let state = ended(&d, &run);
+        assert_eq!(state["status"], "completed", "{state}");
+    }
+    let rows = use_rows(&d);
+    let by: Vec<String> = rows
+        .iter()
+        .map(|r| r["agent"]["tool"].as_str().unwrap_or("").to_string())
+        .collect();
+    eprintln!(
+        "MIXED_SEQUENCE {:?}",
+        served(&d).iter().zip(&by).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        by,
+        (0..13)
+            .map(|n| tools[n % 3].to_string())
+            .collect::<Vec<_>>(),
+        "one use per agent, in order"
+    );
+    assert_eq!(
+        served(&d),
+        rotation(0, 3, 13),
+        "one rotation per skill, whatever the tool"
+    );
+    assert_eq!(holds(&d), 0);
+}
