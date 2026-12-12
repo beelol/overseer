@@ -300,7 +300,8 @@
     const pool = SG.candidates(state.library), byKey = Object.fromEntries(pool.map(c => [c.key, c]));
     draft.sequence = draft.sequence.filter(k => byKey[k]);
     const profiles = (state.skillProfiles || []);
-    if (!draft.repo || !(state.compareRepositories || []).includes(draft.repo)) draft.repo = (state.compareRepositories || [])[0] || '';
+    const repos = state.skillRepositories || [];
+    if (!draft.repo || !repos.includes(draft.repo)) draft.repo = repos[0] || '';
     if (!draft.profile || !profiles.some(p => p.id === draft.profile)) draft.profile = profiles[0]?.id || '';
     const form = el('form', 'mod-binding-form skg-form'); form.id = 'skill-group-form'; form.dataset.fingerprint = 'skill-group';
     form.addEventListener('submit', e => e.preventDefault());
@@ -345,8 +346,8 @@
     if (n >= 2) right.append(line(`Order by set: ${SG.plan(n, Math.min(sets, 4)).map((o, s) => `${s + 1}: ${o}`).join(' · ')}${sets > 4 ? ' · …' : ''}`, 'mod-note skg-plan'));
     columns.append(left, right); form.append(columns);
     const input = (key, attrs = {}) => { const n = el(attrs.tag || 'input'); for (const [k, v] of Object.entries(attrs)) if (k !== 'tag') n[k] = v; n.value = draft[key]; n.addEventListener('input', () => { draft[key] = n.value; }); return n; };
-    const repo = select((state.compareRepositories || []).map(v => [v, v]), draft.repo); repo.addEventListener('change', () => { draft.repo = repo.value; });
-    const profile = select(profiles.map(p => [p.id, [ui.HARNESS[p.harness] || p.harness, p.name, p.account].filter(Boolean).join(' · ')]), draft.profile); profile.addEventListener('change', () => { draft.profile = profile.value; });
+    const repo = select(repos.map(v => [v, v]), draft.repo); repo.addEventListener('change', () => { draft.repo = repo.value; });
+    const profile = select(profiles.map(p => [p.id, [...new Set([ui.HARNESS[p.harness] || p.harness, p.name, p.account].filter(Boolean))].join(' · ')]), draft.profile); profile.addEventListener('change', () => { draft.profile = profile.value; });
     const fields = el('div', 'skg-fields');
     fields.append(field('Group name', input('name', { placeholder: 'For example: terse vs plain' })),
       field('Sets', input('sets', { type: 'number', min: '1', max: String(SG.MAX_SETS), placeholder: n ? `${n} (each skill goes first once)` : 'one per skill' })),
@@ -361,6 +362,7 @@
     }, true, true);
     start.id = 'skill-group-start';
     const problemNote = line('', 'mod-note skg-problem'); problemNote.hidden = true; problemNote.setAttribute('role', 'status');
+    form.addEventListener('input', () => { problemNote.hidden = true; });
     form.append(problemNote, start);
     if (!profiles.length) form.append(line('Add a Claude Code, Codex or OpenCode account to run a comparison.', 'mod-state'));
     area.append(form);
@@ -371,7 +373,7 @@
   }
   function skillGroupCard(group) {
     const card = el('div', 'mod-row skg-card'); card.dataset.skillGroup = group.id;
-    card.append(el('h3', null, `${group.name} · ${SG.groupWords(group.state)}`), line(SG.progress(group), 'mod-state skg-progress'),
+    card.append(el('h3', null, group.name), line(SG.progress(group), 'mod-state skg-progress'),
       facts([['Created', new Date(group.created_ms).toLocaleString()], ['Tool', ui.HARNESS[group.route?.harness] || 'Unknown'], ['Model', group.route?.model || 'default'],
         ['Commit', String(group.route?.commit || '').slice(0, 12)], ['Results folder', group.folder]]));
     for (const set of SG.sets(group)) {
@@ -391,7 +393,7 @@
     const report = group.report;
     if (report?.variants?.length) {
       const rows = el('ul', 'mod-lines');
-      for (const v of report.variants) rows.append(el('li', null, `${v.variant} · ${v.name}: ${v.completed} of ${v.runs} finished · went first ${v.first}× · mean ${SG.duration(v.mean_duration_ms)} · ${SG.known(v.mean_input_tokens)} in / ${SG.known(v.mean_output_tokens)} out tokens · ${SG.known(v.mean_tool_calls)} tool calls`));
+      for (const v of report.variants) rows.append(el('li', null, `${v.variant} · ${v.name}: ${v.completed} of ${v.runs} finished · went first ${v.first}× · mean ${SG.duration(v.mean_duration_ms)} · ${SG.known(v.mean_input_tokens)} in / ${SG.known(v.mean_output_tokens)} out tokens · ${SG.known(v.mean_tool_calls)} tool call${v.mean_tool_calls === 1 ? '' : 's'}`));
       card.append(details('By skill', rows), line(report.notice));
     }
     const actions = el('div', 'mod-actions');

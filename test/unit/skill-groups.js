@@ -101,7 +101,7 @@ function host(reply) {
   return { h, client };
 }
 const lists = method => method === 'mods.list' ? { revision: 1, installed: [], bindings: [] } : method === 'mods.compare.list' ? { experiments: [] }
-  : method === 'mods.compare_skills.list' ? { groups: [{ ...group, folder: '/data/evals/skills/terse-vs-plain' }], folder: '/data/evals/skills' } : {};
+  : method === 'repo.added' ? { repos: [{ path: '/repo' }] } : method === 'mods.compare_skills.list' ? { groups: [{ ...group, folder: '/data/evals/skills/terse-vs-plain' }], folder: '/data/evals/skills' } : {};
 
 test('starting a group sends the sequence in order, the run without a skill as null', async () => {
   const { h, client } = host(lists);

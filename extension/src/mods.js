@@ -58,9 +58,10 @@ class ModsPanel {
     }
     // Compare skills: the daemon moves each group on by itself; this only reads them.
     const skills = await this.client.request('mods.compare_skills.list', {}).catch(() => ({ groups: [] }));
+    const added = await this.client.request('repo.added', {}).catch(() => ({}));
     const applied = runId ? await this.client.request('mods.why', { run_id: runId }) : undefined;
     if (seq !== this.sequence || runId !== this.runId || !this.client.connected) return;
-    this.data = data; this.comparisons = comparisons.experiments || []; this.skillGroups = skills.groups || []; this.evalsFolder = skills.folder; this.applied = applied; this.error = undefined; this.push();
+    this.data = data; this.comparisons = comparisons.experiments || []; this.skillGroups = skills.groups || []; this.evalsFolder = skills.folder; this.addedRepos = (added.repos || []).map(r => r.path).filter(p => typeof p === 'string'); this.applied = applied; this.error = undefined; this.push();
     // Replay a bounded page on open/reconnect; the daemon remains the story authority.
     try { const history = await this.client.request('events.list', { limit: 1000 }); if (seq === this.sequence) { const merged = new Map([...((history.events || []).filter(e => ['mods_changed', 'mods_applied'].includes(e.kind))), ...this.story].map(e => [e.seq || e.id, e])); this.story = [...merged.values()].slice(-30); this.push(); } } catch { /* Older daemon: current state still works. */ }
   }
@@ -72,6 +73,8 @@ class ModsPanel {
       compareRepositories: [...new Set((this.model.all?.workspaces || []).map(w => w.repo_root || w.common_dir).filter(Boolean))],
       profiles: (this.model.all?.profiles || []).map(p => ({ id:p.id, name:p.name, harness:p.harness, account:p.account?.short || p.account?.label || '' })),
       comparisons: this.comparisons || [], skillGroups: this.skillGroups || [], evalsFolder: this.evalsFolder,
+      // The composer's repositories: open folders, added ones, then those with agents.
+      skillRepositories: [...new Set([...(vscode.workspace.workspaceFolders || []).map(f => f.uri.fsPath), ...(this.addedRepos || []), ...(this.model.all?.workspaces || []).map(w => w.repo_root || w.common_dir)].filter(Boolean))],
       skillProfiles: (this.model.all?.profiles || []).filter(p => ['claude', 'codex', 'opencode'].includes(p.harness)).map(p => ({ id:p.id, name:p.name, harness:p.harness, account:p.account?.short || p.account?.label || '' })),
       repoKey: this.applied?.context?.repo_key, story: this.story, qualification: T.qualification(this.data) });
   }
