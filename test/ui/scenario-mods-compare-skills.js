@@ -1,104 +1,122 @@
-// Compare skills: drag skills into a sequence, start the group, watch its sets finish, and find
-// each set in evals/skills/<group>/<set>/. Fake OpenCode host and test skills only: no account,
-// model, network or paid turn.
-const fs = require('fs'), path = require('path');
+// Compare skills: drag a skill into the group, give it versions, and watch each use served the next
+// version and saved under evals/skills/<skill>/<set>/. The REAL Claude Code CLI talks to the
+// synthetic Messages API (fixtures/fake-anthropic) with a throwaway config folder and a fake key:
+// no account, model, network or paid turn. Test skills only.
+const fs = require('fs'), path = require('path'), { spawn, execFileSync } = require('child_process');
 const { Session, makeRepo, latestVsix, delay, until, repoRoot } = require('./harness');
 const { auditExpression } = require('./audit');
 const { setModsWidth, clearModsWidth, modsScreenshot } = require('./mods-window');
 
-/** A local mod with one skill, previewed and installed (installation never turns it on). */
-function skillMod(s, id, name, skill) {
-  const dir = path.join(s.root, 'skill-mods', id);
-  fs.mkdirSync(path.join(dir, 'skills', skill), { recursive: true });
-  const text = `---\nname: ${skill}\ndescription: Test skill ${skill}\n---\nAnswer in one line.\n`;
-  fs.writeFileSync(path.join(dir, 'skills', skill, 'SKILL.md'), text);
-  const sha = require('crypto').createHash('sha256').update(text).digest('hex');
-  fs.writeFileSync(path.join(dir, 'mod.toml'), `schema_version=1\nid='${id}'\nname='${name}'\nversion='1'\nsummary='Test skills'\nsource='fixture'\n[skills.files]\n'skills/${skill}/SKILL.md'='${sha}'\n[[skills.entries]]\nname='${skill}'\nentrypoint='skills/${skill}/SKILL.md'\n`);
+const skillText = (name, body) => `---\nname: ${name}\ndescription: Test skill ${name}.\n---\n${body}\n`;
+
+/** A local mod with these skills, previewed and installed (installation never turns it on). */
+function skillMod(s, id, name, skills) {
+  const dir = path.join(s.root, 'skill-mods', id), sha = t => require('crypto').createHash('sha256').update(t).digest('hex');
+  const files = [], entries = [];
+  for (const skill of skills) {
+    const text = skillText(skill, `${skill.toUpperCase()}-OWN`);
+    fs.mkdirSync(path.join(dir, 'skills', skill), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'skills', skill, 'SKILL.md'), text);
+    files.push(`'skills/${skill}/SKILL.md'='${sha(text)}'`);
+    entries.push(`[[skills.entries]]\nname='${skill}'\nentrypoint='skills/${skill}/SKILL.md'`);
+  }
+  fs.writeFileSync(path.join(dir, 'mod.toml'), `schema_version=1\nid='${id}'\nname='${name}'\nversion='1'\nsummary='Test skills'\nsource='fixture'\n[skills.files]\n${files.join('\n')}\n${entries.join('\n')}\n`);
   const preview = s.ctl('mods.preview', { source: dir, operation: 'install' });
-  return s.ctl('mods.install', { preview_id: preview.id, fingerprint: preview.fingerprint, confirm: true }).version;
+  const version = s.ctl('mods.install', { preview_id: preview.id, fingerprint: preview.fingerprint, confirm: true }).version;
+  const list = s.ctl('mods.list', {});
+  s.ctl('mods.bind', { expected_revision: list.revision, binding: { mod_id: version.id, version: version.version, fingerprint: version.fingerprint, scope: { kind: 'all_agents' }, enabled: true } });
+  return version;
+}
+
+/** The synthetic Messages API: each agent uses the skill once, then answers. */
+function fakeApi(s, uses) {
+  const script = [];
+  for (let i = 0; i < uses; i++) script.push({ tool: { name: 'Skill', input: { skill: 'writing-aids:summarize' } } }, { text: `Summary ${i + 1}.` });
+  const child = spawn('node', [path.join(repoRoot, 'fixtures/fake-anthropic/server.js'), '0'], { env: { ...process.env, FAKE_ANTHROPIC_SCRIPT: JSON.stringify(script), FAKE_ANTHROPIC_LOG: path.join(s.root, 'api.jsonl') }, stdio: ['ignore', 'pipe', 'ignore'] });
+  return new Promise(resolve => child.stdout.once('data', d => resolve({ child, url: `http://127.0.0.1:${String(d).trim().split(' ')[1]}` })));
 }
 
 (async () => {
-  const s = new Session('mods-compare-skills'); const result = { checks: [] };
+  const s = new Session('mods-compare-skills'); const result = { checks: [] }; let api;
   const check = (name, ok, detail) => { result.checks.push({ name, ok: !!ok, detail }); s.note(`${ok ? 'PASS' : 'FAIL'} ${name}`, detail); };
   try {
+    const claude = fs.realpathSync(execFileSync('sh', ['-c', 'command -v claude']).toString().trim());
     const repo = makeRepo(path.join(s.root, 'skills-repo'), { dirty: false });
+    // This repository's own skill: listed, but a project skill cannot have versions.
+    fs.mkdirSync(path.join(repo, '.claude/skills/lint-fix'), { recursive: true });
+    fs.writeFileSync(path.join(repo, '.claude/skills/lint-fix/SKILL.md'), skillText('lint-fix', 'LINT'));
+    // The desktop Claude Code login's own folder (a test copy), with one skill of its own.
+    const sys = path.join(s.root, 'sys');
+    fs.mkdirSync(path.join(sys, '.claude/skills/release-notes'), { recursive: true });
+    fs.writeFileSync(path.join(sys, '.claude/skills/release-notes/SKILL.md'), skillText('release-notes', 'NOTES-OWN'));
+    api = await fakeApi(s, 3);
     s.settings({ 'workbench.colorTheme': 'Overseer Dark' }); s.install(process.env.MODS_VSIX || latestVsix());
-    s.launch(repo, { OVERSEER_CODEX_PATH: '/nonexistent/codex', OVERSEER_CLAUDE_PATH: '/nonexistent/claude',
-      OVERSEER_OPENCODE_PATH: path.join(repoRoot, 'fixtures/fake-harness/opencode-skills-fixture.mjs'),
-      MOD_SKILL_CAPTURE: path.join(s.root, 'skill-capture.jsonl'), MOD_NATIVE_LOG: path.join(s.root, 'native-log.jsonl'),
-      OVERSEER_HARNESS_ENV_PASSTHROUGH: 'MOD_SKILL_CAPTURE,MOD_NATIVE_LOG', OVERSEER_TEST_FLAGSHIP_DEFAULTS: 'off' });
+    s.launch(repo, { OVERSEER_CODEX_PATH: '/nonexistent/codex', OVERSEER_OPENCODE_PATH: '/nonexistent/opencode',
+      OVERSEER_CLAUDE_PATH: path.join(repoRoot, 'fixtures/fake-anthropic/claude-wrapper.sh'), OVERSEER_SYSTEM_HOME: sys,
+      FAKE_CLAUDE_BIN: claude, FAKE_CLAUDE_URL: api.url, FAKE_CLAUDE_CONFIG: 'from-launch', FAKE_CLAUDE_ROOT: s.root,
+      OVERSEER_HARNESS_ENV_PASSTHROUGH: 'FAKE_CLAUDE_BIN,FAKE_CLAUDE_URL,FAKE_CLAUDE_CONFIG,FAKE_CLAUDE_ROOT', OVERSEER_TEST_FLAGSHIP_DEFAULTS: 'off' });
     const cdp = await s.connect(); await cdp.waitFor(`[...document.querySelectorAll('.statusbar-item')].some(e => /Overseer (?:dev-standalone-shell12 )?[0-9]+ active/.test(e.textContent))`, 90000, 'extension activation');
     s.ctl('repo.add', { path: repo });
-    const terse = skillMod(s, 'terse-answers', 'Terse answers', 'be-terse');
-    const plain = skillMod(s, 'plain-answers', 'Plain answers', 'be-plain');
+    skillMod(s, 'writing-aids', 'Writing aids', ['summarize', 'outline', 'proofread']);
+    skillMod(s, 'empty-aids', 'Empty aids', []);
+    const listed = s.ctl('mods.skills.list', { harness: 'claude', repo });
+    check('a mod with three skills is three skills; a mod with none adds none', listed.pieces.filter(p => p.source.mod_id === 'writing-aids').length === 3 && !listed.pieces.some(p => p.source.mod_id === 'empty-aids'), listed.pieces.map(p => p.name));
 
     await cdp.command('Overseer: Mods'); const view = await until(async () => (await cdp.webviews(`!!document.getElementById('mods')`))[0], Boolean, 20000);
     if (!view) throw new Error('Mods webview did not open');
     await view.waitFor(`document.getElementById('mods').getAttribute('aria-busy') === 'false' && [...document.querySelectorAll('#mod-menu button')].some(b => b.textContent === 'Compare skills')`, 20000, 'Mods menu');
     await view.eval(`[...document.querySelectorAll('#mod-menu button')].find(b => b.textContent === 'Compare skills').click()`);
-    await view.waitFor(`!!document.getElementById('skill-group-palette')`, 20000, 'Compare skills section');
-    check('the palette offers each skill mod and the run without a skill', await view.eval(`(() => { const keys=[...document.querySelectorAll('#skill-group-palette .skg-chip')].map(c=>c.dataset.key); return keys.includes(${JSON.stringify(terse.fingerprint)}) && keys.includes(${JSON.stringify(plain.fingerprint)}) && keys.includes('none'); })()`));
-    await view.eval(`document.getElementById('skill-groups').scrollIntoView({block:'start'})`); await delay(200);
-    await modsScreenshot(s, 'compare-skills-empty');
+    await view.waitFor(`document.querySelectorAll('#skill-group-palette .skg-chip').length >= 4`, 20000, 'Compare skills palette');
+    const chips = await view.eval(`[...document.querySelectorAll('#skill-group-palette .skg-chip')].map(c => c.textContent)`);
+    check('skills show by their name only', JSON.stringify(chips) === JSON.stringify(['outline', 'proofread', 'release-notes', 'summarize']), chips);
 
-    // Real drag events: chip -> sequence, then a reorder inside the sequence.
-    const drag = (from, to, below = true) => view.eval(`(() => {
+    // A real drag: the chip into the group.
+    const drag = (from, to) => view.eval(`(() => {
       const src = ${from}, dst = ${to}; if (!src || !dst) return false;
-      const dt = new DataTransfer(), r = dst.getBoundingClientRect();
-      const at = { bubbles: true, cancelable: true, dataTransfer: dt, clientX: r.left + 10, clientY: ${below} ? r.bottom - 2 : r.top + 2 };
-      src.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: dt }));
-      dst.dispatchEvent(new DragEvent('dragover', at));
-      dst.dispatchEvent(new DragEvent('drop', at));
-      src.dispatchEvent(new DragEvent('dragend', { bubbles: true, dataTransfer: dt }));
-      return true; })()`);
-    const chip = key => `document.querySelector('#skill-group-palette .skg-chip[data-key=${JSON.stringify(key)}]')`;
-    const list = `document.getElementById('skill-group-sequence')`;
-    const sequence = () => view.eval(`[...document.querySelectorAll('#skill-group-sequence .skg-item')].map(i => i.dataset.key)`);
-    await drag(chip(plain.fingerprint), list); await delay(150);
-    await drag(chip('none'), list); await delay(150);
-    await drag(chip(terse.fingerprint), list); await delay(150);
-    check('dropping chips builds the sequence in drop order', JSON.stringify(await sequence()) === JSON.stringify([plain.fingerprint, 'none', terse.fingerprint]), await sequence());
-    await drag(`document.querySelector('#skill-group-sequence .skg-item[data-key=${JSON.stringify(terse.fingerprint)}]')`, `document.querySelector('#skill-group-sequence .skg-item')`, false); await delay(150);
-    check('dragging a row above the first moves it to the top', JSON.stringify(await sequence()) === JSON.stringify([terse.fingerprint, plain.fingerprint, 'none']), await sequence());
-    await view.eval(`document.querySelector('#skill-group-sequence .skg-item[data-key="none"] button[aria-label^="Move up"]').click()`); await delay(150);
-    await view.eval(`document.querySelector('#skill-group-sequence .skg-item[data-key="none"] button[aria-label^="Move down"]').click()`); await delay(150);
-    check('the row buttons reorder without a mouse drag', JSON.stringify(await sequence()) === JSON.stringify([terse.fingerprint, plain.fingerprint, 'none']), await sequence());
-    check('the set plan shows each set starting one skill later', await view.eval(`document.querySelector('.skg-plan')?.textContent.includes('1: A B C · 2: B C A · 3: C A B')`));
+      const dt = new DataTransfer(), r = dst.getBoundingClientRect(), at = { bubbles: true, cancelable: true, dataTransfer: dt, clientX: r.left + 10, clientY: r.top + 10 };
+      src.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: dt })); dst.dispatchEvent(new DragEvent('dragover', at));
+      dst.dispatchEvent(new DragEvent('drop', at)); src.dispatchEvent(new DragEvent('dragend', { bubbles: true, dataTransfer: dt })); return true; })()`);
+    await drag(`document.querySelector('#skill-group-palette .skg-chip[data-name="summarize"]')`, `document.getElementById('skill-group-versions')`);
+    await view.waitFor(`document.querySelector('#skill-groups h3:nth-of-type(2)')?.textContent === 'summarize' || [...document.querySelectorAll('#skill-groups h3')].some(h => h.textContent === 'summarize')`, 20000, 'group opened');
+    check('dropping a skill opens its group with its own .md served next', await view.eval(`(() => { const rows=[...document.querySelectorAll('#skill-group-versions .skg-item')]; return rows.length===1 && rows[0].dataset.version==='own' && rows[0].textContent.includes('served next'); })()`));
 
-    const fill = (label, value) => view.eval(`(() => { const f=document.getElementById('skill-group-form'); const n=[...f.querySelectorAll('label')].find(l=>l.querySelector('span')?.textContent===${JSON.stringify(label)}).querySelector('input,select,textarea'); n.value=${JSON.stringify(value)}; n.dispatchEvent(new Event(n.tagName==='SELECT'?'change':'input',{bubbles:true})); })()`);
-    // An unready form says what is missing and starts nothing.
-    await view.eval(`document.getElementById('skill-group-start').click()`); await delay(300);
-    check('a missing name is said in plain words', await view.eval(`document.querySelector('.skg-problem')?.textContent === 'Give the group a name.'`));
-    await fill('Group name', 'Terse vs plain'); await fill('Repository', repo); await fill('Account and tool', 'system-opencode');
-    await fill('Model', 'fixture/model'); await fill('Task every skill runs', 'Summarise the README in one line.');
+    // Versions are .md files: two added (the Add versions… picker reads them the same way).
+    for (const [label, body] of [['shorter', 'SUMMARIZE-SHORTER'], ['bullets', 'SUMMARIZE-BULLETS'], ['extra', 'SUMMARIZE-EXTRA']]) s.ctl('mods.skills.versions.add', { skill: 'summarize', text: skillText('summarize', body), label });
+    await view.eval(`document.querySelector('#skill-group-palette .skg-chip[data-name="summarize"]').click()`);
+    await view.waitFor(`document.querySelectorAll('#skill-group-versions .skg-item').length === 4`, 20000, 'versions listed');
+    await view.eval(`document.querySelector('#skill-group-versions .skg-item[data-version="v4"] button').click()`);
+    await view.waitFor(`document.querySelectorAll('#skill-group-versions .skg-item').length === 3`, 20000, 'version removed');
+    const rows = await view.eval(`[...document.querySelectorAll('#skill-group-versions .skg-item')].map(r => r.dataset.version + ':' + r.querySelector('.skg-item-name').textContent)`);
+    check('the group lists its own .md, then each version in serving order', JSON.stringify(rows) === JSON.stringify(['own:Its own .md', 'v2:shorter', 'v3:bullets']), rows);
     await view.eval(`document.getElementById('skill-groups').scrollIntoView({block:'start'})`); await delay(200);
-    await modsScreenshot(s, 'compare-skills-sequence');
+    await modsScreenshot(s, 'compare-skills-group');
 
-    await view.eval(`document.getElementById('skill-group-start').click()`);
-    const made = await until(() => s.ctl('mods.compare_skills.list').groups.find(g => g.name === 'Terse vs plain'), Boolean, 20000);
-    check('Start creates the group from the dragged sequence', made && made.variants.map(v => v.fingerprint ?? 'none').join() === [terse.fingerprint, plain.fingerprint, 'none'].join() && made.sets === 3, made && { variants: made.variants, sets: made.sets });
-    const done = await until(() => { const g = s.ctl('mods.compare_skills.get', { group_id: made.id }); return ['completed', 'incomplete', 'cancelled'].includes(g.state) && g; }, Boolean, 120000);
-    check('the daemon runs every set to the end with no window action', done?.state === 'completed' && done.runs.every(r => r.state === 'completed'), done && { state: done.state, runs: done.runs.map(r => `${r.set_name} ${r.variant} ${r.state} ${r.reason || ''}`) });
-    await view.waitFor(`[...document.querySelectorAll('[data-skill-group]')].some(c => c.textContent.includes('Finished · 3 sets'))`, 20000, 'finished card');
-    check('the card shows each set in its order', await view.eval(`(() => { const c=document.querySelector('[data-skill-group]'); const order=set=>[...c.querySelectorAll('.skg-set[data-set="'+set+'"] .skg-run .skg-letter')].map(n=>n.textContent).join(''); return order('set-01')==='ABC' && order('set-02')==='BCA' && order('set-03')==='CAB' && c.textContent.includes('By skill'); })()`));
-    check('the prompt and account stay out of the window', !await view.eval(`document.body.textContent.includes('Summarise the README in one line.') || document.body.textContent.includes('system-opencode')`));
-    await view.eval(`(() => { const c=document.querySelector('[data-skill-group]'); c.querySelector('details') && (c.querySelector('details').open = true); c.scrollIntoView({block:'start'}); })()`); await delay(300);
+    // Three agents each use the skill once: own .md, shorter, bullets, in that order.
+    for (const title of ['first', 'second', 'third']) {
+      const run = s.ctl('task.create', { repo, harness: 'claude', model: 'claude-haiku-4-5', prompt: 'Summarize the README.', title, workspace_mode: 'worktree', permission_mode: 'acceptEdits' }).run_id
+        || s.ctl('state', {}).runs.slice(-1)[0].id;
+      await until(() => !['queued', 'starting', 'running'].includes(s.ctl('state', {}).runs.find(r => r.id === run)?.status), Boolean, 120000);
+    }
+    const bodies = fs.readFileSync(path.join(s.root, 'api.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l).body).filter(b => (b.tools || []).length).map(b => JSON.stringify(b.messages));
+    const served = ['SUMMARIZE-OWN', 'SUMMARIZE-SHORTER', 'SUMMARIZE-BULLETS'].map(t => bodies.some(b => b.includes(t)));
+    check('each use was served the next version under the one name', served.every(Boolean) && bodies.every(b => !b.includes('summarize-v')), served);
+    await view.eval(`document.querySelector('#skill-group-palette .skg-chip[data-name="summarize"]').click()`);
+    await view.waitFor(`document.querySelector('#skill-group-sets .skg-run')?.textContent.includes('complete')`, 20000, 'set listed');
+    check('the finished set shows each version in the order served', await view.eval(`document.querySelector('#skill-group-sets .skg-run').textContent === 'set-01 · own .md → v2 → v3 · complete'`));
+    await view.eval(`document.getElementById('skill-group-sets').scrollIntoView({block:'center'})`); await delay(300);
     await modsScreenshot(s, 'compare-skills-finished');
 
-    // The results folder: evals/skills/<group>/<set>/, one file per run and a summary.
-    const root = path.join(s.home, 'evals', 'skills', 'terse-vs-plain');
+    // The results folder: evals/skills/<skill>/<set>/, one file per use and a summary.
+    const root = path.join(s.home, 'evals', 'skills', 'summarize');
     const listing = [];
     const walk = (dir, depth = 0) => { for (const name of fs.readdirSync(dir).sort()) { const p = path.join(dir, name); const isDir = fs.statSync(p).isDirectory(); listing.push(`${'  '.repeat(depth)}${name}${isDir ? '/' : ''}`); if (isDir) walk(p, depth + 1); } };
     walk(root);
-    fs.writeFileSync(path.join(s.evidence, 'results-listing.txt'), `evals/skills/terse-vs-plain/\n${listing.map(l => '  ' + l).join('\n')}\n`);
-    const sets = ['set-01', 'set-02', 'set-03'].map(set => fs.readdirSync(path.join(root, set)).sort());
-    check('each set has its own folder with one file per run and a summary', done?.folder === root && sets.every(files => files.length === 4 && files.includes('summary.json')), { folder: done?.folder, sets });
-    const firsts = ['set-01', 'set-02', 'set-03'].map(set => JSON.parse(fs.readFileSync(path.join(root, set, 'summary.json'), 'utf8')).order[0]);
-    check('every skill goes first once across the three sets', firsts.join('') === 'ABC', firsts);
-    const sample = JSON.parse(fs.readFileSync(path.join(root, 'set-02', '1-B-plain-answers.json'), 'utf8'));
-    check('a run file holds its skill, prompt, outcome, duration, tokens and answer', sample.variant.name === 'Plain answers' && sample.prompt === 'Summarise the README in one line.' && sample.outcome === 'completed' && Number.isInteger(sample.duration_ms) && sample.tokens && typeof sample.final_answer === 'string', { variant: sample.variant, outcome: sample.outcome });
-    fs.cpSync(root, path.join(s.evidence, 'results', 'terse-vs-plain'), { recursive: true });
+    fs.writeFileSync(path.join(s.evidence, 'results-listing.txt'), `evals/skills/summarize/\n${listing.map(l => '  ' + l).join('\n')}\n`);
+    const files = fs.readdirSync(path.join(root, 'set-01')).sort();
+    check('the set has one file per use and a summary', JSON.stringify(files) === JSON.stringify(['1-own.json', '2-v2.json', '3-v3.json', 'summary.json']), files);
+    const use = JSON.parse(fs.readFileSync(path.join(root, 'set-01', '2-v2.json'), 'utf8'));
+    check('a use records its version, the agent and the tool', use.version === 'v2' && use.label === 'shorter' && use.agent.tool === 'claude' && typeof use.agent.run_id === 'string', use);
+    fs.cpSync(root, path.join(s.evidence, 'results', 'summarize'), { recursive: true });
 
     const settingsFile = path.join(s.profile, 'User/settings.json');
     for (const theme of ['Overseer Dark', 'Overseer Light']) {
@@ -114,5 +132,5 @@ function skillMod(s, id, name, skill) {
     }
     await clearModsWidth(cdp);
   } catch (e) { result.error = e.message; s.note('ERROR ' + e.stack); try { await s.screenshot('error'); } catch {} }
-  finally { s.writeLog(); fs.writeFileSync(path.join(s.evidence, 'result.json'), JSON.stringify(result, null, 2)); await s.quit(); s.stopDaemon(); const failed = result.error || result.checks.some(c => !c.ok); console.log(failed ? 'SCENARIO FAILED' : 'SCENARIO PASSED', s.root); process.exit(failed ? 1 : 0); }
+  finally { if (api) api.child.kill(); s.writeLog(); fs.writeFileSync(path.join(s.evidence, 'result.json'), JSON.stringify(result, null, 2)); await s.quit(); s.stopDaemon(); const failed = result.error || result.checks.some(c => !c.ok); console.log(failed ? 'SCENARIO FAILED' : 'SCENARIO PASSED', s.root); process.exit(failed ? 1 : 0); }
 })();

@@ -2,11 +2,11 @@
 (function () {
   const vscode = acquireVsCodeApi(), ui = window.OverseerUI, el = ui.el, root = document.getElementById('mods');
   let state, busy = false;
-  const post = message => { if (!message) return; if (message.action === 'link') { vscode.postMessage(message.kind === 'openPath' ? { action: 'openPath', path: message.path } : message.kind === 'openEvals' ? { action: 'openEvals', groupId: message.groupId } : message); return; } busy = true; root.setAttribute('aria-busy', 'true'); root.querySelectorAll('button[data-mutates]').forEach(b => { b.disabled = true; }); vscode.postMessage(message); };
+  const post = message => { if (!message) return; if (message.action === 'link') { vscode.postMessage(message.kind === 'openPath' ? { action: 'openPath', path: message.path } : message.kind === 'openEvals' ? { action: 'openEvals', skill: message.skill } : message); return; } busy = true; root.setAttribute('aria-busy', 'true'); root.querySelectorAll('button[data-mutates]').forEach(b => { b.disabled = true; }); vscode.postMessage(message); };
   const line = (text, cls = 'mod-note') => el('p', cls, text);
   function button(label, message, mutate = false, primary = false) {
     const b = el('button', 'btn' + (primary ? ' primary' : ''), label); b.type = 'button';
-    if (typeof message !== 'function') b.id = ['mod', message.action, message.bindingId || message.fingerprint || message.previewId || message.source || message.groupId || message.runId || 'library', label].join('-').replace(/[^a-zA-Z0-9_-]/g, '-');
+    if (typeof message !== 'function') b.id = ['mod', message.action, message.bindingId || message.fingerprint || message.previewId || message.source || message.skill || message.runId || 'library', label].join('-').replace(/[^a-zA-Z0-9_-]/g, '-');
     if (mutate) { b.dataset.mutates = 'true'; b.disabled = busy || !state.trusted || !state.connected; }
     b.addEventListener('click', () => post(typeof message === 'function' ? message() : message)); return b;
   }
@@ -290,117 +290,72 @@
     if(!(state.comparisons || []).length) area.append(line('No comparisons yet.'));
     return area;
   }
-  // Compare skills (A/B): drag skills into a sequence; each set runs them all once, the order rotating.
+  // Compare skills: drag a skill in, then add versions of it. Agents always get the skill under its
+  // one name; Overseer serves the next version on each use and saves each set of uses.
   const SG = window.OverseerSkillGroups;
-  const draft = { name: '', prompt: '', sequence: [], sets: '', repo: '', profile: '', model: '' };
   let dragging = null;
   function skillGroups() {
     const area = section('Compare skills'); area.id = 'skill-groups';
-    area.append(line('Drag two or more skills into the sequence. Overseer starts one agent per skill with the same task, one after another, and starts each set one skill later so none always goes first. Every set is saved in its own folder.'));
-    const pool = SG.candidates(state.library), byKey = Object.fromEntries(pool.map(c => [c.key, c]));
-    draft.sequence = draft.sequence.filter(k => byKey[k]);
-    const profiles = (state.skillProfiles || []);
-    const repos = state.skillRepositories || [];
-    if (!draft.repo || !repos.includes(draft.repo)) draft.repo = repos[0] || '';
-    if (!draft.profile || !profiles.some(p => p.id === draft.profile)) draft.profile = profiles[0]?.id || '';
-    const form = el('form', 'mod-binding-form skg-form'); form.id = 'skill-group-form'; form.dataset.fingerprint = 'skill-group';
-    form.addEventListener('submit', e => e.preventDefault());
-    const changeSequence = next => { draft.sequence = next; draw(); };
+    area.append(line('Drag a skill into the group, then add versions of it as .md files. Agents always get the skill under its one name. Each time an agent uses it, Overseer records the use and serves the next version. Every set of uses, one per version, is saved in its own folder.'));
+    const tool = select(SG.TOOLS, state.skillTool || 'claude'); tool.id = 'skill-group-tool'; tool.setAttribute('aria-label', 'Tool');
+    tool.addEventListener('change', () => post({ action: 'skillTool', harness: tool.value }));
+    area.append(field('Tool', tool));
+    const pool = SG.skills(state.skillPieces || []), group = state.skillGroup;
+    const columns = el('div', 'skg-columns');
     // The skills to drag (or click) in.
-    const palette = el('div', 'skg-palette'); palette.id = 'skill-group-palette'; palette.setAttribute('role', 'list'); palette.setAttribute('aria-label', 'Skills you can compare');
+    const palette = el('div', 'skg-palette'); palette.id = 'skill-group-palette'; palette.setAttribute('role', 'list'); palette.setAttribute('aria-label', 'Skills');
     for (const c of pool) {
-      const chip = el('button', 'skg-chip' + (draft.sequence.includes(c.key) ? ' skg-used' : '')); chip.type = 'button'; chip.draggable = true;
-      chip.dataset.key = c.key; chip.setAttribute('role', 'listitem');
-      chip.title = c.skills.length ? `Skills: ${c.skills.join(', ')}. Drag into the sequence, or click to add it.` : 'An agent with no skill bundle. Drag into the sequence, or click to add it.';
-      chip.setAttribute('aria-label', `Add ${c.name} to the sequence`);
-      chip.append(ui.icon('gripper', 'skg-grip'), el('span', 'skg-chip-name', c.name), el('span', 'skg-chip-count', c.skills.length ? `${c.skills.length} skill${c.skills.length === 1 ? '' : 's'}` : 'baseline'));
-      chip.addEventListener('click', () => changeSequence(SG.add(draft.sequence, c.key)));
-      chip.addEventListener('dragstart', e => { dragging = { key: c.key }; e.dataTransfer.effectAllowed = 'copyMove'; e.dataTransfer.setData('text/plain', c.key); });
+      const chip = el('button', 'skg-chip' + (group?.skill === c.name ? ' skg-used' : '')); chip.type = 'button'; chip.draggable = c.versions;
+      chip.dataset.name = c.name; chip.setAttribute('role', 'listitem'); chip.disabled = !c.versions;
+      chip.title = c.versions ? 'Drag into the group, or click to choose it.' : 'Overseer cannot serve versions of this skill.';
+      chip.setAttribute('aria-label', c.versions ? `Compare versions of ${c.label}` : `${c.label}: no versions`);
+      chip.append(ui.icon('gripper', 'skg-grip'), el('span', 'skg-chip-name', c.label));
+      if (!c.versions) chip.append(el('span', 'skg-chip-count', 'no versions'));
+      chip.addEventListener('click', () => post({ action: 'skillGroupOpen', skill: c.name }));
+      chip.addEventListener('dragstart', e => { dragging = c.name; e.dataTransfer.effectAllowed = 'copy'; e.dataTransfer.setData('text/plain', c.name); });
       chip.addEventListener('dragend', () => { dragging = null; });
       palette.append(chip);
     }
-    if (pool.length < 2) palette.append(line('Install a mod with skills to compare it. No skill, the agent without any, is always there.'));
-    // The sequence: drop here, reorder by dragging, or use the row's buttons.
-    const drop = el('ol', 'skg-sequence'); drop.id = 'skill-group-sequence'; drop.setAttribute('aria-label', 'Sequence of skills to compare');
-    const slot = e => { const rows = [...drop.querySelectorAll('.skg-item')]; const i = rows.findIndex(r => { const b = r.getBoundingClientRect(); return e.clientY < b.top + b.height / 2; }); return i < 0 ? rows.length : i; };
+    if (!pool.length) palette.append(line('No skills for this tool. Turn on a mod with skills, or add a skill to the tool.'));
+    // The group: the chosen skill and its versions in serving order.
+    const drop = el('ol', 'skg-sequence'); drop.id = 'skill-group-versions'; drop.setAttribute('aria-label', 'Versions of the skill');
     drop.addEventListener('dragover', e => { if (!dragging) return; e.preventDefault(); drop.classList.add('skg-over'); });
     drop.addEventListener('dragleave', e => { if (!drop.contains(e.relatedTarget)) drop.classList.remove('skg-over'); });
-    drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('skg-over'); const key = dragging?.key || e.dataTransfer.getData('text/plain'); dragging = null; if (byKey[key]) changeSequence(SG.add(draft.sequence, key, slot(e))); });
-    draft.sequence.forEach((key, i) => {
-      const c = byKey[key], item = el('li', 'skg-item'); item.draggable = true; item.dataset.key = key;
-      item.addEventListener('dragstart', e => { dragging = { key, from: i }; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', key); });
-      item.addEventListener('dragend', () => { dragging = null; });
-      const small = (icon, label, message, disabled) => { const b = el('button', 'skg-icon'); b.type = 'button'; b.setAttribute('aria-label', `${label}: ${c.name}`); b.title = label; b.disabled = !!disabled; b.append(ui.icon(icon)); b.addEventListener('click', message); return b; };
-      item.append(ui.icon('gripper', 'skg-grip'), el('span', 'skg-letter', SG.letter(i)), el('span', 'skg-item-name', c.name),
-        el('span', 'skg-item-skills', c.skills.length ? c.skills.join(', ') : 'No skill bundle'),
-        small('arrow-up', 'Move up', () => changeSequence(SG.move(draft.sequence, i, i - 1)), i === 0),
-        small('arrow-down', 'Move down', () => changeSequence(SG.move(draft.sequence, i, i + 1)), i === draft.sequence.length - 1),
-        small('close', 'Remove', () => changeSequence(SG.remove(draft.sequence, i))));
-      drop.append(item);
-    });
-    if (!draft.sequence.length) drop.append(el('li', 'skg-empty', 'Drop skills here'));
-    const columns = el('div', 'skg-columns');
-    const left = el('div', 'skg-column'), right = el('div', 'skg-column');
-    left.append(el('h3', 'mod-sub', 'Skills'), palette); right.append(el('h3', 'mod-sub', 'Sequence'), drop);
-    const n = draft.sequence.length, sets = Number(draft.sets) || n || 0;
-    if (n >= 2) right.append(line(`Order by set: ${SG.plan(n, Math.min(sets, 4)).map((o, s) => `${s + 1}: ${o}`).join(' · ')}${sets > 4 ? ' · …' : ''}`, 'mod-note skg-plan'));
-    columns.append(left, right); form.append(columns);
-    const input = (key, attrs = {}) => { const n = el(attrs.tag || 'input'); for (const [k, v] of Object.entries(attrs)) if (k !== 'tag') n[k] = v; n.value = draft[key]; n.addEventListener('input', () => { draft[key] = n.value; }); return n; };
-    const repo = select(repos.map(v => [v, v]), draft.repo); repo.addEventListener('change', () => { draft.repo = repo.value; });
-    const profile = select(profiles.map(p => [p.id, [...new Set([ui.HARNESS[p.harness] || p.harness, p.name, p.account].filter(Boolean))].join(' · ')]), draft.profile); profile.addEventListener('change', () => { draft.profile = profile.value; });
-    const fields = el('div', 'skg-fields');
-    fields.append(field('Group name', input('name', { placeholder: 'For example: terse vs plain' })),
-      field('Sets', input('sets', { type: 'number', min: '1', max: String(SG.MAX_SETS), placeholder: n ? `${n} (each skill goes first once)` : 'one per skill' })),
-      field('Repository', repo), field('Account and tool', profile), field('Model', input('model', { placeholder: 'default' })),
-      field('Task every skill runs', input('prompt', { tag: 'textarea', rows: 4, placeholder: 'The same task, unchanged, for every run' })));
-    form.append(fields);
-    const start = button('Start comparing', () => {
-      const chosen = profiles.find(p => p.id === draft.profile);
-      const why = SG.problem({ ...draft, sets: draft.sets || n, profile: chosen });
-      if (why) { const note = form.querySelector('.skg-problem'); note.textContent = why; note.hidden = false; return null; }
-      return { action: 'skillGroupCreate', ...SG.request({ ...draft, sets: draft.sets || n, profile: chosen }) };
-    }, true, true);
-    start.id = 'skill-group-start';
-    const problemNote = line('', 'mod-note skg-problem'); problemNote.hidden = true; problemNote.setAttribute('role', 'status');
-    form.addEventListener('input', () => { problemNote.hidden = true; });
-    form.append(problemNote, start);
-    if (!profiles.length) form.append(line('Add a Claude Code, Codex or OpenCode account to compare skills.', 'mod-state'));
-    area.append(form);
-    if (state.evalsFolder) area.append(line(`Results: ${state.evalsFolder}/<group>/<set>/`, 'mod-note skg-folder'));
-    for (const group of state.skillGroups || []) area.append(skillGroupCard(group));
-    if (!(state.skillGroups || []).length) area.append(line('No skill comparisons yet.'));
-    return area;
-  }
-  function skillGroupCard(group) {
-    const card = el('div', 'mod-row skg-card'); card.dataset.skillGroup = group.id;
-    card.append(el('h3', null, group.name), line(SG.progress(group), 'mod-state skg-progress'),
-      facts([['Created', new Date(group.created_ms).toLocaleString()], ['Tool', ui.HARNESS[group.route?.harness] || 'Unknown'], ['Model', group.route?.model || 'default'],
-        ['Commit', String(group.route?.commit || '').slice(0, 12)], ['Results folder', group.folder]]));
-    for (const set of SG.sets(group)) {
-      const box = el('div', 'skg-set'); box.dataset.set = set.name;
-      box.append(el('h4', 'skg-set-title', `${set.name} · ${SG.groupWords(set.state)}`));
-      const runs = el('ol', 'skg-runs');
-      for (const run of set.runs) {
-        const li = el('li', 'skg-run'); li.dataset.state = run.state;
-        const m = run.metrics || {};
-        const measured = ['completed', 'failed', 'stopped'].includes(run.state) ? ` · ${SG.duration(m.duration_ms)} · ${SG.known(m.input_tokens)} in / ${SG.known(m.output_tokens)} out tokens` : '';
-        li.append(el('span', 'skg-letter', run.variant), el('span', 'skg-run-text', `${run.name} · ${run.words}${measured}${run.reason ? ' · ' + run.reason : ''}`));
-        if (run.run_id) { const open = button('Open agent', { action: 'openRun', runId: run.run_id }); open.classList.add('skg-open'); li.append(open); }
-        runs.append(li);
+    drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('skg-over'); const name = dragging || e.dataTransfer.getData('text/plain'); dragging = null; if (pool.some(c => c.name === name)) post({ action: 'skillGroupOpen', skill: name }); });
+    for (const row of SG.rows(group)) {
+      const item = el('li', 'skg-item' + (row.next ? ' skg-next' : '')); item.dataset.version = row.id;
+      item.append(el('span', 'skg-letter', String(row.number)), el('span', 'skg-item-name', row.label), el('span', 'skg-item-skills', row.next ? 'served next' : ''));
+      if (!row.own) {
+        const b = el('button', 'skg-icon'); b.type = 'button'; b.title = 'Remove'; b.setAttribute('aria-label', `Remove ${row.label}`); b.dataset.mutates = 'true';
+        b.disabled = busy || !state.trusted || !state.connected; b.append(ui.icon('close'));
+        b.addEventListener('click', () => post({ action: 'skillVersionRemove', skill: group.skill, ids: [row.id] }));
+        item.append(b);
       }
-      box.append(runs); card.append(box);
+      drop.append(item);
     }
-    const report = group.report;
-    if (report?.variants?.length) {
-      const rows = el('ul', 'mod-lines');
-      for (const v of report.variants) rows.append(el('li', null, `${v.variant} · ${v.name}: ${v.completed} of ${v.runs} finished · went first ${v.first}× · mean ${SG.duration(v.mean_duration_ms)} · ${SG.known(v.mean_input_tokens)} in / ${SG.known(v.mean_output_tokens)} out tokens · ${SG.known(v.mean_tool_calls)} tool call${v.mean_tool_calls === 1 ? '' : 's'}`));
-      card.append(details('By skill', rows), line(report.notice));
+    if (!group) drop.append(el('li', 'skg-empty', 'Drop a skill here'));
+    const left = el('div', 'skg-column'), right = el('div', 'skg-column');
+    left.append(el('h3', 'mod-sub', 'Skills'), palette);
+    right.append(el('h3', 'mod-sub', group ? group.skill : 'Group'), drop);
+    if (group) {
+      right.append(line(SG.next(group), 'mod-state skg-progress'));
+      const actions = el('div', 'mod-actions');
+      const add = button('Add versions…', { action: 'skillVersionAdd', skill: group.skill }, true, true); add.id = 'skill-group-add';
+      actions.append(add);
+      if (group.count > 1) actions.append(button('Remove all versions', { action: 'skillVersionRemove', skill: group.skill, ids: SG.rows(group).filter(r => !r.own).map(r => r.id) }, true));
+      actions.append(button('Open results folder', { action: 'link', kind: 'openEvals', skill: group.skill }));
+      right.append(actions);
     }
-    const actions = el('div', 'mod-actions');
-    actions.append(button('Open results folder', { action: 'link', kind: 'openEvals', groupId: group.id }));
-    if (['planned', 'running'].includes(group.state)) actions.append(button('Cancel', { action: 'skillGroupCancel', groupId: group.id }, true));
-    card.append(actions);
-    return card;
+    columns.append(left, right); area.append(columns);
+    if (state.skillNote) area.append(line(state.skillNote, 'mod-note'));
+    if (group) {
+      area.append(line(`Results: ${group.results}/<set>/`, 'mod-note skg-folder'));
+      const sets = el('ol', 'skg-runs'); sets.id = 'skill-group-sets';
+      for (const set of group.sets || []) { const li = el('li', 'skg-run'); li.dataset.set = set.name; li.dataset.state = set.complete ? 'completed' : 'running'; li.append(el('span', 'skg-run-text', SG.setLine(set))); sets.append(li); }
+      if (!(group.sets || []).length) area.append(line('No uses yet. Sets appear here as agents use the skill.'));
+      else area.append(el('h3', 'mod-sub', 'Sets'), sets);
+    }
+    return area;
   }
   const scopeName = s => ({ all_agents: 'All agents (excludes Overseer and watchers)', watchers: 'Watchers', overseer: 'Overseer' })[s.kind] || (s.kind === 'repository' ? 'Repository: ' + s.repo_key : 'One agent: ' + s.run_id);
   function preview() {

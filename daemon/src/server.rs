@@ -232,7 +232,6 @@ pub async fn serve(daemon: Arc<Daemon>, startup: Option<std::fs::File>) -> Resul
     });
     crate::gateway::start(&daemon);
     crate::notices::watch(daemon.clone());
-    crate::mods::skill_compare::watch(daemon.clone());
     let uid = unsafe { libc::getuid() };
     // Test-only: pretend the owner is another uid. It can only reject more peers (a peer must
     // still be this process's own uid), so it lets a test observe a "foreign" connection being
@@ -1853,11 +1852,6 @@ fn dispatch_inner(d: &Arc<Daemon>, method: &str, p: &Value) -> Result<Value> {
         "mods.compare.get" => crate::mods::experiment::get(d, p)?,
         "mods.compare.cancel" => crate::mods::experiment::cancel(d, p)?,
         "mods.compare.advance" => crate::mods::experiment::advance(d, p)?,
-        "mods.compare_skills.create" => crate::mods::skill_compare::create(d, p)?,
-        "mods.compare_skills.list" => crate::mods::skill_compare::list(d)?,
-        "mods.compare_skills.get" => crate::mods::skill_compare::get(d, p)?,
-        "mods.compare_skills.cancel" => crate::mods::skill_compare::cancel(d, p)?,
-        "mods.compare_skills.advance" => crate::mods::skill_compare::advance(d, p)?,
         "hello" => json!({"protocol": PROTOCOL_VERSION, "version": env!("CARGO_PKG_VERSION"), "pid": std::process::id(), "data_dir": paths::data_dir(), "socket": paths::socket_path(), "instance": paths::instance(), "build": BUILD, "data_schema_version": crate::store::SCHEMA_VERSION, "features": {"deploy_lease": true}}),
         "state" => d.state_for(p["include_hidden"].as_bool().unwrap_or(false))?,
         "audio.get" => crate::audio::get(d)?,

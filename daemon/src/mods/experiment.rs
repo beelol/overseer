@@ -636,15 +636,11 @@ pub fn validate_launch(store: &Store, meta: &Value, run_id: Option<&str>) -> Res
             return Err(error("mod_experiment_changed", "Compare Mods permits one frozen turn per arm; follow-ups and retries are unavailable"));
         }
     }
+    let experiment = load(store, id)?;
     let token = bounded_text(meta, "launch_token", 128)?;
     let first_run: Option<String> = store.conn.query_row(
         "SELECT id FROM runs WHERE json_extract(launch,'$.generic.mod_experiment.launch_token')=?1 OR json_extract(launch,'$.mod_experiment.launch_token')=?1 ORDER BY created_ms,id LIMIT 1",
         [token], |row| row.get(0)).optional()?;
-    // Compare skills launches through the same frozen path, with its own record.
-    if super::skill_compare::is_skill_launch(meta) {
-        return super::skill_compare::validate_launch(store, meta, run_id, first_run.as_deref());
-    }
-    let experiment = load(store, id)?;
     validate_launch_record(&experiment, meta, run_id, first_run.as_deref())
 }
 
@@ -671,7 +667,7 @@ fn validate_launch_record(experiment: &Experiment, meta: &Value, run_id: Option<
     Ok(())
 }
 
-pub(super) fn metrics(store: &Store, run_id: &str) -> Result<Metrics> {
+fn metrics(store: &Store, run_id: &str) -> Result<Metrics> {
     let usage: (i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, f64) = store.learning_conn.query_row(
         "SELECT count(*),count(input_tokens),coalesce(sum(input_tokens),0),count(cached_input_tokens),coalesce(sum(cached_input_tokens),0),count(output_tokens),coalesce(sum(output_tokens),0),count(reasoning_output_tokens),coalesce(sum(reasoning_output_tokens),0),count(cost_usd),coalesce(sum(cost_usd),0) FROM auto_measurements WHERE run_id=?1",
         [run_id], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,row.get(6)?,row.get(7)?,row.get(8)?,row.get(9)?,row.get(10)?)))?;
