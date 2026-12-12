@@ -737,10 +737,23 @@ impl Daemon {
         Ok(profile)
     }
 
-    /// An added Antigravity account's own home folder; none for this Mac's own sign-in.
+    /// An added Antigravity account's own home folder, or the built-in one's in a dev daemon given a
+    /// folder (`OVERSEER_ANTIGRAVITY_HOME`, as `scripts/dev up --vault` sets, like Claude's and
+    /// Codex's); none for this Mac's own sign-in.
     pub fn antigravity_home(profile: &Profile) -> Option<crate::antigravity::AccountHome> {
-        let folder = profile.home.as_deref().filter(|_| profile.harness == "antigravity")?;
+        if profile.harness != "antigravity" {
+            return None;
+        }
         let real = std::env::var("HOME").unwrap_or_default();
+        if profile.is_system {
+            let dir = paths::system_antigravity_home()?;
+            let account = crate::antigravity::AccountHome::at(&dir, Path::new(&real));
+            if !dir.join("shell").exists() {
+                let _ = account.create();
+            }
+            return Some(account);
+        }
+        let folder = profile.home.as_deref()?;
         Some(crate::antigravity::AccountHome::new(Path::new(folder), Path::new(&real)))
     }
 
