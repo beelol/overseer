@@ -89,10 +89,10 @@ function fakeApi(s, uses) {
     for (const [label, body] of [['shorter', 'SUMMARIZE-SHORTER'], ['bullets', 'SUMMARIZE-BULLETS'], ['extra', 'SUMMARIZE-EXTRA']]) s.ctl('mods.skills.versions.add', { skill: 'summarize', text: skillText('summarize', body), label });
     await view.eval(`document.querySelector('#skill-group-palette .skg-chip[data-name="summarize"]').click()`);
     await view.waitFor(`document.querySelectorAll('#skill-group-versions .skg-item').length === 4`, 20000, 'versions listed');
-    await view.eval(`document.querySelector('#skill-group-versions .skg-item[data-version="v4"] button').click()`);
+    await view.eval(`document.querySelector('#skill-group-versions .skg-item[data-version="extra"] button').click()`);
     await view.waitFor(`document.querySelectorAll('#skill-group-versions .skg-item').length === 3`, 20000, 'version removed');
     const rows = await view.eval(`[...document.querySelectorAll('#skill-group-versions .skg-item')].map(r => r.dataset.version + ':' + r.querySelector('.skg-item-name').textContent)`);
-    check('the group lists its own .md, then each version in serving order', JSON.stringify(rows) === JSON.stringify(['own:Its own .md', 'v2:shorter', 'v3:bullets']), rows);
+    check('the group lists its own .md, then each version in serving order', JSON.stringify(rows) === JSON.stringify(['own:Its own .md', 'shorter:shorter', 'bullets:bullets']), rows);
     await view.eval(`document.getElementById('skill-groups').scrollIntoView({block:'start'})`); await delay(200);
     await modsScreenshot(s, 'compare-skills-group');
 
@@ -107,20 +107,26 @@ function fakeApi(s, uses) {
     check('each use was served the next version under the one name', served.every(Boolean) && bodies.every(b => !b.includes('summarize-v')), served);
     await view.eval(`document.querySelector('#skill-group-palette .skg-chip[data-name="summarize"]').click()`);
     await view.waitFor(`document.querySelector('#skill-group-sets .skg-run')?.textContent.includes('complete')`, 20000, 'set listed');
-    check('the finished set shows each version in the order served', await view.eval(`document.querySelector('#skill-group-sets .skg-run').textContent === 'set-01 · own .md → v2 → v3 · complete'`));
+    check('the finished set shows each version in the order served', await view.eval(`document.querySelector('#skill-group-sets .skg-run').textContent === 'set-01 · own .md → shorter → bullets · complete'`));
     await view.eval(`document.getElementById('skill-group-sets').scrollIntoView({block:'center'})`); await delay(300);
     await modsScreenshot(s, 'compare-skills-finished');
 
-    // The results folder: evals/skills/<skill>/<set>/, one file per use and a summary.
+    // The results folder: evals/skills/<skill>/<set>/, one file per use.
     const root = path.join(s.home, 'evals', 'skills', 'summarize');
     const listing = [];
     const walk = (dir, depth = 0) => { for (const name of fs.readdirSync(dir).sort()) { const p = path.join(dir, name); const isDir = fs.statSync(p).isDirectory(); listing.push(`${'  '.repeat(depth)}${name}${isDir ? '/' : ''}`); if (isDir) walk(p, depth + 1); } };
     walk(root);
-    fs.writeFileSync(path.join(s.evidence, 'results-listing.txt'), `evals/skills/summarize/\n${listing.map(l => '  ' + l).join('\n')}\n`);
+    const kept = fs.readdirSync(path.join(s.home, 'skill-versions', 'summarize')).sort();
+    fs.writeFileSync(path.join(s.evidence, 'results-listing.txt'), `skill-versions/summarize/\n${kept.map(l => '  ' + l).join('\n')}\nevals/skills/summarize/\n${listing.map(l => '  ' + l).join('\n')}\n`);
     const files = fs.readdirSync(path.join(root, 'set-01')).sort();
-    check('the set has one file per use and a summary', JSON.stringify(files) === JSON.stringify(['1-own.json', '2-v2.json', '3-v3.json', 'summary.json']), files);
-    const use = JSON.parse(fs.readFileSync(path.join(root, 'set-01', '2-v2.json'), 'utf8'));
-    check('a use records its version, the agent and the tool', use.version === 'v2' && use.label === 'shorter' && use.agent.tool === 'claude' && typeof use.agent.run_id === 'string', use);
+    check('the set has one file per use and nothing else', JSON.stringify(files) === JSON.stringify(['1-own.json', '2-shorter.json', '3-bullets.json']), files);
+    const use = JSON.parse(fs.readFileSync(path.join(root, 'set-01', '2-shorter.json'), 'utf8'));
+    check('a use records its index of the count, the agent and the result its turn reported', use.index === 1 && use.count === 3 && use.version === 'shorter' && use.agent.tool === 'claude' && typeof use.agent.run_id === 'string'
+      && use.result.outcome === 'finished' && Number.isInteger(use.result.duration_ms) && Array.isArray(use.result.usage) && !('summary' in use), use);
+    const versions = JSON.parse(fs.readFileSync(path.join(s.home, 'skill-versions', 'summarize', 'versions.json'), 'utf8'));
+    check('versions.json holds only the rotation: last index, count and the versions in order', JSON.stringify(Object.keys(versions)) === JSON.stringify(['last_index', 'count', 'versions']) && versions.count === 3 && versions.last_index === 2
+      && JSON.stringify(versions.versions.map(v => v.file)) === JSON.stringify(['SKILL.md', 'shorter.md', 'bullets.md']), versions);
+    fs.copyFileSync(path.join(s.home, 'skill-versions', 'summarize', 'versions.json'), path.join(s.evidence, 'versions.json'));
     fs.cpSync(root, path.join(s.evidence, 'results', 'summarize'), { recursive: true });
 
     const settingsFile = path.join(s.profile, 'User/settings.json');
