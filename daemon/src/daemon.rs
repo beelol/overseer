@@ -4469,6 +4469,7 @@ impl Daemon {
                 // A turn that ends because the user interrupted it (Claude reports it as an error
                 // result) is interrupted, not failed.
                 store.finish_open_turns(&run.id, if ok { "completed" } else if interrupted { "interrupted" } else { "failed" }, now())?;
+                settle_skill_uses(store, &run.id, summary.as_deref());
                 let done = json!({"ok": ok, "summary": summary});
                 ev("turn_done", "harness", "exact", done, None)?;
                 // The turn after a usage limit's decision: its outcome in the limit log.
@@ -5017,6 +5018,7 @@ impl Daemon {
                 store.set_run_attention(&run.id, None)?;
                 let turn_status = if status == "completed" { "completed" } else { status };
                 store.finish_open_turns(&run.id, turn_status, ended)?;
+                settle_skill_uses(&store, &run.id, None);
                 // A run that ended without reporting its turn: still the outcome the log waits on.
                 crate::limit_capture::log_outcome(&run.id, status == "completed", status);
                 store.release_settled_auto_pool_claim(&run.id)?;
@@ -6290,5 +6292,49 @@ mod codex_instructions_tests {
         }
         assert_eq!(with_preface("words", Some(rules), ""), format!("{rules}words"));
         assert_eq!(with_preface("words", None, "[Guardrails from Overseer: x]"), "[Guardrails from Overseer: x]\n\nwords");
+    }
+}
+
+/// Completes the skill uses of a run's ended turns with each turn's result, as the tool reported
+/// it: outcome, duration, its usage reports, the files it changed and its final status line. A field
+/// the tool did not report is left out.
+fn settle_skill_uses(store: &Store, run: &str, final_status: Option<&str>) {
+    let pending = crate::mods::versions::pending_turns(run);
+    if pending.is_empty() {
+        return;
+    }
+    for turn in store.turns(run).unwrap_or_default().into_iter().filter(|t| pending.contains(&t.id)) {
+        let Some(ended) = turn.ended_ms else { continue };
+        let outcome = match turn.status.as_str() {
+            "completed" => "finished",
+            "interrupted" => "stopped",
+            other => other,
+        };
+        let mut result = json!({"outcome": outcome, "duration_ms": ended - turn.started_ms});
+        let events = store.turn_report_events(run, turn.started_ms, ended).unwrap_or_default();
+        let usage: Vec<Value> = events.iter().filter(|e| e.kind == "usage").filter_map(|e| {
+            let mut fields = e.payload.as_object()?.clone();
+            fields.remove("rate_limits");
+            fields.retain(|_, v| !v.is_null());
+            (!fields.is_empty()).then_some(Value::Object(fields))
+        }).collect();
+        if !usage.is_empty() {
+            result["usage"] = json!(usage);
+        }
+        let mut files: Vec<String> = Vec::new();
+        for path in events.iter().filter(|e| e.kind == "file_activity").flat_map(|e| e.payload["paths"].as_array().cloned().unwrap_or_default()) {
+            if let Some(path) = path.as_str().filter(|p| !files.iter().any(|f| f == p)) {
+                files.push(path.to_string());
+            }
+        }
+        if !files.is_empty() {
+            result["files_changed"] = json!(files);
+        }
+        if let Some(line) = final_status.filter(|l| !l.trim().is_empty()) {
+            result["final_status"] = json!(line);
+        }
+        if let Err(e) = crate::mods::versions::settle(run, &turn.id, &result) {
+            eprintln!("overseerd: skill use result not saved: {e}");
+        }
     }
 }

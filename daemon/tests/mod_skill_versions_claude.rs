@@ -136,7 +136,6 @@ fn uses(d: &Daemon, skill: &str) -> Vec<(String, String)> {
             .unwrap()
             .flatten()
             .map(|e| e.file_name().to_string_lossy().to_string())
-            .filter(|n| n != "summary.json")
             .collect();
         files.sort();
         out.extend(
@@ -212,16 +211,37 @@ fn a_mod_skill_rotates_through_its_versions_one_use_at_a_time() {
             ("set-02".into(), "1-own.json".into())
         ]
     );
-    let summary: Value = serde_json::from_slice(
-        &std::fs::read(
-            d.home
-                .path()
-                .join("evals/skills/hello-skill/set-01/summary.json"),
-        )
-        .unwrap(),
-    )
-    .unwrap();
-    assert_eq!(summary["versions"], json!(["own", "v2"]));
+    let read = |p: &str| -> Value {
+        serde_json::from_slice(&std::fs::read(d.home.path().join(p)).unwrap()).unwrap()
+    };
+    let used = read("evals/skills/hello-skill/set-01/2-v2.json");
+    assert_eq!(
+        (
+            used["index"].as_u64(),
+            used["count"].as_u64(),
+            used["version"].as_str()
+        ),
+        (Some(1), Some(2), Some("v2"))
+    );
+    let result = &used["result"];
+    assert_eq!(result["outcome"], "finished", "{used}");
+    assert!(
+        result["duration_ms"].as_i64().is_some_and(|ms| ms >= 0),
+        "{used}"
+    );
+    assert!(
+        result["usage"][0]["usage"]["output_tokens"].is_u64(),
+        "Claude Code's own usage report: {used}"
+    );
+    assert_eq!(result["final_status"], "Two.", "{used}");
+    assert!(
+        result.get("files_changed").is_none(),
+        "no file was changed, so none is listed: {used}"
+    );
+    assert_eq!(
+        read("skill-versions/hello-skill/versions.json"),
+        json!({"last_index": 0, "count": 2, "versions": [{"name": "own .md", "file": "SKILL.md"}, {"name": "v2", "file": "v2.md"}]})
+    );
 }
 
 #[test]

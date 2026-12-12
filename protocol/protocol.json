@@ -4299,9 +4299,8 @@
         "count": "number",
         "index": "number",
         "next": "string",
+        "last_index": "number",
         "versions": "json[]",
-        "set": "number",
-        "in_set": "number",
         "results": "string",
         "sets": "json[]"
       }
@@ -4321,9 +4320,8 @@
         "count": "number",
         "index": "number",
         "next": "string",
+        "last_index": "number",
         "versions": "json[]",
-        "set": "number",
-        "in_set": "number",
         "results": "string",
         "sets": "json[]"
       }
@@ -4342,9 +4340,8 @@
         "count": "number",
         "index": "number",
         "next": "string",
+        "last_index": "number",
         "versions": "json[]",
-        "set": "number",
-        "in_set": "number",
         "results": "string",
         "sets": "json[]"
       }

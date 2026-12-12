@@ -2478,9 +2478,8 @@ export interface Methods {
     count: number;
     index: number;
     next: string;
+    last_index: number;
     versions: Array<unknown>;
-    set: number;
-    in_set: number;
     results: string;
     sets: Array<unknown>;
   } };
@@ -2494,9 +2493,8 @@ export interface Methods {
     count: number;
     index: number;
     next: string;
+    last_index: number;
     versions: Array<unknown>;
-    set: number;
-    in_set: number;
     results: string;
     sets: Array<unknown>;
   } };
@@ -2509,9 +2507,8 @@ export interface Methods {
     count: number;
     index: number;
     next: string;
+    last_index: number;
     versions: Array<unknown>;
-    set: number;
-    in_set: number;
     results: string;
     sets: Array<unknown>;
   } };

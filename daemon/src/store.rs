@@ -2926,6 +2926,13 @@ impl Store {
         })
     }
 
+    /// A run's usage, file and turn-end events between two times: what a turn reported.
+    pub fn turn_report_events(&self, run: &str, from: i64, to: i64) -> Result<Vec<Event>> {
+        let mut stmt = self.conn.prepare("SELECT * FROM events WHERE run_id=?1 AND ts>=?2 AND ts<=?3 AND kind IN ('usage','file_activity') ORDER BY seq")?;
+        let rows = stmt.query_map(params![run, from, to], Self::map_event)?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
     pub fn events_after(&self, after: i64, run: Option<&str>, limit: i64) -> Result<Vec<Event>> {
         let mut out = Vec::new();
         if let Some(run) = run {

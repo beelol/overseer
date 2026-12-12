@@ -1,12 +1,14 @@
 //! Skill versions. Each version is one `.md` (a SKILL.md). Agents always get the skill under its
 //! one name; only this controller knows there are versions. On each use a tool reports, the use is
-//! recorded against the version served, and the next one is served: `index = (index + 1) % count`.
-//! Data: `<data>/skill-versions/<skill>/versions.json` plus one `.md` per version; uses go under
-//! `<data>/evals/skills/<skill>/set-NN/`, one set per `count` uses.
+//! recorded against the version served, and the next one is served: `(last_index + 1) % count`.
+//! `<data>/skill-versions/<skill>/versions.json` is the one record of the rotation: `last_index`,
+//! `count` and `versions` (position = index; index 0 is the skill's own SKILL.md). Each use is a file
+//! under `<data>/evals/skills/<skill>/set-NN/`; a set holds `count` uses and is complete when it has
+//! that many files.
 use super::error;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -15,43 +17,50 @@ use std::sync::Mutex;
 /// At most this many added versions per skill, and bytes per version.
 const MAX_VERSIONS: usize = 64;
 const MAX_BYTES: usize = 256 * 1024;
+/// The skill's own `.md` in `versions`: always index 0.
+const OWN_NAME: &str = "own .md";
+const OWN_FILE: &str = "SKILL.md";
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
-pub struct Version {
-    pub id: String,
-    pub label: String,
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct Entry {
+    pub name: String,
     pub file: String,
-    pub added_ms: i64,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+/// `versions.json`, exactly.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct Record {
-    pub skill: String,
-    /// The versions added to the skill's own `.md`, in serving order.
-    pub versions: Vec<Version>,
-    /// The version served next: 0 is the skill's own `.md`, `n` is `versions[n - 1]`.
-    pub index: usize,
-    /// The set being filled and how many uses it holds.
-    pub set: u32,
-    pub in_set: usize,
-    /// The count when the set began; a change of count starts a new set.
-    pub set_count: usize,
-    pub next_id: u32,
+    pub last_index: usize,
+    pub count: usize,
+    pub versions: Vec<Entry>,
 }
 impl Record {
-    pub fn count(&self) -> usize {
-        1 + self.versions.len()
-    }
-    fn clamp(&mut self) {
-        if self.index >= self.count() {
-            self.index = self.count() - 1;
+    fn own() -> Self {
+        Record {
+            last_index: 0,
+            count: 1,
+            versions: vec![Entry {
+                name: OWN_NAME.into(),
+                file: OWN_FILE.into(),
+            }],
         }
     }
-    fn version_id(&self, index: usize) -> String {
+    pub fn next(&self) -> usize {
+        (self.last_index + 1) % self.count
+    }
+    fn serve_next(&mut self, next: usize) {
+        self.count = self.versions.len();
+        self.last_index = (next + self.count - 1) % self.count;
+    }
+    /// A version's id: "own", or its file name without `.md`.
+    pub fn id(&self, index: usize) -> String {
         if index == 0 {
             "own".into()
         } else {
-            self.versions[index - 1].id.clone()
+            self.versions[index]
+                .file
+                .trim_end_matches(".md")
+                .to_string()
         }
     }
 }
@@ -60,6 +69,8 @@ impl Record {
 static LOCK: Mutex<()> = Mutex::new(());
 /// Served SKILL.md files by skill, with the skill's own text: rewritten when the version changes.
 static SERVED: Mutex<BTreeMap<String, BTreeMap<PathBuf, String>>> = Mutex::new(BTreeMap::new());
+/// Use files waiting for their turn's result, by (run, turn). Lost on restart: those stay "not reported".
+static PENDING: Mutex<BTreeMap<(String, String), Vec<PathBuf>>> = Mutex::new(BTreeMap::new());
 
 pub fn valid_name(skill: &str) -> bool {
     !skill.is_empty()
@@ -75,15 +86,28 @@ fn root(data: &Path, skill: &str) -> PathBuf {
 
 pub fn load(data: &Path, skill: &str) -> Option<Record> {
     let raw = std::fs::read(root(data, skill).join("versions.json")).ok()?;
-    serde_json::from_slice(&raw).ok()
+    let mut record: Record = serde_json::from_slice(&raw).ok()?;
+    if record.versions.first()?.file != OWN_FILE {
+        return None;
+    }
+    record.count = record.versions.len();
+    record.last_index %= record.count;
+    Some(record)
 }
 
-fn save(data: &Path, record: &Record) -> Result<()> {
-    let dir = root(data, &record.skill);
+fn save(data: &Path, skill: &str, record: &Record) -> Result<()> {
+    let dir = root(data, skill);
     crate::paths::ensure_private_dir(&dir)?;
     let tmp = dir.join("versions.json.tmp");
     std::fs::write(&tmp, serde_json::to_vec_pretty(record)?)?;
     std::fs::rename(tmp, dir.join("versions.json"))?;
+    Ok(())
+}
+
+fn write_json(path: &Path, value: &Value) -> Result<()> {
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, serde_json::to_vec_pretty(value)?)?;
+    std::fs::rename(tmp, path)?;
     Ok(())
 }
 
@@ -118,11 +142,11 @@ fn served_text(own: &str, version: &str) -> String {
     }
 }
 
-fn version_text(data: &Path, record: &Record, index: usize, own: &str) -> String {
+fn version_text(data: &Path, skill: &str, record: &Record, index: usize, own: &str) -> String {
     if index == 0 {
         return own.to_string();
     }
-    let file = root(data, &record.skill).join(&record.versions[index - 1].file);
+    let file = root(data, skill).join(&record.versions[index].file);
     let text = std::fs::read_to_string(file).unwrap_or_default();
     served_text(own, &text)
 }
@@ -130,7 +154,7 @@ fn version_text(data: &Path, record: &Record, index: usize, own: &str) -> String
 /// The text to serve now for `skill`, whose own `.md` is `own`.
 pub fn current(data: &Path, skill: &str, own: &str) -> String {
     match load(data, skill) {
-        Some(record) => version_text(data, &record, record.index, own),
+        Some(record) => version_text(data, skill, &record, record.next(), own),
         None => own.to_string(),
     }
 }
@@ -185,58 +209,106 @@ pub fn served_skill(dir: &Path) -> Option<(String, String)> {
     })
 }
 
-fn close_set(data: &Path, record: &mut Record) -> Result<()> {
-    if record.in_set > 0 {
-        let dir = set_dir(data, record);
-        let uses: Vec<Value> = std::fs::read_dir(&dir)
-            .map(|rows| {
-                let mut rows: Vec<_> = rows
-                    .flatten()
-                    .map(|e| e.path())
-                    .filter(|p| p.file_name().is_some_and(|n| n != "summary.json"))
-                    .collect();
-                rows.sort();
-                rows.into_iter()
-                    .filter_map(|p| serde_json::from_slice(&std::fs::read(p).ok()?).ok())
-                    .collect()
-            })
-            .unwrap_or_default();
-        let complete = record.in_set == record.set_count;
-        std::fs::write(
-            dir.join("summary.json"),
-            serde_json::to_vec_pretty(&json!({
-                "skill":record.skill,"set":record.set,"count":record.set_count,"uses":uses.len(),"complete":complete,
-                "versions":uses.iter().map(|u| u["version"].clone()).collect::<Vec<_>>(),
-            }))?,
-        )?;
-    }
-    // An empty set is reused: it only takes the new count.
-    if record.in_set > 0 {
-        record.set += 1;
-    }
-    record.in_set = 0;
-    record.set_count = record.count();
-    Ok(())
+fn sets_dir(data: &Path, skill: &str) -> PathBuf {
+    data.join("evals/skills").join(skill)
 }
 
-fn set_dir(data: &Path, record: &Record) -> PathBuf {
-    data.join("evals/skills")
-        .join(&record.skill)
-        .join(format!("set-{:02}", record.set))
+/// A set's use files in order: (use number, file name, contents).
+fn use_files(dir: &Path) -> Vec<(u32, String, Value)> {
+    let mut rows: Vec<_> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().to_string();
+            let n = name.split('-').next()?.parse::<u32>().ok()?;
+            let value = serde_json::from_slice(&std::fs::read(e.path()).ok()?).ok()?;
+            name.ends_with(".json").then_some((n, name, value))
+        })
+        .collect();
+    rows.sort_by_key(|r| r.0);
+    rows
 }
 
-fn new_record(skill: &str) -> Record {
-    Record {
-        skill: skill.into(),
-        set: 1,
-        set_count: 1,
-        next_id: 2,
-        ..Default::default()
+/// Set folders by number.
+fn set_dirs(data: &Path, skill: &str) -> Vec<(u32, PathBuf)> {
+    let mut sets: Vec<_> = std::fs::read_dir(sets_dir(data, skill))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            Some((
+                e.file_name()
+                    .to_string_lossy()
+                    .strip_prefix("set-")?
+                    .parse::<u32>()
+                    .ok()?,
+                e.path(),
+            ))
+        })
+        .collect();
+    sets.sort();
+    sets
+}
+
+/// A set is complete when it holds as many use files as the count its uses were made under.
+fn complete(files: &[(u32, String, Value)]) -> bool {
+    files
+        .first()
+        .and_then(|f| f.2["count"].as_u64())
+        .is_some_and(|count| files.len() as u64 == count)
+}
+
+/// The set the next use goes in and how many uses it holds: the last set while it is unfinished
+/// and was made under this count, otherwise a new one.
+fn open_set(data: &Path, skill: &str, count: usize) -> (u32, PathBuf, usize) {
+    let last = set_dirs(data, skill).pop();
+    if let Some((n, dir)) = &last {
+        let files = use_files(dir);
+        let same = files
+            .iter()
+            .all(|f| f.2["count"].as_u64() == Some(count as u64));
+        if same && files.len() < count {
+            return (*n, dir.clone(), files.len());
+        }
     }
+    let n = last.map_or(1, |(n, _)| n + 1);
+    (n, sets_dir(data, skill).join(format!("set-{n:02}")), 0)
 }
 
-/// Adds a version (the text of a SKILL.md). The skill's own `.md` stays version one.
-pub fn add(data: &Path, skill: &str, text: &str, label: Option<&str>) -> Result<Record> {
+/// A file name for a version's `.md`, from its name, unique in the record.
+fn file_for(record: &Record, name: &str) -> String {
+    let mut slug = String::new();
+    for c in name.trim().to_lowercase().chars() {
+        if c.is_ascii_alphanumeric() {
+            slug.push(c);
+        } else if !slug.ends_with('-') && !slug.is_empty() {
+            slug.push('-');
+        }
+    }
+    let slug: String = slug.trim_end_matches('-').chars().take(48).collect();
+    let base = if slug.is_empty() || slug == "own" || slug == "skill" {
+        format!("version-{slug}").trim_end_matches('-').to_string()
+    } else {
+        slug
+    };
+    let taken = |f: &str| {
+        record
+            .versions
+            .iter()
+            .any(|v| v.file.eq_ignore_ascii_case(f))
+    };
+    let mut file = format!("{base}.md");
+    let mut n = 2;
+    while taken(&file) {
+        file = format!("{base}-{n}.md");
+        n += 1;
+    }
+    file
+}
+
+/// Adds a version (the text of a SKILL.md) last in serving order. The version served next stays next.
+pub fn add(data: &Path, skill: &str, text: &str, name: Option<&str>) -> Result<Record> {
     if !valid_name(skill) {
         return Err(error(
             "invalid_skill",
@@ -250,63 +322,59 @@ pub fn add(data: &Path, skill: &str, text: &str, label: Option<&str>) -> Result<
         ));
     }
     let _guard = LOCK.lock().unwrap();
-    let mut record = load(data, skill).unwrap_or_else(|| new_record(skill));
-    if record.versions.len() >= MAX_VERSIONS {
+    let mut record = load(data, skill).unwrap_or_else(Record::own);
+    if record.count > MAX_VERSIONS {
         return Err(error(
             "invalid_skill",
             "A skill has at most 64 added versions",
         ));
     }
-    let id = format!("v{}", record.next_id);
-    record.next_id += 1;
-    let file = format!("{id}.md");
+    let next = record.next();
+    let name = name
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .map(String::from)
+        .unwrap_or_else(|| format!("v{}", record.count + 1));
+    let file = file_for(&record, &name);
     crate::paths::ensure_private_dir(&root(data, skill))?;
     std::fs::write(root(data, skill).join(&file), text)?;
-    record.versions.push(Version {
-        label: label
-            .filter(|l| !l.trim().is_empty())
-            .unwrap_or(&id)
-            .to_string(),
-        id,
-        file,
-        added_ms: now_ms(),
-    });
-    close_set(data, &mut record)?;
-    save(data, &record)?;
+    record.versions.push(Entry { name, file });
+    record.serve_next(next);
+    save(data, skill, &record)?;
     refresh(data, skill);
     Ok(record)
 }
 
-/// Removes added versions by id; the skill's own `.md` is never removed. The index stays inside
-/// the new count.
+/// Removes added versions by id; the skill's own `.md` is never removed. The version served next
+/// stays next when it stays; otherwise the index is clamped to the new count.
 pub fn remove(data: &Path, skill: &str, ids: &[String]) -> Result<Record> {
     let _guard = LOCK.lock().unwrap();
     let mut record =
         load(data, skill).ok_or_else(|| error("not_found", "This skill has no versions"))?;
-    let before = record.versions.len();
-    let current = record
-        .index
-        .checked_sub(1)
-        .map(|i| record.versions[i].id.clone());
-    for version in record.versions.iter().filter(|v| ids.contains(&v.id)) {
-        let _ = std::fs::remove_file(root(data, skill).join(&version.file));
+    let next = record.next();
+    let next_file = record.versions[next].file.clone();
+    let gone = |record: &Record, i: usize| i > 0 && ids.contains(&record.id(i));
+    for i in (1..record.count).filter(|i| gone(&record, *i)) {
+        let _ = std::fs::remove_file(root(data, skill).join(&record.versions[i].file));
     }
-    record.versions.retain(|v| !ids.contains(&v.id));
-    if record.versions.len() != before {
-        // The version being served keeps being served when it stays; otherwise the index is clamped.
-        match current.and_then(|id| record.versions.iter().position(|v| v.id == id)) {
-            Some(at) => record.index = at + 1,
-            None => record.clamp(),
-        }
-        close_set(data, &mut record)?;
-    }
-    save(data, &record)?;
+    let kept: Vec<Entry> = (0..record.count)
+        .filter(|i| !gone(&record, *i))
+        .map(|i| record.versions[i].clone())
+        .collect();
+    let next = kept
+        .iter()
+        .position(|v| v.file == next_file)
+        .unwrap_or(next.min(kept.len() - 1));
+    record.versions = kept;
+    record.serve_next(next);
+    save(data, skill, &record)?;
     refresh(data, skill);
     Ok(record)
 }
 
 /// Records one use the tool reported, against the version it was served (found by its text), and
-/// moves to the next version. `served` is the text the tool echoed, when it echoes one.
+/// moves to the next version. `served` is the text the tool echoed, when it echoes one. The use's
+/// result is "not reported" until its turn ends (`settle`).
 pub fn record_use(
     data: &Path,
     skill: &str,
@@ -318,71 +386,104 @@ pub fn record_use(
     let Some(mut record) = load(data, skill) else {
         return Ok(None);
     };
-    if record.set_count != record.count() {
-        close_set(data, &mut record)?;
-    }
-    let expected = record.index;
-    let version = match served {
-        Some(text) => (0..record.count())
-            .find(|i| digest(&version_text(data, &record, *i, own)) == digest(text)),
+    let expected = record.next();
+    let index = match served {
+        Some(text) => (0..record.count)
+            .find(|i| digest(&version_text(data, skill, &record, *i, own)) == digest(text)),
         None => Some(expected),
     };
-    let label = |i: usize| {
-        if i == 0 {
-            "own".to_string()
-        } else {
-            record.versions[i - 1].label.clone()
-        }
-    };
-    record.in_set += 1;
-    let dir = set_dir(data, &record);
+    let (set, dir, held) = open_set(data, skill, record.count);
     std::fs::create_dir_all(&dir)?;
-    let id = version
-        .map(|i| record.version_id(i))
+    let id = index
+        .map(|i| record.id(i))
         .unwrap_or_else(|| "unknown".into());
-    let row = json!({
-        "skill":skill,"set":record.set,"use":record.in_set,"version":id,"label":version.map(label),
-        "expected_version":record.version_id(expected),"served_digest":served.map(digest),
-        "agent":agent,"recorded_ms":now_ms(),
-    });
-    std::fs::write(
-        dir.join(format!("{}-{id}.json", record.in_set)),
-        serde_json::to_vec_pretty(&row)?,
-    )?;
-    record.index = (record.index + 1) % record.count();
-    if record.in_set >= record.set_count {
-        close_set(data, &mut record)?;
+    let mut row = Map::new();
+    row.insert("skill".into(), json!(skill));
+    row.insert("set".into(), json!(set));
+    row.insert("use".into(), json!(held + 1));
+    if let Some(i) = index {
+        row.insert("index".into(), json!(i));
+        row.insert("version".into(), json!(record.versions[i].name));
+        row.insert("file".into(), json!(record.versions[i].file));
     }
-    save(data, &record)?;
+    row.insert("count".into(), json!(record.count));
+    if index != Some(expected) {
+        row.insert("expected_index".into(), json!(expected));
+    }
+    if let Some(text) = served {
+        row.insert("served_digest".into(), json!(digest(text)));
+    }
+    row.insert("agent".into(), agent.clone());
+    row.insert("used_ms".into(), json!(now_ms()));
+    row.insert("result".into(), json!("not reported"));
+    let row = Value::Object(row);
+    let path = dir.join(format!("{}-{id}.json", held + 1));
+    write_json(&path, &row)?;
+    record.last_index = expected;
+    save(data, skill, &record)?;
     refresh(data, skill);
+    if let (Some(run), Some(turn)) = (agent["run_id"].as_str(), agent["turn_id"].as_str()) {
+        PENDING
+            .lock()
+            .unwrap()
+            .entry((run.into(), turn.into()))
+            .or_default()
+            .push(path);
+    }
     Ok(Some(row))
 }
 
-/// `skills.versions.get`: a skill's versions in serving order and the one served next.
+/// The turns of `run` with uses still waiting for their result.
+pub fn pending_turns(run: &str) -> Vec<String> {
+    PENDING
+        .lock()
+        .unwrap()
+        .keys()
+        .filter(|(r, _)| r == run)
+        .map(|(_, t)| t.clone())
+        .collect()
+}
+
+/// Completes the uses made in a turn with that turn's result, as the tool reported it.
+pub fn settle(run: &str, turn: &str, result: &Value) -> Result<()> {
+    let Some(paths) = PENDING
+        .lock()
+        .unwrap()
+        .remove(&(run.to_string(), turn.to_string()))
+    else {
+        return Ok(());
+    };
+    let _guard = LOCK.lock().unwrap();
+    for path in paths {
+        let Some(mut row) = std::fs::read(&path)
+            .ok()
+            .and_then(|raw| serde_json::from_slice::<Value>(&raw).ok())
+        else {
+            continue;
+        };
+        row["result"] = result.clone();
+        write_json(&path, &row)?;
+    }
+    Ok(())
+}
+
+/// `skills.versions.get`: a skill's versions in serving order, the one served next, and its sets.
 pub fn describe(data: &Path, skill: &str) -> Value {
-    let record = load(data, skill).unwrap_or_else(|| new_record(skill));
-    let mut rows = vec![json!({"id":"own","label":"Its own .md","index":0})];
-    rows.extend(
-        record
-            .versions
-            .iter()
-            .enumerate()
-            .map(|(i, v)| json!({"id":v.id,"label":v.label,"index":i + 1})),
-    );
-    let results = data.join("evals/skills").join(skill);
-    let mut sets: Vec<Value> = std::fs::read_dir(&results).into_iter().flatten().flatten()
-        .filter(|e| e.file_name().to_string_lossy().starts_with("set-"))
-        .map(|e| {
-            let mut uses: Vec<String> = std::fs::read_dir(e.path()).into_iter().flatten().flatten()
-                .map(|f| f.file_name().to_string_lossy().to_string()).filter(|n| n != "summary.json").collect();
-            uses.sort_by_key(|n| n.split('-').next().and_then(|i| i.parse::<u32>().ok()).unwrap_or(0));
-            let summary: Value = std::fs::read(e.path().join("summary.json")).ok().and_then(|raw| serde_json::from_slice(&raw).ok()).unwrap_or(Value::Null);
-            json!({"name":e.file_name().to_string_lossy(),"path":e.path(),"uses":uses.iter().map(|u| u.trim_end_matches(".json").splitn(2, '-').nth(1).unwrap_or_default().to_string()).collect::<Vec<_>>(),
-                "complete":summary["complete"] == true})
-        }).collect();
-    sets.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
-    json!({"skill":skill,"count":record.count(),"index":record.index,"next":record.version_id(record.index),
-        "versions":rows,"set":record.set,"in_set":record.in_set,"results":results,"sets":sets})
+    let record = load(data, skill).unwrap_or_else(Record::own);
+    let rows: Vec<Value> = (0..record.count)
+        .map(|i| json!({"id":record.id(i),"label":if i == 0 { "Its own .md".to_string() } else { record.versions[i].name.clone() },"file":record.versions[i].file,"index":i}))
+        .collect();
+    let sets: Vec<Value> = set_dirs(data, skill)
+        .into_iter()
+        .map(|(_, dir)| {
+            let files = use_files(&dir);
+            let uses: Vec<String> = files.iter().map(|f| f.1.trim_end_matches(".json").split_once('-').map(|x| x.1).unwrap_or_default().to_string()).collect();
+            json!({"name":dir.file_name().map(|n| n.to_string_lossy().to_string()),"path":dir,"uses":uses,"complete":complete(&files)})
+        })
+        .collect();
+    let next = record.next();
+    json!({"skill":skill,"count":record.count,"last_index":record.last_index,"index":next,"next":record.id(next),
+        "versions":rows,"results":sets_dir(data, skill),"sets":sets})
 }
 
 /// `mods.skills.versions.get`, `.add` and `.remove`.
@@ -425,6 +526,11 @@ mod tests {
         json!({"run_id":"r","turn_id":"t","tool":"claude"})
     }
 
+    fn ids(data: &Path) -> Vec<String> {
+        let record = load(data, "example-skill").unwrap();
+        (0..record.count).map(|i| record.id(i)).collect()
+    }
+
     #[test]
     fn add_3_add_10_delete_5_delete_all_add_1_back() {
         let t = tempfile::tempdir().unwrap();
@@ -432,38 +538,42 @@ mod tests {
         for i in 0..3 {
             add(data, "example-skill", &format!("V{i}"), None).unwrap();
         }
-        assert_eq!(load(data, "example-skill").unwrap().count(), 4);
+        assert_eq!(load(data, "example-skill").unwrap().count, 4);
         for i in 0..10 {
             add(data, "example-skill", &format!("W{i}"), None).unwrap();
         }
-        let record = load(data, "example-skill").unwrap();
-        assert_eq!(record.count(), 14);
-        let five: Vec<String> = record
-            .versions
-            .iter()
-            .take(5)
-            .map(|v| v.id.clone())
-            .collect();
-        assert_eq!(remove(data, "example-skill", &five).unwrap().count(), 9);
-        let all: Vec<String> = load(data, "example-skill")
-            .unwrap()
-            .versions
-            .iter()
-            .map(|v| v.id.clone())
-            .collect();
+        assert_eq!(load(data, "example-skill").unwrap().count, 14);
+        let five: Vec<String> = ids(data)[1..6].to_vec();
+        assert_eq!(remove(data, "example-skill", &five).unwrap().count, 9);
+        let all: Vec<String> = ids(data)[1..].to_vec();
         let record = remove(data, "example-skill", &all).unwrap();
-        assert_eq!(record.count(), 1, "the skill's own .md always stays");
+        assert_eq!(record.count, 1, "the skill's own .md always stays");
         assert_eq!(
             current(data, "example-skill", OWN),
             OWN,
             "with no versions the skill is its own .md"
         );
-        let record = add(data, "example-skill", "BACK", None).unwrap();
-        assert_eq!(record.count(), 2);
-        assert_eq!(record.versions[0].id, "v15", "ids are never reused");
+        let record = add(data, "example-skill", "BACK", Some("Back again")).unwrap();
+        assert_eq!(record.count, 2);
+        assert_eq!(
+            record.versions[1],
+            Entry {
+                name: "Back again".into(),
+                file: "back-again.md".into()
+            }
+        );
         assert!(
             !root(data, "example-skill").join("v2.md").exists(),
             "removed versions leave no file"
+        );
+        let saved: Value = serde_json::from_slice(
+            &std::fs::read(root(data, "example-skill").join("versions.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            saved,
+            json!({"last_index":1,"count":2,"versions":[{"name":"own .md","file":"SKILL.md"},{"name":"Back again","file":"back-again.md"}]}),
+            "versions.json holds the rotation and nothing else"
         );
     }
 
@@ -475,12 +585,8 @@ mod tests {
         add(data, "example-skill", "THIRD", None).unwrap();
         let mut served = vec![];
         for _ in 0..7 {
-            served.push(
-                body(&current(data, "example-skill", OWN))
-                    .trim()
-                    .to_string(),
-            );
             let text = current(data, "example-skill", OWN);
+            served.push(body(&text).trim().to_string());
             record_use(data, "example-skill", OWN, Some(body(&text)), &agent()).unwrap();
         }
         assert_eq!(
@@ -492,23 +598,45 @@ mod tests {
             "one name, whatever the version says"
         );
         let sets = data.join("evals/skills/example-skill");
-        for (set, files) in [
-            ("set-01", ["1-own.json", "2-v2.json", "3-v3.json"]),
-            ("set-02", ["1-own.json", "2-v2.json", "3-v3.json"]),
-        ] {
-            for file in files {
-                assert!(sets.join(set).join(file).is_file(), "{set}/{file}");
-            }
-            let summary: Value = serde_json::from_slice(
-                &std::fs::read(sets.join(set).join("summary.json")).unwrap(),
-            )
-            .unwrap();
-            assert_eq!(summary["complete"], true);
-            assert_eq!(summary["versions"], json!(["own", "v2", "v3"]));
+        for set in ["set-01", "set-02"] {
+            let names: Vec<String> = use_files(&sets.join(set))
+                .into_iter()
+                .map(|f| f.1)
+                .collect();
+            assert_eq!(
+                names,
+                ["1-own.json", "2-v2.json", "3-v3.json"],
+                "{set}: one file per use, nothing else"
+            );
+            let use2: Value =
+                serde_json::from_slice(&std::fs::read(sets.join(set).join("2-v2.json")).unwrap())
+                    .unwrap();
+            assert_eq!(
+                (
+                    use2["index"].as_u64(),
+                    use2["count"].as_u64(),
+                    use2["version"].as_str()
+                ),
+                (Some(1), Some(3), Some("v2"))
+            );
         }
-        assert!(
-            sets.join("set-03/1-own.json").is_file(),
+        let described = describe(data, "example-skill");
+        assert_eq!(
+            described["sets"][0]["complete"], true,
+            "three files of a count of three: complete"
+        );
+        assert_eq!(described["sets"][2]["complete"], false);
+        assert_eq!(
+            described["sets"][2]["uses"],
+            json!(["own"]),
             "the seventh use starts the next set"
+        );
+        assert_eq!(
+            (
+                described["last_index"].as_u64(),
+                described["index"].as_u64()
+            ),
+            (Some(0), Some(1))
         );
     }
 
@@ -522,22 +650,23 @@ mod tests {
         for _ in 0..4 {
             record_use(data, "example-skill", OWN, None, &agent()).unwrap();
         }
-        assert_eq!(load(data, "example-skill").unwrap().index, 4);
+        assert_eq!(load(data, "example-skill").unwrap().next(), 4);
         let record = remove(data, "example-skill", &["v4".into(), "v5".into()]).unwrap();
-        assert_eq!(record.count(), 3);
+        assert_eq!(record.count, 3);
         assert_eq!(
-            record.index, 2,
-            "v5 was being served and is gone: the last version is next"
+            record.next(),
+            2,
+            "v5 was next and is gone: the last version is next"
         );
         let record = remove(data, "example-skill", &["v2".into()]).unwrap();
         assert_eq!(
-            (record.count(), record.index),
+            (record.count, record.next()),
             (2, 1),
-            "v3 stays the one served"
+            "v3 stays the one served next"
         );
         record_use(data, "example-skill", OWN, None, &agent()).unwrap();
         assert_eq!(
-            load(data, "example-skill").unwrap().index,
+            load(data, "example-skill").unwrap().next(),
             0,
             "wraps after the last"
         );
@@ -553,15 +682,15 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(
-            (row["version"].as_str(), row["expected_version"].as_str()),
-            (Some("own"), Some("own"))
+            (row["index"].as_u64(), row.get("expected_index")),
+            (Some(0), None)
         );
         let row = record_use(data, "example-skill", OWN, Some("OWN BODY\n"), &agent())
             .unwrap()
             .unwrap();
         assert_eq!(
-            (row["version"].as_str(), row["expected_version"].as_str()),
-            (Some("own"), Some("v2"))
+            (row["index"].as_u64(), row["expected_index"].as_u64()),
+            (Some(0), Some(1))
         );
         assert!(
             record_use(data, "other-skill", OWN, None, &agent())
@@ -569,6 +698,44 @@ mod tests {
                 .is_none(),
             "a skill without versions records nothing"
         );
+    }
+
+    #[test]
+    fn a_use_gets_its_turns_result_when_the_turn_ends() {
+        let t = tempfile::tempdir().unwrap();
+        let data = t.path();
+        add(data, "result-skill", "SECOND", None).unwrap();
+        let who = json!({"run_id":"run-result","turn_id":"turn-1","tool":"claude"});
+        record_use(data, "result-skill", OWN, None, &who).unwrap();
+        record_use(
+            data,
+            "result-skill",
+            OWN,
+            None,
+            &json!({"run_id":"run-result","turn_id":"turn-2"}),
+        )
+        .unwrap();
+        let file = |n: &str| -> Value {
+            serde_json::from_slice(
+                &std::fs::read(data.join("evals/skills/result-skill/set-01").join(n)).unwrap(),
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            file("1-own.json")["result"],
+            "not reported",
+            "written at the moment of use"
+        );
+        assert_eq!(pending_turns("run-result").len(), 2);
+        let result = json!({"outcome":"finished","duration_ms":1200});
+        settle("run-result", "turn-1", &result).unwrap();
+        assert_eq!(file("1-own.json")["result"], result);
+        assert_eq!(
+            file("2-v2.json")["result"],
+            "not reported",
+            "a turn that never ends says so"
+        );
+        assert_eq!(pending_turns("run-result"), ["turn-2"]);
     }
 
     #[test]
