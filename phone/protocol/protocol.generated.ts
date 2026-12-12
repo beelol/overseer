@@ -2142,7 +2142,7 @@ export interface Methods {
   }; result: unknown };
   /** Set how much Overseer does on its own. */
   "overseer.level": { class: 'mac_only'; params: unknown; result: unknown };
-  /** Choose whether Overseer's chat works as its full tool or restricted. */
+  /** Choose whether Overseer's chat is Unrestricted or Limited. */
   "overseer.chat_tools": { class: 'mac_only'; params: unknown; result: unknown };
   /** Choose the repositories where Overseer may suggest Auto. */
   "overseer.auto_repos": { class: 'mac_only'; params: unknown; result: unknown };

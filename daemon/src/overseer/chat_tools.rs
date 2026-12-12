@@ -1,6 +1,7 @@
-//! Overseer's chat as its tool, or restricted: one setting, read at every turn of the chat.
-//! `full` (the default) launches the chat as an ordinary session of its tool, with the tool's own
-//! abilities on and Overseer's tools beside them; `restricted` keeps them off (tool_offer.rs).
+//! Overseer's chat Unrestricted or Limited: one setting, read at every turn of the chat.
+//! `full` (Unrestricted, the default) launches the chat as an ordinary session of its tool, with
+//! the tool's own abilities on and Overseer's tools beside them; `restricted` (Limited) keeps them
+//! off (tool_offer.rs).
 
 use crate::daemon::Daemon;
 use anyhow::{anyhow, Result};
@@ -14,21 +15,21 @@ const TOLD_KEY: &str = "overseer.chat_tools_told";
 
 /// Each mode with the owner's words for it and what it means.
 pub const MODES: &[(&str, &str, &str)] = &[
-    (FULL, "Full tool", "Works with its tool's own abilities, in your permission mode"),
-    (RESTRICTED, "Restricted", "Reads and acts only through Overseer's own tools"),
+    (FULL, "Unrestricted", "Same access as the tool it runs on"),
+    (RESTRICTED, "Limited", "Reads and acts only through Overseer's own tools"),
 ];
 
 fn normalize(words: &str) -> Option<&'static str> {
     let w: String = words.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect();
     match w.as_str() {
-        "full" | "fulltool" | "fullharness" => Some(FULL),
-        "restricted" => Some(RESTRICTED),
+        "full" | "unrestricted" | "fulltool" | "fullharness" => Some(FULL),
+        "restricted" | "limited" => Some(RESTRICTED),
         _ => None,
     }
 }
 
 pub fn label(mode: &str) -> &'static str {
-    MODES.iter().find(|(m, _, _)| *m == mode).map(|(_, label, _)| *label).unwrap_or("Full tool")
+    MODES.iter().find(|(m, _, _)| *m == mode).map(|(_, label, _)| *label).unwrap_or("Unrestricted")
 }
 
 /// The chat's mode: the owner's choice, else full.
@@ -55,7 +56,7 @@ impl Daemon {
     /// `overseer.chat_tools`: the chat's mode. With `mode`, sets it for the chat's next turn.
     pub fn chat_tools(&self, set: Option<&str>) -> Result<Value> {
         if let Some(words) = set.filter(|m| !m.is_empty()) {
-            let m = normalize(words).ok_or_else(|| anyhow!("{words:?} is not a mode; choose Full tool or Restricted"))?;
+            let m = normalize(words).ok_or_else(|| anyhow!("{words:?} is not a mode; choose Unrestricted or Limited"))?;
             self.store.lock().unwrap().conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES(?1, ?2)", rusqlite::params![KEY, m])?;
             self.emit(None, None, "overseer_chat_tools", "user", "exact", json!({"mode": m, "label": label(m)}))?;
         }
@@ -102,8 +103,8 @@ mod tests {
         conn.execute("INSERT INTO meta(key, value) VALUES(?1, 'restricted')", [KEY]).unwrap();
         assert_eq!(mode(&conn), RESTRICTED);
 
-        assert_eq!((normalize("Full tool"), normalize("restricted"), normalize("plan")), (Some(FULL), Some(RESTRICTED), None));
-        assert_eq!((label(FULL), label(RESTRICTED)), ("Full tool", "Restricted"));
+        assert_eq!((normalize("Unrestricted"), normalize("Limited"), normalize("plan")), (Some(FULL), Some(RESTRICTED), None));
+        assert_eq!((label(FULL), label(RESTRICTED)), ("Unrestricted", "Limited"));
     }
 
     #[test]

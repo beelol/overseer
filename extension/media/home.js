@@ -90,8 +90,8 @@
         { id: 'home-level-steer', label: 'Steer', hint: 'Safe actions; risky ones wait', wrap: true, checked: current === 'steer', run: () => post({ type: 'overseerLevel', level: 'steer' }) },
         { id: 'home-level-auto', label: 'Auto', hint: 'Agents work without asking; merges and other confirmations still wait', wrap: true, checked: current === 'auto', run: () => post({ type: 'overseerLevel', level: 'auto' }) },
         { head: "Overseer's chat" },
-        chatTools('full', 'home-chat-tools-full', 'Full tool', "Works with its tool's own abilities, in your permission mode"),
-        chatTools('restricted', 'home-chat-tools-restricted', 'Restricted', "Reads and acts only through Overseer's own tools")];
+        chatTools('full', 'home-chat-tools-full', 'Unrestricted', 'Same access as the tool it runs on'),
+        chatTools('restricted', 'home-chat-tools-restricted', 'Limited', "Reads and acts only through Overseer's own tools")];
     };
     // Start fresh is an icon in the header, not text under the message box.
     const fresh = ui.iconButton('add', 'Start a fresh conversation', { cls: 'sm' }); fresh.type = 'button'; fresh.id = 'home-fresh'; fresh.title = 'Archive this conversation and begin a new one (holds, guardrails, areas, conflicts and watches stay)';
