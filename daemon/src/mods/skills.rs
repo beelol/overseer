@@ -116,23 +116,39 @@ pub(crate) fn configure(d: &Arc<Daemon>, run: &Run, turn: &str, saved: &mut Valu
             })
             .ok_or_else(|| error("mod_changed", "The captured skill bundle was removed"))?;
         bundle.verify_private()?;
-        let skill = skill_files(bundle).ok_or_else(|| error("unsupported_mod", "This bundle has no skills"))?;
+        // The decision's pieces, or every piece of the mod (`pieces.rs`).
+        let mut chosen: Vec<String> = serde_json::from_value(decision["skills"].clone()).unwrap_or_default();
+        if chosen.is_empty() {
+            chosen = super::pieces::chosen(bundle, &[]);
+        }
+        let files = super::pieces::files_for(bundle, &chosen);
+        if files.is_empty() {
+            return Err(error("unsupported_mod", "This bundle has no skills"));
+        }
         let path = paths::runs_dir()
             .join(&run.id)
             .join("mods")
             .join(turn)
             .join(format!("skills-{}", uuid::Uuid::new_v4().simple()));
         let mut tree = OwnedTree::create(&path)?;
-        names.extend(skill.names.iter().cloned());
+        names.extend(chosen.iter().cloned());
         let blobs = bundle.lock().map(|l| l.blobs).unwrap_or_default();
-        for (dest, key, exec) in &skill.files {
+        let data = paths::data_dir();
+        for (dest, key, exec) in &files {
             // Only skill folders and the licence: no upstream plugin, hooks or launch metadata
             // can be activated.
-            let bytes = match (bundle.files.get(key), blobs.get(key)) {
+            let mut bytes = match (bundle.files.get(key), blobs.get(key)) {
                 (Some(text), _) => text.as_bytes().to_vec(),
                 (None, Some(blob)) => super::sources::read_blob(&blob.sha256)?,
                 _ => return Err(error("mod_changed", "a pinned skill file is missing")),
             };
+            // A skill with versions gets this turn's version, in this turn's folder (`versions.rs`).
+            let skill = dest.strip_prefix("skills/").and_then(|r| r.strip_suffix("/SKILL.md")).filter(|n| !n.contains('/'));
+            if let Some(name) = skill.filter(|n| super::versions::load(&data, n).is_some()) {
+                let own = String::from_utf8_lossy(&bytes).to_string();
+                let dir = path.join("skills").join(name);
+                bytes = super::versions::assign(&data, name, &run.id, turn, &dir, &own)?.into_bytes();
+            }
             tree.write(dest, &bytes, if *exec { 0o500 } else { 0o600 })?;
         }
         let manifest = json!({"name":bundle.manifest.id,"version":"1.0.0","description":format!("Pinned skills of {} supplied by Overseer", bundle.manifest.name)});
@@ -143,7 +159,9 @@ pub(crate) fn configure(d: &Arc<Daemon>, run: &Run, turn: &str, saved: &mut Valu
         )?;
         tree.path_is(&path)?;
         tree.commit();
-        plugins.push(json!({"path":path,"fingerprint":bundle.fingerprint,"name":bundle.manifest.id}));
+        let pieces: Vec<_> = super::pieces::of_bundle(bundle).into_iter().filter(|p| chosen.contains(&p.name))
+            .map(|p| json!({"name":p.name,"fingerprint":p.fingerprint})).collect();
+        plugins.push(json!({"path":path,"fingerprint":bundle.fingerprint,"name":bundle.manifest.id,"pieces":pieces}));
     }
     saved["skills_private"] = json!({"plugins":plugins,"names":names});
     saved["skills"] = json!({"transport":run.harness,"state":"prepared","catalog":"on_demand","permissions":"native_unchanged","notice":"Native skills grant no tools or permissions. Missing cross-provider or named-model delegation must be reported, never substituted. Disabling removes discovery next turn; existing conversation history is retained."});

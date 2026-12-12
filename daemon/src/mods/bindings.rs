@@ -58,10 +58,13 @@ pub struct ModFilters {
     pub accounts: Vec<String>,
     #[serde(default)]
     pub models: Vec<String>,
+    /// Which of the mod's skills this binding delivers, by skill name; empty means all of them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skills: Vec<String>,
 }
 impl ModFilters {
     fn normalize(&mut self) -> Result<()> {
-        for values in [&mut self.harnesses, &mut self.accounts, &mut self.models] {
+        for values in [&mut self.harnesses, &mut self.accounts, &mut self.models, &mut self.skills] {
             if values.len() > 64
                 || values
                     .iter()
@@ -152,6 +155,9 @@ pub struct ModDecision {
     pub delivery: &'static str,
     pub activation: &'static str,
     pub children: &'static str,
+    /// The skill pieces this agent gets from the mod (`pieces.rs`), by name.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub skills: Vec<String>,
 }
 #[derive(Clone, Debug, Serialize)]
 pub struct ModPlan {
@@ -400,6 +406,7 @@ fn resolve_inner(
             delivery: "unsupported",
             activation: "next_turn",
             children: "unknown",
+            skills: vec![],
         });
     }
     let mut selected = Vec::new();
@@ -567,11 +574,13 @@ fn resolve_inner(
                         }
                     }
                     // A recipe's `add_skills` (schema 3): delivered through the native skills route.
-                    if super::skills::skill_files(v).is_some() {
+                    let chosen = super::pieces::chosen(v, &b.filters.skills);
+                    if super::skills::skill_files(v).is_some() && !chosen.is_empty() {
                         if super::skills::qualified(v, c) {
                             decision.reason = "The reviewed pinned skills load on demand from a private native catalog";
                             decision.delivery = "native_skills";
                             decision.children = "unknown";
+                            decision.skills = chosen;
                         } else {
                             decision.status = "unsupported_skills";
                             decision.reason = "Native on-demand skill delivery is not yet qualified for this route or bundle; no skill body was injected";
@@ -594,10 +603,15 @@ fn resolve_inner(
         }
         if v.manifest.skills.is_some() {
             let decision = decisions.iter_mut().find(|d| d.binding_id == b.id).unwrap();
-            if super::skills::qualified(v, c) {
+            let chosen = super::pieces::chosen(v, &b.filters.skills);
+            if chosen.is_empty() {
+                decision.status = "filtered";
+                decision.reason = "None of the binding's chosen skills is in this mod";
+            } else if super::skills::qualified(v, c) {
                 decision.reason = "The reviewed pinned skills load on demand from a private native catalog";
                 decision.delivery = "native_skills";
                 decision.children = "unknown";
+                decision.skills = chosen;
                 public.push(v.public());
             } else {
                 decision.status = "unsupported_skills";
