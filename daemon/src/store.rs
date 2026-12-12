@@ -2933,6 +2933,12 @@ impl Store {
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
+    /// The summary of a run's first turn end recorded at or after `ended`.
+    pub fn turn_done_summary(&self, run: &str, ended: i64) -> Result<Option<String>> {
+        let payload: Option<String> = self.conn.query_row("SELECT payload FROM events WHERE run_id=?1 AND kind='turn_done' AND ts>=?2 ORDER BY seq LIMIT 1", params![run, ended], |r| r.get(0)).optional()?;
+        Ok(payload.and_then(|p| serde_json::from_str::<Value>(&p).ok()).and_then(|v| v["summary"].as_str().map(String::from)))
+    }
+
     pub fn events_after(&self, after: i64, run: Option<&str>, limit: i64) -> Result<Vec<Event>> {
         let mut out = Vec::new();
         if let Some(run) = run {
