@@ -331,7 +331,7 @@ design and acceptance criteria are in the [main RFC](docs/overseer-rfc.md).
 | `overseer.answer_question` | Answer an agent's own question relayed in the Overseer chat | Not yet: the phone answers an agent's question on its own question card (run.request.answer) | — |
 | `overseer.auto_repos` | Choose the repositories where Overseer may suggest Auto | Not yet: overseer itself (Gate S) came after the phone's first milestone; Talk to Overseer on the phone (AC-128) opens what it needs | — |
 | `overseer.cap` | Set Overseer's spending cap | Not yet: overseer itself (Gate S) came after the phone's first milestone; Talk to Overseer on the phone (AC-128) opens what it needs | — |
-| `overseer.chat_tools` | Choose whether Overseer's chat works as its full tool or restricted | Not yet: overseer itself (Gate S) came after the phone's first milestone; Talk to Overseer on the phone (AC-128) opens what it needs | — |
+| `overseer.chat_tools` | Choose whether Overseer's chat is Unrestricted or Limited | Not yet: overseer itself (Gate S) came after the phone's first milestone; Talk to Overseer on the phone (AC-128) opens what it needs | — |
 | `overseer.fresh` | Start a fresh Overseer conversation | Not yet: overseer itself (Gate S) came after the phone's first milestone; Talk to Overseer on the phone (AC-128) opens what it needs | — |
 | `overseer.level` | Set how much Overseer does on its own | Not yet: overseer itself (Gate S) came after the phone's first milestone; Talk to Overseer on the phone (AC-128) opens what it needs | — |
 | `overseer.propose` | Propose actions for the owner to approve | Not yet: overseer itself (Gate S) came after the phone's first milestone; Talk to Overseer on the phone (AC-128) opens what it needs | — |

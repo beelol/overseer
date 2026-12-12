@@ -1,4 +1,4 @@
-// Overseer's chat as its tool, or restricted (daemon overseer/chat_tools.rs): one choice in the
+// Overseer's chat Unrestricted or Limited (daemon overseer/chat_tools.rs): one choice in the
 // message box's "…" menu beside the level, checked from the daemon's session, and the host sends
 // a pick to the daemon with `overseer.chat_tools`.
 const assert = require('assert'), fs = require('fs'), path = require('path'), Module = require('module');
@@ -35,11 +35,11 @@ Module._load = originalLoad;
       return items.slice(head + 1);
     };
 
-    // Until the daemon says otherwise the chat is its full tool.
+    // Until the daemon says otherwise the chat is Unrestricted.
     home.session(session());
     let [full, restricted, ...rest] = choice();
     assert.deepEqual(rest, [], 'two values and nothing else');
-    assert.deepEqual([full.label, restricted.label], ['Full tool', 'Restricted']);
+    assert.deepEqual([full.label, restricted.label], ['Unrestricted', 'Limited']);
     assert.deepEqual([full.checked, restricted.checked], [true, false]);
     for (const item of [full, restricted]) {
       assert.ok(item.hint && item.hint.length < 70, 'one short gray line says what it means');
@@ -70,5 +70,5 @@ Module._load = originalLoad;
     // The view's own observers finish before the window goes.
     await new Promise(resolve => setImmediate(resolve));
   } finally { w.close(); }
-  console.log("Overseer's chat: Full tool or Restricted, one choice in the chat's menu PASS");
+  console.log("Overseer's chat: Unrestricted or Limited, one choice in the chat's menu PASS");
 })().catch(e => { console.error(e); process.exitCode = 1; });

@@ -1,4 +1,4 @@
-//! Overseer's chat as its tool, or restricted (overseer/chat_tools.rs): the setting, and what each
+//! Overseer's chat Unrestricted (`full`) or Limited (`restricted`) (overseer/chat_tools.rs): the setting, and what each
 //! mode launches on Claude Code and on Codex, turn by turn. The restricted launch itself is held
 //! by `overseer_old_launch_args.rs` and the tests pinned to it.
 //!
@@ -86,9 +86,9 @@ fn added(args: &[String]) -> Vec<String> {
 fn the_chat_is_full_until_the_owner_restricts_it() {
     let d = Daemon::start(&[]);
     let read = d.call("overseer.chat_tools", json!({}));
-    assert_eq!((read["mode"].as_str(), read["label"].as_str()), (Some("full"), Some("Full tool")), "{read}");
+    assert_eq!((read["mode"].as_str(), read["label"].as_str()), (Some("full"), Some("Unrestricted")), "{read}");
     let modes: Vec<(&str, &str)> = read["modes"].as_array().unwrap().iter().map(|m| (m["mode"].as_str().unwrap(), m["label"].as_str().unwrap())).collect();
-    assert_eq!(modes, [("full", "Full tool"), ("restricted", "Restricted")]);
+    assert_eq!(modes, [("full", "Unrestricted"), ("restricted", "Limited")]);
     assert!(read["modes"].as_array().unwrap().iter().all(|m| m["hint"].as_str().is_some_and(|hint| !hint.is_empty())), "{read}");
     assert_eq!(d.call("overseer.session", json!({}))["chat_tools"], "full");
 
