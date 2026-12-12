@@ -185,6 +185,9 @@ pre.code.error { color: var(--ov-failed); }
 .split-btn > .btn:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .split-btn > .btn + .btn { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: 1px solid var(--ov-border); padding: 0 6px; }
 .limit-none { color: var(--ov-muted); font-size: var(--ov-font-sm); }
+/* No account can take the agent: what the owner can do, and a button for each. */
+.none-usable { display: flex; flex-direction: column; gap: var(--ov-space-1); }
+.none-usable-words { color: var(--ov-text); }
 .limit-scheduled { font-size: var(--ov-font-sm); color: var(--ov-muted); }
 /* A new worktree's setup (its files from .worktreeinclude, then the repository's setup command). */
 .sys.worktree-setup .setup-head { display: flex; align-items: flex-start; gap: 6px; min-width: 0; }
@@ -244,6 +247,8 @@ pre.code.error { color: var(--ov-failed); }
 .composer.inline .composer-row { flex: none; }
 .composer .send { width: 30px; height: 30px; }
 .composer .send .codicon { font-size: 16px; }
+/* An agent whose folder was deleted: one line and Remove agent in place of the reply box. */
+.folder-deleted-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--ov-space-3); padding: var(--ov-space-2) 4px; color: var(--ov-waiting); font-size: var(--ov-font-sm); }
 .composer-note { font-size: var(--ov-font-sm); color: var(--ov-muted); padding: 0 4px; }
 .composer-note:empty { display: none; }
 .composer-note.error { color: var(--ov-failed); }
@@ -338,6 +343,10 @@ pre.code.error { color: var(--ov-failed); }
 .native-requests { display: flex; flex-direction: column; gap: var(--ov-space-3); margin-bottom: var(--ov-space-3); }
 .native-request { display: flex; flex-direction: column; gap: var(--ov-space-2); padding: var(--ov-space-3) var(--ov-space-4); border-radius: var(--ov-radius-card); background: var(--ov-raised); border: 1px solid var(--ov-border); overflow-wrap: anywhere; }
 .native-request h3 { margin: 0; font-size: var(--ov-font-md); }
+.native-request.native-settled { padding: var(--ov-space-2) var(--ov-space-4); background: transparent; }
+.native-settled-line { display: flex; align-items: baseline; gap: var(--ov-space-2); min-width: 0; font-size: var(--ov-font-sm); }
+.native-settled-decision { flex: none; }
+.native-settled-what { flex: 1; min-width: 0; }
 .native-field { display: flex; flex-direction: column; gap: var(--ov-space-2); margin-bottom: var(--ov-space-3); }
 .native-field label { display: flex; flex-direction: column; gap: var(--ov-space-2); }
 .native-request .perm-actions { flex-wrap: wrap; }
@@ -398,7 +407,7 @@ pre.code.error { color: var(--ov-failed); }
 .notice-card .notice-resolved, .notice-card .notice-status:not(:empty) { font-size: var(--ov-font-sm); color: var(--ov-muted); }
 /* The kind's state is its icon's colour, as Continuity's mark carries its own. */
 .notice-card.notice-permission .codicon-shield, .notice-card.notice-question .notice-head > .codicon, .notice-card.notice-limit .error-head > .codicon, .notice-card.notice-limit .notice-head > .codicon, .notice-card.notice-out_of_usage .error-head > .codicon, .notice-card.notice-out_of_usage .notice-head > .codicon { color: var(--ov-waiting); }
-.notice-card.notice-failed .notice-head > .codicon, .notice-card.notice-failed .error-head > .codicon { color: var(--ov-failed); }
+.notice-card.notice-failed .notice-head > .codicon, .notice-card.notice-problem .notice-head > .codicon, .notice-card.notice-failed .error-head > .codicon { color: var(--ov-failed); }
 .notice-card.notice-finished .notice-head > .codicon { color: var(--ov-done); }
 .notice-card.error-block.limit-card .error-head { color: var(--ov-text); }
 /* An answered permission stays one quiet line, as before. */

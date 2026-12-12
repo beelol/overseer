@@ -1133,24 +1133,7 @@ impl Daemon {
             if pinned.is_none() || pinned.flatten().is_some() {
                 return Ok(false);
             }
-            // A recovery chain must move forward through the reviewed set. A
-            // predecessor that already reported an exact limit for this model
-            // remains in the durable handoff lineage even though its run is
-            // subsequently labelled handed_off, so do not cycle back to it.
-            let already_limited: bool = store.conn.query_row(
-                "WITH RECURSIVE lineage(id) AS (
-                   SELECT ?1 UNION
-                   SELECT h.predecessor FROM continuity_handoffs h JOIN lineage l ON h.successor=l.id
-                 )
-                 SELECT EXISTS(
-                   SELECT 1 FROM lineage l JOIN runs r ON r.id=l.id JOIN events e ON e.run_id=r.id
-                   WHERE r.profile_id=?2 AND COALESCE(r.model,'default')=?3
-                     AND e.kind='error' AND e.source='harness'
-                     AND json_extract(e.payload,'$.class') IN ('rate_limit','quota')
-                 )",
-                params![run.id, profile_id, run.model.as_deref().unwrap_or("default")],
-                |row| row.get(0),
-            )?;
+            let already_limited = limited_in_chain(&store.conn, run, profile_id)?;
             if already_limited {
                 return Ok(false);
             }
@@ -3494,11 +3477,43 @@ impl Daemon {
     }
 }
 
+/// Whether a recovery chain may not go to this account now: its tool's last limit report there
+/// still holds (`handoff::limit_report_holds`). The chain's moves alone never keep it out.
+fn limited_in_chain(conn: &rusqlite::Connection, run: &Run, profile_id: &str) -> Result<bool> {
+    Ok(crate::handoff::limit_report_holds(conn, profile_id, &run.task_id, now()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::store::Workspace;
     use std::path::Path;
+
+    /// A recovery chain that left account `a` at a limit whose reset has passed, or that gave no
+    /// reset and whose step then completed: the chain's history alone never keeps `a` out.
+    #[test]
+    fn a_recovery_chain_may_go_back_to_an_account_whose_limit_is_over() {
+        let chain = |error: serde_json::Value, then: &str| {
+            let store = crate::store::Store::open(Path::new(":memory:")).unwrap();
+            crate::handoff::ensure_tables(&store.conn).unwrap();
+            store.conn.execute_batch("INSERT INTO workspaces(id,path,repo_root,common_dir,kind,initial_dirty,created_ms) VALUES('w','/tmp','/tmp','/tmp','current','{}',0);
+                INSERT INTO tasks(id,title,prompt,repo_root,workspace_id,created_ms) VALUES('t','t','p','/tmp','w',0);
+                INSERT INTO runs(id,task_id,harness,profile_id,workspace_id,status,created_ms,title,capabilities) VALUES('r-a','t','codex-app','a','w','handed_off',1,'goal','{}');
+                INSERT INTO runs(id,task_id,harness,profile_id,workspace_id,status,created_ms,title,capabilities) VALUES('r-b','t','codex-app','b','w','failed',2,'goal','{}');
+                INSERT INTO continuity_handoffs(predecessor,successor,reason,at_ms) VALUES('r-a','r-b','quota_exhausted:openai',2);").unwrap();
+            store.conn.execute("INSERT INTO events(ts,task_id,run_id,kind,source,confidence,payload) VALUES(2,'t','r-a','error','harness','exact',?1)", [error.to_string()]).unwrap();
+            store.conn.execute_batch(then).unwrap();
+            let run = store.run("r-b").unwrap().unwrap();
+            limited_in_chain(&store.conn, &run, "a").unwrap()
+        };
+        let hour = 3_600_000;
+        let now = crate::daemon::now();
+        assert!(chain(json!({"class": "quota", "resets_at_ms": now + hour}), ""), "reset ahead");
+        assert!(!chain(json!({"class": "quota", "resets_at_ms": now - hour}), ""), "reset passed");
+        assert!(chain(json!({"class": "quota"}), ""), "no reset, its step still going");
+        let completed = "INSERT INTO turns(id,run_id,n,prompt,started_ms,ended_ms,status) VALUES('turn-b','r-b',1,'p',2,3,'completed');";
+        assert!(!chain(json!({"class": "quota"}), completed), "no reset, its step completed");
+    }
 
     fn goal() -> Goal {
         Goal {

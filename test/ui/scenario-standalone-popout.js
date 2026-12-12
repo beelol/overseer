@@ -6,7 +6,7 @@
 // gives its space to the rest in the same order, Send back restores its slot, clicking "Agent grid"
 // while the grid is out focuses its window and moves nothing, Overseer chat is never displaced from
 // the right, and split, move and join commands change nothing. The left side bar is always Overseer's agents list, with no
-// activity bar and no titles, whatever Code OSS view a shortcut or command asks for. The Agent view window
+// activity bar and no titles but "Hierarchy" and "Accounts", whatever Code OSS view a shortcut or command asks for. The Agent view window
 // follows the selected Agent, a grid tile opens its Agent there, and the Agent view window comes back
 // with its size and place after a restart. The Agent's own Chat pops out of its Agent view on its own: Follow stays in main while that chat and Overseer's chat are both shown, it follows
 // the selected Agent, remembers its size, and Send back returns it to the Chat tab. The app's built-in look applies: no chrome settings are written.
@@ -108,8 +108,8 @@ const { fitWidths } = require('../../extension/src/standalone-windows'); Module.
     // 0. The main window: Overseer's own look, the agents list on the left, the fixed slots.
     const fixed = await untilOk(mainChrome, c => c.groups.length === 2, 20000, 200);
     await s.screenshot('main-window');
-    // The agents list's "Hierarchy" header (with its buttons) is the one section title the owner wants.
-    check('the main window shows no activity bar, no side bar title, no section title but "Hierarchy" and no tab strip', !!fixed && !fixed.activity && !fixed.sideTitle && fixed.sectionTitles.length === 1 && /^hierarchy$/i.test(fixed.sectionTitles[0]) && !fixed.tabs && !fixed.breadcrumbs, fixed);
+    // Only the agents list's "Hierarchy" and the "Accounts" section have titles (AC-310).
+    check('the main window shows no activity bar, no side bar title, no section title but "Hierarchy" and "Accounts" and no tab strip', !!fixed && !fixed.activity && !fixed.sideTitle && fixed.sectionTitles.join().toLowerCase() === 'hierarchy,accounts' && !fixed.tabs && !fixed.breadcrumbs, fixed);
     check('the left side bar is the Overseer agents list', fixed.side.length === 1 && /overseer/.test(fixed.side[0]), fixed.side);
     await expectSlots('the main window starts as Agent view | Overseer chat', 'agentView | chat');
     const themeClass = await cdp.evalWorkbench(`document.querySelector('.monaco-workbench').className`);
@@ -121,6 +121,14 @@ const { fitWidths } = require('../../extension/src/standalone-windows'); Module.
       const side = (await mainChrome()).side;
       check(`after "${title}" the side bar still shows only Overseer`, side.length === 1 && /overseer/.test(side[0]), side);
     }
+    // "View: Toggle Terminal" makes its terminal a tab of the File window, never a panel or a slot; its tab closes and the window goes with it.
+    const withTerminal = await untilOk(roles, list => list.includes('tool:files'), 15000, 200) || await roles();
+    const terminalTabs = (await s.hostProbe.tabs()).filter(t => pieceOf(t) === 'file');
+    const afterTerminal = await mainChrome();
+    check('the terminal opens as a File window tab and the main window keeps its slots', withTerminal.slice().sort().join() === 'main,tool:files' && terminalTabs.length === 1 && sameLayout(afterTerminal, fixed) && await slotOrder() === 'agentView | chat', { roles: withTerminal, tabs: terminalTabs.map(t => t.label), groups: afterTerminal.groups });
+    for (const t of terminalTabs) await s.hostProbe.closeEditors('^' + t.label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$', true);
+    const closedTerminal = await untilOk(roles, list => list.join() === 'main', 15000, 200) || await roles();
+    check('closing the terminal\'s tab closes the File window', closedTerminal.join() === 'main', closedTerminal);
     // ⇧⌘E (Explorer) from the keyboard.
     await cdp.key('E', { meta: true, shift: true }).catch(error => s.note('key refused', error.message));
     await new Promise(r => setTimeout(r, 400));
@@ -134,7 +142,8 @@ const { fitWidths } = require('../../extension/src/standalone-windows'); Module.
     check('no piece has a tab to drag into another group', dragHandles === 0, dragHandles);
     await new Promise(r => setTimeout(r, 600));
     const stillFixed = await mainChrome();
-    check('split, move, join and close leave the fixed layout as it was', sameLayout(stillFixed, fixed) && (await roles()).length === 1, { before: fixed.groups, after: stillFixed.groups });
+    const fixedRoles = await roles();
+    check('split, move, join and close leave the fixed layout as it was', sameLayout(stillFixed, fixed) && fixedRoles.length === 1, { before: fixed.groups, after: stillFixed.groups, roles: fixedRoles, titles: await nativeTitles() });
 
     // 1. The Agent view pops out with the button in its own toolbar.
     const workView = await s.agentView(a.run.id);

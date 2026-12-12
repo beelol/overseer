@@ -5,7 +5,7 @@
 // VS Code's review cannot be loaded whole outside VS Code (it needs Monaco and the Git extension).
 // The functions compared are taken from its files as they stand and run as they are: the
 // navigator's tree (`renderTree` and what it calls) of extension/branch-diff/review/browser.js in a
-// page, the picker's items of extension/src/review.js, and, loaded as modules, `statusLetter` and
+// page, with the filter's real module (branch-diff/review/file-filter.js), the picker's items of extension/src/review.js, and, loaded as modules, `statusLetter` and
 // `STATUS` (extension/src/shared/review-status.js) and `hunkHash` (branch-diff/review/hide-accepted.js).
 //
 // VS Code's navigator lists what its view shows (AC-264): Changed in Diffs, the files the agent
@@ -36,20 +36,25 @@ const requireRepo = createRequire(import.meta.url);
 const { STATUS, statusLetter: theirLetter } = requireRepo(path.join(repoRoot, 'extension/src/shared/review-status.js')) as { STATUS: Record<string, number>; statusLetter(n: number): string };
 // hunkHash, beside Diffs' Hide accepted (53caa4bc1).
 const { hunkHash: theirHash } = requireRepo(path.join(repoRoot, 'extension/branch-diff/review/hide-accepted.js')) as { hunkHash(text: string): string };
+// The list while its filter has text: which files match and the folders that hold them.
+const { matching, treeOf } = requireRepo(path.join(repoRoot, 'extension/branch-diff/review/file-filter.js')) as { matching: unknown; treeOf: unknown };
 
 interface TreeRow { kind: 'folder' | 'file'; depth: number; name: string; key: string; status: string | null; tooltip: string | null; accessibilityLabel: string | null; icon: string | null; expanded: boolean }
 
 /** The tree VS Code's review draws for these entries, read from the page. */
 function theirTree(entries: Array<{ id: string; path: string; status: string; conflicted?: boolean }>, query = '', closed: string[] = []): TreeRow[] {
-  const dom = new JSDOM('<!doctype html><body><span id="list-title"></span><div id="navigator"><div id="tree"></div></div></body>');
+  const dom = new JSDOM('<!doctype html><body><input id="filter"><span id="list-title"></span><div id="navigator"><div id="tree"></div></div></body>');
   const document = dom.window.document;
   // fileDone: Diffs' Hide accepted, off here (the phone lists every changed file); idleWrites: Follow's idle-write marks (AC-29), none here.
-  const TREE = ['node', 'changedEntries', 'changesOnly', 'countsText', 'fileButton', 'fileDone', 'openPath', 'populateChanges', 'renderTree'];
-  const draw = new Function('document', 'snapshot', 'filter', 'closedFolders', 'selected', 'jump', 'persist', 'tree', 'view', 'rows', 'listTitle', 'vscode', 'hideAccepted', 'idleWrites',
+  const TREE = ['node', 'changedEntries', 'changesOnly', 'countsText', 'markedName', 'fileButton', 'fileDone', 'openPath', 'populateChanges', 'filtering', 'entriesByPath', 'filteredChanges', 'populateFilteredChanges', 'appendFound', 'markCursor', 'shownRow', 'scrollToShown', 'renderTree'];
+  // closedFound: the folders closed in a filtered list, none just after typing; cursor and revealShown: the arrow keys' row, none here.
+  const draw = new Function('document', 'snapshot', 'filter', 'closedFolders', 'selected', 'jump', 'persist', 'tree', 'view', 'rows', 'listTitle', 'vscode', 'hideAccepted', 'idleWrites', 'matching', 'treeOf', 'closedFound', 'cursor', 'revealShown',
     `${TREE.map(name => functionSource(BROWSER, name)).join('\n')}\nrenderTree();`);
   const tree = document.getElementById('tree') as HTMLElement;
+  const filter = document.getElementById('filter') as HTMLInputElement;
+  filter.value = query;
   // No diff is drawn yet, so no row has its counts: the tree lists what changed, with its letter.
-  draw(document, { entries }, { value: query }, new Set(closed), undefined, () => {}, () => {}, tree, 'diffs', new Map(), document.getElementById('list-title'), { postMessage: () => {} }, false, new Set());
+  draw(document, { entries }, filter, new Set(closed), undefined, () => {}, () => {}, tree, 'diffs', new Map(), document.getElementById('list-title'), { postMessage: () => {} }, false, new Set(), matching, treeOf, new Set(), undefined, false);
   if (document.body.dataset['nav'] !== 'changes') throw new Error('the review is not listing Changed');
   const out: TreeRow[] = [];
   const walk = (parent: Element, depth: number): void => {
@@ -102,7 +107,10 @@ describe('review: the changed files', () => {
   });
 
   it('lists made changes the same: folders in folders, a search, folders closed, files in conflict', () => {
-    const cases: Array<{ query?: string; closed?: string[]; conflicted?: string[] }> = [{}, { query: 'AUTH' }, { query: 'tsx' }, { closed: ['src/', 'docs/guides/'] }, { closed: ['src/auth/'], query: 'session' }, { conflicted: ['README.md', 'not/in/the/diff.txt'] }, { query: 'nothing matches this' }];
+    const cases: Array<{ query?: string; closed?: string[]; conflicted?: string[] }> = [{}, { query: 'AUTH' }, { query: 'tsx' }, { closed: ['src/', 'docs/guides/'] }, { closed: ['src/auth/'], query: 'session' }, { conflicted: ['README.md', 'not/in/the/diff.txt'] }, { query: 'nothing matches this' },
+      // The filter's rules: a name before a folder, every word, a path, the rows of each level by name.
+      { query: 'src' }, { query: 'auth/ses' }, { query: 'ui c' }, { query: 'button card' }, { query: '.md' }, { query: 'DEEP/er' }, { query: 'c d' }, { query: 'e' }, { query: '/' }, { query: './src/ui//card' }, { query: 'run' },
+      { query: 'diff', conflicted: ['README.md', 'not/in/the/diff.txt'] }, { query: 'readme', conflicted: ['README.md'], closed: ['src/'] }];
     let rows = 0;
     for (const c of cases) {
       const theirs = theirTree(entriesOf(made, c.conflicted), c.query, c.closed);

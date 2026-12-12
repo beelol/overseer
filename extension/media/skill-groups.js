@@ -45,12 +45,5 @@
     return `${set.name} · ${order || 'no uses yet'} · ${set.complete ? 'complete' : 'in progress'}`;
   }
 
-  /** The daemon's own words when it wrote them for people; otherwise a plain sentence. */
-  function plainError(e) {
-    if (e && e.code === 'invalid_skill' && e.message) return e.message;
-    if (e && e.code === 'DAEMON_DISCONNECTED') return 'Overseer is not connected. Reconnect, then try again.';
-    return 'Overseer could not change the versions. Try again.';
-  }
-
-  return { TOOLS, sourceWords, skills, rows, next, setLine, plainError };
+  return { TOOLS, sourceWords, skills, rows, next, setLine };
 });

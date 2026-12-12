@@ -210,7 +210,7 @@ describe('the changed files of an agent', () => {
     app.connection.answers['workspace.diff'] = (p: Params<'workspace.diff'>) => ({ workspace_id: WORKSPACE, root: '/', base: p.base, current_tree: 't', index_tree: 'i', changes: [], status: null });
     await draw(app, <ChangesScreen />);
     await app.settle();
-    expect(screen.getByTestId('changes.empty')).toHaveTextContent('No changes for this comparison.');
+    expect(screen.getByTestId('changes.empty')).toHaveTextContent('This agent has no changes in this comparison yet.');
     expect(screen.queryByTestId('changes.summary')).toBeNull();
   });
 

@@ -3,6 +3,7 @@ const vscode = require('vscode');
 const { Review } = require('./review');
 const { SurfacePanel } = require('./agent-surface-panel');
 const { OutputPanels } = require('./output-panel');
+const Plain = require('../media/plain-words.js');
 const agentViews = new Set(['audit', 'follow', 'diffs', 'chat']);
 class AgentGridSurfaces {
   constructor(context,client,model,outputs,log) {
@@ -94,7 +95,9 @@ class AgentGridSurfaces {
           if (entry.interrupted && this.connectionGeneration !== generation) {
             this.recoverInterrupted();
           } else {
-            await panel.post('agentSurfaceError', { message: String(error.message || 'Agent unavailable') });
+            // Plain words only: our own sentence (a missing folder, say), else that it could not be shown.
+            // A deleted folder does not come back on Retry: the tile offers Remove agent instead.
+            await panel.post('agentSurfaceError', { message: Plain.failure(error, 'This agent could not be shown. Retry to open it again.'), plain: true, ...(error.folderMissing ? { folderDeleted: true } : {}) });
           }
         }
         finally {this.activeMounts--;entry.finish();this.publishResources();this.pump();}

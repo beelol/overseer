@@ -100,19 +100,22 @@ const VIEWS = ['fresh-app', 'agent-audit', 'agent-code', 'agent-diffs', 'agent-c
         await g.waitFor(`[...document.querySelectorAll('.agent-grid-tile')].every(t => t.getAttribute('aria-busy') === 'false')`, 20000).catch(() => {});
         await delay(1500); await shot('agent-grid', 'The Agent grid in its slot, tracking every agent'); });
       // Tool windows.
+      const windowIds = () => s.quiet.main(`require('electron').BrowserWindow.getAllWindows().filter(w=>!w.isDestroyed()).map(w=>w.id)`);
       const tool = async (view, cmd, args, title, note, ready) => attempt(view, async () => {
-        const before = await s.quiet.main(`require('electron').BrowserWindow.getAllWindows().filter(w=>!w.isDestroyed()).length`);
+        const before = await windowIds();
         await command(cmd, args);
-        await until(() => s.quiet.main(`require('electron').BrowserWindow.getAllWindows().filter(w=>!w.isDestroyed()).length`), n => n > before, 20000, 200);
+        await until(windowIds, ids => ids.length > before.length, 20000, 200);
         if (ready) await cdp.webview(ready, 20000);
         await delay(2500); await shot(view, note, title);
-        await s.quiet.main(`require('electron').BrowserWindow.getAllWindows().filter(w=>!w.isDestroyed()&&/^(New Agent|Mods|Settings|Phone Access|Pair a Phone)/.test(w.getTitle())).forEach(w=>w.close())`);
-        await delay(800);
+        // Every window the tool opened closes (by id: the app names them "Overseer — …"), so the next quick pick is over the main window.
+        await s.quiet.main(`require('electron').BrowserWindow.getAllWindows().filter(w=>!w.isDestroyed()&&!${JSON.stringify(before)}.includes(w.id)).forEach(w=>w.close())`);
+        const left = await until(windowIds, ids => ids.length <= before.length, 10000, 200);
+        if (left.length > before.length) throw Error(`${view}: its window did not close`);
       });
       await tool('new-agent', 'overseer.newTask', undefined, /New Agent|Start an Agent/, 'New Agent: the full form, in its own window');
       await tool('mods', 'overseer.mods', undefined, /Mods/, 'Mods: a card per mod (name, one line, chips, the switch), in its own window', `document.body.dataset.tool === 'mods' && document.querySelectorAll('#mod-list .mod-row').length > 3`);
       await tool('phone-access', 'overseer.pairPhone', undefined, /Phone Access/, 'Pair a Phone / Phone Access, in its own window');
-      await tool('settings', 'overseer.openSettings', 'overseer', /Settings/, 'Settings, in its own window');
+      await tool('settings', 'overseer.openSettings', 'overseer', /Settings/, 'Settings, a tab of the File window');
       // Quick picks over the main window.
       const quick = `(() => { const q = document.querySelector('.quick-input-widget'); return q && q.style.display !== 'none' && !!q.offsetParent; })()`;
       for (const [view, cmd, note] of [['continuity', 'overseer.continuity.show', 'Connection and Continuity (quick pick)'], ['local-models', 'overseer.continuity.localModels', 'Local Models (quick pick)'], ['audio-mode', 'overseer.audioMode', 'Audio Mode (quick pick)'], ['switch-agent', 'overseer.switchAgent', 'Switch Agent (quick pick)']]) {

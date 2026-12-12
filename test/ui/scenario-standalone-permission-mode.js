@@ -102,7 +102,8 @@ const { Session, makeRepo, latestVsix, delay, until, repoRoot } = require('./har
     login('claudea:team', 'claude', { CLAUDE_CONFIG_DIR: path.join(claude.home, 'claude') });
     const moving = s.ctl('task.create', { repo, harness: 'claude', profile_id: claude.id, prompt: 'Reply OK', title: 'Sort the receipts', workspace_mode: 'current' });
     await until(() => s.ctl('state').runs.find(r => r.id === moving.run.id), r => r && !['queued', 'starting', 'running'].includes(r.status), 60000, 300);
-    s.ctl('task.account_groups.set', { task_id: moving.task.id, groups: ['personal'], accounts: [claude.id, 'system-codex'] });
+    // This computer's Claude sign-in off too: Codex is the only other account that is on.
+    s.ctl('account.set_enabled', { id: 'system-claude', enabled: false });
     s.ctl('account.set_enabled', { id: claude.id, enabled: false });
     try { s.ctl('run.follow_up', { run_id: moving.run.id, prompt: 'Reply OK again' }); } catch {}
     // The move keeps the task's run and thread (an account switch inside one agent): the same run

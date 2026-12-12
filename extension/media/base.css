@@ -69,6 +69,8 @@ button.chip:hover:not(:disabled) { border-color: var(--ov-border-strong); backgr
 /* A label is shown whole (the menu widens to fit it, "Default (recommended)"); a long hint gives way. */
 .menu-item > .menu-label { flex: 1 0 auto; max-width: 100%; }
 .menu-item > .menu-hint { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.menu-item.menu-wrap { height: auto; min-height: 44px; flex-wrap: wrap; align-content: center; row-gap: 0; }
+.menu-item.menu-wrap > .menu-hint { flex-basis: calc(100% - 24px); margin-left: 24px; white-space: normal; overflow: visible; }
 .menu-item[aria-checked="true"] .menu-check { color: var(--ov-accent); }
 .menu-item.danger { color: var(--ov-failed); }
 /* The one accounts tree (account-tree.js): the Accounts side bar, an agent's switcher and the
@@ -99,6 +101,8 @@ button.chip:hover:not(:disabled) { border-color: var(--ov-border-strong); backgr
 .atree-row.dim .plan-tag, .atree-row.dim .account-email { opacity: 0.55; }
 /* An account's label keeps its room (up to 60% of the row); its email gives way first. */
 .atree-row:has(> .account-email) > .atree-label { flex-shrink: 0; max-width: 60%; }
+/* Its status ("Personal is off") says more than its email, so the email gives way before it. */
+.atree-row:has(> .account-email) > .account-email, .atree-line:has(> .account-email) > .account-email { flex: 1 1 0; }
 /* An account's usage limits on a short second line under its name (ui.usageChips): the first line
    keeps the label, plan chip and email rules above. */
 .atree-row.has-usage { align-items: flex-start; padding-top: 2px; padding-bottom: 2px; }
@@ -118,10 +122,16 @@ button.chip:hover:not(:disabled) { border-color: var(--ov-border-strong); backgr
 .atree-row.dim .atree-label, .atree-row.dim .atree-icon, .atree-row.dim .atree-desc { opacity: 0.55; }
 .atree-actions { display: none; margin-left: auto; padding-left: 4px; gap: 2px; flex: none; }
 .atree-row:hover .atree-actions, .atree-row:focus-within .atree-actions, .atree-row:focus .atree-actions { display: inline-flex; }
+/* A row whose buttons would cut its words (account-tree.js fitWords): the words go under the name. */
+.atree-row.atree-wrapped { flex-wrap: wrap; padding-bottom: 2px; }
+.atree-row.atree-wrapped > .atree-actions { order: 1; }
+.atree-row.atree-wrapped > .atree-desc { order: 2; flex: 1 1 100%; white-space: normal; }
 .atree-action { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: var(--ov-radius-control); color: var(--ov-muted); background: transparent; }
 .atree-action:hover, .atree-action:focus-visible { color: var(--ov-text); background: var(--ov-hover); outline: none; }
 .atree-popup { min-width: 280px; padding: 4px 0; }
 .atree-popup .menu-head { padding: 6px 10px 2px; }
+.atree-note { padding: 2px 10px 6px; max-width: 320px; white-space: normal; color: var(--ov-failed); font-size: var(--ov-font-sm); }
+.atree-note[hidden] { display: none; }
 .atree-popup .menu-item { margin: 0 4px; width: calc(100% - 8px); }
 .menu-sep { height: 1px; margin: 4px 6px; background: var(--ov-border); }
 .menu-head { padding: 6px 10px 4px; font-size: var(--ov-font-xs); color: var(--ov-muted); }

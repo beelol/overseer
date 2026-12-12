@@ -22,6 +22,7 @@ const { nativeLists } = require('../standalone/startup-support');
     const repo = makeRepo(path.join(s.root, 'repo'), { dirty: false });
     s.settings({ 'overseer.sideBar.openOnStartup': true, 'window.restoreWindows': 'all', 'overseer.followNewRuns': false });
     s.install(latestVsix());
+    s.enableHostProbe();
     const env = { OVERSEER_CLAUDE_PATH: '/nonexistent/claude', OVERSEER_CODEX_PATH: '/nonexistent/codex', OVERSEER_OPENCODE_PATH: '/nonexistent/opencode', OVERSEER_UI_REQUIRE_HIDDEN: '1' };
     let owner;
     const launch = async () => {
@@ -33,7 +34,8 @@ const { nativeLists } = require('../standalone/startup-support');
     await launch();
     if (!s.quiet) throw Error('Native window checks need the hidden isolated launcher');
     const list = async () => (((await nativeLists(s, [owner]))[owner]) || []);
-    const command = async name => (await s.editorView(`document.body.dataset.gridOnly === ''`)).eval(`window.overseerApi.postMessage({type:'command',command:${JSON.stringify(name)}})`);
+    // The commands run in the extension host, as the menu and the palette run them (a page may only ask for its own actions, AC-333).
+    const command = name => s.hostProbe.command(name);
     // Every native window of the app, with what its workbench shows: editor groups, tabs and pages.
     const windows = () => s.quiet.main(`Promise.all(require('electron').BrowserWindow.getAllWindows().filter(w => !w.isDestroyed()).map(async w => ({ id: w.id, title: w.getTitle(), bounds: w.getBounds(),
       parts: await Promise.race([w.webContents.executeJavaScript("({ groups: document.querySelectorAll('.part.editor .editor-group-container').length, tabs: document.querySelectorAll('.part.editor .tab').length, editors: document.querySelectorAll('.part.editor .editor-instance').length, webviews: document.querySelectorAll('iframe.webview, webview').length })").catch(() => null), new Promise(r => setTimeout(() => r(null), 1500))]) })))`);

@@ -976,7 +976,7 @@ async fn ac122_a_request_sent_again_acts_once() {
     // An error is an outcome too: the retry gets the same error and nothing runs.
     let rid = phone::uuid();
     let bad = back.ask("run.follow_up", json!({"run_id": "r-missing", "prompt": "x"}), Some(&rid)).await.unwrap();
-    assert_eq!(Phone::code(&bad), "failed");
+    assert_eq!(Phone::code(&bad), "unknown_run");
     assert_eq!(back.ask("run.follow_up", json!({"run_id": "r-missing", "prompt": "x"}), Some(&rid)).await.unwrap()["error"], bad["error"]);
     // One id names one action.
     let reused = back.ask("run.interrupt", json!({"run_id": run}), Some(&rid)).await.unwrap();

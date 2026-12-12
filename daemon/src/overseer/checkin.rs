@@ -387,18 +387,21 @@ impl Daemon {
             out.push_str(&format!("Reports that came back from the agents you asked. Call rally for the repository's map, then propose in one proposal the areas (area actions) and shares it needs.\n\nReports (JSON):\n{}\n\n", serde_json::to_string_pretty(&reports)?));
         }
         if !troubles.is_empty() {
-            out.push_str(&format!("Agents in trouble: they stopped, reached a usage limit, lost their sign-in or went quiet. For each, tell the owner in one or two plain sentences what happened (its reason below; never an error code) and offer the fix with propose, one of its offers: continue (agent, profile: one of its other accounts, or a model) for a usage limit or a sign-in, retry (agent) for a failure that may pass, stop (agent) or a message for one that is stuck. At the Auto level it is done; otherwise the owner says yes. The level is {level}.\n\nTrouble (JSON):\n{}\n\n", serde_json::to_string_pretty(&troubles)?));
+            out.push_str(&format!("Agents in trouble: they stopped, reached a usage limit, lost their sign-in or went quiet. For each, tell the owner in one or two plain sentences what happened (its reason below; never an error code) and offer the fix with propose, one of its offers: continue (agent, profile: one of its other accounts, or a model) for a usage limit or a sign-in, retry (agent) for a failure that may pass, stop (agent) or a message for one that is stuck. An offer with own_group false is an account in another group than the agent's: never propose it by yourself, only tell the owner it is there, and propose it when the owner's own message asks for it. Propose a retry only when retry is among its offers: while limit_holds is true the agent's account is still at its limit, and a retry there fails at once. When none_usable is set, no account can take the agent: say its words and, when the reason has it, when the limit resets, and propose nothing for that agent. At the Auto level it is done; otherwise the owner says yes. The level is {level}.\n\nTrouble (JSON):\n{}\n\n", serde_json::to_string_pretty(&troubles)?));
         }
         if !findings.is_empty() {
             out.push_str(&format!("Findings from watchers. The watcher only reads; you act on its subject at your level with propose: for stop, at Ask first propose a hold and say why, at Steer hold now (a redirect is a proposal), at Auto hold and redirect; for concern, a message to the subject or nothing, as you judge; when `held` is true the daemon already holds the subject (hold on stop) and what follows is still yours. Tell the owner what you did. The level is {level}.\n\nFindings (JSON):\n{}\n\n", serde_json::to_string_pretty(&findings)?));
         }
         // Every end is reported to the owner, in one message (the owner's report).
-        let ended = self.report_items(per);
+        let (found, ended) = super::lookups::split(self.report_items(per));
+        if !found.is_empty() {
+            out.push_str(&super::lookups::section(&found)?);
+        }
         if !ended.is_empty() {
             out.push_str(&format!("Agents that ended. Tell the owner about them in ONE short message, one or two lines per agent: what it did, the result (cite the test output when there is one), and what needs the owner, or \"nothing needed\". Several agents are one message. No preamble, no repeat of a card.\n\nEnded (JSON):\n{}\n\n", serde_json::to_string_pretty(&ended)?));
         }
         out.push_str(&format!("Digests:\n{}\n{}\n", texts.join("\n\n"), super::session::CLOSE));
-        out.push_str(if !items.is_empty() { "\nCheck in on these agents." } else if !ended.is_empty() { "\nReport to the owner." } else { "\nAnswer the agents." });
+        out.push_str(if !items.is_empty() { "\nCheck in on these agents." } else if !ended.is_empty() { "\nReport to the owner." } else if !found.is_empty() { "\nAnswer the owner's question." } else { "\nAnswer the agents." });
         Ok(super::bound(&out, TURN_BYTES))
     }
 

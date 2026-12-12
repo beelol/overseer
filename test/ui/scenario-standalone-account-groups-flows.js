@@ -5,10 +5,10 @@
 // New Task's "Add account…" asks for a label and a group (Personal first) and adds the account
 // there; every Codex account in Work with Work off makes New Task say so, and its link opens the
 // Accounts view; New Task's picker dims Work's accounts with "Work is off" and choosing one does
-// nothing; the task's account menu offers only accounts it may use that are on, and switching from
-// it moves the next turn there, with the header label before and after and the switch line; the
-// usage-limit card dims the task's accounts that are off with why and leaves out accounts outside
-// its set; Overseer's own account off with Continuity on answers on another account and says
+// nothing; the agent's account picker is one list of every group and account, those that are off
+// or not signed in disabled with why on the row, and switching from it moves the next turn there,
+// with the header label before and after and the switch line; the usage-limit card lists every
+// account and dims those that are off with why; Overseer's own account off with Continuity on answers on another account and says
 // which; a phone (the reference phone, over the real gateway) turns Work off and the Mac's status
 // bar and Accounts view follow. Hidden fixture windows only.
 const fs = require('fs'), path = require('path'), cp = require('child_process');
@@ -47,10 +47,7 @@ const { Phone, freePort } = require('./ref-phone');
     let h = await home();
     await h.waitFor('window.__overseer.state().loaded === true', 30000);
 
-    // Work, with the owner's answer to the second group's question already given (the -use
-    // scenario asks it): new tasks may use the group they start in.
     const work = s.ctl('account_group.add', { name: 'Work' }).group.id;
-    s.ctl('account_group.new_tasks.set', { value: 'start_group' });
     const claude = (name, who, group = work) => { const a = s.ctl('account.create', { provider: 'anthropic', name, group_id: group }).account; login(who, 'claude', { CLAUDE_CONFIG_DIR: path.join(a.home, 'claude') }); return a; };
     const w1 = claude('Claude W1', 'worka:team'), w2 = claude('Claude W2', 'workb:team'), w3 = claude('Claude W3', 'workc:team');
     s.ctl('account.set_enabled', { id: w3.id, enabled: false });
@@ -126,7 +123,8 @@ const { Phone, freePort } = require('./ref-phone');
     await comp.eval(`window.OverseerUI.closeMenu()`);
     s.ctl('account_group.set_enabled', { id: work, enabled: true });
 
-    // ---------- AC-315, AC-318: the task's menu offers only accounts it may use that are on; a switch moves the next turn.
+    // ---------- AC-318: the agent's picker is the accounts this agent may use; unticking its own
+    // account moves it at its next turn.
     const started = s.ctl('task.create', { repo, harness: 'claude', profile_id: w1.id, prompt: 'Reply OK', title: 'Sort the inbox', workspace_mode: 'current' });
     const taskId = started.task.id;
     const settled = id => until(() => s.ctl('state').runs.find(r => r.id === id), r => r && !['queued', 'starting', 'running'].includes(r.status), 60000, 300);
@@ -138,20 +136,41 @@ const { Phone, freePort } = require('./ref-phone');
     check('the agent header says "Work · …Claude W1" before the switch, at the end of the tabs row', /Work · .*Claude W1/.test(labelBefore) && await view.eval(`!!document.querySelector('#view-row #agent-account-slot #agent-account-line #agent-account')`), labelBefore);
     await view.eval(`document.getElementById('agent-groups').click()`);
     await view.waitFor(`!!document.querySelector('.atree-popup')`, 10000);
-    // "Switch to" is the one accounts tree: the task's allowed set only; those
-    // that can't be used dimmed (not pickable); a pick moves the task.
-    const offered = await view.eval(`[...[...document.querySelectorAll('.atree-popup .atree')][0].querySelectorAll('.atree-row[aria-level="3"]')].map(r => ({ id: (r.id || '').replace('agent-menu-switch-', ''), label: r.querySelector('.atree-label').textContent, pickable: r.classList.contains('pickable'), dim: r.classList.contains('dim'), why: r.querySelector('.atree-desc')?.textContent || '', checked: r.querySelector('.atree-check')?.getAttribute('aria-checked') }))`);
-    const groupsShown = await view.eval(`[...[...document.querySelectorAll('.atree-popup .atree')][0].querySelectorAll('.atree-row[aria-level="1"]')].map(r => r.querySelector('.atree-label').textContent)`);
-    const pickable = offered.filter(o => o.pickable).map(o => o.id);
-    const allowedOn = accounts().filter(a => a.group_id === work && a.enabled !== false && a.usable !== false && a.id !== w1.id).map(a => a.id);
-    check("the task's switcher offers only accounts it may use (Work) that are on: Claude W3 (off) dimmed, never a Personal account",
-      groupsShown.join() === 'Work' && pickable.includes(w2.id) && !pickable.includes(w3.id) && offered.some(o => o.id === w3.id && o.dim && o.checked === 'false') && !offered.some(o => o.id === 'system-claude') && pickable.every(id => allowedOn.includes(id)), { groupsShown, offered, allowedOn });
-    await s.screenshot('task-menu-switch-to');
-    await view.eval(`document.getElementById('agent-menu-switch-${w2.id}').click()`);
-    // A switch inside one agent keeps the task's run: the view stays on it.
+    // One list of every group and account: the ones this agent may use are ticked; those that
+    // can't be used are disabled and say why on the row.
+    const menuShape = await view.eval(`(() => { const p = document.querySelector('.atree-popup'); return { heads: [...p.querySelectorAll('.menu-head')].map(h => h.textContent), trees: p.querySelectorAll('.atree').length, text: p.textContent }; })()`);
+    check('the picker is one list: "Accounts this agent may use" and no "Switch to"', menuShape.heads.join('|') === 'Accounts this agent may use' && menuShape.trees === 1 && !/switch to/i.test(menuShape.text), menuShape);
+    const offeredNow = () => view.eval(`[...document.querySelectorAll('.atree-popup .atree .atree-row[aria-level="3"]')].map(r => ({ id: (r.id || '').replace('agent-menu-allow-', ''), label: r.querySelector('.atree-label').textContent, disabled: r.querySelector('.atree-check')?.getAttribute('aria-disabled') === 'true', dim: r.classList.contains('dim'), why: r.querySelector('.atree-desc')?.textContent || '', checked: r.querySelector('.atree-check')?.getAttribute('aria-checked') }))`);
+    const offered = await offeredNow();
+    const groupsShown = await view.eval(`[...document.querySelectorAll('.atree-popup .atree .atree-row[aria-level="1"]')].map(r => r.querySelector('.atree-label').textContent)`);
+    const ticked = offered.filter(o => o.checked === 'true' && !o.disabled).map(o => o.id);
+    const offeredRow = id => offered.find(o => o.id === id);
+    const usableOn = accounts().filter(a => a.enabled !== false && a.usable !== false).map(a => a.id);
+    check('the picker lists every group and account: Work\'s and Personal\'s accounts that are on and signed in are ticked',
+      groupsShown.slice().sort().join() === 'Personal,Work' && ticked.includes(w1.id) && ticked.includes(w2.id) && ticked.includes('system-claude') && ticked.every(id => usableOn.includes(id)), { groupsShown, offered, usableOn });
+    const [own, off3, unsigned] = [offeredRow(w1.id), offeredRow(w3.id), offeredRow(added?.id)];
+    check('a row that can\'t be used is disabled and says why: "Turned off", "Not signed in"; the agent\'s own says "This agent\'s account"',
+      !!own && !!off3 && !!unsigned && off3.disabled && off3.dim && off3.checked === 'false' && off3.why === 'Turned off'
+        && unsigned.disabled && /Not signed in/.test(unsigned.why) && !own.disabled && own.why.startsWith("This agent's account"), { off3, unsigned, own });
+    await s.screenshot('task-menu-may-use');
+    // Unticking its own account and Personal leaves Claude W2 and ChatGPT W; nothing is switched now.
+    await view.eval(`document.getElementById('agent-menu-allow-${w1.id}').click()`);
+    await view.eval(`document.getElementById('agent-menu-allow-personal').querySelector('.atree-check').click()`);
+    const allowedNow = await until(() => s.ctl('state').tasks.find(t => t.id === taskId)?.allowed_accounts, a => Array.isArray(a) && !a.includes(w1.id) && !a.includes('system-claude'), 15000, 250).catch(() => null);
+    const ownAfter = await until(async () => (await offeredNow()).find(o => o.id === w1.id), o => !!o && /moves at its next turn/.test(o.why), 15000, 250).catch(() => null);
+    check('unticking its own account says it moves at its next turn; the global switches stay on, and it has not moved yet',
+      !!allowedNow && !!ownAfter && accounts().find(a => a.id === w1.id).enabled !== false && s.ctl('state').runs.find(r => r.id === started.run.id).profile_id === w1.id, { allowedNow, ownAfter });
+    await s.screenshot('task-menu-unticked');
+    await view.eval(`window.OverseerAccountTree.close()`);
+    s.ctl('run.follow_up', { run_id: started.run.id, prompt: 'Reply OK again' });
+    // A move inside one agent keeps the task's run: the view stays on it.
     const successor = await until(() => s.ctl('state').runs.find(r => r.id === started.run.id), r => r && r.profile_id === w2.id, 30000, 250).catch(() => null);
-    check('switching from the menu moves the task to Claude W2, on the same run (one thread)', !!successor && s.ctl('state').runs.filter(r => r.task_id === taskId).length === 1, successor && { profile: successor.profile_id });
+    check('its next turn moved the task to Claude W2, on the same run (one thread)', !!successor && s.ctl('state').runs.filter(r => r.task_id === taskId).length === 1, successor && { profile: successor.profile_id });
     if (!successor) throw Error('no switch');
+    await settled(successor.id);
+    // Ticked again: the limit card below picks among them.
+    s.ctl('run.accounts.allow', { run_id: successor.id, kind: 'account', id: w1.id, allowed: true });
+    s.ctl('run.accounts.allow', { run_id: successor.id, kind: 'group', id: 'personal', allowed: true });
     // The header names the account it runs on now; its tooltip says where it started.
     const headerTip = v => v.eval(`document.getElementById('agent-account')?.title || ''`);
     const tipAfter = await until(() => headerTip(view), t => /Started on Work · .*Claude W1/.test(t), 20000, 250).catch(() => headerTip(view));
@@ -165,12 +184,12 @@ const { Phone, freePort } = require('./ref-phone');
 
     // ---------- AC-313: with Continuity off, Overseer shows the limit card and
     // waits; the usage-limit card is two controls: "Retry when it resets" and one split button, "Continue
-    // on <next account>", the account Continuity's own path picks in the task's allowed set. Its
-    // chevron opens that set drawn like the Accounts tree: groups, providers, accounts; those that
-    // are off dimmed with why and not pickable; an account outside the set (Client) never listed.
+    // on <next account>", the account Continuity's own path picks among those that are on. Its
+    // chevron opens every account drawn like the Accounts tree: groups, providers, accounts; those
+    // that are off (Personal's and Client's here) dimmed with why and not pickable.
     const client = s.ctl('account_group.add', { name: 'Client' }).group.id;
     claude('Claude C', 'clienta:team', client);
-    s.ctl('task.account_groups.set', { task_id: taskId, groups: [work, 'personal'] });
+    s.ctl('account_group.set_enabled', { id: client, enabled: false });
     s.ctl('account_group.set_enabled', { id: 'personal', enabled: false });
     s.ctl('settings.set', { values: { enabled: false } });
     check('Continuity is off for the limit card', s.ctl('settings.get', {}).settings.enabled === false);
@@ -187,11 +206,12 @@ const { Phone, freePort } = require('./ref-phone');
     const openSelect = async () => { if (!await chat.eval(`!!document.querySelector('.atree-popup')`)) await chat.eval(`[...document.querySelectorAll('.limit-card')].pop().querySelector('.limit-continue-more').click()`); const got = await until(() => chat.eval(treeRows), r => r.length > 0, 10000, 200).catch(() => []); await delay(500); /* the select's fade-in, before any picture */ return got; };
     const rows = await openSelect();
     const acct = name => rows.find(r => r.kind === 'account' && r.label === name);
-    check("its select is the task's allowed set as the Accounts tree draws it: Work and Personal (not Client), then providers, then accounts; off ones dimmed with why",
-      rows.filter(r => r.kind === 'group').map(r => r.label).sort().join() === 'Personal,Work' && rows.every(r => (r.kind === 'group') === (r.level === 1)) && rows.some(r => r.kind === 'provider' && r.label === 'Claude' && r.level === 2)
-        && !rows.some(r => /Claude C\b|Client/.test(r.label)) && acct('Claude W3')?.checked === false && acct('Claude W3')?.why === '' && acct('Claude W3')?.dim && !acct('Claude W3')?.pick
+    const under = (group, test) => { const at = rows.findIndex(g => g.kind === 'group' && g.label === group); const end = rows.findIndex((g, i) => i > at && g.kind === 'group'); const inside = rows.slice(at + 1, end < 0 ? rows.length : end).filter(r => r.kind === 'account'); return at >= 0 && inside.length > 0 && inside.every(test); };
+    check("its select is every account as the Accounts tree draws it: Client, Personal and Work, then providers, then accounts; off ones dimmed with why",
+      rows.filter(r => r.kind === 'group').map(r => r.label).sort().join() === 'Client,Personal,Work' && rows.every(r => (r.kind === 'group') === (r.level === 1)) && rows.some(r => r.kind === 'provider' && r.label === 'Claude' && r.level === 2)
+        && rows.find(r => r.label === 'Client')?.checked === false && under('Client', r => /Client is off$/.test(r.why) && !r.pick) && acct('Claude W3')?.checked === false && acct('Claude W3')?.why === '' && acct('Claude W3')?.dim && !acct('Claude W3')?.pick
         && rows.filter(r => r.kind === 'group' || r.kind === 'account').every(r => r.checked !== null) && rows.find(r => r.label === 'Personal')?.checked === false
-        && (() => { const at = rows.findIndex(g => g.kind === 'group' && g.label === 'Personal'); const end = rows.findIndex((g, i) => i > at && g.kind === 'group'); return rows.slice(at + 1, end < 0 ? rows.length : end).filter(r => r.kind === 'account').every(r => /Personal is off$/.test(r.why) && !r.pick); })()
+        && under('Personal', r => /Personal is off$/.test(r.why) && !r.pick)
         && acct('Claude W1')?.pick && acct('Claude W1')?.next && acct('Claude W2')?.why === 'reached its usage limit' && acct('ChatGPT W')?.pick, rows);
     // The select never covers the card's own words (its title, text and reset time).
     const covers = `(() => { const p = document.querySelector('.atree-popup')?.getBoundingClientRect(); const c = [...document.querySelectorAll('.limit-card')].pop(); if (!p || !c) return 'missing'; return [...c.querySelectorAll('.error-head, .text, .limit-reset')].filter(x => { const r = x.getBoundingClientRect(); return r.left < p.right && r.right > p.left && r.top < p.bottom && r.bottom > p.top; }).map(x => x.className); })()`;
@@ -231,30 +251,31 @@ const { Phone, freePort } = require('./ref-phone');
     // Another agent's account, in the same thread: the task's run takes it.
     const picked = await until(() => s.ctl('state').runs.find(r => r.task_id === taskId && r.profile_id === chatgpt.id), r => !!r, 30000, 300).catch(() => null);
     check('picking an account in the select moves the task there (ChatGPT W), on the same run', !!picked && picked.id === successor.id, picked && { id: picked.id, profile: picked.profile_id, harness: picked.harness });
-    s.ctl('account_group.set_enabled', { id: 'personal', enabled: true });
+    // Personal and Client stay off for the next three steps: a task may use every account that
+    // is on, so each step leaves on only the accounts its move can go to.
     // Its turn ends before the next task writes in the same checkout.
     // (The same run: its turn on ChatGPT W is sent again just after the switch, so wait for it to end there.)
     if (picked) await until(() => s.ctl('state').runs.find(r => r.id === picked.id), r => !!r && r.profile_id === chatgpt.id && !['queued', 'starting', 'running', 'failed'].includes(r.status), 60000, 300).catch(() => null);
 
     // ---------- Continuity on: Overseer sends an owner-started task's next turn
-    // to another account of the same agent inside its allowed set when its account reached its
-    // usage limit (Claude W1 -> Claude W2, never a ChatGPT account); no card, and the chat says
-    // where it went and why. There is no per-task "Overseer may switch accounts" any more.
+    // to another account of the same agent that is on when its account reached its usage limit
+    // (Claude W1 -> Claude W4, never a ChatGPT account); no card, and the chat says where it went
+    // and why. Claude W2's limit above holds until its reset, 3 hours away, so Claude W4 is added.
+    const w4 = claude('Claude W4', 'workd:team');
     s.ctl('settings.set', { values: { enabled: true } });
     const free = s.ctl('task.create', { repo, harness: 'claude', profile_id: w1.id, prompt: 'Reply OK', title: 'Tidy the changelog', workspace_mode: 'current' });
     await settled(free.run.id);
-    s.ctl('task.account_groups.set', { task_id: free.task.id, groups: [work] });
     s.ctl('run.follow_up', { run_id: free.run.id, prompt: 'use up the limit' });
     const went = await until(() => s.ctl('state').runs.find(r => r.id === free.run.id), r => !!r && r.profile_id !== w1.id, 60000, 300).catch(() => null);
     const wentTo = went && accounts().find(a => a.id === went.profile_id);
-    check('with Continuity on, Overseer sends the owner\'s Claude task at its usage limit to another Work Claude account (same agent, same run), never to ChatGPT', !!went && !!wentTo && wentTo.group_id === work && went.harness === 'claude' && s.ctl('state').runs.filter(r => r.task_id === free.task.id).length === 1, went && { harness: went.harness, account: wentTo && wentTo.name });
+    check('with Continuity on, Overseer sends the owner\'s Claude task at its usage limit to another Work Claude account, Claude W4 (same agent, same run), never to ChatGPT', !!went && went.profile_id === w4.id && !!wentTo && wentTo.group_id === work && went.harness === 'claude' && s.ctl('state').runs.filter(r => r.task_id === free.task.id).length === 1, went && { harness: went.harness, account: wentTo && wentTo.name });
     if (went) {
       await cdp.host.begin('overseer.selectRun', [went.id]).catch(() => {});
       const freeChat = await s.agentView(went.id, { view: 'chat', ms: 45000 });
       const said = await until(() => freeChat.eval(`(document.querySelector('.sys.account-switch')?.title.split('\\n')[0] || null)`), t => !!t, 20000, 250).catch(() => null);
       const cards = await freeChat.eval(`document.querySelectorAll('.limit-card').length`);
-      check('no limit card, and the Continuity card says where it went: "Switched this agent to Work · … (was Work · Claude W1): its account reached its usage limit"',
-        cards === 0 && !!said && /^Switched this agent to Work · /.test(said) && /was Work · .*Claude W1/.test(said) && /its account reached its usage limit/.test(said), { said, cards });
+      check('no limit card, and the Continuity card says where it went: "Switched this agent to Work · Claude W4 (was Work · Claude W1): its account reached its usage limit"',
+        cards === 0 && !!said && /^Switched this agent to Work · Claude W4 \(was Work · Claude W1\): its account reached its usage limit/.test(said.trim()), { said, cards });
       await s.screenshot('limit-continuity-moved');
       await settled(went.id).catch(() => null);
     }
@@ -263,10 +284,10 @@ const { Phone, freePort } = require('./ref-phone');
     // account is turned off; the owner's reply from that chat goes on the other account. The same
     // view stays on the task (no reload, no "Open it"), shows the earlier conversation, one switch
     // line, then the reply; the labels name the new account; one model call for the message.
-    const w4 = claude('Claude W4', 'workd:team');
     const keep = s.ctl('task.create', { repo, harness: 'claude', profile_id: w1.id, prompt: 'Reply OK', title: 'Plan the launch', workspace_mode: 'current' });
     await settled(keep.run.id);
-    s.ctl('task.account_groups.set', { task_id: keep.task.id, groups: [work], accounts: [w1.id, w4.id] });
+    // Claude W2 off: Claude W4 is the only other Claude account that is on.
+    s.ctl('account.set_enabled', { id: w2.id, enabled: false });
     await cdp.host.begin('overseer.selectRun', [keep.run.id]).catch(() => {});
     const keepView = await s.agentView(keep.run.id, { view: 'chat', ms: 45000 });
     await keepView.waitFor(`/hello from worka@/.test(document.body.textContent)`, 20000);
@@ -295,10 +316,11 @@ const { Phone, freePort } = require('./ref-phone');
     s.ctl('account.set_enabled', { id: w1.id, enabled: true });
 
     // ---------- AC-314, AC-328: a Claude task that asks first loses its account and the only other
-    // account it may use is Codex: it goes on there by itself, still asking first (Codex's app server).
+    // account that is on is Codex (ChatGPT W): it goes on there by itself, still asking first
+    // (Codex's app server).
     const asks = s.ctl('task.create', { repo, harness: 'claude', profile_id: w1.id, prompt: 'Reply OK', title: 'Check the invoices', workspace_mode: 'current', permission_mode: 'manual' });
     await settled(asks.run.id);
-    s.ctl('task.account_groups.set', { task_id: asks.task.id, groups: [work], accounts: [w1.id, chatgpt.id] });
+    for (const id of [w4.id, 'system-codex']) s.ctl('account.set_enabled', { id, enabled: false });
     s.ctl('account.set_enabled', { id: w1.id, enabled: false });
     try { s.ctl('run.follow_up', { run_id: asks.run.id, prompt: 'Reply OK again' }); } catch {}
     // Another agent, the same thread: the task's run takes the Codex account.
@@ -325,6 +347,8 @@ const { Phone, freePort } = require('./ref-phone');
     }
 
     // ---------- AC-323: Overseer's account off with Continuity on: the reply moves, and says which account answered.
+    s.ctl('account.set_enabled', { id: w2.id, enabled: true });
+    s.ctl('account_group.set_enabled', { id: 'personal', enabled: true });
     s.ctl('client.preferences.set', { manual: { account: w2.id, harness: 'claude', model: '' } });
     h = await home();
     s.ctl('overseer.send', { text: 'Reply OK', surface: 'vscode', harness: 'claude' });

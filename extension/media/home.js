@@ -24,7 +24,7 @@
   const closed = c => !!c && c.state === 'stale' && /^(?:Already done by you|Not needed any more)\b/.test(c.result || '');
   const elapsed = ms => { const s = Math.max(0, Math.round(ms / 1000)); return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`; };
 
-  function create(host, { post, startWith, getState = () => ({ runs: [], attention: [] }), layers }) {
+  function create(host, { post, getState = () => ({ runs: [], attention: [] }), layers }) {
     const wrap = el('section', 'home'); wrap.setAttribute('aria-label', 'Conversation with Overseer'); wrap.id = 'home';
     // The editor tab already names Overseer, so the head leads with what it runs on instead.
     const head = el('header', 'home-head');
@@ -81,12 +81,17 @@
     // Owner: the level lives in the message box's "…" menu, not a footer row.
     window.OverseerComposerMore = () => {
       const current = session && session.level || 'ask_first';
+      const tools = session && session.chat_tools === 'restricted' ? 'restricted' : 'full';
+      const chatTools = (mode, id, label, hint) => ({ id, label, hint, wrap: true, checked: tools === mode, run: () => post({ type: 'overseerChatTools', mode }) });
       return [
         { id: 'home-phone-access', label: 'Phone Access…', icon: 'device-mobile', run: () => post({ type: 'command', command: 'overseer.phoneAccess' }) },
         { head: 'How Overseer may act' },
-        { id: 'home-level-ask-first', label: 'Ask first', hint: 'Every action waits for you', checked: current === 'ask_first', run: () => post({ type: 'overseerLevel', level: 'ask_first' }) },
-        { id: 'home-level-steer', label: 'Steer', hint: 'Safe actions; risky ones wait', checked: current === 'steer', run: () => post({ type: 'overseerLevel', level: 'steer' }) },
-        { id: 'home-level-auto', label: 'Auto', hint: 'Agents work without asking; merges and other confirmations still wait', checked: current === 'auto', run: () => post({ type: 'overseerLevel', level: 'auto' }) }];
+        { id: 'home-level-ask-first', label: 'Ask first', hint: 'Every action waits for you', wrap: true, checked: current === 'ask_first', run: () => post({ type: 'overseerLevel', level: 'ask_first' }) },
+        { id: 'home-level-steer', label: 'Steer', hint: 'Safe actions; risky ones wait', wrap: true, checked: current === 'steer', run: () => post({ type: 'overseerLevel', level: 'steer' }) },
+        { id: 'home-level-auto', label: 'Auto', hint: 'Agents work without asking; merges and other confirmations still wait', wrap: true, checked: current === 'auto', run: () => post({ type: 'overseerLevel', level: 'auto' }) },
+        { head: "Overseer's chat" },
+        chatTools('full', 'home-chat-tools-full', 'Full tool', "Works with its tool's own abilities, in your permission mode"),
+        chatTools('restricted', 'home-chat-tools-restricted', 'Restricted', "Reads and acts only through Overseer's own tools")];
     };
     // Start fresh is an icon in the header, not text under the message box.
     const fresh = ui.iconButton('add', 'Start a fresh conversation', { cls: 'sm' }); fresh.type = 'button'; fresh.id = 'home-fresh'; fresh.title = 'Archive this conversation and begin a new one (holds, guardrails, areas, conflicts and watches stay)';
@@ -211,12 +216,6 @@
         halt.title = "Stop Overseer's turn"; halt.addEventListener('click', () => { halt.disabled = true; post({ type: 'overseerStop' }); });
         r.append(retry, halt);
       }
-      if (src === 'owner' && !spoken) {
-        // A message meant for an agent: start one from it (AC-182's correction).
-        const b = el('button', 'link', 'Start as an agent'); b.type = 'button'; b.dataset.action = 'start-as-agent';
-        b.addEventListener('click', () => startWith(m.text || ''));
-        r.append(b);
-      }
       return r;
     }
 
@@ -271,6 +270,7 @@
         const actions = el('div', 'card-actions'); actions.append(b, view);
         r.append(actions);
       }
+      if (kind === 'trouble') noneUsable(r, c);
       if (kind === 'conflict') ui.conflictActions(r, c, post);
       // Overseer's account can't be used (AC-323): a link to its setting, and Retry once it can.
       if (kind === 'account_refused') {
@@ -294,6 +294,28 @@
         r.append(b);
       }
       return r;
+    }
+
+    /** An agent in trouble that no account can take: what the owner can do, and a button for each. */
+    function noneUsable(r, c) {
+      const none = window.AccountGroupsText && window.AccountGroupsText.noneUsable(c.none_usable);
+      if (!none) return;
+      r.classList.add('none-usable');
+      r.append(el('div', 'card-detail none-usable-words', none.words));
+      const actions = fixButtons(none);
+      if (actions.children.length) r.append(actions);
+    }
+    function fixButtons(none) {
+      const actions = el('div', 'card-actions none-usable-fixes'); actions.setAttribute('role', 'group'); actions.setAttribute('aria-label', 'What you can do');
+      for (const fix of none.fixes) {
+        const b = el('button', 'btn sm none-usable-fix', fix.label); b.type = 'button'; b.dataset.fix = `${fix.kind}:${fix.id}`;
+        b.addEventListener('click', e => {
+          e.stopPropagation(); b.disabled = true;
+          post(fix.kind === 'sign_in' ? { type: 'overseerSignIn', profileId: fix.id } : { type: 'accountEnabled', kind: fix.kind, id: fix.id, enabled: true });
+        });
+        actions.append(b);
+      }
+      return actions;
     }
 
     function noticeCard(c, kind) {
@@ -354,6 +376,8 @@
     // the delivery, the state and when it got there; the whole text sent is the row's tooltip. A
     // row opens its agent (AC-226).
     const STATE = { yes: 'Done', done: 'Done', no: 'Declined', cancelled: 'Cancelled', stale: 'Not done', not_done: 'Not done', failed: 'Failed', refused: 'Refused' };
+    // A card carried out is titled by its outcome (the daemon's): "Done" only when every row went through.
+    const OUTCOME = { partly: 'Partly done', not_done: 'Not done' };
     // Why an agent was chosen and how the words reached it, in words (AC-245).
     const WHY = { named: 'you named it' };
     const DELIVERY = { add: 'added to its work', advisory: 'for its information', start: 'a new agent', stop: 'stop', allow: 'allowed', deny: 'denied', guardrail: 'a guardrail', auto: 'as it fits' };
@@ -363,7 +387,7 @@
       const waiting = ['yes', 'done'].includes(c.state) && (c.rows || []).some(row => row.state === 'held');
       // Closed by the daemon because it was done another way (B3): quiet, not "Not done".
       if (closed(c)) card.classList.add('closed');
-      const head = el('div', 'proposal-head'); head.append(ui.mark('sm'), el('span', null, waiting ? 'Waiting' : closed(c) ? (/^Already done/.test(c.result) ? 'Done already' : 'Not needed') : STATE[c.state] || plain(c.state)));
+      const head = el('div', 'proposal-head'); head.append(ui.mark('sm'), el('span', null, waiting ? 'Waiting' : closed(c) ? (/^Already done/.test(c.result) ? 'Done already' : 'Not needed') : OUTCOME[c.outcome] || STATE[c.state] || plain(c.state)));
       const by = window.OverseerPlain.answeredBy(c.answered_by, c.surface);
       if (by) head.append(el('span', 'card-by', by));
       const list = el('ul', 'proposal-list');
@@ -384,7 +408,9 @@
         }
         card.append(rows);
       }
-      if (c.result) card.append(el('div', 'proposal-status', plain(c.result, 140)));
+      // The title already says the outcome: the line under the rows says why, once.
+      const why = OUTCOME[c.outcome] ? String(c.result || '').replace(/^(?:Not|Partly) done: /, '') : c.result;
+      if (why) card.append(el('div', 'proposal-status', plain(why, 140)));
       card.dataset.sig = JSON.stringify([c.state, (c.rows || []).map(r => r.state)]);
       return card;
     }
@@ -421,9 +447,10 @@
 
     // ---------- Overseer's reply as it is written: the three dots until
     // the first words come, then the words in a reply bubble with the normal rendering, redrawn at
-    // most about 20 times a second. The finished message takes its place in the same redraw, so
-    // the reply is never shown twice or not at all; words of a turn that failed are taken away.
-    const partials = new Map(); // block -> { e, state, text, drawn, timer, ended }
+    // most once a frame and about 20 times a second, only the blocks that changed. The finished
+    // message takes its place in the same redraw, so the reply is never shown twice or not at all;
+    // words of a turn that failed are taken away.
+    const partials = new Map(); // block -> { e, state, text, drawn, timer, frame, ended }
     const PARTIAL_MS = 50;
     let streamedTimer;
     function partialBubble(block) {
@@ -433,19 +460,31 @@
       r.append(who, el('div', 'home-text md'));
       return r;
     }
+    function cancelDraw(b) {
+      clearTimeout(b.timer); b.timer = undefined;
+      if (b.frame) cancelAnimationFrame(b.frame);
+      b.frame = undefined;
+    }
     function drawPartial(b) {
-      clearTimeout(b.timer); b.timer = undefined; b.drawn = Date.now();
+      cancelDraw(b); b.drawn = Date.now();
       if (!b.e.isConnected || b.shown === b.text) return;
       const near = list.scrollHeight - list.scrollTop - list.clientHeight < 80;
       const text = b.e.querySelector('.home-text');
-      if (window.OverseerMarkdown) window.OverseerMarkdown.render(text, window.OverseerPlain ? window.OverseerPlain.states(b.text) : b.text, { post });
+      if (window.OverseerMarkdown) window.OverseerMarkdown.renderGrowing(text, window.OverseerPlain ? window.OverseerPlain.states(b.text) : b.text, { post });
       else text.textContent = b.text;
       b.shown = b.text;
       if (near) list.scrollTop = list.scrollHeight;
     }
+    /** Draws the latest words in the next frame, never sooner than PARTIAL_MS after the last draw. */
+    function drawSoon(b) {
+      if (b.timer || b.frame) return;
+      const inFrame = () => { b.timer = undefined; b.frame = requestAnimationFrame(() => { b.frame = undefined; drawPartial(b); }); };
+      const wait = PARTIAL_MS - (Date.now() - b.drawn);
+      if (wait > 0) b.timer = setTimeout(inFrame, wait); else inFrame();
+    }
     function dropPartial(block) {
       const b = partials.get(block); if (!b) return;
-      clearTimeout(b.timer); clearTimeout(b.expire); if (b.e) b.e.remove(); b.ended = true; b.e = null;
+      cancelDraw(b); clearTimeout(b.expire); if (b.e) b.e.remove(); b.ended = true; b.e = null;
       setTimeout(() => { if (partials.get(block) === b) partials.delete(block); }, 60000);
     }
     // The finished reply came: its bubble goes in the same redraw, and the dots stay away a moment
@@ -474,8 +513,8 @@
           list.classList.remove('home-streamed');
         }
         b.text = String(p.text || '');
-        const wait = PARTIAL_MS - (Date.now() - b.drawn);
-        if (wait <= 0) drawPartial(b); else if (!b.timer) b.timer = setTimeout(() => drawPartial(b), wait);
+        // The bubble comes with its first words; later words wait for their frame.
+        if (!b.drawn) drawPartial(b); else drawSoon(b);
         return;
       }
       if (!b || !b.e) return;
@@ -493,7 +532,7 @@
     function agentStage(row, card) {
       const run = row.run_id && runOf(row.run_id);
       const title = (run && run.title) || row.title || 'the agent';
-      if (row.state === 'failed' || row.state === 'not_sent') return { stage: 'failed', text: row.action === 'start' ? `Could not start ${title}${row.message && /Not started: ([^\n]*)/.test(row.message) ? ': ' + plain(/Not started: ([^\n]*)/.exec(row.message)[1]) : ''}` : `Not sent to ${title}`, run: row.run_id };
+      if (row.state === 'failed' || row.state === 'not_sent') return { stage: 'failed', reported: true, text: row.action === 'start' ? `Could not start ${title}${row.message && /Not started: ([^\n]*)/.test(row.message) ? ': ' + plain(/Not started: ([^\n]*)/.exec(row.message)[1]) : ''}` : `Not sent to ${title}`, run: row.run_id };
       if (row.state === 'cancelled') return { stage: 'done', text: `Cancelled for ${title}`, run: row.run_id };
       if (!run) return row.action === 'start' ? { stage: 'starting', text: `Starting ${title}`, run: row.run_id } : { stage: 'done', text: `Sent to ${title}`, run: row.run_id };
       const act = activity[run.id];
@@ -523,17 +562,20 @@
       if (c.state === 'no') return { stage: 'done', text: 'Declined: nothing was done' };
       if (c.state === 'cancelled') return { stage: 'done', text: 'Cancelled: nothing was sent' };
       if (closed(c)) return { stage: 'done', text: plain(c.result) };
-      if (c.state === 'stale' || c.state === 'not_done') return { stage: 'failed', text: plain(c.result) || 'Not done' };
-      if (c.state === 'failed' || c.state === 'refused') return { stage: 'failed', text: plain(c.result) || 'It did not work' };
+      // What the card itself reports as not done is never said again under the owner's words.
+      if (c.state === 'stale' || c.state === 'not_done') return { stage: 'failed', reported: true, text: plain(c.result) || 'Not done' };
+      if (c.state === 'failed' || c.state === 'refused') return { stage: 'failed', reported: true, text: plain(c.result) || 'It did not work' };
       const rows = (c.rows || []).filter(r => r.action !== 'swarm');
-      if (!rows.length) return { stage: /did not work/.test(plain(c.result)) ? 'failed' : 'done', text: plain(c.result) || 'Done' };
+      if (!rows.length) { const failed = /did not work/.test(plain(c.result)); return { stage: failed ? 'failed' : 'done', reported: failed, text: plain(c.result) || 'Done' }; }
       const each = rows.map(r => agentStage(r, c));
       each.sort((a, b) => ORDER.indexOf(a.stage) - ORDER.indexOf(b.stage));
       const s = each[0];
       if (rows.length > 1 && s.stage === 'done') return { ...s, text: `Done: ${rows.length} agents` };
       return s;
     }
-    const VOICE_STAGE = { taken: ['thinking', 'Overseer is thinking'], thinking: ['thinking', 'Overseer is thinking'], settling: ['sending', 'Going out in a moment'], waiting: ['waiting', 'Waits for your yes'], waiting_turn: ['thinking', 'Waits for the requests before it'], sent: ['done', 'Sent'], partly_sent: ['failed', 'Partly sent: the card says what'], cancelled: ['done', 'Cancelled: nothing was sent'], corrected: ['done', 'Corrected by what you said next'], superseded: ['done', 'Replaced by your correction'], joined: ['done', 'Joined with what you said next'], not_sent: ['failed', 'Not sent'], answered: ['done', 'Answered'], done: ['done', 'Done'], not_for_overseer: ['aside', 'Not meant for Overseer: kept as context'] };
+    // Thinking or answered is never a line under the owner's words: the dots and the reply say it.
+    const THINKING = { stage: 'thinking', pinned: 'Overseer is thinking' };
+    const VOICE_STAGE = { taken: ['thinking'], thinking: ['thinking'], settling: ['sending', 'Going out in a moment'], waiting: ['waiting', 'Waits for your yes'], waiting_turn: ['thinking', 'Waits for the requests before it'], sent: ['done', 'Sent'], partly_sent: ['failed', 'Partly sent: the card says what'], cancelled: ['done', 'Cancelled: nothing was sent'], corrected: ['done', 'Corrected by what you said next'], superseded: ['done', 'Replaced by your correction'], joined: ['done', 'Joined with what you said next'], not_sent: ['failed', 'Not sent'], answered: ['done'], done: ['done', 'Done'], not_for_overseer: ['aside', 'Not meant for Overseer: kept as context'] };
     function stageOf(owner, group, latest) {
       const spoken = spokenOf(owner);
       const vr = spoken ? voiceReqs.get(spoken[1]) : owner.voice;
@@ -542,7 +584,7 @@
         return { stage, text: vr.state === 'not_sent' && vr.done ? plain(vr.done) : text };
       }
       // Overseer's own run waits on the owner (a permission it asked), or has gone quiet: said
-      // plainly, never "still thinking" (19 minutes of dots behind a Glob).
+      // plainly (19 minutes of dots behind a Glob).
       const own = latest && ownStage();
       if (own) return own;
       const byProposal = vr && vr.proposal && ((session && session.cards) || []).find(c => c.id === vr.proposal);
@@ -554,20 +596,20 @@
       if (proposed.has(owner.id)) return { stage: 'sending', text: 'Going ahead' };
       const turn = session && ACTIVE.has(session.run_status);
       // The last word on the request decides: a failure followed by an answer (after Retry, or
-      // after Continuity moved Overseer) is answered, and a turn under way again is thinking.
+      // after Continuity moved Overseer) is answered, and a turn under way again is no failure.
       const said = group.replies.filter(m => m.source === 'overseer' || (m.card && ['cannot_answer', 'continuity', 'account_refused', 'account_moved'].includes(m.card.kind)));
       const lastSaid = said[said.length - 1];
       const failedReply = lastSaid && lastSaid.card && lastSaid.card.kind === 'cannot_answer' ? lastSaid : null;
-      if (failedReply && latest && session && WORKING.has(session.run_status)) return { stage: 'thinking', text: 'Overseer is trying again' };
+      if (failedReply && latest && session && WORKING.has(session.run_status)) return { stage: 'thinking', pinned: 'Overseer is trying again' };
       // A daemon Notice is already in plain words: its title is the stage, as written.
       const noticeTitle = failedReply && failedReply.card.notice && String(failedReply.card.notice.title || '').replace(/\.$/, '');
       if (noticeTitle) return { stage: 'failed', retry: true, text: noticeTitle.length > 140 ? noticeTitle.slice(0, 139) + '…' : noticeTitle };
       if (failedReply) return { stage: 'failed', retry: true, text: `Overseer couldn't answer${failedReply.card.reason ? ': ' + plain(failedReply.card.reason, 100) : ''}` };
       if (group.replies.some(m => m.card && m.card.kind === 'aside')) return { stage: 'aside', text: VOICE_STAGE.not_for_overseer[1] };
-      if (latest && (turn || (vr && ['taken', 'thinking', 'waiting_turn'].includes(vr.state)))) return { stage: 'thinking', text: group.replies.length ? 'Overseer is still thinking' : 'Overseer is thinking' };
+      if (latest && (turn || (vr && ['taken', 'thinking', 'waiting_turn'].includes(vr.state)))) return THINKING;
       if (vr && VOICE_STAGE[vr.state]) { const [stage, text] = VOICE_STAGE[vr.state]; return { stage, text: vr.done ? plain(vr.done) : text }; }
-      if (group.replies.length) return { stage: 'done', text: 'Answered' };
-      if (latest && Date.now() - owner.ts < 15000) return { stage: 'thinking', text: 'Overseer is thinking' };
+      if (group.replies.length) return { stage: 'done' };
+      if (latest && Date.now() - owner.ts < 15000) return THINKING;
       return null;
     }
     function ownStage() {
@@ -621,7 +663,7 @@
       if (retry) { const id = e.dataset.id; retry.hidden = !(s && s.retry) || retried.has(id); retry.disabled = retried.has(id); }
       const halt = e.querySelector('.req-stop');
       if (halt) { halt.hidden = !(s && s.quiet); if (halt.hidden) halt.disabled = false; }
-      if (!s) { st.hidden = true; return; }
+      if (!s || !s.text) { st.hidden = true; st.replaceChildren(); delete st.dataset.sig; delete st.dataset.stage; return; }
       const text = s.stage === 'working' ? `${s.text} · ${elapsed(Date.now() - (s.since || Date.now()))}${s.detail ? ' · ' + s.detail : ''}` : s.text;
       const sig = s.stage + '|' + text;
       if (st.dataset.sig === sig) return;
@@ -654,18 +696,17 @@
         const s = stageOf(o, groups.get(o.id), i === all.length - 1);
         stages.set(o.id, s);
         if (o.voice && !shown.has(o.id)) { const e = voiceRow(o.voice); shown.set(o.id, e); place(e); }
-        showStage(shown.get(o.id), s);
+        showStage(shown.get(o.id), s && s.reported ? null : s);
         if (s && (s.stage === 'working' || s.stage === 'thinking' || s.stage === 'starting' || s.stage === 'sending')) any = true;
         if (s) last = s;
       });
       // The view says what the latest request is doing (AC-228) while it is under way; once it is
-      // answered or closed the line under the request says how it ended, and nothing stays pinned
-      // (B8). A failure stays a few minutes so it is seen.
+      // answered or closed nothing stays pinned (B8). A failure stays a few minutes so it is seen.
       const LIVE = ['thinking', 'sending', 'waiting', 'starting', 'working', 'stuck'];
       const lastAt = (all[all.length - 1] || {}).ts || 0;
-      if (last && (LIVE.includes(last.stage) || (last.stage === 'failed' && Date.now() - lastAt < 10 * 60000))) {
-        const text = last.stage === 'working' ? `${last.text} · ${elapsed(Date.now() - (last.since || Date.now()))}${last.detail ? ' · ' + last.detail : ''}` : last.text;
-        progress.hidden = false; progress.dataset.stage = last.stage;
+      if (last && (LIVE.includes(last.stage) || (last.stage === 'failed' && !last.reported && Date.now() - lastAt < 10 * 60000))) {
+        const text = last.stage === 'working' ? `${last.text} · ${elapsed(Date.now() - (last.since || Date.now()))}${last.detail ? ' · ' + last.detail : ''}` : last.text || last.pinned;
+        progress.hidden = !text; progress.dataset.stage = last.stage;
         progress.replaceChildren(ui.icon(STAGE_ICON[last.stage] || 'info', 'sm'), el('span', null, text));
       } else progress.hidden = true;
       // A typing bubble at the bottom of the conversation while Overseer is working.
@@ -702,34 +743,6 @@
     // Every change to the list (a message, a card folding, a reply streaming in, a row removed)
     // redraws the layout from the rows themselves.
     new MutationObserver(refreshVisibility).observe(list, { childList: true, attributes: true, subtree: true, attributeFilter: ['hidden', 'class'] });
-
-    // "Should your tasks use all available groups?" (AC-326): asked once, here, when a second group
-    // exists and the owner has not answered; two choices with what each means, Yes first and chosen.
-    let question = null;
-    function renderQuestion() {
-      const state = getState(), G = window.AccountGroupsText;
-      const ask = G && (state.accountGroups || []).length > 1 && state.accountGroupSettings && state.accountGroupSettings.new_tasks_asked === false;
-      if (!ask) { question?.remove(); question = null; return; }
-      if (question) return;
-      const q = G.newTasksQuestion();
-      question = el('div', 'groups-question-scrim'); question.id = 'groups-question';
-      const box = el('form', 'groups-question'); box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); box.setAttribute('aria-labelledby', 'groups-question-title');
-      const title = el('h2', 'groups-question-title', q.text); title.id = 'groups-question-title';
-      const options = el('div', 'groups-question-options'); options.setAttribute('role', 'radiogroup');
-      for (const o of q.options) {
-        const label = el('label', 'groups-question-option');
-        const input = document.createElement('input'); input.type = 'radio'; input.name = 'new-tasks'; input.value = o.value; input.checked = o.value === 'all_on'; input.id = 'groups-question-' + o.value;
-        const words = el('span', 'groups-question-words'); words.append(el('span', 'groups-question-label', o.label), el('span', 'groups-question-hint', o.hint));
-        label.append(input, words); options.append(label);
-      }
-      const ok = el('button', 'btn primary groups-question-ok', 'OK'); ok.type = 'submit'; ok.id = 'groups-question-ok';
-      const foot = el('div', 'groups-question-foot'); foot.append(el('span', 'groups-question-later', 'You can change this later in Accounts.'), ok);
-      box.append(title, options, foot);
-      box.addEventListener('submit', e => { e.preventDefault(); const v = box.querySelector('input[name="new-tasks"]:checked')?.value || 'all_on'; post({ type: 'newTasksAnswer', value: v }); question?.remove(); question = null; });
-      question.append(box);
-      document.body.append(question);
-      ok.focus();
-    }
 
     function renderAccount() {
       const state = getState(), a = state.overseerAccount;
@@ -810,19 +823,30 @@
     // with it (Allow once / Deny, a question's options) and answer the agent through the same path as
     // its own card; Open goes to the agent.
     let bubbled = [];
+    // The daemon's trouble card for an agent whose limit notice bubbled here: that bubble carries its
+    // words and fix buttons, so the limit is said once.
+    function troubleOf(n) {
+      if (n.resolved || !['limit', 'out_of_usage'].includes(n.kind)) return undefined;
+      const m = ((session && session.messages) || []).filter(x => x.card && x.card.kind === 'trouble' && (x.card.agent || x.card.run_id) === n.run_id).pop();
+      return m && window.AccountGroupsText && window.AccountGroupsText.noneUsable(m.card.none_usable);
+    }
     function noticeRow(item) {
       const NC = window.OverseerNoticeCard, n = item.notice;
       const open = { id: 'open', label: `Open ${item.from}` };
       const answers = (n.actions || []).filter(a => !a.todo && a.message);
-      const card = NC.render({ ...n, actions: answers }, { from: item.from, onAction: (notice, a) => post({ type: 'noticeAction', noticeId: notice.id, action: a.id }) });
+      const none = troubleOf(n);
+      const said = none ? { ...n, title: `${item.from} reached its usage limit`, body: none.words } : n;
+      const card = NC.render({ ...said, actions: answers }, { from: item.from, onAction: (notice, a) => post({ type: 'noticeAction', noticeId: notice.id, action: a.id }) });
       // Open the agent, beside its answers or alone once it is settled.
       let row = card.querySelector('.notice-actions');
       if (!row) { row = el('div', 'notice-actions'); card.append(row); }
-      const b = el('button', 'btn sm' + (answers.length || n.resolved ? '' : ' primary'), open.label); b.type = 'button'; b.dataset.noticeAction = 'open';
+      if (none) row.append(...fixButtons(none).children);
+      const b = el('button', 'btn sm' + (answers.length || n.resolved || (none && none.fixes.length) ? '' : ' primary'), open.label); b.type = 'button'; b.dataset.noticeAction = 'open';
       b.addEventListener('click', () => post({ type: 'openAgent', runId: n.run_id, from: 'notice' }));
       row.append(b);
       const status = el('div', 'notice-status muted small'); status.setAttribute('role', 'status'); card.append(status);
-      const r = el('div', 'home-notice'); r.dataset.ts = String(n.created_at || 0); r.dataset.noticeId = n.id; r.dataset.sig = JSON.stringify([n.resolved, n.title, n.body, item.from, answers.map(a => a.id)]);
+      const r = el('div', 'home-notice'); r.dataset.ts = String(n.created_at || 0); r.dataset.noticeId = n.id; r.dataset.sig = JSON.stringify([n.resolved, n.title, n.body, item.from, answers.map(a => a.id), none || null]);
+      if (none) { r.dataset.carries = n.run_id; r.classList.add('none-usable'); }
       r.append(card);
       return r;
     }
@@ -838,6 +862,8 @@
         shown.set(id, n);
       }
       for (const [id, e] of shown) if (id.startsWith('n:') && !keep.has(id)) { e.remove(); shown.delete(id); }
+      const carried = new Set([...list.querySelectorAll('.home-notice[data-carries]')].map(e => e.dataset.carries));
+      for (const c of list.querySelectorAll('.home-card[data-kind="trouble"][data-run]')) c.classList.toggle('carried', carried.has(c.dataset.run));
     }
 
     return {
@@ -962,7 +988,7 @@
       /** What each agent is doing right now (its last tool or words), for the working stage. */
       activity(map) { activity = map || {}; renderStages(); },
       /** The daemon's state changed (runs, Needs you). */
-      state() { renderNeeds(); fold(); renderStages(); renderAccount(); renderQuestion(); },
+      state() { renderNeeds(); fold(); renderStages(); renderAccount(); },
       plain,
     };
   }

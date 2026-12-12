@@ -52,7 +52,8 @@ const WANTED = { enabled: false, providerOrder: ['anthropic', 'openai'], allowMo
 
     // A value out of range is refused with the reason; the daemon keeps its value and VS Code shows it again.
     writeSettings({ 'overseer.continuity.ramCeilingPercent': 80 });
-    const toast = await cdp.waitFor(`[...document.querySelectorAll('.notification-toast, .notification-list-item')].map(t => t.innerText).find(t => /ramCeilingPercent/.test(t)) || null`, 20000).catch(() => null);
+    // Said on the window's own line (home's composer note), never a VS Code toast.
+    const toast = await s.windowLine('/ramCeilingPercent/');
     await delay(1500);
     const kept = s.ctl('settings.get').settings.ramCeilingPercent;
     const shown = JSON.parse(fs.readFileSync(settingsFile, 'utf8'))['overseer.continuity.ramCeilingPercent'];

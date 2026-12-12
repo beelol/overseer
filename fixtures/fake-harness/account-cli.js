@@ -5,6 +5,7 @@
 //           app-server: initialize, account/read (the account's email and plan, AC-235), and a
 //           thread whose turns answer at once with the thread's approval policy and sandbox
 //   claude: --version | auth login | auth status | auth logout            (CLAUDE_CONFIG_DIR/.fixture-login.json)
+//           auth login waits at its prompt for a pasted code when $FIXTURE_CLAUDE_LOGIN_WAITS is set
 // `login` signs in as the account named in $FIXTURE_LOGIN_ACCOUNT_FILE ("name:plan", or
 // "name:plan:email"; the email is name@example.invalid unless given).
 //   claude -p (stream-json): one turn that fails with authentication_failed unless signed in,
@@ -69,9 +70,18 @@ if (args[0] === 'auth') {
     if (!d) { process.stdout.write(fs.readFileSync(path.join(__dirname, '../claude-config/auth-status-signed-out-2.1.332.json'))); process.exit(1); }
     console.log(JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', email: d.email, subscriptionType: d.plan }));
   } else if (args[1] === 'login') {
-    const a = next(); fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(file, JSON.stringify({ email: a.email, plan: a.plan }));
-    console.log(`Login successful (fixture account ${a.name}).`);
+    const signIn = () => {
+      const a = next(); fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(file, JSON.stringify({ email: a.email, plan: a.plan }));
+      console.log(`Login successful (fixture account ${a.name}).`);
+    };
+    // $FIXTURE_CLAUDE_LOGIN_WAITS: the four lines Claude Code's `auth login` prints while it waits (copied from the real tool on the owner's Mac; the link is an example).
+    if (process.env.FIXTURE_CLAUDE_LOGIN_WAITS) {
+      process.stdout.write("Opening browser to sign in…\nIf the browser didn't open, visit:\nhttps://claude.example.invalid/oauth/authorize?code=true\nPaste code here if prompted > ");
+      require('readline').createInterface({ input: process.stdin }).once('line', () => { signIn(); process.exit(0); });
+      return;
+    }
+    signIn();
   } else if (args[1] === 'logout') { fs.rmSync(file, { force: true }); console.log('Successfully logged out.'); }
   process.exit(0);
 }

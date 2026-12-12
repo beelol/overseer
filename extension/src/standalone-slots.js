@@ -9,8 +9,8 @@ const vscode = require('vscode');
 const path = require('path');
 const { isOurs } = require('./layout');
 
-/** A tab that is one of the app's pieces: an Overseer view, or the empty inspection region. */
-const isPiece = tab => isOurs(tab);
+/** A tab that is one of the app's pieces: an Overseer view, the empty inspection region, or the merge confirmation open beside an agent. */
+const isPiece = tab => isOurs(tab) || /overseer\.merge$/.test(tab?.input?.viewType || '');
 /** The file a native editor or diff shows (the changed side of a diff). */
 function fileOf(tab) {
   const input = tab?.input;

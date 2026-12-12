@@ -288,6 +288,72 @@ fn signed_out_with_only_a_chatgpt_account_moves_the_chat_to_it() {
     nothing_raw(&l);
 }
 
+/// The chat left Personal Claude (`leave`: its mode then) and moved to Work Claude; then Personal
+/// Claude is in mode `now` and Work Claude in `work`. Only the two Claude accounts are on.
+fn chat_left_personal_then_work_fails(leave: &str, now: &str, work: &str) -> (Lab, String) {
+    let l = lab(true);
+    let first = l.first_reply();
+    for id in [l.ids["Personal ChatGPT"].clone(), l.ids["Work ChatGPT"].clone()] { l.d.call("account.set_enabled", json!({"id": id, "enabled": false})); }
+    l.mode("Personal Claude", leave);
+    l.d.call("overseer.send", json!({"text": "What is everyone doing?", "surface": "ctl"}));
+    let on_work = l.until("the chat moved to Work Claude", || {
+        let s = l.session();
+        let id = s["run_id"].as_str()?.to_string();
+        (id != first && s["run_status"] == "completed" && s["messages"].as_array().unwrap().iter().filter(|m| m["source"] == "overseer").count() >= 2).then_some(id)
+    });
+    assert_eq!(l.hidden(&on_work)["profile_id"], l.ids["Work Claude"]);
+    l.mode("Personal Claude", now);
+    l.mode("Work Claude", work);
+    l.d.call("overseer.send", json!({"text": "Are you there?", "surface": "ctl"}));
+    (l, on_work)
+}
+
+/// Production: Personal Claude was left signed out once, and every later turn of the chat called
+/// it signed out with a "Sign in" button though its sign-in was back.
+#[test]
+fn an_account_left_signed_out_takes_the_chat_again_once_signed_in() {
+    let (l, on_work) = chat_left_personal_then_work_fails("oauth-expired", "ok", "signed-out");
+    let back = l.until("the chat moved back to Personal Claude", || {
+        let s = l.session();
+        if let Some(n) = l.notices().into_iter().find(|m| m["card"]["kind"] == "cannot_answer") {
+            panic!("no account was available: {}", n["card"]["notice"]["title"]);
+        }
+        let id = s["run_id"].as_str()?.to_string();
+        (id != on_work && s["run_status"] == "completed").then_some(id)
+    });
+    assert_eq!(l.hidden(&back)["profile_id"], l.ids["Personal Claude"]);
+    nothing_raw(&l);
+}
+
+#[test]
+fn an_account_left_signed_out_and_still_signed_out_is_named_with_its_sign_in() {
+    let (l, on_work) = chat_left_personal_then_work_fails("oauth-expired", "signed-out", "signed-out");
+    let n = l.until("the no-account notice", || l.notices().into_iter().find(|m| m["card"]["kind"] == "cannot_answer"));
+    let notice = &n["card"]["notice"];
+    let title = notice["title"].as_str().unwrap();
+    assert!(title.contains("Claude account Personal Claude is signed out"), "{title}");
+    let personal = notice["data"]["accounts"].as_array().unwrap().iter().find(|a| a["account"] == "Personal Claude").cloned();
+    assert_eq!(personal.map(|a| a["why"].clone()), Some(json!("signed_out")), "{n}");
+    let signs_in: Vec<Value> = notice["actions"].as_array().unwrap().iter().map(|a| a["message"]["profileId"].clone()).collect();
+    assert!(signs_in.contains(&json!(l.ids["Personal Claude"])), "{n}");
+    assert_eq!(l.session()["run_id"], on_work.as_str(), "nothing to move to: the chat stays");
+    nothing_raw(&l);
+}
+
+/// The limit Claude Code reported on Personal Claude resets hours later (its recorded reset), so
+/// it is still out of usage when Work Claude reaches its own.
+#[test]
+fn an_account_left_at_its_limit_is_out_of_usage_until_the_reset_it_gave() {
+    let (l, on_work) = chat_left_personal_then_work_fails("limit", "ok", "limit");
+    let n = l.until("the no-account notice", || l.notices().into_iter().find(|m| m["card"]["kind"] == "cannot_answer"));
+    let notice = &n["card"]["notice"];
+    let personal = notice["data"]["accounts"].as_array().unwrap().iter().find(|a| a["account"] == "Personal Claude").cloned();
+    assert_eq!(personal.map(|a| a["why"].clone()), Some(json!("out_of_usage")), "{n}");
+    assert!(notice["title"].as_str().unwrap().contains("Claude account Personal Claude is out of usage"), "{n}");
+    assert_eq!(l.session()["run_id"], on_work.as_str(), "nothing to move to: the chat stays");
+    nothing_raw(&l);
+}
+
 /// What the new account's harness was given for the moved chat's first turn (the start log: the
 /// whole text it received and the Overseer tools its thread was given).
 fn moved_start(l: &Lab, recording: &str) -> (String, Vec<String>) {

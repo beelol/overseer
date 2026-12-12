@@ -49,6 +49,12 @@ impl std::fmt::Display for ProtoError {
 
 impl std::error::Error for ProtoError {}
 
+/// A run the store no longer has: clients say it in their own words, never this message.
+pub fn unknown_run(id: &str) -> anyhow::Error {
+    let message = if id.is_empty() { "unknown run".to_string() } else { format!("unknown run {id}") };
+    ProtoError::new("unknown_run", message).into()
+}
+
 /// What every screen shows when Overseer's own database could not be read or written.
 pub const STORAGE_UNAVAILABLE: &str = "Unavailable";
 
@@ -1837,6 +1843,10 @@ pub fn dispatch(d: &Arc<Daemon>, method: &str, p: &Value) -> Result<Value> {
 fn dispatch_inner(d: &Arc<Daemon>, method: &str, p: &Value) -> Result<Value> {
     Ok(match method {
         "mods.list" => crate::mods::library::list_checked(d, p)?,
+        "mods.skills.list" => crate::mods::pieces::list(d, p)?,
+        "mods.skills.versions.get" => crate::mods::versions::rpc("get", p)?,
+        "mods.skills.versions.add" => crate::mods::versions::rpc("add", p)?,
+        "mods.skills.versions.remove" => crate::mods::versions::rpc("remove", p)?,
         "mods.preview" => crate::mods::library::preview(d, p)?,
         "mods.install" => crate::mods::library::install(d, p)?,
         "mods.remove" => crate::mods::library::remove(d, p)?,
@@ -2293,7 +2303,7 @@ fn dispatch_inner(d: &Arc<Daemon>, method: &str, p: &Value) -> Result<Value> {
                 if !matches!(field.as_str(), "repo" | "work_unit_id" | "allowed_profiles" | "min_tier"
                     | "required_tools" | "context_needed" | "requires_approvals" | "sandbox"
                     | "pinned_route" | "preferred_harness" | "task_class" | "execution_budget_ms"
-                    | "prompt" | "title" | "workspace_mode" | "target_ref" | "approval_policy") {
+                    | "prompt" | "title" | "workspace_mode" | "target_ref" | "approval_policy" | "permission_mode") {
                     return Err(anyhow!("unsupported automatic root launch field: {field}"));
                 }
             }
@@ -2331,14 +2341,18 @@ fn dispatch_inner(d: &Arc<Daemon>, method: &str, p: &Value) -> Result<Value> {
             };
             let repo = crate::git::toplevel(std::path::Path::new(s(p, "repo")?))?;
             let mut preview_request = p.clone();
-            for field in ["prompt", "title", "workspace_mode", "target_ref", "approval_policy"] {
+            for field in ["prompt", "title", "workspace_mode", "target_ref", "approval_policy", "permission_mode"] {
                 preview_request.as_object_mut().unwrap().remove(field);
             }
             preview_request["repo"] = json!(repo);
-            let request_hash = format!("{:x}", Sha256::digest(serde_json::to_vec(&json!({
+            // The mode the agent is kept in (read-only among them), as its harness takes it.
+            let permission_mode = p["permission_mode"].as_str().filter(|m| !m.is_empty());
+            let mut hashed = json!({
                 "repo":repo,"preview":preview_request,"prompt":prompt,"title":title,
                 "workspace_mode":mode,"target_ref":target_ref,"approval_policy":approval
-            }))?));
+            });
+            if let Some(named) = permission_mode { hashed["permission_mode"] = json!(named); }
+            let request_hash = format!("{:x}", Sha256::digest(serde_json::to_vec(&hashed)?));
             let gate = d.work_unit_gate(work_unit_id);
             let _guard = gate.lock().unwrap();
             if d.store.lock().unwrap().auto_root_intent(work_unit_id)?.is_some() {
@@ -2419,7 +2433,7 @@ fn dispatch_inner(d: &Arc<Daemon>, method: &str, p: &Value) -> Result<Value> {
             let auto_routing = route.harness == "codex-app";
             let sandbox = if work.min_sandbox == crate::auto_select::Sandbox::ReadOnly {
                 "read-only" } else { "workspace-write" };
-            let launch = json!({"generic":{"approval":approval,"sandbox":sandbox,
+            let mut launch = json!({"generic":{"approval":approval,"sandbox":sandbox,
                 "auto_selected":true,"expected_account_generation":generation,
                 "required_tools":work.required_tools,"execution_budget_ms":work.execution_budget_ms,
                 "auto_local_endpoint":if route.harness == "opencode" {
@@ -2428,6 +2442,9 @@ fn dispatch_inner(d: &Arc<Daemon>, method: &str, p: &Value) -> Result<Value> {
                 "auto_allowed_profiles":if auto_routing { Some(work.allowed_profiles.iter()
                     .cloned().collect::<Vec<_>>()) } else { None },
                 "auto_parent_budget_ms":crate::daemon::DEFAULT_AUTO_PARENT_BUDGET_MS}});
+            if let Some(named) = permission_mode {
+                crate::overseer::modes::keep_in_auto_launch(&route.harness, named, &mut launch["generic"])?;
+            }
             let admitted = match d.store.lock().unwrap().insert_auto_root_selected(work_unit_id,
                 &request_hash, &route.id, &route.pool_id, generation,
                 &workspace, &task, &run, &launch, &preview["trace"]) {
@@ -2692,11 +2709,11 @@ fn dispatch_inner(d: &Arc<Daemon>, method: &str, p: &Value) -> Result<Value> {
                 (None, None) => return Err(anyhow!(
                     "the first automatic dispatch from a manual agent requires an explicit reviewed account list")),
             };
-            // A worker Auto starts for this agent stays in the agent's groups, on usable accounts
-            // (AC-312, AC-322): chosen up front, so Auto never picks what the check would refuse.
+            // A worker Auto starts for this agent stays on accounts that are on (AC-312): chosen
+            // up front, so Auto never picks what the check would refuse.
             let allowed_profiles: BTreeSet<String> = {
                 let store = d.store.lock().unwrap();
-                allowed_profiles.into_iter().filter(|id| crate::account_groups::usable_for_task(&store.conn, &parent.task_id, id)).collect()
+                allowed_profiles.into_iter().filter(|id| crate::account_groups::usable_in(&store.conn, id, None)).collect()
             };
             let requirements = json!({"work_unit_id":work_unit_id,"parent_run_id":parent.id,
                 "profile_id":profile_id,"prompt":prompt,"title":title,"min_tier":min_tier,
@@ -3348,7 +3365,7 @@ fn dispatch_inner(d: &Arc<Daemon>, method: &str, p: &Value) -> Result<Value> {
             }
             // While the task's account group is off, the owner's message fails the task with
             // "Not allowed to use this account" (AC-314) once its running turn is over, unless another
-            // account in its allowed set that is on takes it.
+            // account that is on takes it.
             let current = d.run(run_id)?;
             if let Some(pid) = current.profile_id.as_deref() {
                 if let Err(e) = d.require_run_account_usable(run_id, pid) {
@@ -3828,6 +3845,7 @@ fn dispatch_inner(d: &Arc<Daemon>, method: &str, p: &Value) -> Result<Value> {
         "overseer.propose" => d.overseer_propose(&p["actions"], p["source"].as_str().unwrap_or("api"))?,
         "overseer.answer" => d.overseer_answer(s(p, "id")?, p["yes"].as_bool().unwrap_or(false), p["surface"].as_str().unwrap_or("vscode"), p["by"].as_str().unwrap_or("owner"))?,
         "overseer.level" => d.overseer_level(p["level"].as_str())?,
+        "overseer.chat_tools" => d.chat_tools(p["mode"].as_str())?,
         "overseer.auto_repos" => d.overseer_auto_repos(p.get("repos"))?,
         "permission.task_mode" => d.task_mode(p["mode"].as_str())?,
         "permission.run_mode" => d.run_mode(s(p, "run_id")?),
@@ -4093,5 +4111,7 @@ mod storage_error_tests {
         assert_eq!(shown_error(&anyhow::anyhow!("unknown run")), "unknown run");
         let typed = anyhow::Error::from(ProtoError::new("invalid_params", "bad"));
         assert_eq!(error_value(&typed), json!({"code": "invalid_params", "message": "bad"}));
+        assert_eq!(error_value(&unknown_run("r-1")), json!({"code": "unknown_run", "message": "unknown run r-1"}));
+        assert_eq!(error_value(&unknown_run(""))["message"], "unknown run");
     }
 }

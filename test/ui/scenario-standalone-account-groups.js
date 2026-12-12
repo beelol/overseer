@@ -42,11 +42,6 @@ const { Session, makeRepo, latestVsix, delay, repoRoot, ACCOUNT_ROWS } = require
     const until = async (what, probe, ms = 20000) => { const end = Date.now() + ms; let last; while (Date.now() < end) { last = await probe(); if (last) return last; await delay(250); } throw Error(`${what}: ${JSON.stringify(last)}`); };
     await showAccounts();
     await cdp.host.begin('overseer.refreshAccounts', []).catch(() => {});
-    // Adding Work asked the one question, "Should your tasks use all available groups?" (its own
-    // picture and checks are the layout scenario's). It is answered first, so it covers nothing here.
-    const home = await s.editorView(`document.body.dataset.gridOnly === '' && !!document.getElementById('groups-question')`, 60000);
-    await home.eval(`document.getElementById('groups-question-ok').click()`);
-    await home.waitFor(`!document.getElementById('groups-question')`, 10000, 'the question answered');
     // Give the Accounts view most of the side bar (it shares it with the agents list).
     const growAccounts = async () => {
       const sash = await cdp.evalWorkbench(`(() => {
@@ -95,7 +90,7 @@ const { Session, makeRepo, latestVsix, delay, repoRoot, ACCOUNT_ROWS } = require
 
     // Add an account from Work's Add account row (AC-309): it asks for a label, and lands in Work.
     await av.eval(`(() => { let group = ''; for (const r of document.querySelectorAll('#accounts .atree-row')) { const l = r.querySelector('.atree-label').textContent.trim(); if (r.getAttribute('aria-level') === '1') group = l; else if (group === 'Work' && r.getAttribute('aria-level') === '2' && l === 'Add account') { r.click(); return true; } } return false; })()`);
-    await cdp.pick('Add account: provider', 'OpenAI');
+    await cdp.pick('Add account', 'OpenAI');
     await cdp.input('Label for the', 'ChatGPT C');
     await delay(1200);
     await cdp.key('Escape');
@@ -103,7 +98,7 @@ const { Session, makeRepo, latestVsix, delay, repoRoot, ACCOUNT_ROWS } = require
     check("an account added from Work's Add account row is in Work", created && created.group_id === work, created);
     // From anywhere else it asks for its group, with Personal first (AC-309).
     await cdp.host.begin('overseer.addProfile', []).catch(() => {});
-    await cdp.pick('Add account: provider', 'OpenAI');
+    await cdp.pick('Add account', 'OpenAI');
     await cdp.input('Label for the', 'ChatGPT D');
     await cdp.pick('Add the account to which group?', 'Work');
     await delay(1200);

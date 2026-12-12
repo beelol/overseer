@@ -9,6 +9,8 @@ const AccountGroups = require('./account-groups');
 const { AccountsView } = require('./accounts-view');
 const { AgentSearch, FILTER_LABELS } = require('./agent-search');
 const { RowGuard } = require('./row-guard');
+const { changesState } = require('./state-events');
+const { OverseerAgentFollow, SETTING: FOLLOW_OVERSEER_AGENTS } = require('./overseer-agent-follow');
 const { OutputPanels } = require('./output-panel');
 const { Review } = require('./review');
 const { CommandCenter } = require('./command-center');
@@ -17,7 +19,7 @@ const { holdFocus } = require('./focus-hold');
 const { AgentHead } = require('./agent-head');
 const { NewTaskPanel } = require('./new-task');
 const { PullRequests } = require('./pull-request');
-const AntigravitySignIn = require('./antigravity-sign-in');
+const { SignInWindows } = require('./sign-in-window');
 const { Landing } = require('./landing');
 const { MergeDialog } = require('./merge-dialog');
 const { TaskLauncher, worktreeSetup } = require('./task-launcher');
@@ -90,6 +92,8 @@ async function activate(context) {
   context.subscriptions.push(log);
   require('./dev-reload').start(vscode, context, log);
   const say = msg => log.info(msg);
+  // What the window tells the owner: a card in an agent's chat, or its own line (notice-center.js).
+  const noticeCenter = require('./notice-center').center;
   const settings = vscode.workspace.getConfiguration('overseer');
   // Overseer is the standalone app only (AGENTS.md "Standalone only"): inside VS Code nothing starts.
   if (!isStandaloneApp(vscode.env.appName)) { say(`Overseer runs only in the Overseer app; nothing starts in ${vscode.env.appName}.`); return undefined; }
@@ -249,6 +253,11 @@ async function activate(context) {
   let ownerMovedAt = 0;
   const ownerMoved = at => { const now = Date.now(); const when = Number.isFinite(at) ? Math.min(at, now) : now; if (when > ownerMovedAt) ownerMovedAt = when; };
   context.subscriptions.push(vscode.window.onDidChangeTextEditorSelection(e => { if (e.kind === vscode.TextEditorSelectionChangeKind.Keyboard || e.kind === vscode.TextEditorSelectionChangeKind.Mouse) ownerMoved(); }));
+  // The eye in Overseer chat: one stored setting, the same in every window.
+  const overseerConfig = () => vscode.workspace.getConfiguration('overseer');
+  const overseerAgentFollow = new OverseerAgentFollow({
+    read: () => overseerConfig().get(FOLLOW_OVERSEER_AGENTS, false),
+    write: on => overseerConfig().update(FOLLOW_OVERSEER_AGENTS, on, vscode.ConfigurationTarget.Global) });
   const center = new CommandCenter(context, model, { ownerInput: at => ownerMoved(at), log: say, windowWidth, select: (runId, opts) => selectRun(runId, opts), selected: () => selectedRun, client, model, launcher, attention, rollup, pinned, setPinned, archived: archivedTasks, search, steering,
     // A card, a request's stage or a Needs-you item opens its agent, or its finished work (AC-226).
     openAgent: (runId, opts) => openAgent(runId, opts),
@@ -258,7 +267,8 @@ async function activate(context) {
     track: runId => arrangement.track(runId), untrack: () => arrangement.untrack(),
     gridEmpty: () => goHome(`The grid is empty: no agent is working or pinned.${rollupNote()} Start one here.`),
     // AC-257: from Overseer's conversation back to the agent it left.
-    backToAgent: runId => backToAgent(runId) });
+    backToAgent: runId => backToAgent(runId),
+    overseerAgentFollow: { on: () => overseerAgentFollow.on, set: on => overseerAgentFollow.set(on) } });
   const gridSurfaces = new (require('./agent-grid-surfaces').AgentGridSurfaces)(context, client, model, outputs, say);
   context.subscriptions.push(gridSurfaces);
   const agentGrid = new CommandCenter(context, model, { ...center.handlers, gridOnly: true, surfaces: gridSurfaces, onMode: undefined, gridEmpty: undefined,
@@ -274,6 +284,12 @@ async function activate(context) {
   review.head = head;
   // Optional conversation is a tab of this agent's Agent view, never Overseer's chat.
   review.chatChannel = (runId, post) => outputs.bindEmbedded(runId, post);
+  // An agent whose folder was deleted: its own chat in the Agent view, read-only.
+  review.chatInstead = (runId, panel) => {
+    let entry, closed = false;
+    outputs.attach(runId, panel, { folderDeleted: true }).then(value => { entry = value; if (closed) entry.dispose(); }, error => say('agent chat: ' + error.message));
+    return { dispose() { closed = true; entry?.dispose(); } };
+  };
   review.onOwnerInput = outputs.onOwnerInput = at => ownerMoved(at);
   review.chatState = runId => outputs.chatState(runId);
   review.rememberChat = (runId, state) => outputs.rememberChat(runId, state);
@@ -373,11 +389,11 @@ async function activate(context) {
     if (!id) return vscode.commands.executeCommand('overseer.newAgent');
     if (piece === 'agentChat') {
       if (standaloneWindows?.chatShows(id)) return standaloneWindows.request('focus', { role: 'agentchat' }).catch(() => showAgentChat(id));
-      if (!review.manager.panelFor(id)) await selectRun(id, { force: true });
+      if (!review.manager.panelFor(id)) await selectRun(id);
       return showAgentChat(id);
     }
     if (standaloneWindows?.agentViewShows(id)) return standaloneWindows.request('focus', { role: 'agentview' }).catch(error => say('Jump to: ' + error.message));
-    if (!review.manager.panelFor(id)) await selectRun(id, { force: true });
+    if (!review.manager.panelFor(id)) await selectRun(id);
     const found = review.manager.panelFor(id);
     if (found) found.panel.reveal(found.panel.viewColumn, false);
   };
@@ -404,6 +420,7 @@ async function activate(context) {
     notice: (runId, text) => { outputs.notice?.(runId, text); center.notice?.(runId, text); }, onMerged: runId => markReviewed(runId),
     // The agent's chat in view already says it and offers Clean up: no toast over its reply box.
     chatShows: runId => !!center.panel?.visible && center.mode === 'chat' && center.chatRun === runId });
+  noticeCenter.shows = runId => landing.deps.chatShows(runId) || [...(review.manager?.panels || [])].some(([session, panel]) => panel.visible && session.overseer?.runId === runId);
   model.landing = landing; pullRequests.landing = landing;
   landing.onDidChange(runId => { model.emitter.fire(); review.landingChanged?.(runId); });
   const newTaskPanel = new NewTaskPanel(context, client, model, { selectRun: (...a) => selectRun(...a), launcher });
@@ -477,10 +494,10 @@ async function activate(context) {
   });
   model.onDidChange(() => { autoArchive().catch(() => {}); });
   client.on('connected', () => { model.refresh(); updateStatus(); });
-  client.on('disconnected', () => { model.error = 'daemon connection lost; reconnecting'; model.emitter.fire(); updateStatus(); });
-  client.on('unreachable', message => { model.error = message; model.emitter.fire(); updateStatus(); vscode.window.showWarningMessage(`Overseer: ${message}`); });
-  client.on('refused', message => { model.error = message; model.emitter.fire(); updateStatus(); });
-  client.on('stopped', () => { model.error = 'agents and daemon stopped (Overseer: Start Daemon to restart)'; model.emitter.fire(); updateStatus(); });
+  client.on('disconnected', () => { model.error = 'Overseer is reconnecting to its agents.'; model.emitter.fire(); updateStatus(); });
+  client.on('unreachable', message => { say('unreachable: ' + message); model.error = 'This development window\'s Overseer is not running. Start it and this window reconnects.'; model.emitter.fire(); updateStatus(); });
+  client.on('refused', () => { model.error = 'Overseer did not connect: the copy it found is not the one this window uses. Its log says which.'; model.emitter.fire(); updateStatus(); });
+  client.on('stopped', () => { model.error = 'Overseer and its agents are stopped. Start it again to go on.'; model.emitter.fire(); updateStatus(); });
   // Accounts created, removed or signed out elsewhere (overseerd ctl, another window) show up here too.
   const accountUsage = new AccountUsage(client, model);
   let accountsTimer;
@@ -493,22 +510,21 @@ async function activate(context) {
   context.subscriptions.push(vscode.window.onDidChangeWindowState(w => { if (w.focused && Date.now() - accountsSeen > 30000) { accountsSeen = Date.now(); accountsSoon(); } }));
   // The window's Notices (notice-center.js): the daemon's events read into one list
   // that the agents' chats and Overseer's chat show as Notice cards.
-  require('./notice-center').center.attach({ client, model });
-  // Output and tool events do not change the daemon's state summary; streaming skips the refresh.
-  const STREAM_ONLY = new Set(['output', 'tool', 'tool_result']);
+  noticeCenter.attach({ client, model });
   // A permission or question is the agent's Notice card (and Needs you); away from Overseer the
   // daemon posts the Mac banner (AC-240). No VSCodium pop-up about an agent.
   client.on('event', event => {
-    if (!STREAM_ONLY.has(event.kind)) model.scheduleRefresh();
+    // What an agent streams is not in the state summary (state-events.js): no reload for it.
+    if (changesState(event)) model.scheduleRefresh();
     // A switch, a move or a setting changes what each account says (AC-313, AC-324).
-    if (event.kind === 'profile' || event.kind === 'usage' || event.kind === 'account_groups' || (event.kind === 'harness_install' && (event.payload?.installed || event.payload?.failed))) accountsSoon();
+    if (event.kind === 'profile' || event.kind === 'usage' || event.kind === 'account_groups' || (event.kind === 'harness_install' && !event.run_id)) accountsSoon();
   });
 
   const requireTrust = () => {
     if (!vscode.workspace.isTrusted) throw new Error('Overseer only launches or controls agents in a trusted workspace.');
   };
   const guard = fn => async (...args) => {
-    try { return await fn(...args); } catch (error) { vscode.window.showErrorMessage(`Overseer: ${Plain.plain(error.message, 300)}`); say('error: ' + (error.stack || error.message)); }
+    try { return await fn(...args); } catch (error) { noticeCenter.problem(typeof args[0] === 'string' ? args[0] : args[0]?.run?.id, '', error); say('error: ' + (error.stack || error.message)); }
   };
   // A row button (Archive, Stop, Pin and the rest) clicked after the Hierarchy's rows moved or went
   // away, with the pointer not moved since, does nothing: the second click of
@@ -524,7 +540,7 @@ async function activate(context) {
     arg?.worker?.overseer_run_id) || selectedRun;
   // Unfinished features stay hidden until their setting is on (AC-204); a command run anyway says so.
   const whenOn = (feature, fn) => async (...args) => {
-    if (!features.enabled(vscode, feature)) { vscode.window.showInformationMessage(features.offMessage(feature)); return undefined; }
+    if (!features.enabled(vscode, feature)) { noticeCenter.say(features.offMessage(feature)); return undefined; }
     return fn(...args);
   };
   async function swarmId(arg, statuses) {
@@ -533,7 +549,7 @@ async function activate(context) {
     await model.refresh(true);
     const choices = model.swarms.filter(run => statuses.includes(run.status))
       .map(run => ({ id: run.id, label: run.category, description: run.status }));
-    if (!choices.length) { vscode.window.showInformationMessage('No Swarm run is available for this action.'); return undefined; }
+    if (!choices.length) { noticeCenter.say('No Swarm run is available for this action.'); return undefined; }
     return (await vscode.window.showQuickPick(choices, { title: 'Choose a Swarm' }))?.id;
   }
 
@@ -561,7 +577,7 @@ async function activate(context) {
     if (work && !ACTIVE.has(run.status)) { await showWork(run.id); return; }
     if (fromConversation) {
       try {
-        await selectRun(run.id, { keepConversation: true, force: true }); await head.focus(run.id);
+        await selectRun(run.id);
         // The conversation's way back to the agent beside it.
         center.headAgent({ runId: run.id, title: agentTitle(run) });
       }
@@ -569,18 +585,17 @@ async function activate(context) {
       return;
     }
     await selectRun(run.id);
-    if (from === 'needs') { await showAgentChat(run.id); return; }
-    await head.focus(run.id);
+    if (from === 'needs') await showAgentChat(run.id);
   }
 
   /** The finished work: the review when the agent changed files, else its chat. */
-  async function showWork(runId, { keepConversation = true } = {}) {
+  async function showWork(runId, { automatic = false } = {}) {
     const run = model.run(runId);
     if (!run) return;
     let files = 0;
     try { files = (await client.request('workspace.changes', { workspace_id: run.workspace_id })).files || 0; } catch { /* removed worktree */ }
-    if (files) { selectedRun = runId; head.select(runId).catch(() => {}); await arrangement.openReview(runId); if (keepConversation) await head.focus(runId); else await showInCenter(runId); }
-    else await selectRun(runId, { keepConversation, force: keepConversation });
+    if (files) { selectedRun = runId; head.select(runId).catch(() => {}); await arrangement.openReview(runId); await head.focus(runId); }
+    else await selectRun(runId, { automatic });
   }
 
   // Overseer moves the owner around VS Code (AC-226): Look actions the daemon carried out and asks
@@ -592,9 +607,10 @@ async function activate(context) {
     const p = event.payload || {}, runId = event.run_id;
     if (!runId || !ownerIsHere()) return;
     say(`overseer: ${p.action} ${runId}`);
-    if (p.action === 'focus') { await selectRun(runId); await head.focus(runId); return; }
+    // The owner asked Overseer to show it. A newer click of the owner's still wins.
+    if (p.action === 'focus') { await selectRun(runId, { automatic: true }); return; }
     if (p.action === 'open_review') { selectedRun = runId; await arrangement.openReview(runId); await head.focus(runId); return; }
-    if (p.action === 'show_work') { await showWork(runId); return; }
+    if (p.action === 'show_work') { await showWork(runId, { automatic: true }); return; }
     if (p.action === 'open_file' && p.path) {
       if (await standaloneSlots.show(p.path, { from: 'diffs' }).catch(() => false)) return;
       // A path outside every agent's worktree: the File window.
@@ -638,29 +654,18 @@ async function activate(context) {
   const findFiles = new (require('./find-files').FindFiles)({ model, viewed: () => arrangement.runId || selectedRun, inView: codeInView, open: file => guard(openAgentFile)(file),
     beside: file => vscode.commands.executeCommand('overseer.files.openBeside', file) });
 
-  // When a request starts a single agent, the view slides aside and shows it working (AC-226),
-  // unless the owner turned "Show the agent I start" off.
-  async function startedByRequest(event) {
-    const p = event.payload || {};
-    if (!p.proposal || !event.run_id || !ownerIsHere()) return;
-    if (!vscode.workspace.getConfiguration('overseer').get('showStartedAgent', true)) return;
-    if (!center.panel || center.mode !== 'composer') return;
-    let starts = 0;
-    try { starts = ((await client.request('overseer.card', { id: p.proposal })).actions || []).filter(a => a.action === 'start').length; } catch { return; }
-    if (starts !== 1) return;
-    for (let i = 0; i < 20 && !model.run(event.run_id); i++) { await model.refresh(); if (!model.run(event.run_id)) await new Promise(r => setTimeout(r, 150)); }
-    if (!model.run(event.run_id)) return;
-    await selectRun(event.run_id);
-  }
-  // A move to or from a local model is one thread: the agent selected when its
-  // work moves stays selected as the run that has it now, whose chat holds the whole thread.
+  // An agent whose work moves to a successor (another account, a local model) is still that
+  // agent: the one shown when it moves stays shown as the run that has it now, eye on or off.
   client.on('event', event => {
     const p = event?.payload || {};
-    if (event?.kind !== 'handoff' || p.one_thread !== true || event.run_id !== p.predecessor || selectedRun !== p.predecessor) return;
+    if (event?.kind !== 'handoff' || !p.successor || event.run_id !== p.predecessor || selectedRun !== p.predecessor) return;
+    // A local move is one thread whenever it is read; any other successor only as it happens.
+    if (p.one_thread !== true && !overseerAgentFollow.isNew(event)) return;
     (async () => {
       for (let i = 0; i < 20 && !model.run(p.successor); i++) { await model.refresh(); if (!model.run(p.successor)) await new Promise(r => setTimeout(r, 150)); }
-      if (model.run(p.successor) && selectedRun === p.predecessor) await selectRun(p.successor, { reveal: false, focusHead: false });
-    })().catch(e => say('one thread: ' + e.message));
+      // Decided in its turn of the queue: an Agent the owner picked meanwhile stays.
+      await queueViewChange(() => model.run(p.successor) && selectedRun === p.predecessor ? selectRunNow(p.successor, { reveal: false, focusHead: false }) : undefined);
+    })().catch(e => say('successor: ' + e.message));
   });
   // Look actions act only on events newer than the app's start, never on the replayed log.
   const lookActions = new (require('./look-actions').LookActions)();
@@ -668,20 +673,27 @@ async function activate(context) {
   client.on('event', event => {
     if (event?.kind !== 'overseer_action') return;
     if (lookActions.wanted(event)) lookAction(event).catch(e => say('overseer look: ' + e.message));
-    if (event.payload?.action === 'start') startedByRequest(event).catch(e => say('overseer start: ' + e.message));
   });
+  // "Follow Overseer's agents" on: the Agent view shows the agent Overseer last started or sent a
+  // turn to. The keyboard stays where it is.
+  async function showOverseerAgent(runId) {
+    for (let i = 0; i < 20 && !model.run(runId); i++) { await model.refresh(); if (!model.run(runId)) await new Promise(r => setTimeout(r, 150)); }
+    if (model.run(runId)) await selectRun(runId, { automatic: true, focusHead: false });
+  }
+  client.on('replayed', replayed => overseerAgentFollow.started(replayed?.cursor));
+  client.on('event', event => {
+    const runId = overseerAgentFollow.actedOn(event);
+    if (runId && overseerAgentFollow.on && ownerIsHere()) showOverseerAgent(runId).catch(e => say('follow Overseer\'s agents: ' + e.message));
+  });
+  context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(e => {
+    if (e.affectsConfiguration(`overseer.${FOLLOW_OVERSEER_AGENTS}`)) center.followOverseerAgents(overseerAgentFollow.on);
+  }));
   // A repository added to Overseer's projects, by any caller (repo_added) or by Overseer chat (its
   // add_repo action): the composer's repository list offers it now. The Hierarchy's folder comes
   // with the model's refresh on every event.
   client.on('event', event => {
-    if (event?.kind === 'repo_added' || (event?.kind === 'overseer_action' && event.payload?.action === 'add_repo')) center.pushComposerData().catch(e => say('repo added: ' + e.message));
+    if (event?.kind === 'repo_added' || (event?.kind === 'overseer_action' && event.payload?.action === 'add_repo')) center.pushComposerData({ changed: true }).catch(e => say('repo added: ' + e.message));
   });
-
-  /** The Overseer view shows the agent's chat; in the workspace it keeps Overseer's conversation (AC-250). */
-  async function showInCenter(runId) {
-    // (Telling the view which agent is selected would switch it to that agent's chat.)
-    await center.select(runId);
-  }
 
   let viewRequests = 0; // Each requested view change; a newer one ends an earlier one's focus hold (AC-79).
   /** Keep asynchronous view changes in the order the owner requested them. */
@@ -694,44 +706,51 @@ async function activate(context) {
     return next;
   }
 
-  /** Selects an Agent view without rebinding the orchestration conversation. */
+  let agentRequests = 0; // Each Agent the owner asked to see: only the newest is shown.
+  /**
+   * Shows an Agent in the Agent view; Overseer chat stays as it is. The newest request wins: an
+   * older one still waiting its turn is skipped. The queue waits until the view is on screen; the
+   * promise returned waits until it has loaded.
+   */
   function selectRun(runId, options = {}) {
-    return queueViewChange(() => selectRunNow(runId, options));
+    const request = options.automatic ? agentRequests : ++agentRequests;
+    let view;
+    const shown = queueViewChange(async () => {
+      if (request === agentRequests) view = await selectRunNow(runId, options);
+    });
+    return shown.then(() => view?.loaded);
   }
 
-  async function selectRunNow(runId, { follow, reveal = true, keepConversation = true, force, workView = 'chat', focusHead = true } = {}) {
+  async function selectRunNow(runId, { follow, reveal = true, force = true, workView = 'chat', focusHead = true } = {}) {
     const picked = model.run(runId) || (await model.refresh(), model.run(runId));
-    if (!picked) return;
+    if (!picked) { await arrangement.gone(runId); return undefined; }
     selectedRun = runId;
-    if (keepConversation) head.remember(runId, workView);
+    head.remember(runId, workView);
     // Opening an agent at its end opens its review when it has changes (Gate K): it is reviewed (AC-254).
     // Opening one of its child agents is not: the parent stays in To review until it is opened itself.
     if (!picked.parent_run_id && !ACTIVE.has(picked.status)) markReviewed(picked.id);
     context.workspaceState.update('overseer.selectedRun', runId);
     // The head knows the selected agent's worktree (AC-233).
     head.select(runId).catch(error => say('head: ' + error.message));
-    await arrangement.show(runId, { follow, force: force ?? keepConversation, direct: !keepConversation });
-    say(`selected ${runId} (${arrangement.current}${keepConversation ? ', beside the conversation' : ''})`);
-    // Opened from Overseer's conversation, the conversation keeps its tab (AC-257).
-    if (!keepConversation) await showInCenter(runId); // Explicit direct launch/chat mode only.
-    else {
-      // Work selection never changes an explicit direct primary's actor, draft or scroll.
-      center.headAgent({ runId: picked.id, title: agentTitle(picked) });
-      if (focusHead) await head.focus(runId);
-    }
+    const view = await arrangement.show(runId, { follow, force });
+    say(`selected ${runId} (${arrangement.current})`);
+    center.headAgent({ runId: picked.id, title: agentTitle(picked) });
+    if (focusHead) await head.focus(runId);
     if (reveal) revealInTree(runId);
     model.emitter.fire();
+    return view;
   }
 
   // AC-257: Overseer's conversation and the agent's head are one action apart. Going to the
   // conversation leaves the agent's review as it is (open beside, in Follow or Diffs only);
-  // going back focuses the head again and, when the Overseer tab showed the agent's chat, that chat.
-  let leftAgent; // { runId, chat }: the agent the owner left for the conversation
+  // going back focuses the head again.
+  let leftAgent; // The agent the owner left for the conversation.
   async function backToOverseer() {
     const run = (head.runId && model.run(head.runId)) || (selectedRun && model.run(selectedRun));
-    if (run) leftAgent = { runId: run.id, chat: center.mode === 'chat' && center.chatRun && center.chatRun === run.id };
-    if (arrangement.defaultWorkspace) await arrangement.workspaceLayout({ preserveFocus: false });
-    await center.open({ column: center.panel?.viewColumn || vscode.ViewColumn.One });
+    if (run) leftAgent = run.id;
+    // Its own slot, whatever the Agent view shows: closed, it opens again beside it.
+    if (!center.panel && arrangement.defaultWorkspace) await arrangement.chatOnly();
+    else await center.open({ column: center.panel?.viewColumn || vscode.ViewColumn.One });
     if (center.aside) center.setAside(false);
     center.setMode('composer');
     await center.focus('composer');
@@ -739,18 +758,12 @@ async function activate(context) {
     say(`back to Overseer's conversation${run ? ` (from ${run.id})` : ''}`);
   }
   async function backToAgent(runId) {
-    const id = runId || leftAgent?.runId || head.runId || selectedRun;
+    const id = runId || leftAgent || head.runId || selectedRun;
     const run = id && model.run(id);
-    if (!run) { vscode.window.showInformationMessage('No agent to go back to: open one from the side bar or the conversation.'); return; }
-    // In the Overseer window the right panel is the agent's chat again (AC-264).
-    const chat = leftAgent?.runId === run.id && leftAgent.chat;
+    if (!run) { noticeCenter.say('No agent to go back to: open one from the list or the conversation.'); return; }
     leftAgent = undefined;
-    if (chat) { selectedRun = run.id; await center.select(run.id); }
     // Its head is still open: straight back there. Closed meanwhile: opened again where it was left.
-    if (!(await head.focus(run.id))) {
-      await selectRun(run.id, { keepConversation: !chat, force: true });
-      await head.focus(run.id);
-    }
+    if (!(await head.focus(run.id))) await selectRun(run.id);
     say(`back to the agent ${run.id}`);
   }
   // AC-252: the zero-friction loop. Follow an agent (its review in Follow, beside the conversation),
@@ -764,9 +777,9 @@ async function activate(context) {
   }
   async function followAgent(runId) {
     const run = runId && (model.run(runId) || (await model.refresh(), model.run(runId)));
-    if (!run) { vscode.window.showInformationMessage('No agent to follow: open one first (⌥⌘A).'); return; }
+    if (!run) { noticeCenter.say('No agent to follow: open one first (⌥⌘A).'); return; }
     head.remember(run.id, 'follow');
-    await selectRun(run.id, { keepConversation: true, force: true, workView: 'follow' });
+    await selectRun(run.id, { workView: 'follow' });
     await head.follow(run.id);
     say(`following ${run.id}`);
   }
@@ -938,7 +951,7 @@ async function activate(context) {
       const compatible = (model.accounts || []).filter(a => (a.harnesses || []).includes(harness));
       const statuses = compatible.map(a => model.profileStatus.get(a.id));
       const pPick = await vscode.window.showQuickPick(compatible.map((a, i) => ({ label: a.name, description: `${statuses[i]?.logged_in ? 'signed in' : 'not signed in'}${a.account?.email ? ' · ' + a.account.short : statuses[i]?.identity?.plan ? ' · ' + statuses[i].identity.plan : ''} · ${a.kind === 'follows-app' ? 'follows the desktop app (can change)' : 'fixed account'}`, detail: statuses[i]?.detail, p: model.profile(a.id) || { id: a.id, name: a.name }, ok: statuses[i]?.logged_in })),
-        { title: `New agent: account for ${hPick.label} (only compatible accounts; account login only, no API keys)` });
+        { title: `New agent: account for ${hPick.label}` });
       if (!pPick) return;
       if (!pPick.ok) {
         const choice = await vscode.window.showWarningMessage(`${pPick.p.name} is not signed in.`, 'Sign In', 'Launch anyway');
@@ -983,66 +996,19 @@ async function activate(context) {
     const created = await client.request('task.create', { repo, harness, profile_id: profileId, workspace_mode: mode.mode, target_ref: targetRef, model: model_ || undefined,
       prompt, title, program, args, approval_policy: approvalPolicy, unsaved: unsaved.map(d => path.relative(repo, d.uri.fsPath)),
       ...(mode.mode === 'current' ? {} : worktreeSetup(repo)) });
-    if (created.launch_error) vscode.window.showErrorMessage(`Overseer could not launch ${harness}: ${created.launch_error}`);
+    if (created.launch_error) { say(`launch ${created.run?.id}: ${created.launch_error}`); noticeCenter.problem(created.run?.id, `${Plain.harness(harness)} did not start`, created.launch_error); }
     else await launcher.saveDefaults({ modeByRepo: WorkspaceChoice.remember(launcher.defaults().modeByRepo, repo, mode.mode) });
     await model.refresh();
-    // A direct launch explicitly chooses the primary agent chat; inspection of managed agents does not.
-    await selectRun(created.run.id, { follow: vscode.workspace.getConfiguration('overseer').get('followNewRuns', true), keepConversation: false, force: undefined });
+    await selectRun(created.run.id, { follow: vscode.workspace.getConfiguration('overseer').get('followNewRuns', true) });
   }
 
+  // Each account's sign-in is a window of its own (sign-in-window.js); the main window's pieces stay as they are.
+  let signInWindows;
   async function signIn(profileId) {
     requireTrust();
-    const profile = model.profile(profileId);
-    let device = false;
-    if (profile?.harness === 'codex') {
-      const how = await vscode.window.showQuickPick([
-        { label: '$(globe) Sign in with ChatGPT in the browser', detail: 'Opens the ChatGPT sign-in page on this Mac.', device: false },
-        { label: '$(device-mobile) Sign in with a device code', detail: 'Shows a code to enter on another browser or device (needs device-code sign-in enabled in ChatGPT security settings).', device: true },
-      ], { title: `Sign in ${profile.name}` });
-      if (!how) return;
-      device = how.device;
-    }
-    const cmd = await client.request('profile.login_command', { id: profileId, device });
-    // OpenCode runs local models only: it has no sign-in.
-    if (cmd.sign_in === false) { vscode.window.showInformationMessage(cmd.why || 'This agent needs no sign-in.'); return; }
-    // Signed in already, a new sign-in would replace this account's.
-    if (profile?.harness === 'antigravity') {
-      const now = await client.request('profile.status', { id: profileId });
-      if (now.logged_in === true && !now.deferred) {
-        await refreshAccounts();
-        const choice = await vscode.window.showInformationMessage(`${cmd.profile.name} is already signed in.`, 'Switch Account');
-        if (choice !== 'Switch Account') return;
-      }
-      await signInAntigravity(cmd);
-      return;
-    }
-    const terminal = vscode.window.createTerminal({ name: `Sign in: ${cmd.profile.name}`, shellPath: cmd.program, shellArgs: cmd.args, env: cmd.env });
-    terminal.show();
-    const done = vscode.window.onDidCloseTerminal(async t => {
-      if (t !== terminal) return;
-      done.dispose();
-      launcher.modelDiscovery.cache.delete(profileId); // the models are the signed-in account's
-      await refreshAccounts();
-    });
-    context.subscriptions.push(done);
-  }
-
-  async function signInAntigravity(cmd) {
-    const name = cmd.profile.name;
-    const askCode = async ended => {
-      const gone = new vscode.CancellationTokenSource(); // agy stopped waiting: so does the box
-      ended.then(() => gone.cancel());
-      return vscode.window.showInputBox({ title: `Sign in ${name}`, prompt: 'Sign in on the Google page that opened, then paste the code it shows.',
-        placeHolder: 'Code from Google', password: true, ignoreFocusOut: true }, gone.token);
-    };
-
-    const outcome = await AntigravitySignIn.signIn(cmd, { askCode });
-    if (outcome === 'cancelled') return;
-
-    launcher.modelDiscovery.cache.delete(cmd.profile.id); // the models are the signed-in account's
-    await refreshAccounts();
-    if (outcome === 'signed-in') vscode.window.showInformationMessage(`Signed in to ${name}.`);
-    else vscode.window.showWarningMessage(`${name} was not signed in. Sign in again for a new code.`);
+    signInWindows ||= new SignInWindows({ context, client, model, windows: standaloneWindows, accounts, log: say, refreshAccounts,
+      refreshStatus: refreshAccountStatus, forgetModels: id => launcher.modelDiscovery.cache.delete(id) });
+    await signInWindows.open(profileId);
   }
 
   /**
@@ -1066,11 +1032,12 @@ async function activate(context) {
     if (ok !== 'Stop Agents and Daemon') return;
     client.stopped = true;
     let result;
-    try { result = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Stopping Overseer agents…' }, () => client.request('daemon.stop_all')); }
+    noticeCenter.say('Stopping the agents…');
+    try { result = await client.request('daemon.stop_all'); }
     catch (error) { client.stopped = false; throw error; }
     say('stop_all: ' + JSON.stringify(result));
     const left = result.remaining?.length ? ` ${result.remaining.length} could not be stopped; check Activity Monitor.` : '';
-    vscode.window.showInformationMessage(`Overseer stopped ${result.stopped.length} agent${result.stopped.length === 1 ? '' : 's'} and its daemon.${left}`);
+    noticeCenter.say(`Overseer stopped ${result.stopped.length} agent${result.stopped.length === 1 ? '' : 's'} and itself.${left}`);
   }
 
   /** On reopening the window: say which agents kept running while it was closed (once per notice). */
@@ -1080,10 +1047,8 @@ async function activate(context) {
     if (!notice || notice.seq <= seen) return;
     await context.globalState.update('overseer.noticeSeen', notice.seq);
     const active = model.activeRuns().filter(r => !r.parent_run_id);
-    const names = (notice.payload?.runs || []).map(r => `${r.harness}: ${r.title}`).join('; ');
-    const choice = await vscode.window.showInformationMessage(`Overseer agents kept running while this window was closed: ${names}. ${active.length} still active.`, 'Show Agents', ...(active.length ? ['Stop Agents and Daemon'] : []));
-    if (choice === 'Show Agents') await vscode.commands.executeCommand('overseer.agents.focus');
-    else if (choice) await stopAll();
+    const names = (notice.payload?.runs || []).map(r => r.title).join('; ');
+    noticeCenter.say(`Agents kept working while this window was closed: ${names}. ${active.length} still working.`);
   }
 
   /** Archives finished tasks older than overseer.history.autoArchiveDays (AC-63); never deletes anything. */
@@ -1117,7 +1082,7 @@ async function activate(context) {
       const dirty = [...(d.staged || []), ...(d.unstaged || []), ...(d.untracked || []), ...(d.conflicted || [])].length;
       plans.push({ task: t, ws, dirty });
     }
-    if (!plans.length) { vscode.window.showInformationMessage('No archived worktrees to clean up.', { modal: true }); return; }
+    if (!plans.length) { noticeCenter.say('No archived worktrees to clean up.'); return; }
     const clean = plans.filter(p => !p.dirty), dirty = plans.filter(p => p.dirty);
     const detail = `Branches are kept, so committed work stays in Git.\n\n${clean.length ? `Clean (${clean.length}):\n${clean.slice(0, 15).map(p => '• ' + p.task.title).join('\n')}` : ''}${dirty.length ? `\n\nWith uncommitted work (${dirty.length}), kept unless you choose to discard it:\n${dirty.slice(0, 15).map(p => `• ${p.task.title} (${p.dirty} file${p.dirty === 1 ? '' : 's'})`).join('\n')}` : ''}`;
     const actions = [...(clean.length ? [`Remove ${clean.length} Clean`] : []), ...(dirty.length ? ['Remove All, Discarding Uncommitted Work'] : [])];
@@ -1150,8 +1115,8 @@ async function activate(context) {
       try {
         const result = await require('./update-action').invoke(action.token);
         if (result.status === 'rolled_back') return vscode.commands.executeCommand('workbench.action.reloadWindow');
-        vscode.window.showInformationMessage(result.status === 'deferred' ? 'Overseer is busy. Try Roll back again when agents are idle.' : 'This update was already rolled back.');
-      } catch (error) { vscode.window.showWarningMessage('Could not roll back Overseer: ' + error.message); }
+        noticeCenter.say(result.status === 'deferred' ? 'Overseer is busy. Try Roll back again when agents are idle.' : 'This update was already rolled back.');
+      } catch (error) { say('rollback: ' + error.message); noticeCenter.say(Plain.failure(error, 'Overseer was not rolled back. Try again.'), { error: true }); }
       return undefined;
     }
     if (action.kind === 'workspace') return vscode.commands.executeCommand('overseer.openWorkspace');
@@ -1165,8 +1130,8 @@ async function activate(context) {
     }
     const runId = action.run;
     await model.refresh();
-    if (!model.run(runId)) { vscode.window.showInformationMessage('That agent is no longer in Overseer.'); return undefined; }
-    await selectRun(runId); center.focus('chat');
+    if (!model.run(runId)) { noticeCenter.say(Plain.FAILURES.unknown_run); return undefined; }
+    await selectRun(runId);
     return runId;
   }
 
@@ -1209,7 +1174,7 @@ async function activate(context) {
   async function pickAgent(arg, { title, fits = () => true, none }) {
     const target = commandTarget(arg, { runs: model.state.runs, onScreen: onScreen(), fits, selected: selectedRun && (model.rootRun(model.run(selectedRun) || {}) || {}).id });
     if (target.id) return target.id;
-    if (!target.choose.length) { vscode.window.showInformationMessage(none); return undefined; }
+    if (!target.choose.length) { noticeCenter.say(none); return undefined; }
     const pick = await vscode.window.showQuickPick(target.choose.map(r => ({ label: `$(${{ waiting_for_user: 'bell-dot', running: 'sync', starting: 'sync', queued: 'clock', completed: 'check', failed: 'error', interrupted: 'circle-slash' }[r.status] || 'circle'}) ${agentTitle(r)}`,
       description: [repoName(r), r.status.replace(/_/g, ' ')].filter(Boolean).join(' · '), id: r.id })), { title, placeHolder: 'No agent is on screen: pick one', matchOnDescription: true });
     return pick?.id;
@@ -1224,7 +1189,7 @@ async function activate(context) {
   async function accountArg(arg, title, fits) {
     if (arg?.profile) return arg.profile;
     const choices = model.state.profiles.filter(fits);
-    if (!choices.length) { vscode.window.showInformationMessage('No account fits this action.'); return undefined; }
+    if (!choices.length) { noticeCenter.say('No account fits this action.'); return undefined; }
     return (await vscode.window.showQuickPick(choices.map(p => ({ label: accountName(p), p })), { title }))?.p;
   }
 
@@ -1242,19 +1207,28 @@ async function activate(context) {
     await refreshAccounts();
   }
 
+  /** One account's own sign-in status, shown on its row as soon as it is read. Whether it is signed in. */
+  async function refreshAccountStatus(profileId) {
+    try {
+      const before = model.profileStatus.get(profileId), now = await client.request('profile.status', { id: profileId });
+      // Models read while the account was signed out (none) are read again once it is signed in.
+      if (now.logged_in === true && before && before.logged_in !== true) launcher.modelDiscovery.cache.delete(profileId);
+      model.profileStatus.set(profileId, now);
+      accounts.refresh();
+      return now.logged_in === true;
+    } catch (e) { say(e.message); return false; }
+  }
+
   async function refreshAccounts() {
     await model.refresh();
     try { const list = await client.request('account.list'); model.accounts = list.accounts.map(a => ({ ...a, name: accountName(a) })); model.providers = list.providers; } catch (e) { say('account.list: ' + e.message); }
-    await Promise.all(model.state.profiles.map(async p => {
-      try {
-        const before = model.profileStatus.get(p.id), now = await client.request('profile.status', { id: p.id });
-        // Models read while the account was signed out (none) are read again once it is signed in.
-        if (now.logged_in === true && before && before.logged_in !== true) launcher.modelDiscovery.cache.delete(p.id);
-        model.profileStatus.set(p.id, now);
-      } catch (e) { say(e.message); }
-      await accountUsage.refresh(p, { active: model.state.runs.some(r => r.profile_id === p.id && ACTIVE.has(r.status)) });
-    }));
+    // The list shows at once; each account's row follows its own status, not the slowest one's.
     accounts.refresh();
+    await Promise.all(model.state.profiles.map(async p => {
+      await refreshAccountStatus(p.id);
+      await accountUsage.refresh(p, { active: model.state.runs.some(r => r.profile_id === p.id && ACTIVE.has(r.status)) });
+      accounts.refresh();
+    }));
     model.emitter.fire();
     launcher.discoverNewCatalogs(() => model.emitter.fire()); // an added account's model names reach open views
   }
@@ -1270,9 +1244,8 @@ async function activate(context) {
       await openHarnessSession({ client, model, folders: (vscode.workspace.workspaceFolders || []).map(f => f.uri.fsPath),
         pick: (items, options) => vscode.window.showQuickPick(items, options),
         chooseFolder: async () => (await vscode.window.showOpenDialog({ canSelectFolders: true, canSelectFiles: false, title: 'Folder whose Claude Code and Codex sessions to list' }))?.[0]?.fsPath,
-        info: text => vscode.window.showInformationMessage(text),
-        // The session goes on in its own chat, as a new agent's does (not the chat shown before).
-        selectRun: runId => selectRun(runId, { keepConversation: false }) });
+        info: text => noticeCenter.say(text),
+        selectRun: runId => selectRun(runId) });
     })),
     vscode.commands.registerCommand('overseer.refresh', guard(async () => { await model.refresh(true); })),
     vscode.commands.registerCommand('overseer.filterSwarmJobs', guard(whenOn('swarm', rowButton(async () => {
@@ -1316,10 +1289,10 @@ async function activate(context) {
         confirm: async (readback, text) => (await vscode.window.showInformationMessage(readback.summary,
           { modal: true, detail: text }, 'Start swarm')) === 'Start swarm'
       });
-      if (result.status === 'started') vscode.window.showInformationMessage(`${category} swarm started: ${result.run.start?.summary || ''}`);
-      else if (result.status === 'blocked') vscode.window.showWarningMessage(`The ${category} swarm cannot start: ${result.reason}.`);
-      else if (result.status === 'needs_account_selection') vscode.window.showWarningMessage('Choose at least one account for this category.');
-      else if (result.status === 'readback_changed') vscode.window.showWarningMessage('The accounts or limits changed twice while confirming; nothing was started.');
+      if (result.status === 'started') noticeCenter.say(`${category} swarm started: ${result.run.start?.summary || ''}`);
+      else if (result.status === 'blocked') noticeCenter.say(`The ${category} swarm cannot start: ${Plain.plain(result.reason, 300)}.`, { error: true });
+      else if (result.status === 'needs_account_selection') noticeCenter.say('Choose at least one account for this category.', { error: true });
+      else if (result.status === 'readback_changed') noticeCenter.say('The accounts or limits changed twice while confirming, so nothing was started.', { error: true });
     }))),
     vscode.commands.registerCommand('overseer.pauseSwarm', guard(whenOn('swarm', async arg => {
       requireTrust(); const id = await swarmId(arg, ['planning', 'running']);
@@ -1349,7 +1322,7 @@ async function activate(context) {
         return picked?.map(p => p.id);
       });
       if (result.status !== 'cancelled') {
-        vscode.window.showInformationMessage(result.allowed_targets.length
+        noticeCenter.say(result.allowed_targets.length
           ? 'Swarm accounts updated for new workers. Running agents keep their current account.'
           : 'No accounts selected: new workers are blocked. Running agents keep their current account.');
       }
@@ -1364,7 +1337,7 @@ async function activate(context) {
       ], { title: 'Extend Swarm deadline', placeHolder: 'Choose how much time to add' });
       if (!choice) return;
       const result = await swarmControls.extendDeadline(id, choice.additionalMs);
-      vscode.window.showInformationMessage(`Swarm deadline extended until ${new Date(result.deadline_at_ms).toLocaleString()}. Account allocation is unchanged.`);
+      noticeCenter.say(`Swarm deadline extended until ${new Date(result.deadline_at_ms).toLocaleString()}. Account allocation is unchanged.`);
     }))),
     vscode.commands.registerCommand('overseer.selectRun', guard(runId => selectRun(runId))),
     vscode.commands.registerCommand('overseer.followSwarmMember', guard(rowButton(arg => followAgent(runArg(arg))))),
@@ -1405,7 +1378,7 @@ async function activate(context) {
       const run = model.run(await pickAgent(arg, { title: 'Clean up which agent\'s worktree?', fits: r => hasWorktree(r) && !ACTIVE.has(r.status), none: 'No finished agent has a worktree to clean up.' }));
       if (!run) return;
       const plan = await client.request('workspace.cleanup_plan', { workspace_id: run.workspace_id });
-      if (!plan.removable) { vscode.window.showInformationMessage(`Not removing: ${plan.reason}.`); return; }
+      if (!plan.removable) { noticeCenter.problem(run.id, 'The worktree was not removed', plan.reason); return; }
       const d = plan.dirty || {};
       const files = [...(d.staged || []).map(f => 'staged ' + f.path), ...(d.unstaged || []).map(f => 'unstaged ' + f.path), ...(d.untracked || []).map(f => 'untracked ' + f), ...(d.conflicted || []).map(f => 'conflicted ' + f)];
       const detail = `${plan.workspace.path}\nBranch ${plan.workspace.branch} is kept.\n${files.length ? 'Uncommitted work that will be LOST:\n' + files.slice(0, 30).join('\n') : 'No uncommitted work.'}`;
@@ -1419,11 +1392,13 @@ async function activate(context) {
       // New Task's "Add account…" names its agent's provider (AC-309).
       let provider = arg?.provider || (arg?.providerId && (model.providers || []).find(p => p.id === arg.providerId));
       if (!provider) {
-        const pick = await vscode.window.showQuickPick((model.providers || []).map(p => ({ label: p.label, description: p.available ? (p.harnesses || []).join(', ') : 'unavailable', detail: p.available ? `Sign-in: ${p.sign_in}` : p.why, p })), { title: 'Add account: provider (account login only; no API keys)' });
+        const rows = AccountGroups.addAccountRows(model.providers);
+        const pick = await vscode.window.showQuickPick(rows, { title: 'Add account', matchOnDescription: true });
         if (!pick) return;
-        provider = pick.p;
+        provider = pick.provider;
       }
-      if (!provider.available || provider.id === 'devin') { vscode.window.showInformationMessage(`${provider.label} is not available: ${provider.why || 'no account login'}`); return; }
+      // A tool that is not installed has no account to add: its row says so.
+      if (!provider.available) return;
       // A sign-in on this computer that was removed can be added back, beside a new account.
       if (provider.computer_sign_in_removed) {
         const which = await vscode.window.showQuickPick([
@@ -1441,7 +1416,7 @@ async function activate(context) {
       if (!group) return;
       const created = await client.request('account.create', { provider: provider.id, name, group_id: group });
       await refreshAccounts();
-      if (provider.id === 'local') { vscode.window.showInformationMessage(`Created ${name}. OpenCode uses local providers; configure them in its folder: ${created.account.home}`); return; }
+      if (provider.id === 'local') { noticeCenter.say(`Created ${name}. OpenCode uses local providers; configure them in its folder: ${created.account.home}`); return; }
       const choice = await vscode.window.showInformationMessage(`Created ${created.account.name}. Sign in now?`, 'Sign In');
       if (choice) await signIn(created.account.id);
     })),
@@ -1493,7 +1468,7 @@ async function activate(context) {
         await voicePack.open();
       } else if (choice.action === 'toggle') {
         const result = await client.request('audio.set', { enabled: !audio.enabled });
-        vscode.window.showInformationMessage(`Overseer Audio Mode ${result.enabled ? 'on' : 'off'}.`);
+        noticeCenter.say(`Overseer Audio Mode ${result.enabled ? 'on' : 'off'}.`);
       } else if (choice.action === 'voice') {
         const voices = await client.request('audio.voices');
         const chosen = await vscode.window.showQuickPick([
@@ -1510,7 +1485,7 @@ async function activate(context) {
     vscode.commands.registerCommand('overseer.testNotification', guard(async () => {
       const { delivered_via: via } = await client.request('daemon.test_notice');
       const native = /^overseer-notifier \(ok\)/.test(via);
-      vscode.window.showInformationMessage(native ? 'Sent a test notification from Overseer. If no banner appeared, allow Overseer in System Settings → Notifications.'
+      noticeCenter.say(native ? 'Sent a test notification from Overseer. If no banner appeared, allow Overseer in System Settings → Notifications.'
         : `Sent a test notification, but not as Overseer: ${via}. Allow Overseer in System Settings → Notifications to get Overseer-branded banners.`);
       return via;
     })),
@@ -1538,7 +1513,7 @@ async function activate(context) {
       // A failed gather must not proceed to rearrange main or clear presentation intent.
       // A stray editor in a fixed slot goes first: the layout below is
       // then the app's own, never "the owner's editors" kept beside it.
-      if (standaloneSlots) { const left = await standaloneSlots.clear('reset'); if (left.length) vscode.window.showWarningMessage(`${left.map(t => t.label).join(', ')} ${left.length === 1 ? 'has' : 'have'} unsaved edits, so ${left.length === 1 ? 'it stays' : 'they stay'} open. Save or revert, then reset again.`); }
+      if (standaloneSlots) { const left = await standaloneSlots.clear('reset'); if (left.length) noticeCenter.say(`${left.map(t => t.label).join(', ')} ${left.length === 1 ? 'has' : 'have'} unsaved edits, so ${left.length === 1 ? 'it stays' : 'they stay'} open. Save or revert, then reset again.`, { error: true }); }
       if (standaloneWindows) await standaloneWindows.enqueue(() => standaloneWindows.reset(), { propagate: true });
       else if (arrangement.popped && !(await arrangement.popIn())) throw new Error('The Agent review could not return safely. Its window stays open.');
       await overseerWindow.showDefault({ reset: true });
@@ -1550,14 +1525,14 @@ async function activate(context) {
       // following the selected Agent (the same button; VS Code keeps its floating review below).
       if (standaloneWindows) return standaloneWindows.invoke('popOutAgentView', [(typeof arg === 'string' && arg) || arg?.run?.id || arrangement.runId || focusedAgent()]);
       const id = (typeof arg === 'string' && arg) || arg?.run?.id || focusedAgent();
-      if (!id) { vscode.window.showInformationMessage('No agent to follow yet: start one first.'); return; }
+      if (!id) { noticeCenter.say('No agent to follow yet: start one first.'); return; }
       selectedRun = (model.rootRun(model.run(id)) || model.run(id)).id;
       if (await arrangement.popOut(selectedRun, { follow: ACTIVE.has(model.run(selectedRun)?.status) || undefined })) return;
       // VS Code could not float the review: said once, with the version (AC-251).
       const told = context.globalState.get('overseer.popOutUnavailable');
       if (told === vscode.version) return;
       await context.globalState.update('overseer.popOutUnavailable', vscode.version);
-      vscode.window.showInformationMessage(`VS Code ${vscode.version} could not move the review into its own window. Drag the review's tab out of the window, or use View: Move Editor into New Window.`);
+      noticeCenter.say('The review could not move into its own window. Drag its tab out of the window instead.', { error: true });
     })),
     vscode.commands.registerCommand('overseer.returnReview', guard(() => standaloneWindows.invoke('returnAgent'))),
     // New Agent starts one directly (AC-236): home's box takes the task for a new agent this time.
@@ -1702,7 +1677,7 @@ async function activate(context) {
     // The standalone app has no Output panel: the same log's file opens in a window of its own.
     vscode.commands.registerCommand('overseer.showLog', guard(async () => {
       const file = require('./standalone-only').channelLogFile(context.logUri?.fsPath);
-      if (!file) { vscode.window.showWarningMessage('Overseer has not written its log yet. Try again in a moment.'); return; }
+      if (!file) { noticeCenter.say('Overseer has not written its log yet. Try again in a moment.'); return; }
       await fileWindow.show(vscode.Uri.file(file), { end: true });
     })),
     vscode.commands.registerCommand('overseer.restartDaemonConnection', guard(() => client.reconnect())),
@@ -1711,8 +1686,13 @@ async function activate(context) {
 
   // Mac notifications outside VS Code (AC-240): this window's focus and the chosen kinds.
   new Notices(context, client, { say });
-  // A pinned agent tool that could not be installed: one alert with a Retry (AC-346).
-  new (require('./harness-alerts').HarnessAlerts)(client, { say });
+  // A tool that could not be installed says so on its Accounts row; Try again there asks once more.
+  context.subscriptions.push(vscode.commands.registerCommand('overseer.retryToolInstall', async node => {
+    const harness = node?.profile?.harness;
+    if (!harness) return;
+    try { await require('./harness-alerts').retry(client, harness); } catch (error) { say('harness.install: ' + error.message); }
+    accountsSoon();
+  }));
 
   // Phone access (Gate N): its own status bar item, the Devices view and pairing.
   const phoneAccess = new PhoneAccess(context, client, { say, guard, requireTrust, standalone: sharedStandalone, looking: { model, center, outputs, review, selected: () => selectedRun } });
@@ -1735,7 +1715,7 @@ async function activate(context) {
     const remembered = context.workspaceState.get('overseer.selectedRun');
     // Reopen where the user left off (AC-80) when VS Code did not restore the Overseer editor itself.
     if (remembered && model.run(remembered) && context.workspaceState.get('overseer.editorOpen', false)) {
-      setTimeout(() => { if (require('./layout').shouldReopenAgent({ centerActive: center.active, workspaceActive: overseerWindow.active, groups: vscode.window.tabGroups.all })) selectRun(remembered).catch(error => say('reopen: ' + error.message)); }, 2500);
+      setTimeout(() => { if (require('./layout').shouldReopenAgent({ centerActive: center.active, workspaceActive: overseerWindow.active, groups: vscode.window.tabGroups.all })) selectRun(remembered, { automatic: true }).catch(error => say('reopen: ' + error.message)); }, 2500);
     }
     if (remembered && model.run(remembered)) {
       selectedRun = remembered;
@@ -1747,7 +1727,7 @@ async function activate(context) {
   } catch (error) {
     say('daemon start failed: ' + error.message);
     // A pinned dev window says it once ('unreachable') and keeps waiting for its instance.
-    if (pin && !client.refusal) { updateStatus(); client.reconnectLater(); } else vscode.window.showErrorMessage(`Overseer could not start its daemon: ${Plain.plain(error.message, 300)}`);
+    if (pin && !client.refusal) { updateStatus(); client.reconnectLater(); } else { model.error = 'Overseer could not start. Its log says why.'; model.emitter.fire(); updateStatus(); }
   }
   if (process.env.OVERSEER_UPDATE_READY_FILE) {
     const file = path.resolve(process.env.OVERSEER_UPDATE_READY_FILE);

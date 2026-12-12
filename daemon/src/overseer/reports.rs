@@ -30,8 +30,8 @@ const SWEEP_EVERY_MS: i64 = 10_000;
 /// A turn's last words reach the conversation through the event loop just after its run ends.
 const SETTLE_MS: i64 = 2500;
 /// After a turn that could not start, the next try.
-const RETRY_MS: i64 = 3000;
-static RETRY_AFTER: std::sync::Mutex<i64> = std::sync::Mutex::new(0);
+pub(super) const RETRY_MS: i64 = 3000;
+pub(super) static RETRY_AFTER: std::sync::Mutex<i64> = std::sync::Mutex::new(0);
 const SINCE: &str = "overseer.reports_since_ms";
 /// What one report's facts take of the prompt, at most.
 const FINAL_CHARS: usize = 600;
@@ -84,6 +84,9 @@ pub fn plain_lines(facts: &[Value]) -> String {
         s.push_str(&format!(" {}", f["next"].as_str().unwrap_or("Nothing needed.")));
         s
     };
+    let line = |f: &Value| -> String {
+        if f["lookup"].is_object() { super::lookups::plain_line(f) } else { line(f) }
+    };
     match facts.len() {
         1 => line(&facts[0]),
         n => format!("{n} agents ended:\n{}", facts.iter().map(|f| format!("- {}", line(f))).collect::<Vec<_>>().join("\n")),
@@ -127,11 +130,13 @@ impl Daemon {
         }
         let now = crate::daemon::now();
         let ended = run.ended_ms.unwrap_or(now);
-        let due = ended + self.grace_ms();
-        let watched = self.watched(run_id);
+        // A lookup's report answers the owner's question: due at once, watched or not, no check-in.
+        let lookup = self.lookup_question(run_id).is_some();
+        let due = if lookup { ended } else { ended + self.grace_ms() };
+        let watched = !lookup && self.watched(run_id);
         // Whether its report's turn also checks the finished work (AC-238), as the cadence said
         // when it ended: check-ins off still tells the owner, without a check-in.
-        let checked = status == "completed" && self.cadence_of(run_id) != super::checkin::Cadence::Off;
+        let checked = !lookup && status == "completed" && self.cadence_of(run_id) != super::checkin::Cadence::Off;
         let store = self.store.lock().unwrap();
         // A cadence check-in queued by the same turn's end waits for this report's turn and rides
         // it (run_due_check_ins holds it back): one turn, one message, for one end.
@@ -203,7 +208,12 @@ impl Daemon {
             "failed" => "Needs you: retry it or continue it on another account.",
             _ => "Nothing needed unless you want it resumed.",
         };
-        json!({"agent": run_id, "title": run.title, "status": status, "outcome": outcome(status), "final": final_message, "changed": changed, "tests": tests, "why": why, "next": next})
+        let mut facts = json!({"agent": run_id, "title": run.title, "status": status, "outcome": outcome(status), "final": final_message, "changed": changed, "tests": tests, "why": why, "next": next});
+        let lookup = self.lookup_facts(run_id);
+        if lookup.is_object() {
+            facts["lookup"] = lookup;
+        }
+        facts
     }
 
     /// The daemon writes the reports itself, as Overseer, in one message.
@@ -225,6 +235,7 @@ impl Daemon {
         let store = self.store.lock().unwrap();
         for (run, ended, _) in rows {
             store.conn.execute("UPDATE owed_reports SET state='delivered', settled_ms=?3, how=?4, message_id=?5 WHERE run_id=?1 AND ended_ms=?2 AND state IN ('owed','turn')", rusqlite::params![run, ended, now, how, message])?;
+            super::lookups::answered(&store.conn, run)?;
         }
         Ok(())
     }
@@ -267,6 +278,11 @@ impl Daemon {
             return Ok(());
         }
 
+        // A job whose action failed takes the tick first (jobs.rs): Overseer acts again.
+        if self.follow_through_jobs(&session, busy, parked)? {
+            return Ok(());
+        }
+
         // What is due, oldest first; one message (and one turn) takes a batch.
         let due: Vec<(String, i64, String, i64)> = self.reports_in("owed")?.into_iter().filter(|r| r.3 <= now).map(|r| (r.0, r.1, r.2, r.3)).take(BATCH_MAX).collect();
         if due.is_empty() {
@@ -275,7 +291,7 @@ impl Daemon {
         // The owner is looking at it now: they see it end, no message.
         let mut rows = Vec::new();
         for (run, ended, status, due_ms) in due {
-            if self.watched(&run) {
+            if self.watched(&run) && self.lookup_question(&run).is_none() {
                 self.store.lock().unwrap().conn.execute("UPDATE owed_reports SET state='quiet', settled_ms=?3, how='watched' WHERE run_id=?1 AND ended_ms=?2", rusqlite::params![run, ended, now])?;
             } else {
                 rows.push((run, ended, status, due_ms));
@@ -349,7 +365,10 @@ impl Daemon {
         };
         let harness = session["harness"].as_str().unwrap_or("claude").to_string();
         let turn_ms = crate::daemon::now();
-        match self.overseer_turn_with_cause(&session, &prompt, &harness, session["model"].as_str(), "check_in") {
+        // A turn that only answers lookups is the owner's question coming back, not a check-in.
+        let only_lookups = plain_rows.iter().all(|(run, _, _)| self.lookup_question(run).is_some());
+        let cause = if only_lookups { "lookup" } else { "check_in" };
+        match self.overseer_turn_with_cause(&session, &prompt, &harness, session["model"].as_str(), cause) {
             Ok(_) => {
                 let store = self.store.lock().unwrap();
                 for (run, ended, _) in &plain_rows {

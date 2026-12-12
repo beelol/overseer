@@ -129,7 +129,7 @@
     return u && u.reported && (u.windows || []).length ? 'Usage outdated' : 'Usage not reported';
   };
 
-  /** Popup menu anchored to an element. items: {label, icon?, logo?, hint?, checked?, danger?, disabled?, run()} | 'sep' | {head}. */
+  /** Popup menu anchored to an element. items: {label, icon?, logo?, hint?, wrap? (hint on its own line, whole), checked?, danger?, disabled?, run()} | 'sep' | {head}. */
   let openMenu;
   ui.closeMenu = () => { if (openMenu) { openMenu.el.remove(); openMenu.anchor?.setAttribute('aria-expanded', 'false'); const a = openMenu.returnFocus || openMenu.anchor; openMenu = undefined; a?.focus?.(); } };
   // returnFocus: where keyboard focus goes after the menu closes (default: its button).
@@ -143,7 +143,7 @@
       for (const it of items) {
         if (it === 'sep') { parent.append(ui.el('div', 'menu-sep')); continue; }
         if (it.head) { parent.append(ui.el('div', 'menu-head', it.head)); continue; }
-        const b = ui.el('button', 'menu-item' + (it.danger ? ' danger' : '') + (it.indent ? ' menu-indent' : ''));
+        const b = ui.el('button', 'menu-item' + (it.danger ? ' danger' : '') + (it.indent ? ' menu-indent' : '') + (it.wrap ? ' menu-wrap' : ''));
         b.type = 'button'; b.setAttribute('role', it.checked === undefined ? 'menuitem' : it.keep ? 'menuitemcheckbox' : 'menuitemradio');
         if (it.checked !== undefined) b.setAttribute('aria-checked', String(!!it.checked));
         if (it.id) b.id = it.id;

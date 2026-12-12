@@ -46,4 +46,5 @@ export const PROVIDER_NAME: Readonly<Record<string, string>> = {
   openai: 'ChatGPT',
   anthropic: 'Claude',
   local: 'OpenCode',
+  antigravity: 'Antigravity',
 };

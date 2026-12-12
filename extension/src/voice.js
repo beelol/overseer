@@ -159,7 +159,7 @@ class Voice {
   async toast(m) {
     if (m.cancel) {
       const pick = await vscode.window.showInformationMessage(m.text, 'Cancel');
-      if (pick === 'Cancel') await this.client.request('voice.cancel', { id: m.request }).catch(e => vscode.window.showWarningMessage(`Overseer: ${require('../media/plain-words.js').plain(e.message, 300)}`));
+      if (pick === 'Cancel') await this.client.request('voice.cancel', { id: m.request }).catch(e => require('./notice-center').center.say(require('../media/plain-words.js').failure(e, 'That was not cancelled in time.'), { error: true }));
     } else {
       vscode.window.showInformationMessage(m.text);
     }

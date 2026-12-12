@@ -8,6 +8,7 @@ import type {
   PendingPermissionScope,
   PendingRequest,
 } from '@/protocol';
+import { text } from '@/model';
 import { useSession, useSessionValue } from '@/session';
 import { Button, makeStyles, Txt } from '@/ui';
 
@@ -32,16 +33,6 @@ const useStyles = makeStyles((t) => ({
     padding: t.space[3],
   },
 }));
-const states: Record<string, string> = {
-  pending: 'Needs your answer',
-  claimed: 'Answer being checked',
-  answered_awaiting_native: 'Answer sent; waiting for the agent',
-  uncertain: 'Delivery uncertain',
-  native_resolved: 'Resolved by the agent',
-  cancelled: 'Cancelled',
-  process_ended: 'Agent process ended',
-  process_unknown: 'Agent process status unknown',
-};
 const OMIT = Symbol('omitted');
 type Drafts = Record<string, unknown>;
 const pathKey = (path: string[]) => JSON.stringify(path);
@@ -378,6 +369,8 @@ function Card({
     !locked;
   const prefix = `agent.native.${p.key}`,
     input = p.input;
+  // A settled request is its one line: nothing left to choose (as the desktop card).
+  const settled = text.settledWords(p) !== '';
   const put = (key: string, value: unknown) => {
     advanceAttempt();
     setDraft((before) => ({ ...before, [key]: value }));
@@ -490,9 +483,11 @@ function Card({
   };
   return (
     <View testID={prefix} style={styles.card} accessibilityRole="alert">
-      <Txt kind="strong">{`${p.agent?.harness ?? 'Agent'} · ${p.family} request`}</Txt>
+      <Txt kind="strong">{`${text.TEXT.harness[p.agent?.harness ?? ''] ?? p.agent?.harness ?? 'Agent'} ${text.requestAsks(p)}`}</Txt>
       <Txt testID={`${prefix}.status`} kind="small" accessibilityLiveRegion="polite">
-        {status ?? states[p.lifecycle] ?? 'Unavailable request'}
+        {status ??
+          (text.settledWords(p) || text.REQUEST_WAITING[p.lifecycle]) ??
+          'Unavailable request'}
       </Txt>
       {p.capability ? (
         <Txt kind="small">
@@ -503,12 +498,12 @@ function Card({
       {p.reason_code !== 'ready' ? (
         <Txt kind="small">{p.reason_code.replaceAll('_', ' ')}</Txt>
       ) : null}
-      {p.default_to_no ? (
+      {p.default_to_no && !settled ? (
         <Txt kind="small">No answer is selected by default. Choose explicitly.</Txt>
       ) : null}
       <Scope scope={p.requested_scope} />
-      {scope !== 'full' ? <Txt kind="small">This phone may only watch.</Txt> : null}
-      {!online ? <Txt kind="small">Reconnect before answering.</Txt> : null}
+      {scope !== 'full' && !settled ? <Txt kind="small">This phone may only watch.</Txt> : null}
+      {!online && !settled ? <Txt kind="small">Reconnect before answering.</Txt> : null}
       {p.lifecycle === 'pending' && !locked && input
         ? input.fields.map((f) => (
             <Field
@@ -525,7 +520,7 @@ function Card({
             />
           ))
         : null}
-      {p.choices?.map((c) => (
+      {(settled ? [] : (p.choices ?? [])).map((c) => (
         <View key={c.key}>
           <Button
             testID={`${prefix}.choice.${c.key}`}

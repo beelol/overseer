@@ -16,8 +16,9 @@
 //! - **Deterministic repair.** Before each launch the binary is checked against its receipt (its
 //!   metadata, else its SHA-256). A missing or changed binary, or one that cannot be executed,
 //!   is reinstalled from the kept, verified tarball and the launch tried once more. A launch
-//!   waits for an install rather than failing. A failed install is tried again after fixed
-//!   delays (5 s, 30 s, 2 min); after the last one the owner gets one alert with a Retry.
+//!   waits for an install rather than failing.
+//! - **A failed install** is final: one attempt per daemon start, then the tool is `failed` with
+//!   a typed reason (`FailureReason`) until the owner's Try again. A start on it is refused.
 //! - **Vendor archives.** A tool its maker ships only as a release archive (Antigravity's `agy`:
 //!   no npm package) is pinned by its archive URL on the maker's own host and the archive's
 //!   sha512. The daemon downloads it, checks the digest, keeps it for repairs, and takes out only
@@ -28,6 +29,7 @@
 use crate::daemon::{now, Daemon};
 use crate::mods::build::{self as pbuild, Locked, Package};
 use crate::paths;
+use crate::server::ProtoError;
 use anyhow::{anyhow, bail, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -50,8 +52,6 @@ pub const LOCKS: &[(&str, &str, &str)] = &[
     ("opencode", "darwin-arm64", include_str!("../harness-pins/opencode-darwin-arm64.pnpm-lock.yaml")),
     ("opencode", "darwin-x64", include_str!("../harness-pins/opencode-darwin-x64.pnpm-lock.yaml")),
 ];
-/// Fixed delays before the second, third and fourth attempt of a failed install.
-const BACKOFF_MS: &[u64] = &[5_000, 30_000, 120_000];
 const INSTALL_DEADLINE: Duration = Duration::from_secs(20 * 60);
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
@@ -362,14 +362,70 @@ pub fn installed(tool: &str) -> Option<PathBuf> {
 
 // ------------------------------------------------------------------ state
 
+/// Why a tool could not be installed, as every surface names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FailureReason {
+    /// The pinned download is not there (HTTP 404 or 410).
+    NotFound,
+    /// The download's host could not be reached, or answered another error.
+    Network,
+    /// What was downloaded is not what the pin names.
+    ChecksumMismatch,
+    /// The binary reports another version than the pin.
+    WrongVersion,
+    /// This daemon may not download (a dev or test daemon).
+    DownloadsOff,
+    Other,
+}
+
+impl FailureReason {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::NotFound => "not_found",
+            Self::Network => "network",
+            Self::ChecksumMismatch => "checksum_mismatch",
+            Self::WrongVersion => "wrong_version",
+            Self::DownloadsOff => "downloads_off",
+            Self::Other => "other",
+        }
+    }
+
+    fn parse(text: &str) -> Self {
+        [Self::NotFound, Self::Network, Self::ChecksumMismatch, Self::WrongVersion, Self::DownloadsOff]
+            .into_iter().find(|r| r.as_str() == text).unwrap_or(Self::Other)
+    }
+}
+
+const INSTALL_FAILED: &str = "tool_install_failed";
+/// The code of a start refused because its tool's install failed.
+pub const NOT_INSTALLED: &str = "tool_not_installed";
+
+/// An install failure that names its own reason.
+fn failure(reason: FailureReason, message: impl Into<String>) -> anyhow::Error {
+    ProtoError::new(INSTALL_FAILED, message).with_data(json!({"reason": reason.as_str()})).into()
+}
+
+/// The typed reason of an install's error: its own, else by the download's typed error.
+fn reason_of(error: &anyhow::Error) -> FailureReason {
+    let Some(typed) = error.downcast_ref::<ProtoError>() else { return FailureReason::Other };
+    match typed.code {
+        INSTALL_FAILED => FailureReason::parse(typed.data["reason"].as_str().unwrap_or_default()),
+        "source_unavailable" => match typed.data["http_status"].as_u64() {
+            Some(404 | 410) => FailureReason::NotFound,
+            _ => FailureReason::Network,
+        },
+        "mod_changed" => FailureReason::ChecksumMismatch,
+        _ => FailureReason::Other,
+    }
+}
+
 #[derive(Default, Clone)]
 struct ToolState {
     installing: bool,
-    /// The last attempt's failure, and how many attempts in a row failed.
+    /// The last attempt failed: final until the owner's Try again or the next daemon start.
+    failed: Option<FailureReason>,
+    /// The failure's own text, for the log and `ctl`; no screen shows it.
     error: Option<String>,
-    failures: usize,
-    /// After the bounded attempts: waits for the owner's Retry (one alert).
-    gave_up: bool,
 }
 
 struct Shared {
@@ -400,7 +456,7 @@ pub fn wanted(tool: &str) {
     if overridden(tool) || installed(tool).is_some() {
         return;
     }
-    let start = with_state(tool, |s| { let go = !s.installing && !s.gave_up; if go { s.installing = true; } go });
+    let start = with_state(tool, |s| { let go = !s.installing && s.failed.is_none(); if go { s.installing = true; } go });
     if start && !enqueue(tool) {
         with_state(tool, |s| s.installing = false);
     }
@@ -416,10 +472,11 @@ pub fn status(tool: &str) -> Value {
     let ready = installed(tool);
     // A tool an override stands in for (OVERSEER_<TOOL>_PATH: a dev or test daemon's fixture) is
     // never installed by this daemon, so it is neither missing nor installing.
-    let state_word = if ready.is_some() { "installed" } else if overridden(tool) { "overridden" } else if s.gave_up { "failed" } else if s.installing { "installing" } else { "missing" };
+    let state_word = if ready.is_some() { "installed" } else if overridden(tool) { "overridden" } else if s.failed.is_some() { "failed" } else if s.installing { "installing" } else { "missing" };
+    let reason = s.failed.filter(|_| state_word == "failed").map(FailureReason::as_str);
     json!({
         "tool": tool, "name": t.name, "version": t.version, "reports": t.reports, "state": state_word,
-        "program": ready, "error": s.error, "attempts_failed": s.failures,
+        "reason": reason, "program": ready, "error": s.error,
         "source": {"package": p.package, "package_version": p.package_version, "integrity": p.integrity, "url": p.url},
     })
 }
@@ -429,11 +486,11 @@ pub fn status(tool: &str) -> Value {
 /// Whether this daemon may fetch from the registry now; the reason when not.
 fn may_download() -> Result<()> {
     if cfg!(test) {
-        bail!("unit tests never download");
+        return Err(failure(FailureReason::DownloadsOff, "unit tests never download"));
     }
     let fixture = crate::test_hooks::var_os("OVERSEER_TEST_GITHUB_BASE").is_some() && crate::test_hooks::var_os("OVERSEER_TEST_URL_BASE").is_some();
     if paths::separate_instance() && !fixture && std::env::var("OVERSEER_HARNESS_DOWNLOADS").ok().as_deref() != Some("1") {
-        bail!("a dev or test daemon does not download agent tools (OVERSEER_HARNESS_DOWNLOADS=1 allows it)");
+        return Err(failure(FailureReason::DownloadsOff, "a dev or test daemon does not download agent tools (OVERSEER_HARNESS_DOWNLOADS=1 allows it)"));
     }
     Ok(())
 }
@@ -519,7 +576,7 @@ pub fn install(tool: &str, force: bool) -> Result<PathBuf> {
         }
         let reported = reported_version(&binary)?;
         if !names_version(&reported, &t.version, false) {
-            bail!("the installed binary says {reported:?}, not version {}", t.version);
+            return Err(failure(FailureReason::WrongVersion, format!("the installed binary says {reported:?}, not version {}", t.version)));
         }
         mark("check");
         let receipt = Receipt {
@@ -587,7 +644,7 @@ fn install_archive(tool: &str, t: &Tool, p: &Platform, final_dir: &Path) -> Resu
             may_download()?;
             let b = crate::mods::sources::download(url)?;
             if sha512_integrity(&b) != p.integrity {
-                bail!("{url} does not have the pinned sha512; refused");
+                return Err(failure(FailureReason::ChecksumMismatch, format!("{url} does not have the pinned sha512; refused")));
             }
             paths::ensure_private_dir(&root().join("downloads"))?;
             let part = kept.with_extension(format!("part-{}", uuid::Uuid::new_v4().simple()));
@@ -613,7 +670,7 @@ fn install_archive(tool: &str, t: &Tool, p: &Platform, final_dir: &Path) -> Resu
         mark("unpack");
         let reported = reported_version(&binary)?;
         if !names_version(&reported, &t.version, true) {
-            bail!("the installed binary says {reported:?}, not version {}", t.version);
+            return Err(failure(FailureReason::WrongVersion, format!("the installed binary says {reported:?}, not version {}", t.version)));
         }
         mark("check");
         let receipt = Receipt {
@@ -671,37 +728,16 @@ fn emit(d: &Daemon, payload: Value) {
     let _ = d.emit(None, None, "harness_install", "daemon", "exact", payload);
 }
 
-fn backoff() -> Vec<u64> {
-    test_env("OVERSEER_TEST_HARNESS_BACKOFF_MS").map(|v| v.split(',').filter_map(|n| n.trim().parse().ok()).collect()).unwrap_or_else(|| BACKOFF_MS.to_vec())
-}
-
-/// One tool, installed (or repaired) with the bounded, fixed retries.
+/// One tool, installed (or repaired) in one attempt: a failure is final until the owner's Try again.
 fn run_one(d: &Daemon, tool: &str, force: bool) {
     if overridden(tool) || pin(tool).is_err() {
         with_state(tool, |s| s.installing = false);
         return;
     }
     let name = pin(tool).map(|(t, _)| format!("{} {}", t.name, t.version)).unwrap_or_default();
-    with_state(tool, |s| { s.installing = true; s.gave_up = false; });
+    with_state(tool, |s| { s.installing = true; s.failed = None; s.error = None; });
     emit(d, json!({"tool": tool, "installing": true, "name": name}));
-    let delays = backoff();
-    let mut attempt = 0usize;
-    let result = loop {
-        match install(tool, force && attempt == 0) {
-            Ok(p) => break Ok(p),
-            Err(e) => {
-                let message = crate::redact::redact(&e.to_string());
-                crate::log(&format!("harnesses: {name} attempt {} failed: {message}", attempt + 1));
-                with_state(tool, |s| { s.error = Some(message.clone()); s.failures = attempt + 1; });
-                if attempt >= delays.len() {
-                    break Err(message);
-                }
-                std::thread::sleep(Duration::from_millis(delays[attempt]));
-                attempt += 1;
-            }
-        }
-    };
-    match result {
+    match install(tool, force) {
         Ok(program) => {
             with_state(tool, |s| *s = ToolState::default());
             crate::log(&format!("harnesses: {name} installed at {}", program.display()));
@@ -711,10 +747,36 @@ fn run_one(d: &Daemon, tool: &str, force: bool) {
                 crate::log(&format!("harnesses: removed {tool} {}", removed.join(", ")));
             }
         }
-        Err(message) => {
-            with_state(tool, |s| { s.installing = false; s.gave_up = true; });
-            emit(d, json!({"tool": tool, "failed": message, "name": name}));
+        Err(error) => {
+            let reason = reason_of(&error);
+            let message = crate::redact::redact(&error.to_string());
+            crate::log(&format!("harnesses: {name} could not be installed ({}): {message}", reason.as_str()));
+            with_state(tool, |s| { s.installing = false; s.failed = Some(reason); s.error = Some(message); });
+            emit(d, json!({"tool": tool, "failed": reason.as_str(), "name": name}));
         }
+    }
+}
+
+/// The reason `tool`'s install failed, while that failure stands.
+fn failed(tool: &str) -> Option<FailureReason> {
+    shared().tools.lock().unwrap_or_else(|e| e.into_inner()).get(tool).and_then(|s| s.failed)
+}
+
+/// The typed refusal of a start on a tool whose install failed.
+fn not_installed(tool: &str, t: &Tool, reason: FailureReason) -> anyhow::Error {
+    ProtoError::new(NOT_INSTALLED, format!("{} could not be installed. Try again from its row in Accounts.", t.name))
+        .with_data(json!({"tool": tool, "name": t.name, "version": t.version, "state": "failed", "reason": reason.as_str()})).into()
+}
+
+/// Refuses a start on `harness` while its tool's install stands failed.
+pub fn refuse_failed(harness: &str) -> Result<()> {
+    let Some(tool) = pinned(harness) else { return Ok(()) };
+    if installed(tool).is_some() {
+        return Ok(());
+    }
+    match (failed(tool), pin(tool)) {
+        (Some(reason), Ok((t, _))) => Err(not_installed(tool, t, reason)),
+        _ => Ok(()),
     }
 }
 
@@ -724,7 +786,7 @@ fn request_of(text: String) -> (String, bool) {
 
 /// Starts the worker: every pinned tool not installed yet, one at a time, Overseer's pnpm first
 /// (the first install brings it); later requests (a launch, a repair, a Retry) come through the
-/// queue.
+/// queue. Each tool gets one attempt per start.
 pub fn start(d: Arc<Daemon>) {
     let (tx, rx) = std::sync::mpsc::channel::<String>();
     *shared().queue.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
@@ -789,7 +851,10 @@ pub fn ready(tool: &str, repair: bool, timeout: Duration) -> Result<PathBuf> {
         }
     }
     let (t, _) = pin(tool)?;
-    let busy = with_state(tool, |s| { let busy = s.installing; s.gave_up = false; s.installing = true; busy });
+    if let Some(reason) = failed(tool).filter(|_| !repair) {
+        return Err(not_installed(tool, t, reason));
+    }
+    let busy = with_state(tool, |s| { let busy = s.installing; s.failed = None; s.installing = true; busy });
     if (!busy || repair) && !enqueue(&if repair { format!("repair:{tool}") } else { tool.to_string() }) {
         with_state(tool, |s| s.installing = false);
         bail!("{} {} is not installed and the install worker is not running", t.name, t.version);
@@ -803,7 +868,7 @@ pub fn ready(tool: &str, repair: bool, timeout: Duration) -> Result<PathBuf> {
             if let Some(p) = installed(tool) {
                 return Ok(p);
             }
-            bail!("{} {} needs installing: {}", t.name, t.version, s.error.unwrap_or_else(|| "it could not be installed".into()));
+            return Err(not_installed(tool, t, s.failed.unwrap_or(FailureReason::Other)));
         }
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
@@ -827,13 +892,13 @@ pub fn handles(method: &str) -> bool {
 pub fn dispatch(_d: &Arc<Daemon>, method: &str, p: &Value) -> Result<Value> {
     Ok(match method {
         "harness.pins" => json!({"platform": platform_key(), "root": root(), "tools": TOOLS.iter().map(|t| status(t)).collect::<Vec<_>>()}),
-        // The owner's Retry: the bounded attempts start again.
+        // The owner's Try again: one more attempt.
         "harness.install" => {
             let harness = p["harness"].as_str().or(p["tool"].as_str()).unwrap_or_default();
             let tool = tool_for(harness).or_else(|| TOOLS.iter().copied().find(|t| *t == harness)).ok_or_else(|| anyhow!("{harness:?} has no pinned tool"))?;
             pin(tool)?;
             if installed(tool).is_none() {
-                let busy = with_state(tool, |s| { let busy = s.installing; if !busy { s.gave_up = false; s.failures = 0; s.error = None; s.installing = true; } busy });
+                let busy = with_state(tool, |s| { let busy = s.installing; if !busy { s.failed = None; s.error = None; s.installing = true; } busy });
                 if !busy && !enqueue(tool) {
                     with_state(tool, |s| s.installing = false);
                     bail!("the install worker is not running");
@@ -964,5 +1029,35 @@ mod tests {
     #[test]
     fn unit_tests_never_download() {
         assert!(may_download().unwrap_err().to_string().contains("never download"));
+    }
+
+    #[test]
+    fn an_install_error_has_a_typed_reason() {
+        let answered = |status: u16| -> anyhow::Error {
+            ProtoError::new("source_unavailable", format!("https://example.invalid/a.tar.gz answered {status}")).with_data(json!({"http_status": status})).into()
+        };
+        assert_eq!(reason_of(&answered(404)), FailureReason::NotFound);
+        assert_eq!(reason_of(&answered(410)), FailureReason::NotFound);
+        assert_eq!(reason_of(&answered(503)), FailureReason::Network);
+        assert_eq!(reason_of(&crate::mods::sources::unavailable("build", answered(404))), FailureReason::NotFound, "the status survives the build's own wording");
+        assert_eq!(reason_of(&crate::mods::error("source_unavailable", "it could not be reached: Dns")), FailureReason::Network);
+        assert_eq!(reason_of(&crate::mods::error("mod_changed", "it does not match its integrity")), FailureReason::ChecksumMismatch);
+        assert_eq!(reason_of(&failure(FailureReason::ChecksumMismatch, "not the pinned sha512")), FailureReason::ChecksumMismatch);
+        assert_eq!(reason_of(&failure(FailureReason::WrongVersion, "another version")), FailureReason::WrongVersion);
+        assert_eq!(reason_of(&may_download().unwrap_err()), FailureReason::DownloadsOff);
+        assert_eq!(reason_of(&anyhow!("the archive has no antigravity")), FailureReason::Other);
+        for reason in [FailureReason::NotFound, FailureReason::Network, FailureReason::ChecksumMismatch, FailureReason::WrongVersion, FailureReason::DownloadsOff, FailureReason::Other] {
+            assert_eq!(FailureReason::parse(reason.as_str()), reason);
+        }
+    }
+
+    #[test]
+    fn a_start_refused_for_a_failed_install_is_typed_and_worded_plainly() {
+        let (t, _) = pin("antigravity").unwrap();
+        let error = not_installed("antigravity", t, FailureReason::NotFound);
+        let typed = error.downcast_ref::<ProtoError>().unwrap();
+        assert_eq!(typed.code, NOT_INSTALLED);
+        assert_eq!(typed.data, json!({"tool": "antigravity", "name": "Antigravity", "version": t.version, "state": "failed", "reason": "not_found"}));
+        assert_eq!(typed.message, "Antigravity could not be installed. Try again from its row in Accounts.");
     }
 }

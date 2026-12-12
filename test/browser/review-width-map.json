@@ -76,7 +76,7 @@
       "name": "a very large diff starts collapsed with its line count"
     }
   ],
-  "nativeSourceSha256": "04f04fb0ad5cc12f9fcebb9230680600926d4ac109c801e505a52f96eec67256",
+  "nativeSourceSha256": "45ab88e918bd409ddfd1b0af589b415ade92c163eee66aaf54f6684d37ab93ea",
   "sharedOracleSha256": "d0beb4e69066db8e1484c23fd3fe20367d82b235693f4d0d96e33196d425c696",
   "requiredMarker": "Shipped review width contracts B02 PASS (6 predicates, 6 negative oracles, 6 theme/viewport audits)",
   "nativeThemeHashes": {

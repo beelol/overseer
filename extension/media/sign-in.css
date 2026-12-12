@@ -1,0 +1,10 @@
+/* The sign-in window's page: tokens only. */
+body { margin: 0; background: var(--ov-bg); min-height: 100vh; display: grid; align-items: center; }
+#sign-in { box-sizing: border-box; width: 100%; max-width: 560px; margin: 0 auto; padding: var(--ov-space-5) var(--ov-space-6) var(--ov-space-4); }
+#sign-in-title { margin: 0 0 var(--ov-space-2); font-size: var(--ov-font-xl); font-weight: var(--ov-weight-semibold); overflow-wrap: anywhere; }
+#sign-in-lines p { margin: 0 0 var(--ov-space-1); line-height: var(--ov-line-body); }
+#sign-in-lines p + p { color: var(--ov-muted); }
+#sign-in-code { display: flex; gap: var(--ov-space-2); margin-top: var(--ov-space-3); }
+#sign-in-code[hidden], #sign-in-actions[hidden] { display: none; }
+#sign-in-code input { flex: 1; min-width: 0; height: 28px; box-sizing: border-box; padding: 0 var(--ov-space-2); }
+#sign-in-actions { display: flex; flex-wrap: wrap; gap: var(--ov-space-2); margin-top: var(--ov-space-3); }

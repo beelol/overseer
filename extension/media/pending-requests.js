@@ -1,8 +1,32 @@
 // AC274: bounded native offers and private local drafts. No stored webview state or replay.
 (function () {
   const ui = window.OverseerUI, el = ui.el, OMIT = Symbol('omitted');
-  const terminal = { pending: 'Needs your answer', claimed: 'Answer being checked', answered_awaiting_native: 'Answer sent; waiting for the agent', uncertain: 'Delivery uncertain; refresh before another answer', unsupported: 'This request cannot be answered in Overseer yet', native_resolved: 'Resolved by the agent', cancelled: 'Cancelled by the agent', process_ended: 'Agent process ended', process_unknown: 'Agent process status unknown', missing: 'No longer pending' };
-  const reasons = { unsupported_native_kind: 'Update Overseer or continue this step in the harness directly. Overseer did not send an answer.' };
+  const waiting = { pending: 'Needs your answer', claimed: 'Answer being checked', uncertain: 'Delivery uncertain; refresh before another answer', unsupported: 'This request cannot be answered in Overseer yet' };
+  const model = () => window.OverseerNoticeModel;
+
+  /** A request that waits for nobody any more, in one line; '' while it is open. */
+  function settledWords(p) {
+    if (waiting[p.lifecycle]) return '';
+    return model() ? model().settledWords(p) : 'This request is closed';
+  }
+
+  /** Why an open request offers less than usual, in plain words; '' with nothing to add. */
+  function reasonWords(p, harness) {
+    const code = p.reason_code || '';
+    if (code === 'unsupported_native_kind') return `Update Overseer, or answer this step in ${harness} itself. Overseer did not send an answer.`;
+    if (code === 'definitely_unsent') return 'Your answer was not sent. Choose again.';
+    if (code.startsWith('external_') && !p.external_step) return 'This needs an external approval that Overseer cannot give. You can only turn it down here.';
+    if (code.startsWith('projection_')) return 'Overseer cannot show all of this request, so it only offers to turn it down.';
+    return '';
+  }
+
+  /** The tool and server a request names beyond its heading (the heading says them where it can). */
+  function namedBeyond(p, heading) {
+    const capability = p.family === 'unsupported' ? {} : p.capability || {};
+    const plain = window.OverseerPlain;
+    const tool = capability.name && capability.name !== p.family ? (plain ? plain.tool(capability.name) : capability.name) : '';
+    return [tool, capability.server].filter(word => word && !heading.includes(word));
+  }
   class NativeRequests {
     constructor(host, post, runId) { this.host = host; this.post = post; this.runId = runId; this.items = new Map(); this.current = new Map(); this.fieldSerial = 0; this.trusted = true; }
     clearDraft(card) {
@@ -25,7 +49,7 @@
       if (card?.signature === signature) return; // Cached state never unlocks an answer or resets a draft.
       if (!card) {
         card = { el: el('section', 'native-request'), request, signature, locked: false };
-        card.el.dataset.nativeRequest = request.key; card.el.setAttribute('aria-label', 'Native request');
+        card.el.dataset.nativeRequest = request.key; card.el.setAttribute('aria-label', 'Request from the agent');
         this.items.set(request.key, card); this.host.append(card.el);
       } else this.clearDraft(card);
       const advanced = request.revision !== card.request.revision;
@@ -105,18 +129,21 @@
     draw(card) {
       const p = card.request, pending = p.lifecycle === 'pending' && this.trusted && !card.locked;
       const harness = ui.HARNESS?.[p.agent?.harness] || p.agent?.harness || 'Agent';
-      const family = p.family === 'unsupported' ? 'Unsupported' : p.family;
-      const head = el('h3', null, `${harness} · ${family} request`);
+      const asks = model() ? model().requestAsks(p) : 'asks';
+      const head = el('h3', null, `${harness} ${asks}`);
       const outcome = { not_sent: 'Answer was not sent. Refresh to try again.', not_written: 'Answer was not written. Refresh before another answer.', uncertain: 'Delivery uncertain; refresh before another answer', written: 'Answer sent; waiting for the agent' };
-      const status = el('div', 'native-status', outcome[card.delivery] || terminal[p.lifecycle] || 'Unavailable request'); status.setAttribute('role', 'status');
+      const unsent = card.locked && ['not_sent', 'not_written', 'uncertain'].includes(card.delivery);
+      const settled = unsent ? '' : settledWords(p);
+      const status = el('div', 'native-status', outcome[card.delivery] || settled || waiting[p.lifecycle]); status.setAttribute('role', 'status');
       const body = [head, status];
       // A question's tool name ("AskUserQuestion") says nothing its heading does not.
       // A plan to approve says so in words; any other tool request names its tool.
       if (p.preview?.kind === 'plan') body.push(el('div', null, 'Its plan, to approve before it starts'));
-      else if (p.capability && p.input?.kind !== 'questions') body.push(el('div', null, [p.capability.name, p.capability.kind, p.capability.server].filter(Boolean).join(' · ')));
+      else if (p.input?.kind !== 'questions' && namedBeyond(p, head.textContent).length) body.push(el('div', null, namedBeyond(p, head.textContent).join(' · ')));
       // A path inside the agent's own worktree reads from the repository's root, as Claude Code
       // shows it; its whole path is the tooltip. Anything outside the worktree shows in full.
-      if (p.target) { const shown = this.root && p.target.startsWith(this.root.replace(/\/+$/, '') + '/') ? p.target.slice(this.root.replace(/\/+$/, '').length + 1) : p.target; const pre = el('pre', 'code native-target', shown); if (shown !== p.target) pre.title = p.target; body.push(pre); }
+      const shownTarget = p.target && this.root && p.target.startsWith(this.root.replace(/\/+$/, '') + '/') ? p.target.slice(this.root.replace(/\/+$/, '').length + 1) : p.target;
+      if (p.target) { const pre = el('pre', 'code native-target', shownTarget); if (shownTarget !== p.target) pre.title = p.target; body.push(pre); }
       // What it asks to run, or the plan it asks to start (Claude Code's plan mode), to read before
       // answering. Display only; the daemon says when it is not the exact text.
       if (p.preview && typeof p.preview.text === 'string') {
@@ -127,7 +154,7 @@
         if (p.preview.exact === false) preview.append(el('div', 'muted small', 'Shown shortened or with some characters left out.'));
         body.push(preview);
       }
-      if (p.reason_code && p.reason_code !== 'ready') body.push(el('div', 'native-reason', reasons[p.reason_code] || p.reason_code.replaceAll('_', ' ')));
+      if (reasonWords(p, harness)) body.push(el('div', 'native-reason', reasonWords(p, harness)));
       if (p.external_step?.kind === 'url') {
         body.push(el('div', 'native-reason', `Approval stays with ${p.external_step.site}. Overseer can open the required step but cannot approve it.`));
         const open = el('button', 'btn sm', p.external_step.label || 'Open required step'); open.type = 'button';
@@ -143,7 +170,17 @@
       const scopes = el('div'); this.scope(scopes, p.requested_scope); body.push(scopes);
       // An agent's own question with one choice to make (AskUserQuestion, request_user_input):
       // the question, one button per option and a free-text answer, each sent at once.
-      const single = p.input?.kind === 'questions' && p.input.fields?.length === 1 && !p.input.fields[0].multiple && (p.choices || []).some(c => c.effect === 'submit') && !(card.locked && ['not_sent', 'not_written', 'uncertain'].includes(card.delivery));
+      const single = p.input?.kind === 'questions' && p.input.fields?.length === 1 && !p.input.fields[0].multiple && (p.choices || []).some(c => c.effect === 'submit') && !unsent;
+      // Answered or no longer needed: one line saying what was decided and by whom, with nothing to press.
+      card.el.classList.toggle('native-settled', !!settled && !single);
+      if (settled && !single) {
+        const about = shownTarget || (p.preview?.kind === 'command' ? p.preview.text.replace(/\s+/g, ' ').trim() : '');
+        const what = `${harness} ${model() ? model().requestAsks(p, true) : 'asked'}${about ? `: ${about}` : ''}`;
+        const line = el('div', 'native-settled-line'); line.setAttribute('role', 'status'); line.title = `${settled}. ${what}`;
+        line.append(el('span', 'native-settled-decision', settled), el('span', 'muted ellipsis native-settled-what', what));
+        card.el.replaceChildren(line); card.el.onkeydown = null;
+        return;
+      }
       if (single) {
         const f = p.input.fields[0], submit = p.choices.find(c => c.effect === 'submit');
         head.textContent = `${harness} asks`; card.el.classList.add('native-question');
@@ -250,7 +287,7 @@
       catch (error) { card.el.querySelector('.native-status').textContent = error.message; return; }
       card.locked = true; this.clearDraft(card);
       for (const control of card.el.querySelectorAll('input, select, button')) control.disabled = true;
-      card.el.querySelector('.native-status').textContent = 'Answer submitted; waiting for delivery status';
+      card.el.querySelector('.native-status').textContent = 'Sending your answer…';
       this.post({ type: 'nativeAnswer', request_key: captured.key, revision: captured.revision, answer });
     }
     focus(key) { this.items.get(key)?.el.scrollIntoView?.({ block: 'nearest' }); this.items.get(key)?.el.querySelector('button:not(:disabled)')?.focus(); }

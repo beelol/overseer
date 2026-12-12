@@ -25,9 +25,9 @@ const { Session, makeRepo, latestVsix, delay } = require('./harness');
     await delay(2500);
     await s.openOverseerView(); await delay(800);
 
-    // Where focus goes first: the side bar (its Accounts header) or another editor group.
+    // Where focus goes first: the side bar (its Accounts header's title, clear of the header's buttons) or another editor group.
     const focusSideBar = async () => {
-      const p = await cdp.evalWorkbench(`(() => { const h = [...document.querySelectorAll('.part.sidebar .pane-header')].find(h => /Accounts/.test(h.textContent)); if (!h) return null; const r = h.getBoundingClientRect(); return { x: r.left + r.width - 60, y: r.top + r.height / 2 }; })()`);
+      const p = await cdp.evalWorkbench(`(() => { const t = [...document.querySelectorAll('.part.sidebar .pane-header')].find(h => /Accounts/.test(h.textContent))?.querySelector('.title'); if (!t) return null; const r = t.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
       if (p) { await cdp.click(p.x, p.y); await delay(400); }
       return cdp.evalWorkbench(`!!document.activeElement?.closest('.part.sidebar')`);
     };

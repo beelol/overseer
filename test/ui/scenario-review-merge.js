@@ -17,6 +17,9 @@
 // 4. A second agent's merge opens on Merge commit (remembered for the repository) and stops on
 //    conflicts: the chat says so and offers Cancel merge; a GitHub remote's Open PR is refused
 //    while the worktree is mid-merge; Cancel restores the worktree.
+// 5. Diffs of an agent that deleted a file and renamed two: the deleted file is only removed lines;
+//    a renamed file reads "old name → new name" with only the lines that changed, and one plain
+//    line when none did. An agent with no changes says so, naming no view that does not exist.
 const fs = require('fs');
 const path = require('path');
 const { Session, makeRepo, latestVsix, delay, git, repoRoot } = require('./harness');
@@ -208,6 +211,36 @@ const { Session, makeRepo, latestVsix, delay, git, repoRoot } = require('./harne
     check('Cancel merge restores the worktree as it was before the merge (the work uncommitted again)', back && restored === before && !git(cws, 'status', '--porcelain').includes('UU'), { before: JSON.parse(before).status, after: JSON.parse(restored).status });
     const cancelLine = await chat2.eval(`[...document.querySelectorAll('#agent-chat-view #conv .sys')].map(e => e.textContent.trim()).filter(t => /^Merge (stopped|cancelled)/.test(t))`);
     check('the conversation says the merge stopped and was cancelled', cancelLine.some(t => t === 'Merge stopped: conflicts in a.txt') && cancelLine.some(t => /^Merge cancelled/.test(t)), cancelLine);
+
+    // ---- 5. Deleted and renamed files in Diffs, and an agent with nothing changed.
+    const tidy = agent('Tidy the shop files', "git rm -q c.txt && git mv cart.txt basket.txt && git mv b.txt stock.txt && printf 'L301: counted\\n' >> stock.txt && git add stock.txt && git -c user.name=Agent -c user.email=agent@example.invalid commit -qm 'chore(shop): tidy the files'");
+    await waitDone(tidy.run.id);
+    await s.selectAgent('Tidy the shop files', { settle: 2000 });
+    const tidied = await s.agentView(tidy.run.id, { view: 'diffs', ms: 60000 });
+    const fileRow = title => `[...document.querySelectorAll('.diff-file')].find(e => e.querySelector('.file-path').textContent === ${JSON.stringify(title)})`;
+    const drawn = async title => {
+      await tidied.waitFor(`!!${fileRow(title)}`, 30000);
+      await tidied.eval(`${fileRow(title)}.scrollIntoView({ block: 'center' })`);
+      await tidied.waitFor(`(() => { const e = ${fileRow(title)}; return e.dataset.loadState === 'rendered' && (!!e.querySelector('.file-note') || Number(e.dataset.hunks) > 0); })()`, 20000);
+      await delay(800);
+      return tidied.eval(`(() => { const e = ${fileRow(title)}; return { status: e.querySelector('.status').textContent, deleted: e.querySelectorAll('.line-delete, .inline-deleted-margin-view-zone').length, inserted: e.querySelectorAll('.line-insert').length, hunks: e.dataset.hunks, note: e.querySelector('.file-note')?.textContent || '', lines: e.querySelectorAll('.view-line').length }; })()`);
+    };
+    const gone = await drawn('c.txt').catch(error => ({ error: error.message }));
+    check('a deleted file shows only its removed lines: no added line, one hunk', gone.status === 'D' && gone.deleted >= 1 && gone.inserted === 0 && gone.hunks === '1', gone);
+    await s.screenshot('review-deleted-file');
+    const moved = await drawn('cart.txt → basket.txt').catch(error => ({ error: error.message }));
+    check('a renamed file reads "old name → new name", and one plain line when its lines did not change', moved.status === 'R' && moved.note === 'Renamed. Its lines did not change.' && moved.lines === 0 && moved.hunks === '0', moved);
+    const edited = await drawn('b.txt → stock.txt').catch(error => ({ error: error.message }));
+    check('a renamed file that also changed shows the changed lines only', edited.status === 'R' && edited.inserted >= 1 && edited.inserted <= 2 && !edited.note && edited.hunks === '1', edited);
+    await s.screenshot('review-renamed-files');
+
+    const idle = agent('Look around the shop', 'true');
+    await waitDone(idle.run.id);
+    await s.selectAgent('Look around the shop', { settle: 2000 });
+    const nothing = await s.agentView(idle.run.id, { view: 'diffs', ms: 60000 });
+    const emptyText = await nothing.waitFor(`(() => { const e = document.querySelector('.empty'); return document.body.dataset.checking === 'false' && e && !/Checking/.test(e.textContent) ? e.textContent : null; })()`, 30000).catch(() => null);
+    check('an agent with no changes says so in plain words, naming no view', emptyText === 'This agent has no changes in this comparison yet.', emptyText);
+    await s.screenshot('review-no-changes');
   } catch (error) {
     s.note('ERROR ' + (error.stack || error.message)); result.error = error.message;
     try { s.note('toasts', await s.cdp.evalWorkbench(`[...document.querySelectorAll('.notification-toast, .notifications-center .notification-list-item')].map(t => t.innerText)`)); } catch {}

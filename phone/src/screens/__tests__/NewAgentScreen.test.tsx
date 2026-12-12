@@ -501,7 +501,7 @@ describe('while the Mac is away', () => {
     expect(app.connection.calls('task.create')).toEqual([]);
     expect(valueOf('new.repo')).toBe('Repository, shop');
     expect(valueOf('new.agent')).toBe('Agent, Claude Code');
-    expect(valueOf('new.account')).toBe("Account, Not signed in");
+    expect(valueOf('new.account')).toBe("Account, claude (existing login)");
     expect(valueOf('new.mode')).toBe('Permissions, Auto');
     await fireEvent.press(screen.getByTestId('new.repo'));
     expect(screen.getByTestId('new.repo.billing-service')).toBeTruthy();

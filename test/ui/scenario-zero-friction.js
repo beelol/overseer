@@ -25,7 +25,7 @@ const L = require('./overseer-window-helpers');
     const repo = makeRepo(path.join(s.root, 'zf-repo'), { dirty: false });
     // Follow is the default (AC-233); the agent a request starts is not opened for the owner, so
     // following it is the owner's own action, counted here.
-    s.settings({ 'workbench.colorTheme': 'Overseer Dark', 'overseer.agent.openIn': undefined, 'overseer.followNewRuns': false, 'overseer.showStartedAgent': false });
+    s.settings({ 'workbench.colorTheme': 'Overseer Dark', 'overseer.agent.openIn': undefined, 'overseer.followNewRuns': false });
     s.install(latestVsix());
     fs.writeFileSync(modeFile, 'worker');
     s.launch(repo, {

@@ -9,6 +9,7 @@
   let chat;
   const persist = () => chat && vscode.setState({ runId, ...chat.state() });
   chat = new window.OverseerChat(app, { post: m => vscode.postMessage(m), mode: 'panel', onState: persist });
+  if (document.body.dataset.folderDeleted) chat.folderDeleted();
   chat.reset(runId);
   if (same && saved.draft) { chat.prompt.value = saved.draft; chat.grow(); }
   if (same && saved.view === 'log') chat.show('log');
@@ -27,6 +28,7 @@
     else if (m.type === 'slashCommands') chat.slashCommands(m);
     else if (m.type === 'chatModel') chat.chatModel(m);
     else if (m.type === 'runMode') chat.runMode(m);
+    else if (m.type === 'accountAllowed') chat.accountAllowed(m);
     else if (m.type === 'proposalStatus') chat.proposalStatus(m.id, m.text);
   });
   vscode.postMessage({ type: 'ready' });

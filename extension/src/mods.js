@@ -4,6 +4,7 @@ const T = require('./mods-text');
 const { accountLabel } = require('./views');
 const { page, localRoots } = require('./webview-html');
 const SG = require('../media/skill-groups');
+const Plain = require('../media/plain-words.js');
 const MUTATIONS = new Set(['preview', 'local', 'github', 'install', 'bind', 'unbind', 'remove', 'compareCreate', 'compareAdvance', 'compareCancel', 'installAndEnable', 'skillVersionAdd', 'skillVersionRemove']);
 const REFRESH = new Set(['mods_changed', 'mods_applied', 'turn_started', 'turn_ended', 'status']);
 class ModsPanel {
@@ -18,7 +19,7 @@ class ModsPanel {
     if (vscode.workspace.onDidGrantWorkspaceTrust) context.subscriptions.push(vscode.workspace.onDidGrantWorkspaceTrust(() => this.push()));
   }
   soon() { if (!this.panel || this.disposed) return; clearTimeout(this.timer); this.timer = setTimeout(() => this.refresh().catch(e => this.fail(e)), 120); }
-  fail(e) { this.sequence = (this.sequence || 0) + 1; clearTimeout(this.timer); this.error = e.message; this.log?.('mods: ' + e.message); this.push(); }
+  fail(e) { this.sequence = (this.sequence || 0) + 1; clearTimeout(this.timer); this.error = Plain.failure(e); this.log?.('mods: ' + e.message); this.push(); }
   async open({ runId } = {}) {
     this.runId = runId || undefined;
     if (!this.panel) {
@@ -86,7 +87,8 @@ class ModsPanel {
     const found = listed.find(p => p.path === m.path);
     if (!found) throw new Error('That path is not one of the listed settings files. Refresh the Mods list.');
     const uri = vscode.Uri.file(found.path);
-    try { await vscode.workspace.fs.stat(uri); } catch { vscode.window.showInformationMessage(`${found.path} does not exist yet. The harness reads it once you create it.`); return; }
+    // Said in the Mods window itself, where the path was clicked.
+    try { await vscode.workspace.fs.stat(uri); } catch { this.error = `${found.path} does not exist yet. The tool reads it once you create it.`; this.push(); return; }
     if (found.folder) await vscode.commands.executeCommand('revealFileInOS', uri);
     else await this.files.show(uri);
   }
@@ -103,7 +105,7 @@ class ModsPanel {
     for (const uri of picked || []) {
       const text = Buffer.from(await vscode.workspace.fs.readFile(uri)).toString('utf8');
       const label = require('path').basename(uri.fsPath).replace(/\.md$/i, '');
-      try { await this.client.request('mods.skills.versions.add', { skill, text, label }); } catch (e) { throw new Error(SG.plainError(e)); }
+      await this.client.request('mods.skills.versions.add', { skill, text, label });
     }
   }
   async confirm(title, detail, label) { return await vscode.window.showWarningMessage(title, { modal: true, detail }, label) === label; }
@@ -178,7 +180,7 @@ class ModsPanel {
     } else if (m.action === 'skillVersionRemove') {
       const ids = m.ids || [];
       if (ids.length > 1 && !await this.confirm(`Remove all ${ids.length} versions of ${m.skill}?`, 'Agents then get its own .md. The versions are deleted from Overseer; the results already saved stay.', 'Remove')) return this.push();
-      try { await this.client.request('mods.skills.versions.remove', { skill: String(m.skill), ids: (m.ids || []).map(String) }); } catch (e) { throw new Error(SG.plainError(e)); }
+      await this.client.request('mods.skills.versions.remove', { skill: String(m.skill), ids: (m.ids || []).map(String) });
     } else if (m.action === 'compareAdvance') {
       await this.client.request('mods.compare.advance', { experiment_id:String(m.experimentId) });
     } else if (m.action === 'compareCancel') {

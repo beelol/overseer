@@ -72,6 +72,25 @@ class FileWindow {
     this.labelsWritten = Promise.resolve();
     model?.emitter?.event?.(() => this.updateLabels());
     context.subscriptions.push(vscode.window.tabGroups.onDidChangeTabGroups(() => this.forgetClosed()));
+    context.subscriptions.push(vscode.window.tabGroups.onDidChangeTabs(event => this.rememberClosed(event.closed)));
+  }
+
+  /** The files whose File window tabs closed, newest last. */
+  rememberClosed(tabs) {
+    for (const tab of tabs) {
+      if (tab.group !== this.group || !(tab.input instanceof vscode.TabInputText) || tab.input.uri.scheme !== 'file') continue;
+
+      this.closedFiles = [...(this.closedFiles || []), tab.input.uri].slice(-20);
+    }
+  }
+
+  /** ⇧⌘T outside the File window: the file last closed there opens there again. */
+  reopenClosed() {
+    const open = new Set((this.holds(this.group) ? this.group.tabs : []).map(tab => tab.input?.uri?.toString()));
+    let uri = this.closedFiles?.pop();
+    while (uri && open.has(uri.toString())) uri = this.closedFiles.pop();
+
+    return uri ? this.show(uri) : undefined;
   }
 
   /** Whether `group` is the File window's (never a main slot). */

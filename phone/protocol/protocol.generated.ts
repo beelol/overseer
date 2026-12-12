@@ -21,7 +21,7 @@ export interface Task {
   archived_ms?: number | null;
   started_on?: StartedOn | null;
   account?: unknown | null;
-  account_switch?: unknown | null;
+  allowed_accounts?: Array<string> | null;
 }
 
 export interface StartedOn {
@@ -229,7 +229,6 @@ export interface State {
   cursor: number;
   tasks: Array<Task>;
   account_groups?: Array<AccountGroup> | null;
-  account_group_settings?: unknown | null;
   task_mode?: string | null;
   runs: Array<Run>;
   workspaces: Array<Workspace>;
@@ -280,11 +279,17 @@ export interface HarnessPin {
   name?: string | null;
   version?: string | null;
   reports?: string | null;
-  state: 'installed' | 'installing' | 'failed' | 'missing' | 'unpinned';
+  state: 'installed' | 'overridden' | 'installing' | 'failed' | 'missing' | 'unpinned';
+  reason?: 'not_found' | 'network' | 'checksum_mismatch' | 'wrong_version' | 'downloads_off' | 'other' | null;
   program?: string | null;
   error?: string | null;
-  attempts_failed?: number | null;
   source?: unknown | null;
+}
+
+export interface ToolInstall {
+  tool: string;
+  state: 'installing' | 'failed';
+  reason?: 'not_found' | 'network' | 'checksum_mismatch' | 'wrong_version' | 'downloads_off' | 'other' | null;
 }
 
 export interface Comparison {
@@ -403,6 +408,7 @@ export interface ModFilters {
   harnesses: Array<string>;
   accounts: Array<string>;
   models: Array<string>;
+  skills?: Array<string> | null;
 }
 
 export interface ModBindingInput {
@@ -581,6 +587,7 @@ export interface PendingPermissionRequest {
   target?: string | null;
   choices?: Array<PendingChoice> | null;
   actor?: PendingActor | null;
+  decided?: PendingDecision | null;
   input?: PendingInput | null;
   requested_scope?: PendingPermissionScope | null;
   capability?: PendingCapability | null;
@@ -620,6 +627,7 @@ export interface PendingQuestionRequest {
   family: 'questions';
   questions: Array<PendingQuestionField>;
   actor?: PendingActor | null;
+  decided?: PendingDecision | null;
   choices?: Array<PendingChoice> | null;
   input?: PendingInput | null;
   requested_scope?: PendingPermissionScope | null;
@@ -640,6 +648,7 @@ export interface PendingCapabilityRequest {
   bool_compatible: boolean;
   family: 'permissions' | 'form' | 'external_form' | 'url' | 'verification' | 'unsupported';
   actor?: PendingActor | null;
+  decided?: PendingDecision | null;
   choices?: Array<PendingChoice> | null;
   input?: PendingInput | null;
   requested_scope?: PendingPermissionScope | null;
@@ -660,6 +669,11 @@ export interface PendingActor {
   origin: 'local_owner' | 'device' | 'confirmed_voice' | 'confirmed_overseer';
   device_id?: string | null;
   proposal?: string | null;
+}
+
+export interface PendingDecision {
+  effect: 'allow_once' | 'allow_session' | 'policy_amendment' | 'deny' | 'cancel' | 'submit';
+  label?: string | null;
 }
 
 export interface NativeDecisionAnswer {
@@ -884,8 +898,6 @@ export interface EventPayloads {
     action: string;
     detail: unknown;
     groups: Array<AccountGroup>;
-    new_tasks?: string | null;
-    new_tasks_asked?: boolean | null;
   };
   account_group_off: {
     notice: string;
@@ -903,10 +915,6 @@ export interface EventPayloads {
     why: string;
     started_on?: string | null;
     line: string;
-  };
-  account_switch_policy: {
-    groups?: Array<string> | null;
-    accounts?: Array<string> | null;
   };
   client_preferences: {
     changed: boolean;
@@ -1070,6 +1078,7 @@ export interface EventPayloads {
     reason: string;
     offers?: unknown | null;
     choices?: unknown | null;
+    none_usable?: unknown | null;
     resets_at_ms?: number | null;
     resets_text?: string | null;
   };
@@ -1248,7 +1257,7 @@ export interface Methods {
   "harness.list": { class: 'read'; params: Record<string, never>; result: Array<Harness> };
   /** The pinned agent tool versions and whether each is installed in Overseer's folder. */
   "harness.pins": { class: 'read'; params: Record<string, never>; result: unknown };
-  /** Retry installing a pinned agent tool after its bounded attempts failed. The Mac only: It downloads and installs a program on the Mac. */
+  /** Try installing a pinned agent tool again after its install failed. The Mac only: It downloads and installs a program on the Mac. */
   "harness.install": { class: 'mac_only'; params: unknown; result: HarnessPin };
   /** Account profiles. */
   "profile.list": { class: 'read'; params: Record<string, never>; result: Array<Profile> };
@@ -1258,6 +1267,8 @@ export interface Methods {
   }; result: {
     profile_id: string;
     installed: boolean;
+    installing?: boolean | null;
+    install?: ToolInstall | null;
     logged_in: boolean;
     program?: string | null;
     version?: string | null;
@@ -1577,7 +1588,6 @@ export interface Methods {
     images?: Array<unknown> | null;
     worktree_setup?: string | null;
     worktree_setup_timeout_ms?: number | null;
-    allowed_groups?: Array<string> | null;
     started_by?: 'overseer' | null;
   }; result: {
     task: Task;
@@ -1777,8 +1787,6 @@ export interface Methods {
   /** Account groups, their accounts, and which are on. */
   "account_group.list": { class: 'read'; params: Record<string, never>; result: {
     groups: Array<AccountGroup>;
-    new_tasks: 'start_group' | 'all_on';
-    new_tasks_asked: boolean;
     overseer_use: Array<string>;
   } };
   /** Add an account group. The Mac only: Groups are added, renamed, deleted and filled on the Mac; the phone switches them on and off. */
@@ -1829,29 +1837,22 @@ export interface Methods {
   }; result: {
     groups: Array<AccountGroup>;
   } };
+  /** Tick or untick an account, or a whole group, for one agent (the accounts it may use); the last one it can use stays. */
+  "run.accounts.allow": { class: 'control'; params: {
+    run_id: string;
+    kind: string;
+    id: string;
+    allowed: boolean;
+  }; result: {
+    groups: Array<AccountGroup>;
+    accounts: Array<string>;
+  } };
   /** Turn one account on or off. */
   "account.set_enabled": { class: 'control'; params: {
     id: string;
     enabled: boolean;
   }; result: {
     groups: Array<AccountGroup>;
-  } };
-  /** Set the groups and accounts one task may use. */
-  "task.account_groups.set": { class: 'control'; params: {
-    task_id: string;
-    groups: Array<string>;
-    accounts?: Array<string> | null;
-  }; result: {
-    task_id: string;
-    groups: Array<string>;
-    accounts?: Array<string> | null;
-  } };
-  /** Whether new tasks may use every group that is on, or only the one they start in. */
-  "account_group.new_tasks.set": { class: 'control'; params: {
-    value: 'start_group' | 'all_on';
-  }; result: {
-    groups: Array<AccountGroup>;
-    new_tasks: string;
   } };
   /** Lease an idle daemon and close new work admissions. The Mac only: Requires the persistent local installer connection. */
   "daemon.deploy.prepare": { class: 'mac_only'; params: Record<string, never>; result: unknown };
@@ -2142,6 +2143,8 @@ export interface Methods {
   }; result: unknown };
   /** Set how much Overseer does on its own. */
   "overseer.level": { class: 'mac_only'; params: unknown; result: unknown };
+  /** Choose whether Overseer's chat works as its full tool or restricted. */
+  "overseer.chat_tools": { class: 'mac_only'; params: unknown; result: unknown };
   /** Choose the repositories where Overseer may suggest Auto. */
   "overseer.auto_repos": { class: 'mac_only'; params: unknown; result: unknown };
   /** Overseer's one permission mode (Auto, Accept edits, Ask first): the mode tasks start in when none is named, the select in the Overseer chat and New agent on the Mac and the phone. With `mode`, sets it; every surface hears the task_mode event. */
@@ -2456,6 +2459,62 @@ export interface Methods {
     support: unknown;
     updates: Array<unknown>;
   } };
+  /** List the skills an agent on one tool, account and repository finds, one row per skill. The Mac only: Skill folders are read on the Mac. */
+  "mods.skills.list": { class: 'mac_only'; params: {
+    harness: string;
+    profile_id?: string | null;
+    repo?: string | null;
+  }; result: {
+    harness: string;
+    pieces: Array<unknown>;
+    folders: Array<unknown>;
+    versions_note: string;
+  } };
+  /** A skill's versions in serving order and the one served next. The Mac only: Skill versions are kept on the Mac. */
+  "mods.skills.versions.get": { class: 'mac_only'; params: {
+    skill: string;
+  }; result: {
+    skill: string;
+    count: number;
+    index: number;
+    next: string;
+    versions: Array<unknown>;
+    set: number;
+    in_set: number;
+    results: string;
+    sets: Array<unknown>;
+  } };
+  /** Add a version (the text of a SKILL.md) to a skill. The Mac only: Skill versions are kept on the Mac. */
+  "mods.skills.versions.add": { class: 'mac_only'; params: {
+    skill: string;
+    text: string;
+    label?: string | null;
+  }; result: {
+    skill: string;
+    count: number;
+    index: number;
+    next: string;
+    versions: Array<unknown>;
+    set: number;
+    in_set: number;
+    results: string;
+    sets: Array<unknown>;
+  } };
+  /** Remove added versions of a skill; its own .md stays. The Mac only: Skill versions are kept on the Mac. */
+  "mods.skills.versions.remove": { class: 'mac_only'; params: {
+    skill: string;
+    ids: Array<string>;
+  }; result: {
+    skill: string;
+    count: number;
+    index: number;
+    next: string;
+    versions: Array<unknown>;
+    set: number;
+    in_set: number;
+    results: string;
+    sets: Array<unknown>;
+  } };
   /** List local Compare Mods experiments. */
   "mods.compare.list": { class: 'read'; params: Record<string, never>; result: {
     experiments: Array<unknown>;
@@ -2671,9 +2730,8 @@ export const METHOD_CLASS = {
   "account_group.overseer_use": 'read',
   "account_group.overseer_use.set": 'control',
   "account.move": 'control',
+  "run.accounts.allow": 'control',
   "account.set_enabled": 'control',
-  "task.account_groups.set": 'control',
-  "account_group.new_tasks.set": 'control',
   "daemon.deploy.prepare": 'mac_only',
   "daemon.deploy.commit": 'mac_only',
   "daemon.deploy.cancel": 'mac_only',
@@ -2791,6 +2849,7 @@ export const METHOD_CLASS = {
   "overseer.cancel": 'control',
   "overseer.card": 'read',
   "overseer.level": 'mac_only',
+  "overseer.chat_tools": 'mac_only',
   "overseer.auto_repos": 'mac_only',
   "permission.task_mode": 'control',
   "permission.run_mode": 'read',
@@ -2927,6 +2986,10 @@ export const METHOD_CLASS = {
   "run.limit_action": 'control',
   "run.mode": 'mac_only',
   "mods.list": 'read',
+  "mods.skills.list": 'mac_only',
+  "mods.skills.versions.get": 'mac_only',
+  "mods.skills.versions.add": 'mac_only',
+  "mods.skills.versions.remove": 'mac_only',
   "mods.compare.list": 'read',
   "mods.compare.get": 'read',
   "mods.compare.create": 'mac_only',

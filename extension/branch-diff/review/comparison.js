@@ -2,6 +2,7 @@ const vscode = require('vscode');
 const path = require('path');
 const fs = require('fs').promises;
 const { createHash } = require('crypto');
+const Plain = require('../../media/plain-words.js');
 
 const MAX_PREVIEW_BYTES = 2 * 1024 * 1024;
 const digest = value => createHash('sha256').update(value).digest('hex');
@@ -178,7 +179,7 @@ class Comparison {
         next = { context, description: { ...description, mode: this.mode }, entries, inputs,
           warning: this.completenessWarning(), mode: this.mode };
       } catch (error) {
-        next = { entries: [], error: error.message || String(error), mode: this.mode };
+        next = { entries: [], error: Plain.failure(error, 'The changes could not be read. Refresh to try again.'), mode: this.mode };
       }
       if (epoch !== this.epoch && restarts++ < 1) continue;
       const stale = epoch !== this.epoch;
@@ -285,7 +286,7 @@ class Comparison {
         }
         const base = entry.left ? await this.blob(entry.left) : Buffer.alloc(0);
         if (base.toString('utf8') === entry.dirtyText && entry.left && entry.status !== 3) return null;
-      } catch (error) { entry.problem = error.message; }
+      } catch (error) { entry.problem = Plain.failure(error, 'This file could not be read.'); }
     }
     let stamp = '';
     if (this.mode === 'committed') {
@@ -300,7 +301,7 @@ class Comparison {
       } catch (error) {
         if (error.code === 'ENOENT' && entry.browsed) return null;
         if (error.code === 'ENOENT') { entry.right = null; entry.status = 2; stamp = 'missing'; }
-        else entry.problem = `Cannot read file: ${error.message}`;
+        else entry.problem = 'This file could not be read.';
       }
     }
     entry.stamp = stamp;
@@ -383,7 +384,7 @@ class Comparison {
       body = { original: before.text, modified: after.text };
       const encoding = [after, before].find(side => side.encoding !== 'utf-8')?.encoding;
       if (encoding) body.encoding = ENCODING_NAMES[encoding] || encoding;
-    } catch (error) { body = { problem: error.message || String(error) }; }
+    } catch (error) { body = { problem: Plain.failure(error, 'This file could not be shown.') }; }
     if (!await this.validEntry(snapshot, entry)) return undefined;
     return { ...body, id, version, revision: entry.revision };
   }

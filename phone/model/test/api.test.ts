@@ -13,7 +13,7 @@ const COMMITTED: Record<string, string[]> = {
   review: ['statusLetter', 'changedFiles', 'changesSummary', 'comparisonChoices', 'branchChoices', 'fileDiff', 'hunkKey', 'splitLine', 'editTarget', 'acceptParams'],
   pending: ['pendingRows', 'withPending', 'isWaiting', 'sentLabel', 'keyOf'],
   models: ['NO_MODELS', 'listOf', 'effortsFor', 'labelOf', 'detailOf', 'sameList'],
-  text: ['TEXT', 'LIMIT', 'NOTICE', 'PHONE_ONLY', 'COPIED', 'statusText', 'listStatusText', 'continuityState', 'plain', 'plainTool', 'ago', 'agoInWords', 'duration', 'compact', 'grouped', 'basename', 'firstLine', 'shortPath'],
+  text: ['TEXT', 'LIMIT', 'NOTICE', 'PHONE_ONLY', 'COPIED', 'statusText', 'listStatusText', 'continuityState', 'plain', 'plainTool', 'ago', 'agoInWords', 'duration', 'compact', 'grouped', 'basename', 'firstLine', 'shortPath', 'requestAsks', 'settledWords', 'REQUEST_WAITING', 'wantsWords'],
 };
 const TOP = ['ACTIVE_STATUSES', 'isActive', 'isRun', 'isTurn', 'isAttention', 'isMark', 'record', 'textOf', 'numberOf', 'number'];
 

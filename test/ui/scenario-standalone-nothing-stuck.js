@@ -267,9 +267,28 @@ const key = (k, mods = {}) => ({ k, mods });
     await route('Extensions view', '⇧⌘X', 'nothing', () => press(key('x', { meta: true, shift: true })));
     await route('Source Control', '⌃⇧G', 'nothing', () => press(key('g', { ctrl: true, shift: true })));
     await route('Run and Debug', '⇧⌘D', 'nothing', () => press(key('d', { meta: true, shift: true })));
+    // What the status bar's stock items and the Run, Terminal, Preferences and Help menus used to run.
+    const absent = (surface, how, command) => route(surface, how, 'nothing', cmd(command), { command });
+    await absent('Problems', 'the status bar\'s Problems count', 'workbench.actions.view.toggleProblems');
+    await absent('Output', 'Output: Focus on Output View', 'workbench.panel.output.focus');
+    await absent('Debug Console', 'Debug Console: Focus on Debug Console View', 'workbench.panel.repl.view.focus');
+    await absent('Remote menu', 'the status bar\'s remote indicator', 'workbench.action.remote.showMenu');
+    await absent('Run and Debug', 'F5', 'workbench.action.debug.start');
+    await absent('Run and Debug', 'Debug: Select and Start Debugging', 'workbench.action.debug.selectandstart');
+    await absent('Tasks', 'Tasks: Run Task', 'workbench.action.tasks.runTask');
+    await absent('Tasks', 'Tasks: Run Build Task', 'workbench.action.tasks.build');
+    await absent('Tasks', 'Tasks: Configure Task', 'workbench.action.tasks.configureTaskRunner');
+    await absent('Snippets', 'Snippets: Configure Snippets', 'workbench.action.openSnippets');
+    await absent('Profiles', 'Preferences: Open Profiles (UI)', 'workbench.profiles.actions.manageProfiles');
+    await absent('Profiles', 'Profiles: Switch Profile…', 'workbench.profiles.actions.switchProfile');
+    await absent('Editor Playground', 'Help: Editor Playground', 'workbench.action.showInteractivePlayground');
+    await absent('Browser', 'View: Browser', 'workbench.action.browser.openOrList');
+    await absent('Source Control', 'Source Control: Focus on Graph View', 'workbench.scm.history.focus');
     await route('Quick Open', '⌘P', 'question', () => press(key('p', { meta: true })));
     await route('Command palette', '⇧⌘P', 'question', () => press(key('p', { meta: true, shift: true })));
     await route('Open', '⌘O', 'question', () => press(key('o', { meta: true })));
+    // The command waits for the owner's pick, so it is only started.
+    await route('Open', 'File: Open File…', 'question', () => host.begin('workbench.action.files.openFile'), { command: 'workbench.action.files.openFile' });
     await route('Open Recent', '⌃R', 'nothing', () => press(key('r', { ctrl: true })));
     await route('Open Folder', 'File: Open Folder…', 'nothing', cmd('workbench.action.files.openFolder'), { command: 'workbench.action.files.openFolder' });
     await route('Settings Sync', 'Settings Sync: Backup and Sync Settings…', 'nothing', cmd('workbench.userDataSync.actions.turnOn'), { command: 'workbench.userDataSync.actions.turnOn' });

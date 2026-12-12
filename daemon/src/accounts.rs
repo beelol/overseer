@@ -35,20 +35,12 @@ fn harness_for(provider: &str) -> Option<&'static str> {
 pub fn providers() -> Value {
     // A pinned tool counts as there: the daemon installs it by itself, and its agents wait for it.
     let installed = |h: &str| adapters::resolve_program(h).is_some() || crate::harness_pins::pinned(h).is_some();
+    let why = |h: &str, missing: &str| if installed(h) { Value::Null } else { json!(missing) };
     json!([
-        {"id": "openai", "label": "OpenAI / ChatGPT", "harnesses": ["codex", "codex-app"], "available": installed("codex"),
-         "sign_in": "ChatGPT sign-in in the browser, or a device code", "why": if installed("codex") { Value::Null } else { json!("Codex CLI is not installed") }},
-        {"id": "anthropic", "label": "Anthropic / Claude", "harnesses": ["claude"], "available": installed("claude"),
-         "sign_in": "Claude account sign-in (claude auth login)", "why": if installed("claude") { Value::Null } else { json!("Claude Code is not installed") }},
-        {"id": "local", "label": "OpenCode (local models)", "harnesses": ["opencode", "opencode-serve"], "available": installed("opencode"),
-         "sign_in": "none: local providers and mocks", "why": if installed("opencode") { Value::Null } else { json!("OpenCode is not installed") }},
-        {"id": "google", "label": "Google / Gemini", "harnesses": ["gemini"], "available": installed("gemini"),
-         "sign_in": "Gemini CLI's own sign-in in this account's folder: Sign in with Google (Gemini Code Assist Standard or Enterprise) or Vertex AI. A personal Google AI Pro or Ultra plan cannot be used: Google serves it only in its own Antigravity apps.",
-         "why": if installed("gemini") { Value::Null } else { json!("Gemini CLI is not installed (npm install -g @google/gemini-cli)") }},
-        {"id": "antigravity", "label": "Google / Antigravity", "harnesses": ["antigravity"], "available": installed("antigravity"),
-         "sign_in": "Antigravity's own sign-in with Google, in this account's own folder. Google AI Pro and Ultra plans work here.",
-         "why": if installed("antigravity") { Value::Null } else { json!("Overseer has no Antigravity CLI for this Mac") }},
-        {"id": "devin", "label": "Devin", "harnesses": [], "available": false, "why": "Devin has no account-login CLI yet (only API keys, which Overseer does not use)"},
+        {"id": "openai", "label": "OpenAI", "harnesses": ["codex", "codex-app"], "available": installed("codex"), "why": why("codex", "Codex CLI is not installed")},
+        {"id": "anthropic", "label": "Anthropic", "harnesses": ["claude"], "available": installed("claude"), "why": why("claude", "Claude Code is not installed")},
+        {"id": "antigravity", "label": "Google", "harnesses": ["antigravity"], "available": installed("antigravity"), "why": why("antigravity", "Overseer has no Antigravity CLI for this Mac")},
+        {"id": "local", "label": "Local models", "harnesses": ["opencode", "opencode-serve"], "available": installed("opencode"), "why": why("opencode", "OpenCode is not installed")},
     ])
 }
 
@@ -214,7 +206,7 @@ impl Daemon {
 
     /// Adds an account into a group (AC-309): the one it was added from, else Personal.
     pub fn account_create_in(&self, provider: &str, name: &str, group_id: Option<&str>) -> Result<Value> {
-        let harness = harness_for(provider).ok_or_else(|| anyhow!("{provider} has no account login Overseer can use (no API keys)"))?;
+        let harness = harness_for(provider).ok_or_else(|| anyhow!("{provider} has no account login Overseer can use"))?;
         // A short label, its name everywhere (AC-309): no account is added without one.
         if name.trim().is_empty() || name.trim().chars().count() > 40 {
             bail!("an account needs a short label (1 to 40 characters)");
@@ -227,7 +219,7 @@ impl Daemon {
 
     /// Adds this computer's own sign-in back after the owner removed it.
     pub fn account_restore_sign_in(&self, provider: &str, group_id: Option<&str>) -> Result<Value> {
-        let harness = harness_for(provider).ok_or_else(|| anyhow!("{provider} has no account login Overseer can use (no API keys)"))?;
+        let harness = harness_for(provider).ok_or_else(|| anyhow!("{provider} has no account login Overseer can use"))?;
         let group_id = self.group_for_new_account(group_id)?;
         let profile = {
             let store = self.store.lock().unwrap();

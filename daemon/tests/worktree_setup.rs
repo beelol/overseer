@@ -210,7 +210,9 @@ fn a_restart_during_the_setup_leaves_the_agent_waiting() {
 fn overseer_starts_say_local_or_worktree_like_the_composer() {
     let tmp = tmp();
     let repo = app_repo(&tmp.path().join("repo"));
-    let d = Daemon::start(&[]);
+    // A start is only shown when its tool is installed (jobs.rs), so the daemon gets the fixture tool.
+    let claude = repo_root().join("fixtures/fake-harness/claude-fixture.js").display().to_string();
+    let d = Daemon::start(&[("OVERSEER_CLAUDE_PATH", claude.as_str())]);
     d.call("overseer.level", json!({"level": "ask_first"}));
     let local = d.call("overseer.propose", json!({"actions": [{"action": "start", "repo": repo, "prompt": "fix the docs", "title": "Docs", "workspace": "local"}], "source": "ctl"}));
     assert_eq!(local["state"], "open", "{local}");

@@ -5,7 +5,7 @@
 //   plain reason and the request's stage line says it the same way; Overseer proposes continuing
 //   on the second account. The agent's chat (its error, its status line's tooltip, its details),
 //   the side bar's tooltip and home show no raw error class or HTTP code. The owner's Yes on home
-//   continues the work on the second fixture profile in the same worktree. Screenshots in the
+//   moves the same agent to the second fixture profile, in the same worktree. Screenshots in the
 //   three Overseer themes.
 const fs = require('fs');
 const path = require('path');
@@ -135,8 +135,10 @@ const RAW = /\[rate_limit\]|\brate_limit\b|\b429\b|turn reported failure|API Err
     let next;
     for (let i = 0; i < 120 && !(next = s.ctl('state').runs.find(r => r.profile_id === work && r.task_id === limited.task_id)); i++) await delay(250);
     const nextStatus = next ? await waitStatus(next.id, /completed|failed/) : null;
-    const before = run(limited.id);
-    check('Yes continues the work on the second account, in the same task and worktree', !!next && before.status === 'handed_off' && next.workspace_id === limited.workspace_id && nextStatus === 'completed', { before: before.status, next: next && { profile: next.profile_id, status: nextStatus, same_worktree: next.workspace_id === limited.workspace_id } });
+    // Claude Code to Claude Code is an account switch in place (handoff.rs switch_in_place): the
+    // same agent moves to Work and sends its failed turn again; no second run is made.
+    const runs = s.ctl('state').runs.filter(r => r.task_id === limited.task_id && r.title === 'write the API');
+    check('Yes moves the same agent to the second account, in the same task and worktree', !!next && next.id === limited.id && runs.length === 1 && next.workspace_id === limited.workspace_id && nextStatus === 'completed', { next: next && { same_run: next.id === limited.id, profile: next.profile_id, status: nextStatus, same_worktree: next.workspace_id === limited.workspace_id }, runs: runs.length });
     await delay(1000);
     const after = await view.eval(`document.body.innerText`);
     await s.screenshot('continued-on-work');

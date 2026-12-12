@@ -24,8 +24,5 @@ assert.strictEqual(SG.setLine(group.sets[1]), 'set-02 · own .md · in progress'
 assert.strictEqual(SG.setLine({ name: 'set-03', uses: [], complete: false }), 'set-03 · no uses yet · in progress');
 
 // Errors are plain words; the daemon's own sentence when it wrote one for people.
-assert.strictEqual(SG.plainError({ code: 'invalid_skill', message: 'A version is a nonempty .md of at most 256 KB' }), 'A version is a nonempty .md of at most 256 KB');
-assert.strictEqual(SG.plainError({ code: 'DAEMON_DISCONNECTED' }), 'Overseer is not connected. Reconnect, then try again.');
-assert.strictEqual(SG.plainError(new Error('database is locked')), 'Overseer could not change the versions. Try again.');
 assert.deepStrictEqual(SG.TOOLS.map(t => t[0]), ['claude', 'codex-app', 'opencode', 'antigravity']);
 console.log('skill-groups ok');

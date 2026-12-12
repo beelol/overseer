@@ -206,10 +206,23 @@ pub fn ollama_status() -> Ollama {
     let version = running.as_ref().ok().and_then(|v| text(&v["version"]));
     let detail = match (&program, &running) {
         (_, Ok(_)) => "Ollama is running".to_string(),
-        (Some(_), Err(e)) => format!("Ollama is installed but not running ({e})"),
+        (Some(_), Err(e)) => {
+            log_unreachable(&e.to_string());
+            "Ollama is installed but not running".to_string()
+        }
         (None, Err(_)) => "Ollama is not installed".to_string(),
     };
     Ollama { installed: program.map(|p| p.display().to_string()), version, running: running.is_ok(), url, detail }
+}
+
+/// The raw reason goes to the log only, once per distinct reason; screens show plain words.
+fn log_unreachable(error: &str) {
+    static LAST: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if *last != error {
+        crate::log(&format!("ollama: installed but not answering: {error}"));
+        *last = error.to_string();
+    }
 }
 
 pub fn loaded() -> Result<Vec<Loaded>> {

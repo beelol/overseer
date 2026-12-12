@@ -27,6 +27,8 @@
     let t = String(text == null ? '' : text).trim();
     if (!t) return '';
     if (/^NOT_FOR_OVERSEER\W*$/.test(t)) return 'Not meant for Overseer: kept as context.';
+    // The daemon's one word for its own data being busy or unwritable (server.rs STORAGE_UNAVAILABLE).
+    if (/^Unavailable\.?$/.test(t)) return FAILURES.unavailable;
     t = t.replace(/^Done:\s*/, '');
     // A usage limit, however the harness says it.
     if (/\[rate_limit\]|\brate[ _-]?limit(?:ed)?\b|\b429\b|usage limit|hit your limit|quota exceeded/i.test(t)) return 'It hit its usage limit. It can go on later, or on another account.';
@@ -55,6 +57,43 @@
     return t.length > max ? t.slice(0, max - 1).trimEnd() + '…' : t;
   }
 
+  // An agent whose folder was deleted: its chat and its grid tile say this, with this button.
+  const FOLDER_DELETED = Object.freeze({ line: 'Its folder was deleted', remove: 'Remove agent' });
+  // A failure's typed code in the owner's words: the daemon's (server.rs ProtoError) and the client's own.
+  const FAILURES = {
+    agent_folder_deleted: FOLDER_DELETED.line,
+    unavailable: 'Overseer could not read or save its own data just now. Try again in a moment.',
+    DAEMON_DISCONNECTED: 'Overseer is reconnecting to its agents. Try again in a moment.',
+    unknown_run: 'That agent is no longer in Overseer.',
+    request_invalid: 'That answer could not be sent. Open the request again and answer it there.',
+  };
+  // Codes that only say a request was malformed: nothing the owner can act on.
+  const INTERNAL = new Set(['internal', 'invalid_params', 'invalid_request', 'unknown_method', 'parse_error', 'request_too_large']);
+  const STORAGE = /database is locked|database or disk is full|\bSQLITE_[A-Z]+\b|\bsqlite\b/i;
+
+  /**
+   * Why something failed, in words the owner can act on, or '' when the error has none: our own
+   * sentence (`error.plain`), a typed code's words, else the sentence the error carries. A program
+   * error (TypeError, an errno, a failed command) has no words for the owner.
+   */
+  function why(error, max = 300) {
+    if (error == null) return '';
+    if (typeof error === 'string') return STORAGE.test(error) ? FAILURES.unavailable : plain(error, max);
+    if (error.plain) return String(error.plain);
+    const code = error.code;
+    if (typeof code === 'string' && FAILURES[code]) return FAILURES[code];
+    if (typeof code === 'string' && (INTERNAL.has(code) || /^E[A-Z0-9]{2,}$|^ERR_/.test(code))) return '';
+    if (typeof error.errno === 'number' || error.syscall || error.cmd !== undefined) return '';
+    if (error.gitErrorCode !== undefined || error.stderr !== undefined || error.exitCode !== undefined) return '';
+    if (error.name && error.name !== 'Error') return '';
+    const text = String(error.message || '');
+    if (STORAGE.test(text)) return FAILURES.unavailable;
+    return plain(text, max);
+  }
+
+  /** What the owner reads when something failed: why, else `fallback` (what did not happen). */
+  const failure = (error, fallback = 'That did not work. Try again.') => why(error) || fallback;
+
   /**
    * A voice request's id ("V-0001") stays in the daemon's records and logs, never in what the owner
    * reads (AC-219): "(voice, request V-0001)" goes, "request V-0001" and a bare "V-0001" read "the
@@ -77,10 +116,10 @@
   /** An agent's state words in Overseer's own replies (it reads the daemon's roster): "waiting for you", not waiting_for_user. */
   const states = text => requests(forOwner(text)).replace(/\s*\((?:proposal\s+)?(?:r|p|sh|w)-[0-9a-f]{6,}\)/g, '').replace(/\b(waiting_for_user|waiting_for_connection|waiting_for_memory|handed_off|cancel_requested|not_for_overseer)\b/g, m => TOKENS[m]);
 
-  /** Who answered and where, in words: "You, in VS Code". */
+  /** Who answered, and where when it was not in the app itself: "You", "You, from the phone". */
   function answeredBy(by, surface) {
     const who = { owner: 'You', overseer: 'Overseer', agent: 'An agent', ctl: 'You' }[by] || '';
-    const where = { vscode: 'in VS Code', voice: 'by voice', phone: 'from the phone', tui: 'in the terminal', ctl: '', settle: '', mcp: '' }[surface];
+    const where = { vscode: '', voice: 'by voice', phone: 'from the phone', tui: 'in the terminal', ctl: '', settle: '', mcp: '' }[surface];
     return [who, where === undefined ? '' : where].filter(Boolean).join(', ');
   }
 
@@ -111,5 +150,5 @@
     return text.replace(/, and as commit ([0-9a-f]{7,40}) on branch overseer\/share\/sh-[0-9a-f]+ \(git show \1\)(?=:\n)/, '');
   }
 
-  return { turnPrompt, preface, note, queued, forOwner, plain, states, requests, harness, tool, answeredBy, HARNESS, TOKENS };
+  return { turnPrompt, preface, note, queued, forOwner, plain, why, failure, FAILURES, FOLDER_DELETED, states, requests, harness, tool, answeredBy, HARNESS, TOKENS };
 });

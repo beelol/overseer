@@ -6,10 +6,10 @@
 //!
 //! Three accounts of one agent: Work A and Work B in Work, Personal P in Personal. A's turn ends on
 //! its usage limit, and:
-//! (a) Continuity on, the task may use any account: the next turn goes to another account of the
-//!     same agent (B or P), on the same run (one thread), and nothing of the other agent starts;
-//! (b) the task limited to Work: it goes to B, never to P, though P is available;
-//! (c) the task limited to Work and B off: no allowed account is available, so it waits on A with the
+//! (a) Continuity on: the next turn goes to another account of the same agent (B or P, any group
+//!     that is on), on the same run (one thread), and nothing of the other agent starts;
+//! (b) P turned off: it goes to B, never to P;
+//! (c) B and P off: no account of its agent is on, so it waits on A with the
 //!     usage limit shown (the limit card's error event), and nothing else starts; the limit log says
 //!     Codex waits, and for Claude Code has the limit with no decision, its card being the owner's;
 //! (d) Continuity off: it waits on A with the limit shown, nothing else starts.
@@ -33,7 +33,6 @@ struct Lab {
     d: Daemon,
     _r: tempfile::TempDir,
     repo: PathBuf,
-    work: String,
     /// (account id, its harness folder) for A, B, P.
     accounts: Vec<(String, PathBuf)>,
     starts: PathBuf,
@@ -82,7 +81,7 @@ fn lab(harness: &'static str) -> Lab {
     accounts.push((created["account"]["id"].as_str().unwrap().to_string(), home));
     // The Mac's own logins are off, so only these accounts can run anything.
     for id in ["system-claude", "system-codex"] { d.call("account.set_enabled", json!({"id": id, "enabled": false})); }
-    Lab { _w: w, d, _r: r, repo, work, accounts, starts, harness }
+    Lab { _w: w, d, _r: r, repo, accounts, starts, harness }
 }
 
 impl Lab {
@@ -114,7 +113,7 @@ impl Lab {
         self.mode(A, mode);
         (run, got["task"]["id"].clone())
     }
-    /// After a sign-out with no signed-in account the task may use: the run ends on A with the typed
+    /// After a sign-out with no signed-in account of its agent that is on: the run ends on A with the typed
     /// sign-in need ("Agent needs you to sign in", AC-279), and nothing started anywhere else.
     fn needs_sign_in(&self, run: &str, task: &Value, before: usize) {
         let r = self.wait("the run to end needing a sign-in", || { let r = self.d.run(run); (r["status"] == "failed").then_some(r) });
@@ -162,9 +161,8 @@ impl Lab {
 
 fn limit_cases(harness: &'static str) {
     let l = lab(harness);
-    l.d.call("account_group.new_tasks.set", json!({"value": "all_on"}));
 
-    // (a) Continuity on, any account allowed: another account of the same agent, same run.
+    // (a) Continuity on: another account of the same agent, in any group that is on, same run.
     l.d.call("settings.set", json!({"values": {"enabled": true}}));
     let (run, task) = l.started("any account");
     let before = l.starts().len();
@@ -197,17 +195,17 @@ fn limit_cases(harness: &'static str) {
     assert_eq!(summary["limits"], 1, "{harness}: {summary}");
     assert!(summary["summary"][0].as_str().unwrap().contains("switched 1; next turn succeeded 1 of 1"), "{harness}: {summary}");
 
-    // (b) limited to Work: only Work B, never Personal P (available).
-    let (run, task) = l.started("work only");
-    l.d.call("task.account_groups.set", json!({"task_id": task, "groups": [l.work], "accounts": null}));
+    // (b) Personal P off: only Work B.
+    let (run, task) = l.started("p off");
+    l.d.call("account.set_enabled", json!({"id": l.id(P), "enabled": false}));
     let before = l.starts().len();
     l.d.call("run.follow_up", json!({"run_id": run, "prompt": "Reply OK again"}));
     assert_eq!(l.moved_to(&run, &task, before), B, "{harness}: (b) Work B");
 
-    // (c) limited to Work, Work B off: nothing allowed is available, so it waits on A.
+    // (c) B and P off: no account of its agent is on, so it waits on A. Another agent's account
+    // (O) is on, and Overseer never moves the task there by itself.
     let (run, task) = l.started("nothing available");
-    l.d.call("task.account_groups.set", json!({"task_id": task, "groups": [l.work], "accounts": null}));
-    l.d.call("account.set_enabled", json!({"id": l.id(B), "enabled": false}));
+    for i in [B, P] { l.d.call("account.set_enabled", json!({"id": l.id(i), "enabled": false})); }
     let before = l.starts().len();
     l.d.call("run.follow_up", json!({"run_id": run, "prompt": "Reply OK again"}));
     let logged = |kind: &str| -> Vec<Value> {
@@ -215,7 +213,7 @@ fn limit_cases(harness: &'static str) {
             .filter_map(|x| serde_json::from_str(x).ok()).filter(|x: &Value| x["run"] == run.as_str() && x["kind"] == kind).collect()
     };
     if harness == "claude" {
-        // Claude Code: with no allowed account the run keeps its limit card, the owner's to answer,
+        // Claude Code: with no account to move to the run keeps its limit card, the owner's to answer,
         // and Overseer decides nothing, so the log has the limit and no decision for it.
         l.waits_on_a(&run, &task, before);
         assert_eq!(logged("limit").len(), 1, "{harness}: {:?}", logged("limit"));
@@ -236,13 +234,12 @@ fn limit_cases(harness: &'static str) {
 }
 
 /// A sign-out in the middle of a task: Overseer sends the turn to the
-/// next signed-in account the task may use, exactly as for a usage limit (same groups, the same
+/// next signed-in account that is on, exactly as for a usage limit (the same
 /// switch card, one thread, nothing asked); with none left the run ends with "Agent needs you to
 /// sign in". The sign-out is each account's recorded answer, typed as its harness types it (Codex's
 /// app server: `codexErrorInfo` with HTTP 401; Claude Code: `error: authentication_failed`).
 fn signed_out_cases(harness: &'static str) {
     let l = lab(harness);
-    l.d.call("account_group.new_tasks.set", json!({"value": "all_on"}));
     l.d.call("settings.set", json!({"values": {"enabled": true}}));
 
     // (a) A is signed out: the turn goes to B or P, on the same run, with the switch card.
@@ -264,10 +261,9 @@ fn signed_out_cases(harness: &'static str) {
     l.d.call("run.follow_up", json!({"run_id": run, "prompt": "Reply OK again"}));
     l.needs_sign_in(&run, &task, before);
 
-    // (c) Limited to Work, B off: P is signed in but outside the task's groups, so it is not taken.
-    let (run, task) = l.started_then("signed out, outside the groups", "signed-out");
-    l.d.call("task.account_groups.set", json!({"task_id": task, "groups": [l.work], "accounts": null}));
-    l.d.call("account.set_enabled", json!({"id": l.id(B), "enabled": false}));
+    // (c) B and P off: they are signed in, but an account that is off is never taken.
+    let (run, task) = l.started_then("signed out, the others off", "signed-out");
+    for i in [B, P] { l.d.call("account.set_enabled", json!({"id": l.id(i), "enabled": false})); }
     let before = l.starts().len();
     l.d.call("run.follow_up", json!({"run_id": run, "prompt": "Reply OK again"}));
     l.needs_sign_in(&run, &task, before);
@@ -285,13 +281,12 @@ fn codex_exact_usage_limit_reply() { limit_cases("codex") }
 #[test]
 fn claude_code_exact_usage_limit_reply() { limit_cases("claude") }
 
-/// The one limit card's choices with no allowed account available: the card's data
-/// says so, lists the accounts outside the task's groups and the groups it may not use yet, and
-/// waiting for the reset is the default; then each of the owner's choices keeps the task's thread:
-/// an account outside its groups (allowed as it is picked), another group, another agent's account.
+/// The one limit card's choices with no other account on: the card's data says so and lists every
+/// account with its own switch, never a per-task set, and waiting for the reset is the default;
+/// then each of the owner's choices keeps the task's thread: an account turned on again, another
+/// agent's account. A continue onto an account that is off is refused with its typed reason.
 fn none_free_choices(harness: &'static str) {
     let l = lab(harness);
-    l.d.call("account_group.new_tasks.set", json!({"value": "all_on"}));
     l.d.call("settings.set", json!({"values": {"enabled": true}}));
     // What the card is drawn from: the parked wait's limit (Codex), or the trouble event (Claude Code).
     let card = |run: &str| -> Value {
@@ -304,8 +299,7 @@ fn none_free_choices(harness: &'static str) {
     };
     let nothing_free = |title: &str| -> (String, Value) {
         let (run, task) = l.started(title);
-        l.d.call("task.account_groups.set", json!({"task_id": task, "groups": [l.work], "accounts": null}));
-        l.d.call("account.set_enabled", json!({"id": l.id(B), "enabled": false}));
+        for i in [B, P, O] { l.d.call("account.set_enabled", json!({"id": l.id(i), "enabled": false})); }
         l.d.call("run.follow_up", json!({"run_id": run, "prompt": "Reply OK again"}));
         l.wait("the run to wait on its usage limit", || ["waiting_for_connection", "failed"].contains(&l.d.run(&run)["status"].as_str().unwrap_or("")).then_some(()));
         (run, task)
@@ -332,17 +326,20 @@ fn none_free_choices(harness: &'static str) {
         r
     };
 
-    // The card: nothing allowed is available, P and O (outside Work) listed as such, Personal to allow.
-    let (run, task) = nothing_free("outside account");
+    // The card: no other account is on; P and O are listed as off, with nothing of a per-task set.
+    let (run, task) = nothing_free("account turned on");
     let c = card(&run);
     let choices = &c["choices"];
-    assert!(choices["next"].is_null(), "{harness}: nothing allowed is available: {choices}");
+    assert!(choices["next"].is_null(), "{harness}: no other account is on: {choices}");
+    assert_eq!(choices["why"], "No other account can take this agent right now.", "{harness}: {choices}");
     let listed = |i: usize| choices["accounts"].as_array().unwrap().iter().find(|a| a["id"] == l.id(i)).cloned().unwrap_or(Value::Null);
-    assert_eq!((listed(P)["outside"].as_bool(), listed(P)["signed_in"].as_bool()), (Some(true), Some(true)), "{harness}: P is offered, outside the task's groups: {}", listed(P));
-    assert_eq!(listed(O)["outside"], true, "{harness}: another agent's account too: {}", listed(O));
+    for i in [P, O] {
+        assert_eq!((listed(i)["enabled"].as_bool(), listed(i)["signed_in"].as_bool()), (Some(false), Some(false)), "{harness}: off: {}", listed(i));
+        assert!(listed(i).get("outside").is_none(), "{harness}: {}", listed(i));
+    }
     assert_eq!(listed(A)["current"], true);
     let personal = choices["groups"].as_array().unwrap().iter().find(|g| g["id"] == "personal").cloned().unwrap();
-    assert_eq!(personal["allowed"], false, "{harness}: Personal can be allowed: {personal}");
+    assert!(personal["enabled"] == true && personal.get("allowed").is_none(), "{harness}: a group has its switch only: {personal}");
     // Waiting for the reset is the default: Overseer retries then.
     // Claude Code with no other account to move to keeps its limit card, which retries at the
     // reset; Codex's limit waits in Continuity, which retries at the reset the meter gave.
@@ -352,29 +349,32 @@ fn none_free_choices(harness: &'static str) {
     } else {
         assert!(c["retry_at_ms"].as_i64().is_some_and(|at| at > now_ms()), "{harness}: the wait retries at the reset: {c}");
     }
-    // Run it now on P, outside the task's groups: P is allowed for this task, and the same run goes on there.
+    // The owner turns P on (another group's account) and runs it there: the same run goes on, and
+    // the task keeps no set of its own.
     l.mode(A, "ok");
-    choose(&run, json!({"action": "continue", "profile": l.id(P), "allow": true}));
+    l.d.call("account.set_enabled", json!({"id": l.id(P), "enabled": true}));
+    choose(&run, json!({"action": "continue", "profile": l.id(P)}));
     same_thread_on(&run, &task, P, "the turn on P");
-    let policy = l.d.call("state", json!({}))["tasks"].as_array().unwrap().iter().find(|t| t["id"] == task).unwrap()["account_switch"].clone();
-    assert!(policy["groups"].as_array().unwrap().iter().any(|g| g == "personal") && policy["accounts"].as_array().unwrap().iter().any(|a| a == l.id(P))
-        && !policy["accounts"].as_array().unwrap().iter().any(|a| a == l.id(O)), "{harness}: P allowed, and only P of Personal: {policy}");
-    // Overseer's own Continue may not allow an account (only the owner may).
-    let refused = l.d.try_call("run.limit_action", json!({"run_id": run, "action": "continue", "by": "overseer", "profile": l.id(O), "allow": true}));
-    assert!(refused.is_err(), "{harness}: Overseer allowed an account: {refused:?}");
-
-    // Allow another group: Personal joins the task's groups, and its next turn goes on P at once.
-    let (run, task) = nothing_free("another group");
-    let _ = card(&run);
-    l.mode(A, "ok");
-    choose(&run, json!({"action": "allow_group", "group": "personal"}));
-    same_thread_on(&run, &task, P, "the turn after allowing Personal");
+    let shown = l.d.call("state", json!({}))["tasks"].as_array().unwrap().iter().find(|t| t["id"] == task).cloned().unwrap();
+    assert!(shown.get("account_switch").is_none(), "{harness}: no per-task set: {shown}");
+    // An account that is off takes no turn, whoever asks: the typed reason, and nothing starts.
+    let before = l.starts().len();
+    for by in ["owner", "overseer"] {
+        let line = l.d.raw(format!("{}\n", json!({"id": 1, "method": "run.limit_action", "params": {"run_id": run, "action": "continue", "by": by, "profile": l.id(O)}})).as_bytes());
+        let refused: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(refused["error"]["code"], "account_off", "{harness}: {by}: {refused}");
+    }
+    assert_eq!((l.starts().len(), l.d.run(&run)["profile_id"].as_str()), (before, Some(l.id(P))), "{harness}: nothing started");
+    // The limit card no longer widens anything.
+    assert!(l.d.try_call("run.limit_action", json!({"run_id": run, "action": "allow_group", "by": "owner", "group": "personal"})).is_err());
+    assert!(l.d.try_call("task.account_groups.set", json!({"task_id": task, "groups": ["personal"]})).is_err());
 
     // Another agent's account: the task's thread stays, now on the other harness, the conversation so far beside its next message.
     let (run, task) = nothing_free("another agent");
     let _ = card(&run);
+    l.d.call("account.set_enabled", json!({"id": l.id(O), "enabled": true}));
     let before = l.starts().len();
-    choose(&run, json!({"action": "continue", "profile": l.id(O), "allow": true}));
+    choose(&run, json!({"action": "continue", "profile": l.id(O)}));
     let r = same_thread_on(&run, &task, O, "the turn on the other agent");
     let other = if harness == "claude" { "codex" } else { "claude" };
     // Codex runs Overseer's chosen account on its app server.

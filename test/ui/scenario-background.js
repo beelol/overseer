@@ -22,7 +22,6 @@ const PROMPT = 'Use the Bash tool to run exactly this command in the foreground:
     return JSON.parse(fs.readFileSync(path.join(dir, gen, 'shim.json'), 'utf8'));
   };
   const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
-  const toast = pattern => s.cdp.waitFor(`[...document.querySelectorAll('.notification-toast, .notifications-toasts .monaco-list-row')].map(e => e.textContent).find(t => ${pattern}.test(t)) || null`, 30000).catch(() => null);
   let run;
   try {
     const repo = makeRepo(path.join(s.root, 'bg-demo'), { dirty: false });
@@ -66,8 +65,8 @@ const PROMPT = 'Use the Bash tool to run exactly this command in the foreground:
     s.launch(repo, env);
     cdp = await s.connect();
     await cdp.waitFor(`[...document.querySelectorAll('.statusbar-item')].some(e => /Overseer 1 active/.test(e.textContent))`, 60000, 'status after reopen');
-    const message = await toast('/kept running while this window was closed/');
-    check('reopening VS Code says which agents kept running', message && /claude: tick loop/.test(message), message);
+    const message = await s.windowLine('/kept working while this window was closed/');
+    check('reopening says which agents kept working, on the window\'s own line', message && /tick loop/.test(message), message);
     await s.openOverseerView();
     const row = await cdp.waitFor(`[...document.querySelectorAll('.monaco-list-row')].map(r => r.textContent).find(t => /claude/.test(t) && /running/.test(t)) || null`, 20000).catch(() => null);
     check('reopened Agents view shows the running agent', !!row, row);

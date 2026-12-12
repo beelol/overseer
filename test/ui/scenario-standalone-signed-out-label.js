@@ -35,9 +35,10 @@ const { Session, makeRepo, latestVsix, until, repoRoot, ACCOUNT_ROWS } = require
     check('Claude Code says it is signed out', status.logged_in === false, status);
     await cdp.host.begin('overseer.refreshAccounts', []).catch(() => {});
     const av = await s.accountsView(30000);
-    const rows = await until(() => av.eval(ACCOUNT_ROWS), r => !!claudeRow(r) && claudeRow(r).label === 'Claude', 30000, 300).catch(() => av.eval(ACCOUNT_ROWS));
-    const row = claudeRow(rows);
-    const text = await av.eval(`(() => { const r = document.querySelector('#accounts .atree-row[data-row="profile:system-claude"]'); return r ? r.textContent : ''; })()`);
+    const rowText = `(() => { const r = document.querySelector('#accounts .atree-row[data-row="profile:system-claude"]'); return r ? r.textContent : ''; })()`;
+    // The row is labelled "Claude" signed in too: wait for what it says about the sign-in.
+    const text = await until(() => av.eval(rowText), t => /Not signed in/.test(t), 30000, 300).catch(() => av.eval(rowText));
+    const row = claudeRow(await av.eval(ACCOUNT_ROWS));
     check('the Accounts row reads "Claude" and "Not signed in", with no email', row?.label === 'Claude' && /Not signed in/.test(text) && !/example\.invalid/.test(text), { row, text });
     await s.screenshot('accounts-signed-out');
   } catch (error) { result.error = error.message; s.note('ERROR ' + error.stack); try { await s.screenshot('failure'); } catch {} }

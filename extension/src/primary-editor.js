@@ -19,9 +19,8 @@ class PrimaryEditor {
   this.requireOwned(document.uri);
   if(this.center.panel&&this.center.panel!==panel&&this.panels.has(this.center.panel)){panel.dispose();throw Error('A different primary panel already owns this resource.');}
   if(this.owns(panel)&&this.center.panel===panel){this.document=document;return;}
-  const intent=this.center.context.workspaceState.get('overseer.primaryChatIntent',false);
-  if(!(this.center.primaryIntentRevision>0))this.center.primaryChatIntent=typeof intent==='string'?intent:false;
-  this.center.mode=this.center.primaryChatIntent?'chat':'composer';
+  // Overseer chat is always Overseer's: an Agent's chat saved here by an older session is not brought back.
+  this.center.primaryChatIntent=false;this.center.mode='composer';
   this.panels.add(panel);this.center.attach(panel);this.document=document;
  }
  owns(panel){return !!panel&&this.panels.has(panel);}
@@ -58,11 +57,9 @@ class PrimaryEditor {
   const state=message.primaryState;if(!state||!['composer','chat'].includes(state.mode))throw Error('Missing actual primary restore state.');
   const attachment=this.attachments.get(this.center.panel),stale=this.hostWinsRestore();if(attachment)attachment.ready=true;
   if(stale){
-   const id=this.center.primaryChatIntent;this.center.mode=typeof id==='string'?'chat':'composer';
-   this.center.panel.webview.postMessage(typeof id==='string'?{type:'selected',runId:id,primaryChat:true}:{type:'mode',mode:'composer'});return;
+   this.center.mode='composer';this.center.panel.webview.postMessage({type:'mode',mode:'composer'});return;
   }
-  const id=state.mode==='chat'&&typeof state.primaryChatRunId==='string'&&state.primaryChatRunId.length>0&&state.primaryChatRunId.length<=256?state.primaryChatRunId:false;
-  this.center.rememberPrimaryIntent(id,{restored:true});this.center.mode=id?'chat':'composer';
+  this.center.rememberPrimaryIntent(false,{restored:true});this.center.mode='composer';
  }
 }
 module.exports={PrimaryEditor,SCHEME,VIEW};

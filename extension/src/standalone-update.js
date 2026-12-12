@@ -18,7 +18,7 @@ function registerUpdates(context,client,log){
     plan=JSON.parse(fs.readFileSync(pending,'utf8'));
   }else{
     const envelope=await updater.fetchManifest(config.feed,key,{bundleIdentifier:config.bundleIdentifier,platform:config.platform,dataVersion:hello.data_schema_version});
-    if(envelope.release.version===config.version){vscode.window.showInformationMessage('Overseer is up to date.');return;}
+    if(envelope.release.version===config.version){require('./notice-center').center.say('Overseer is up to date.');return;}
     const compare=v=>v.split(/[.+-]/).slice(0,3).map(Number);
     const before=compare(config.version),after=compare(envelope.release.version);
     if(!after.some((n,i)=>n>before[i]&&after.slice(0,i).every((v,k)=>v===before[k])))throw Error('The update feed does not offer a newer version.');
@@ -35,6 +35,6 @@ function registerUpdates(context,client,log){
   // This ordinary workbench command honors hot-exit, dirty buffers and cancelled shutdown.
   await vscode.commands.executeCommand('workbench.action.quit');
  };
- for(const [name,rollback]of[['checkUpdates',false],['rollback',true]])context.subscriptions.push(vscode.commands.registerCommand('overseer.standalone.'+name,()=>invoke(rollback).catch(error=>{log(error.message);vscode.window.showWarningMessage(error.message);})));
+ for(const [name,rollback]of[['checkUpdates',false],['rollback',true]])context.subscriptions.push(vscode.commands.registerCommand('overseer.standalone.'+name,()=>invoke(rollback).catch(error=>{log(error.message);require('./notice-center').center.say(require('../media/plain-words.js').failure(error,rollback?'Overseer was not rolled back. Try again.':'The update did not work. Try again.'),{error:true});})));
 }
 module.exports={registerUpdates};

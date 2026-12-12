@@ -66,6 +66,9 @@ pub const METHOD_CLASSES: &[(&str, &str)] = &[
     // The owner's local limit log is read on the Mac (`overseerd ctl limits.log`), not by a model.
     ("limits.log", NEVER),
     ("mods.list", "read"),
+    // Skill pieces and their folders stay on the Mac; the chat never sees versions.
+    ("mods.skills.list", NEVER),
+    ("mods.skills.versions.get", NEVER), ("mods.skills.versions.add", NEVER), ("mods.skills.versions.remove", NEVER),
     ("mods.why", "read"), ("mods.hooks", "read"),
     ("mods.bind", NEVER), ("mods.unbind", NEVER),
     ("mods.preview", NEVER), ("mods.install", NEVER), ("mods.remove", NEVER),
@@ -98,13 +101,13 @@ pub const METHOD_CLASSES: &[(&str, &str)] = &[
     ("profile.create", NEVER), ("profile.rename", NEVER), ("profile.login_command", NEVER), ("profile.logout", NEVER),
     ("account.create", NEVER), ("account.remove", NEVER),
     // Account groups (AC-323, owner evening): only the owner changes switches, groups,
-    // membership and allowed sets, from the Mac, the phone or the TUI; Overseer and agents read.
+    // membership, from the Mac, the phone or the TUI; Overseer and agents read.
     ("account_group.list", "read"), ("account_group.overseer_use", "read"),
     ("account_group.add", NEVER), ("account_group.rename", NEVER), ("account_group.delete", NEVER),
     ("account_group.set_enabled", NEVER), ("account_group.overseer_use.set", NEVER),
-    ("account_group.new_tasks.set", NEVER), ("account_group.overseer_changes.set", NEVER),
+    ("account_group.overseer_changes.set", NEVER),
     ("account.move", NEVER), ("account.set_enabled", NEVER), ("task.account_switch.set", NEVER),
-    ("task.account_groups.set", NEVER), ("workspace.cleanup", NEVER), ("audio.set", NEVER), ("audio.preview", NEVER),
+    ("workspace.cleanup", NEVER), ("audio.set", NEVER), ("audio.preview", NEVER),
     ("audio.pack.select", NEVER), ("audio.pack.preview", NEVER),
     // Voice packs (AC-327): the owner's own choice, on the Mac; never from the conversation.
     ("audio.voice_pack.add", NEVER), ("audio.voice_pack.select", NEVER), ("audio.voice_pack.preview", NEVER),
@@ -118,7 +121,7 @@ pub const METHOD_CLASSES: &[(&str, &str)] = &[
     ("voice.get", "read"), ("voice.requests", "read"), ("voice.subscribe", "read"), ("overseer.stream.subscribe", "read"), ("voice.set", NEVER), ("voice.say", NEVER), ("voice.simulate", NEVER),
     ("voice.speak", NEVER), ("voice.focus", NEVER), ("voice.download", NEVER), ("voice.cancel", NEVER), ("voice.read_back", NEVER), ("voice.answer", NEVER),
     ("voice.voices", "read"), ("voice.preview", NEVER),
-    ("overseer.token", NEVER), ("overseer.level", NEVER), ("overseer.auto_repos", NEVER), ("agent.share_deny", NEVER), ("overseer.cap", NEVER), ("overseer.fresh", NEVER), ("overseer.retry", NEVER), ("run.retry_turn", NEVER), ("run.mode", NEVER), ("permission.task_mode", NEVER), ("overseer.send", NEVER), ("overseer.visit", NEVER), ("overseer.answer", NEVER), ("overseer.answer_question", NEVER), ("overseer.cancel", NEVER),
+    ("overseer.token", NEVER), ("overseer.level", NEVER), ("overseer.chat_tools", NEVER), ("overseer.auto_repos", NEVER), ("agent.share_deny", NEVER), ("overseer.cap", NEVER), ("overseer.fresh", NEVER), ("overseer.retry", NEVER), ("run.retry_turn", NEVER), ("run.mode", NEVER), ("permission.task_mode", NEVER), ("overseer.send", NEVER), ("overseer.visit", NEVER), ("overseer.answer", NEVER), ("overseer.answer_question", NEVER), ("overseer.cancel", NEVER),
     // Auto Mode and Swarm (claude/auto-swarm). Reads are reads. Starting a swarm, raising its
     // limits or deadline, changing its targets, resuming it, or starting an Auto root need the
     // owner's confirmation (the Swarm/Auto contract: Overseer's level grants no route, allocation
@@ -540,6 +543,7 @@ impl Daemon {
             .collect::<rusqlite::Result<_>>()?;
         let mut card = proposal;
         card["rows"] = json!(rows);
+        card["outcome"] = json!(super::session::outcome_of(card["state"].as_str().unwrap_or(""), card["result"].as_str().unwrap_or("")));
         // Titles come from agents (a generic run's title is its command line): redacted (AC-200).
         Ok(crate::daemon::redact_value(card))
     }
