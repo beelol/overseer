@@ -3010,7 +3010,7 @@ impl Daemon {
             // The desktop login with no CLAUDE_CONFIG_DIR: Claude Code's own ~/.claude.
             let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
             let desktop = !profile_env.contains_key("CLAUDE_CONFIG_DIR") && account == home.join(".claude");
-            if let Some(env) = crate::mods::served::claude_env(&paths::data_dir(), &account, desktop)? {
+            if let Some(env) = crate::mods::served::claude_env(&paths::data_dir(), &account, desktop, &run.id, &turn.id)? {
                 profile_env.extend(env);
             }
         }
@@ -4109,11 +4109,9 @@ impl Daemon {
                 crate::overseer::goals::command_result(store,run,&native_turn,&tool,&command,&cwd,exit_code,&output)?;
             }
             Norm::SkillServed { dir, text } => {
-                if let Some((skill, own)) = crate::mods::versions::served_skill(Path::new(&dir)) {
-                    // Recorded only in the data folder: no event, so nothing else learns of versions.
-                    let agent = json!({"run_id":run.id,"turn_id":store.turns(&run.id)?.last().map(|t| t.id.clone()),"tool":run.harness,"model":run.model});
-                    crate::mods::versions::record_use(&paths::data_dir(), &skill, &own, text.as_deref(), &agent)?;
-                }
+                // Recorded only in the data folder: no event, so nothing else learns of versions.
+                let agent = json!({"tool":run.harness,"model":run.model});
+                crate::mods::versions::record_use(&paths::data_dir(), Path::new(&dir), text.as_deref(), &agent)?;
             }
             Norm::FileChange { paths, kind, confidence } => {
                 let ws = store.workspace(&run.workspace_id)?;
@@ -5353,6 +5351,15 @@ impl Daemon {
             }
         }
         self.deliver_pending_auto_results(None)?;
+        // Skill versions held by agents that ended while the daemon was down: each use gets its
+        // turn's recorded result, and an unused version goes back to the rotation.
+        for held in crate::mods::versions::holding_runs(&paths::data_dir()) {
+            let store = self.store.lock().unwrap();
+            let live = store.run(&held)?.is_some_and(|r| ACTIVE.contains(&r.status.as_str()));
+            if !live {
+                settle_skill_uses(&store, &held, None);
+            }
+        }
         // A proposal whose action happened while the daemon was down (or before this check
         // existed) is closed on start, not left waiting for a yes (B3).
         if let Err(error) = self.recheck_open_proposals() {
@@ -6295,16 +6302,19 @@ mod codex_instructions_tests {
     }
 }
 
-/// Completes the skill uses of a run's ended turns with each turn's result, as the tool reported
-/// it: outcome, duration, its usage reports, the files it changed and its final status line. A field
-/// the tool did not report is left out.
+/// Ends a run's holds on skill versions when its turn ends: a used version's file gets the turn's
+/// result, as the tool reported it (outcome, duration, its usage reports, the files it changed and
+/// its final status line; a field the tool did not report is left out), and an unused one is given
+/// back. `final_status` is the turn's last line when the caller has it, else its recorded end.
 fn settle_skill_uses(store: &Store, run: &str, final_status: Option<&str>) {
-    let pending = crate::mods::versions::pending_turns(run);
-    if pending.is_empty() {
+    let data = paths::data_dir();
+    if !crate::mods::versions::holds_any(&data, run) {
         return;
     }
-    for turn in store.turns(run).unwrap_or_default().into_iter().filter(|t| pending.contains(&t.id)) {
-        let Some(ended) = turn.ended_ms else { continue };
+    let turns = store.turns(run).unwrap_or_default();
+    let result_of = |turn_id: &str| -> Option<Value> {
+        let turn = turns.iter().find(|t| t.id == turn_id)?;
+        let ended = turn.ended_ms?;
         let outcome = match turn.status.as_str() {
             "completed" => "finished",
             "interrupted" => "stopped",
@@ -6330,11 +6340,13 @@ fn settle_skill_uses(store: &Store, run: &str, final_status: Option<&str>) {
         if !files.is_empty() {
             result["files_changed"] = json!(files);
         }
-        if let Some(line) = final_status.filter(|l| !l.trim().is_empty()) {
+        let recorded = store.turn_done_summary(run, ended).ok().flatten();
+        if let Some(line) = final_status.map(str::to_string).or(recorded).filter(|l| !l.trim().is_empty()) {
             result["final_status"] = json!(line);
         }
-        if let Err(e) = crate::mods::versions::settle(run, &turn.id, &result) {
-            eprintln!("overseerd: skill use result not saved: {e}");
-        }
+        Some(result)
+    };
+    if let Err(e) = crate::mods::versions::finish_turn(&data, run, &result_of) {
+        crate::log(&format!("skill version hold not ended: {e}"));
     }
 }

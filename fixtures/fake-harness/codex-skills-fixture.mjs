@@ -30,6 +30,18 @@ createRequire(import.meta.url)('./app-server-transport.js').serve(process.argv, 
   const finish=()=>{
    output({id:m.id,result:{turn:{id:'turn_skills_fixture'}}});
    output({method:'turn/started',params:{threadId:m.params.threadId,turn:{id:'turn_skills_fixture'}}});
+   // MOD_SKILL_USE=<skill>: the turn reads that skill's SKILL.md, reported as the installed Codex
+   // reports a read (../codex-skill-read/command-item.json).
+   const use=process.env.MOD_SKILL_USE;
+   const root=use&&roots.find(r=>fs.existsSync(path.join(r,use,'SKILL.md')));
+   if(root){
+    const file=path.join(root,use,'SKILL.md');
+    const text=fs.readFileSync(file,'utf8');
+    if(capture)fs.appendFileSync(capture,JSON.stringify({served:file,text})+'\n');
+    output({method:'item/completed',params:{threadId:m.params.threadId,turnId:'turn_skills_fixture',item:{type:'commandExecution',id:'call_skill_read',
+     command:`/bin/zsh -lc 'cat ${file}'`,cwd:process.cwd(),status:'completed',exitCode:0,aggregatedOutput:text,
+     commandActions:[{type:'read',command:`cat ${file}`,name:'SKILL.md',path:file}]}}});
+   }
    output({method:'turn/completed',params:{threadId:m.params.threadId,turn:{id:'turn_skills_fixture',status:'completed',error:null}}});
   };
   if(mode==='hold') { const timer=setInterval(()=>{if(fs.existsSync(process.env.MOD_SKILL_RELEASE)){clearInterval(timer);finish();}},20); }

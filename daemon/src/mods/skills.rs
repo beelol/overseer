@@ -134,7 +134,6 @@ pub(crate) fn configure(d: &Arc<Daemon>, run: &Run, turn: &str, saved: &mut Valu
         names.extend(chosen.iter().cloned());
         let blobs = bundle.lock().map(|l| l.blobs).unwrap_or_default();
         let data = paths::data_dir();
-        let mut versioned = Vec::new();
         for (dest, key, exec) in &files {
             // Only skill folders and the licence: no upstream plugin, hooks or launch metadata
             // can be activated.
@@ -143,12 +142,12 @@ pub(crate) fn configure(d: &Arc<Daemon>, run: &Run, turn: &str, saved: &mut Valu
                 (None, Some(blob)) => super::sources::read_blob(&blob.sha256)?,
                 _ => return Err(error("mod_changed", "a pinned skill file is missing")),
             };
-            // A skill with versions gets the version served now (`versions.rs`).
+            // A skill with versions gets this turn's version, in this turn's folder (`versions.rs`).
             let skill = dest.strip_prefix("skills/").and_then(|r| r.strip_suffix("/SKILL.md")).filter(|n| !n.contains('/'));
             if let Some(name) = skill.filter(|n| super::versions::load(&data, n).is_some()) {
                 let own = String::from_utf8_lossy(&bytes).to_string();
-                bytes = super::versions::current(&data, name, &own).into_bytes();
-                versioned.push((name.to_string(), path.join(dest), own));
+                let dir = path.join("skills").join(name);
+                bytes = super::versions::assign(&data, name, &run.id, turn, &dir, &own)?.into_bytes();
             }
             tree.write(dest, &bytes, if *exec { 0o500 } else { 0o600 })?;
         }
@@ -160,9 +159,6 @@ pub(crate) fn configure(d: &Arc<Daemon>, run: &Run, turn: &str, saved: &mut Valu
         )?;
         tree.path_is(&path)?;
         tree.commit();
-        for (name, file, own) in versioned {
-            super::versions::serve(&data, &name, &file, &own)?;
-        }
         let pieces: Vec<_> = super::pieces::of_bundle(bundle).into_iter().filter(|p| chosen.contains(&p.name))
             .map(|p| json!({"name":p.name,"fingerprint":p.fingerprint})).collect();
         plugins.push(json!({"path":path,"fingerprint":bundle.fingerprint,"name":bundle.manifest.id,"pieces":pieces}));
