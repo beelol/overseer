@@ -2,11 +2,11 @@
 (function () {
   const vscode = acquireVsCodeApi(), ui = window.OverseerUI, el = ui.el, root = document.getElementById('mods');
   let state, busy = false;
-  const post = message => { if (!message) return; if (message.action === 'link') { vscode.postMessage(message.kind === 'openPath' ? { action: 'openPath', path: message.path } : message); return; } busy = true; root.setAttribute('aria-busy', 'true'); root.querySelectorAll('button[data-mutates]').forEach(b => { b.disabled = true; }); vscode.postMessage(message); };
+  const post = message => { if (!message) return; if (message.action === 'link') { vscode.postMessage(message.kind === 'openPath' ? { action: 'openPath', path: message.path } : message.kind === 'openEvals' ? { action: 'openEvals', skill: message.skill } : message); return; } busy = true; root.setAttribute('aria-busy', 'true'); root.querySelectorAll('button[data-mutates]').forEach(b => { b.disabled = true; }); vscode.postMessage(message); };
   const line = (text, cls = 'mod-note') => el('p', cls, text);
   function button(label, message, mutate = false, primary = false) {
     const b = el('button', 'btn' + (primary ? ' primary' : ''), label); b.type = 'button';
-    if (typeof message !== 'function') b.id = ['mod', message.action, message.bindingId || message.fingerprint || message.previewId || message.source || 'library', label].join('-').replace(/[^a-zA-Z0-9_-]/g, '-');
+    if (typeof message !== 'function') b.id = ['mod', message.action, message.bindingId || message.fingerprint || message.previewId || message.source || message.skill || message.runId || 'library', label].join('-').replace(/[^a-zA-Z0-9_-]/g, '-');
     if (mutate) { b.dataset.mutates = 'true'; b.disabled = busy || !state.trusted || !state.connected; }
     b.addEventListener('click', () => post(typeof message === 'function' ? message() : message)); return b;
   }
@@ -290,6 +290,73 @@
     if(!(state.comparisons || []).length) area.append(line('No comparisons yet.'));
     return area;
   }
+  // Compare skills: drag a skill in, then add versions of it. Agents always get the skill under its
+  // one name; Overseer serves the next version on each use and saves each set of uses.
+  const SG = window.OverseerSkillGroups;
+  let dragging = null;
+  function skillGroups() {
+    const area = section('Compare skills'); area.id = 'skill-groups';
+    area.append(line('Drag a skill into the group, then add versions of it as .md files. Agents always get the skill under its one name. Each time an agent uses it, Overseer records the use and serves the next version. Every set of uses, one per version, is saved in its own folder.'));
+    const tool = select(SG.TOOLS, state.skillTool || 'claude'); tool.id = 'skill-group-tool'; tool.setAttribute('aria-label', 'Tool');
+    tool.addEventListener('change', () => post({ action: 'skillTool', harness: tool.value }));
+    area.append(field('Tool', tool));
+    const pool = SG.skills(state.skillPieces || []), group = state.skillGroup;
+    const columns = el('div', 'skg-columns');
+    // The skills to drag (or click) in.
+    const palette = el('div', 'skg-palette'); palette.id = 'skill-group-palette'; palette.setAttribute('role', 'list'); palette.setAttribute('aria-label', 'Skills');
+    for (const c of pool) {
+      const chip = el('button', 'skg-chip' + (group?.skill === c.name ? ' skg-used' : '')); chip.type = 'button'; chip.draggable = c.versions;
+      chip.dataset.name = c.name; chip.setAttribute('role', 'listitem'); chip.disabled = !c.versions;
+      chip.title = c.versions ? 'Drag into the group, or click to choose it.' : 'Overseer cannot serve versions of this skill.';
+      chip.setAttribute('aria-label', c.versions ? `Compare versions of ${c.label}` : `${c.label}: no versions`);
+      chip.append(ui.icon('gripper', 'skg-grip'), el('span', 'skg-chip-name', c.label));
+      if (!c.versions) chip.append(el('span', 'skg-chip-count', 'no versions'));
+      chip.addEventListener('click', () => post({ action: 'skillGroupOpen', skill: c.name }));
+      chip.addEventListener('dragstart', e => { dragging = c.name; e.dataTransfer.effectAllowed = 'copy'; e.dataTransfer.setData('text/plain', c.name); });
+      chip.addEventListener('dragend', () => { dragging = null; });
+      palette.append(chip);
+    }
+    if (!pool.length) palette.append(line('No skills for this tool. Turn on a mod with skills, or add a skill to the tool.'));
+    // The group: the chosen skill and its versions in serving order.
+    const drop = el('ol', 'skg-sequence'); drop.id = 'skill-group-versions'; drop.setAttribute('aria-label', 'Versions of the skill');
+    drop.addEventListener('dragover', e => { if (!dragging) return; e.preventDefault(); drop.classList.add('skg-over'); });
+    drop.addEventListener('dragleave', e => { if (!drop.contains(e.relatedTarget)) drop.classList.remove('skg-over'); });
+    drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('skg-over'); const name = dragging || e.dataTransfer.getData('text/plain'); dragging = null; if (pool.some(c => c.name === name)) post({ action: 'skillGroupOpen', skill: name }); });
+    for (const row of SG.rows(group)) {
+      const item = el('li', 'skg-item' + (row.next ? ' skg-next' : '')); item.dataset.version = row.id;
+      item.append(el('span', 'skg-letter', String(row.number)), el('span', 'skg-item-name', row.label), el('span', 'skg-item-skills', row.next ? 'served next' : ''));
+      if (!row.own) {
+        const b = el('button', 'skg-icon'); b.type = 'button'; b.title = 'Remove'; b.setAttribute('aria-label', `Remove ${row.label}`); b.dataset.mutates = 'true';
+        b.disabled = busy || !state.trusted || !state.connected; b.append(ui.icon('close'));
+        b.addEventListener('click', () => post({ action: 'skillVersionRemove', skill: group.skill, ids: [row.id] }));
+        item.append(b);
+      }
+      drop.append(item);
+    }
+    if (!group) drop.append(el('li', 'skg-empty', 'Drop a skill here'));
+    const left = el('div', 'skg-column'), right = el('div', 'skg-column');
+    left.append(el('h3', 'mod-sub', 'Skills'), palette);
+    right.append(el('h3', 'mod-sub', group ? group.skill : 'Group'), drop);
+    if (group) {
+      right.append(line(SG.next(group), 'mod-state skg-progress'));
+      const actions = el('div', 'mod-actions');
+      const add = button('Add versions…', { action: 'skillVersionAdd', skill: group.skill }, true, true); add.id = 'skill-group-add';
+      actions.append(add);
+      if (group.count > 1) actions.append(button('Remove all versions', { action: 'skillVersionRemove', skill: group.skill, ids: SG.rows(group).filter(r => !r.own).map(r => r.id) }, true));
+      actions.append(button('Open results folder', { action: 'link', kind: 'openEvals', skill: group.skill }));
+      right.append(actions);
+    }
+    columns.append(left, right); area.append(columns);
+    if (state.skillNote) area.append(line(state.skillNote, 'mod-note'));
+    if (group) {
+      area.append(line(`Results: ${group.results}/<set>/`, 'mod-note skg-folder'));
+      const sets = el('ol', 'skg-runs'); sets.id = 'skill-group-sets';
+      for (const set of group.sets || []) { const li = el('li', 'skg-run'); li.dataset.set = set.name; li.dataset.state = set.complete ? 'completed' : 'running'; li.append(el('span', 'skg-run-text', SG.setLine(set))); sets.append(li); }
+      if (!(group.sets || []).length) area.append(line('No uses yet. Sets appear here as agents use the skill.'));
+      else area.append(el('h3', 'mod-sub', 'Sets'), sets);
+    }
+    return area;
+  }
   const scopeName = s => ({ all_agents: 'All agents (excludes Overseer and watchers)', watchers: 'Watchers', overseer: 'Overseer' })[s.kind] || (s.kind === 'repository' ? 'Repository: ' + s.repo_key : 'One agent: ' + s.run_id);
   function preview() {
     const p = state.preview, area = section('Review preview'); area.id = 'mod-preview';
@@ -344,6 +411,7 @@
     item('Install from folder…', { action: 'local', operation: 'install' }, true);
     item('Update from folder…', { action: 'local', operation: 'update' }, true);
     item(extras.has('compare') ? 'Hide comparisons' : 'Compare Mods', show('compare'));
+    item(extras.has('skills') ? 'Hide skill comparisons' : 'Compare skills', show('skills'));
     item(extras.has('applied') || state.runId ? 'Hide applied turns' : 'Applied to a turn', () => { if (extras.has('applied') || state.runId) { extras.delete('applied'); if (state.runId) post({ action: 'inspect', runId: '' }); else draw(); } else { extras.add('applied'); draw(); } return null; });
     item(extras.has('story') ? 'Hide recent changes' : 'Recent changes', show('story'));
     item('Refresh', { action: 'refresh' });
@@ -390,6 +458,7 @@
     root.append(list(), line(state.qualification, 'mod-note mod-footnote'));
     if (extras.has('applied') || state.runId) root.append(applied());
     if (extras.has('compare')) root.append(comparisons());
+    if (extras.has('skills')) root.append(skillGroups());
     if (extras.has('story')) root.append(story());
     for (const d of root.querySelectorAll('details')) if (opened.includes(d.querySelector('summary')?.textContent) && d.id !== 'mod-menu') d.open = true;
     for (const form of root.querySelectorAll('form')) { const draft = drafts.get(form.dataset.fingerprint); [...form.querySelectorAll('input,select')].forEach((i, n) => { if (draft?.[n]) { i.value = draft[n][0]; if (i.type === 'checkbox') i.checked = draft[n][1]; } i.id = `mod-form-${form.dataset.fingerprint}-${n}`; }); form.querySelector('select')?.dispatchEvent(new Event('change')); }

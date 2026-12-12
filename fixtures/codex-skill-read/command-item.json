@@ -1,0 +1,1 @@
+{"command": "/bin/zsh -lc 'cat /probe/skills/example-skill/SKILL.md'", "cwd": "/probe/home/work", "status": "completed", "exitCode": 0, "commandActions": [{"type": "read", "command": "cat /probe/skills/example-skill/SKILL.md", "name": "SKILL.md", "path": "/probe/skills/example-skill/SKILL.md"}]}

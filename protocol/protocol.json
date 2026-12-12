@@ -373,7 +373,8 @@
     "ModFilters": {
       "harnesses": "string[]",
       "accounts": "string[]",
-      "models": "string[]"
+      "models": "string[]",
+      "skills": "string[]?"
     },
     "ModBindingInput": {
       "id": "string?",
@@ -4266,6 +4267,83 @@
         "unavailable": "json[]",
         "support": "json",
         "updates": "json[]"
+      }
+    },
+    "mods.skills.list": {
+      "summary": "List the skills an agent on one tool, account and repository finds, one row per skill",
+      "class": "mac_only",
+      "phone": "mac_only",
+      "reason": "Skill folders are read on the Mac",
+      "params": {
+        "harness": "string",
+        "profile_id": "string?",
+        "repo": "string?"
+      },
+      "result": {
+        "harness": "string",
+        "pieces": "json[]",
+        "folders": "json[]",
+        "versions_note": "string"
+      }
+    },
+    "mods.skills.versions.get": {
+      "summary": "A skill's versions in serving order and the one served next",
+      "class": "mac_only",
+      "phone": "mac_only",
+      "reason": "Skill versions are kept on the Mac",
+      "params": {
+        "skill": "string"
+      },
+      "result": {
+        "skill": "string",
+        "count": "number",
+        "index": "number",
+        "next": "string",
+        "last_index": "number",
+        "versions": "json[]",
+        "results": "string",
+        "sets": "json[]"
+      }
+    },
+    "mods.skills.versions.add": {
+      "summary": "Add a version (the text of a SKILL.md) to a skill",
+      "class": "mac_only",
+      "phone": "mac_only",
+      "reason": "Skill versions are kept on the Mac",
+      "params": {
+        "skill": "string",
+        "text": "string",
+        "label": "string?"
+      },
+      "result": {
+        "skill": "string",
+        "count": "number",
+        "index": "number",
+        "next": "string",
+        "last_index": "number",
+        "versions": "json[]",
+        "results": "string",
+        "sets": "json[]"
+      }
+    },
+    "mods.skills.versions.remove": {
+      "summary": "Remove added versions of a skill; its own .md stays",
+      "class": "mac_only",
+      "phone": "mac_only",
+      "reason": "Skill versions are kept on the Mac",
+      "params": {
+        "skill": "string",
+        "ids": "string[]"
+      },
+      "result": {
+        "skill": "string",
+        "count": "number",
+        "index": "number",
+        "next": "string",
+        "last_index": "number",
+        "versions": "json[]",
+        "results": "string",
+        "sets": "json[]"
       }
     },
     "mods.compare.list": {

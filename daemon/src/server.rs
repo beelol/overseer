@@ -1843,6 +1843,10 @@ pub fn dispatch(d: &Arc<Daemon>, method: &str, p: &Value) -> Result<Value> {
 fn dispatch_inner(d: &Arc<Daemon>, method: &str, p: &Value) -> Result<Value> {
     Ok(match method {
         "mods.list" => crate::mods::library::list_checked(d, p)?,
+        "mods.skills.list" => crate::mods::pieces::list(d, p)?,
+        "mods.skills.versions.get" => crate::mods::versions::rpc("get", p)?,
+        "mods.skills.versions.add" => crate::mods::versions::rpc("add", p)?,
+        "mods.skills.versions.remove" => crate::mods::versions::rpc("remove", p)?,
         "mods.preview" => crate::mods::library::preview(d, p)?,
         "mods.install" => crate::mods::library::install(d, p)?,
         "mods.remove" => crate::mods::library::remove(d, p)?,

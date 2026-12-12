@@ -5,6 +5,8 @@
 // FAKE_ANTHROPIC_SCRIPT is a JSON array of replies, one per main-conversation request, each either
 // {"text": "..."} or {"tool": {"name": "...", "input": {...}}}; after the script, it answers "Done.".
 // Requests that are not the main conversation (titles, summaries, quota probes) get a short text.
+// FAKE_ANTHROPIC_PER_CONVERSATION=1 picks the reply by the conversation's own assistant turns, so
+// agents running at once each follow the script. A reply with "delay_ms" is held that long.
 // Prints "listening <port>" once ready. Usage: node server.js [port]
 const http = require('http');
 const fs = require('fs');
@@ -19,7 +21,17 @@ function sse(res, events) {
 }
 function reply(body, res) {
   const main = Array.isArray(body.tools) && body.tools.length > 0;
-  let item = main ? (script[step++] || { text: 'Done.' }) : { text: 'Fixture.' };
+  const own = (body.messages || []).filter(m => m.role === 'assistant').length;
+  const at = process.env.FAKE_ANTHROPIC_PER_CONVERSATION === '1' ? own : step;
+  if (main) step++;
+  let item = main ? (script[at] || { text: 'Done.' }) : { text: 'Fixture.' };
+  if (item.delay_ms) {
+    const { delay_ms, ...rest } = item;
+    return setTimeout(() => send(body, res, rest), delay_ms);
+  }
+  send(body, res, item);
+}
+function send(body, res, item) {
   // `${CWD}` in a scripted tool input is the session's working directory, as Claude Code states it.
   const cwd = (JSON.stringify(body).match(/Primary working directory: ([^\\"]+?)(?:\\n|")/) || [])[1];
   if (item.tool && cwd) item = { tool: JSON.parse(JSON.stringify(item.tool).split('${CWD}').join(cwd)) };
