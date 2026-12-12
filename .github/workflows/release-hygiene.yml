@@ -48,9 +48,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          toolchain: stable
+      # No toolchain step: the check only reads crate metadata, and the runner image has Rust.
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
@@ -59,4 +57,4 @@ jobs:
       # fails on any count that must be 0 or on a difference from the committed files. The committed
       # report has no file count, so a pull request that adds or removes a file stays current; the
       # run's full report, with every file, goes to the run summary and the licence-coverage artifact.
-      - uses: beelol/license-check@8a868f0d36b984651ab06de949770aa3d1091a33 # v1.0.0
+      - uses: beelol/license-check@4422a3d4a1c317da399d3026e5e7c966d0cc9a84 # perf/cache-tools (beelol/license-check#1)
