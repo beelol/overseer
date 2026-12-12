@@ -296,7 +296,7 @@
   let dragging = null;
   function skillGroups() {
     const area = section('Compare skills'); area.id = 'skill-groups';
-    area.append(line('Drag two or more skills into the sequence. Overseer runs the same task once with each, one after another, and starts each set one skill later so none always goes first. Every set is saved in its own folder.'));
+    area.append(line('Drag two or more skills into the sequence. Overseer starts one agent per skill with the same task, one after another, and starts each set one skill later so none always goes first. Every set is saved in its own folder.'));
     const pool = SG.candidates(state.library), byKey = Object.fromEntries(pool.map(c => [c.key, c]));
     draft.sequence = draft.sequence.filter(k => byKey[k]);
     const profiles = (state.skillProfiles || []);
@@ -311,7 +311,7 @@
     for (const c of pool) {
       const chip = el('button', 'skg-chip' + (draft.sequence.includes(c.key) ? ' skg-used' : '')); chip.type = 'button'; chip.draggable = true;
       chip.dataset.key = c.key; chip.setAttribute('role', 'listitem');
-      chip.title = c.skills.length ? `Skills: ${c.skills.join(', ')}. Drag into the sequence, or click to add it.` : 'The task with no skill bundle. Drag into the sequence, or click to add it.';
+      chip.title = c.skills.length ? `Skills: ${c.skills.join(', ')}. Drag into the sequence, or click to add it.` : 'An agent with no skill bundle. Drag into the sequence, or click to add it.';
       chip.setAttribute('aria-label', `Add ${c.name} to the sequence`);
       chip.append(ui.icon('gripper', 'skg-grip'), el('span', 'skg-chip-name', c.name), el('span', 'skg-chip-count', c.skills.length ? `${c.skills.length} skill${c.skills.length === 1 ? '' : 's'}` : 'baseline'));
       chip.addEventListener('click', () => changeSequence(SG.add(draft.sequence, c.key)));
@@ -319,7 +319,7 @@
       chip.addEventListener('dragend', () => { dragging = null; });
       palette.append(chip);
     }
-    if (pool.length < 2) palette.append(line('Install a mod with skills to compare it. The run without any skill is always available.'));
+    if (pool.length < 2) palette.append(line('Install a mod with skills to compare it. No skill, the agent without any, is always there.'));
     // The sequence: drop here, reorder by dragging, or use the row's buttons.
     const drop = el('ol', 'skg-sequence'); drop.id = 'skill-group-sequence'; drop.setAttribute('aria-label', 'Sequence of skills to compare');
     const slot = e => { const rows = [...drop.querySelectorAll('.skg-item')]; const i = rows.findIndex(r => { const b = r.getBoundingClientRect(); return e.clientY < b.top + b.height / 2; }); return i < 0 ? rows.length : i; };
@@ -364,7 +364,7 @@
     const problemNote = line('', 'mod-note skg-problem'); problemNote.hidden = true; problemNote.setAttribute('role', 'status');
     form.addEventListener('input', () => { problemNote.hidden = true; });
     form.append(problemNote, start);
-    if (!profiles.length) form.append(line('Add a Claude Code, Codex or OpenCode account to run a comparison.', 'mod-state'));
+    if (!profiles.length) form.append(line('Add a Claude Code, Codex or OpenCode account to compare skills.', 'mod-state'));
     area.append(form);
     if (state.evalsFolder) area.append(line(`Results: ${state.evalsFolder}/<group>/<set>/`, 'mod-note skg-folder'));
     for (const group of state.skillGroups || []) area.append(skillGroupCard(group));

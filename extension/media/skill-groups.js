@@ -86,7 +86,7 @@
     return out;
   }
 
-  /** "Set 2 of 3 · run 1 of 3", or how it ended. */
+  /** "Set 2 of 3 · agent 1 of 3", or how it ended. */
   function progress(group) {
     const all = sets(group), total = group.sets || all.length;
     if (group.state === 'completed') return `Finished · ${total} set${total === 1 ? '' : 's'}`;
@@ -95,7 +95,7 @@
     const current = all.find(s => s.state === 'running') || all.find(s => s.state === 'pending');
     if (!current) return groupWords(group.state);
     const at = current.runs.findIndex(r => ['launching', 'running', 'pending'].includes(r.state));
-    return `Set ${current.set} of ${total} · run ${at + 1} of ${current.runs.length}`;
+    return `Set ${current.set} of ${total} · agent ${at + 1} of ${current.runs.length}`;
   }
 
   /** A duration in seconds or minutes; unknown stays unknown. */

@@ -68,7 +68,7 @@ const group = {
 };
 
 test('a running group says where it is; a finished set says how it went', () => {
-  assert.strictEqual(SG.progress(group), 'Set 2 of 2 · run 1 of 2');
+  assert.strictEqual(SG.progress(group), 'Set 2 of 2 · agent 1 of 2');
   const sets = SG.sets(group);
   assert.deepStrictEqual(sets.map(s => [s.name, s.state]), [['set-01', 'completed'], ['set-02', 'running']]);
   assert.deepStrictEqual(sets[1].runs.map(r => `${r.variant} ${r.name} ${r.words}`), ['B No skill Running', 'A Terse Waiting']);
