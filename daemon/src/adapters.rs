@@ -1387,6 +1387,22 @@ pub fn parse_codex_app(v: &Value) -> Vec<Norm> {
                             }
                         }
                     }
+                    // A compound command Codex can't parse ("unknown") that ran: a SKILL.md it names
+                    // counts when the output holds that skill's own `name:` line.
+                    if done && item["exitCode"].is_i64() {
+                        let output = s(&item["aggregatedOutput"]);
+                        let cwd = Path::new(item["cwd"].as_str().unwrap_or_default());
+                        for action in item["commandActions"].as_array().into_iter().flatten().filter(|a| a["type"] == "unknown") {
+                            for word in s(&action["command"]).split(|c: char| c.is_whitespace() || ";|&'\"<>()".contains(c)) {
+                                let path = cwd.join(word);
+                                let (Some(name), Some(dir)) = (path.file_name(), path.parent()) else { continue };
+                                let skill = dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                                if name == "SKILL.md" && !skill.is_empty() && output.lines().any(|l| l.trim() == format!("name: {skill}")) {
+                                    out.push(Norm::SkillServed { dir: dir.display().to_string(), text: None });
+                                }
+                            }
+                        }
+                    }
                     if done && item["status"] == "completed" {
                         if let (Some(turn),Some(tool),Some(command),Some(cwd),Some(code),Some(output)) =
                             (params["turnId"].as_str(),item["id"].as_str(),item["command"].as_str(),item["cwd"].as_str(),item["exitCode"].as_i64(),item["aggregatedOutput"].as_str()) {
@@ -1475,6 +1491,13 @@ mod command_exit_results {
         item["type"] = json!("commandExecution"); item["id"] = json!("c1"); item["aggregatedOutput"] = json!("BODY");
         let codex = json!({"method":"item/completed","params":{"turnId":"t","item":item}});
         assert_eq!(served(parse_codex_app(&codex)), Some(("/probe/skills/example-skill".into(), None)));
+        // Codex 0.174.0, live: one compound command ("unknown", exit 1) that printed the served SKILL.md.
+        let item: Value = serde_json::from_str(include_str!("../../fixtures/codex-skill-read/compound-read-item.json")).unwrap();
+        let dirs: Vec<String> = parse_codex_app(&json!({"method":"item/completed","params":{"turnId":"t","item":item.clone()}})).into_iter()
+            .filter_map(|n| match n { Norm::SkillServed { dir, .. } => Some(dir), _ => None }).collect();
+        assert!(dirs.iter().any(|d| d.starts_with("/probe/overseer/runs/") && d.ends_with("/skills/live-check")), "{dirs:?}");
+        let mut silent = item; silent["aggregatedOutput"] = json!("/probe/overseer/worktrees\n");
+        assert_eq!(served(parse_codex_app(&json!({"method":"item/completed","params":{"turnId":"t","item":silent}}))), None, "named but not printed");
         // OpenCode 1.15.13: the skill tool's output and metadata.dir.
         let output = "<skill_content name=\"example-skill\">\n# Skill: example-skill\n\nBODY\n\nBase directory for this skill: file:///served/example-skill\nRelative paths in this skill are relative to this base directory.";
         let opencode = json!({"type":"tool_use","part":{"tool":"skill","callID":"k1","state":{"status":"completed","input":{"name":"example-skill"},
