@@ -150,6 +150,12 @@ const DRAFT = 'Keep this primary draft across every state';
       await host.command('overseer.refreshAccounts').catch(() => cdp.command('Overseer: Refresh Account Status'));
       await until(() => s.ctl('state').profiles, ps => /@/.test(ps.find(p => p.id === 'system-claude')?.account?.label || ''), 20000, 250);
       const openPicker = async () => {
+        await openPickerOnce();
+        // The menu is built when it opens; the composer gets the label a moment after the daemon has it.
+        const named = `[...document.querySelectorAll('.menu-group[aria-label="Claude Code"] .menu-label')].some(l => l.textContent === 'own…@fixture.example')`;
+        for (const t0 = Date.now(); !await primary.eval(named) && Date.now() - t0 < 20000;) { await delay(500); await openPickerOnce(); }
+      };
+      const openPickerOnce = async () => {
         await primary.eval(`window.OverseerUI.closeMenu()`);
         await primary.eval(`document.querySelector('.view-composer:not([hidden]) [data-chip="target"]').click()`);
         await primary.waitFor(`!!document.querySelector('.menu-group[aria-label="Claude Code"]')`, 10000);
