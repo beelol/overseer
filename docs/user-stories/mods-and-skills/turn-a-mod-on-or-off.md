@@ -4,7 +4,7 @@
 1. Click a mod's switch. Then open the row and use the switches under "Where it applies".
 
 **Expected:**
-- The row switch turns the mod on for all agents, and the row reads "On: All agents".
+- The row switch turns the mod on for all agents, and the row reads "On: All agents". (Undecided: current behaviour)
 - Overseer has its own switch, separate from the agents'.
 - Turning it off mid-turn changes only the next turn and shows "Pending next turn".
 - Two clashing style mods can't both be on, and the app says so.

@@ -4,7 +4,7 @@
 1. Open "Claude Code settings" in Mods. Turn it off and start an agent. Turn it back on.
 
 **Expected:**
-- Each built-in lists the files it reads. It can't be removed and never writes those files.
+- Each built-in lists the files it reads. It can't be removed and never writes those files. (Undecided: current behaviour)
 - With it off, the next agent starts without my own settings.
 - The agent's header says "Claude Code settings off".
 
