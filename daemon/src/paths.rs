@@ -341,6 +341,36 @@ pub fn ensure_private_dir(path: &std::path::Path) -> std::io::Result<()> {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
 }
 
+/// Writes a file whole or not at all: `fill` writes a new temporary file beside it (tempfile),
+/// which is synced with `mode` and moved into place, then the folder is synced. With
+/// `replace` false an existing file is never overwritten.
+pub fn write_atomic(
+    path: &Path,
+    mode: u32,
+    replace: bool,
+    fill: impl FnOnce(&mut std::fs::File) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let mut file = tempfile::NamedTempFile::new_in(dir)?;
+    fill(file.as_file_mut())?;
+    file.as_file().set_permissions(std::fs::Permissions::from_mode(mode))?;
+    file.as_file().sync_all()?;
+    if replace {
+        file.persist(path)?;
+    } else {
+        file.persist_noclobber(path)?;
+    }
+    std::fs::File::open(dir)?.sync_all()?;
+    Ok(())
+}
+
+/// `write_atomic` of the whole of `bytes`, replacing the file.
+pub fn write_bytes_atomic(path: &Path, bytes: &[u8], mode: u32) -> anyhow::Result<()> {
+    use std::io::Write;
+    write_atomic(path, mode, true, |f| Ok(f.write_all(bytes)?))
+}
+
 #[cfg(test)]
 mod project_worktrees_tests {
     use super::*;
