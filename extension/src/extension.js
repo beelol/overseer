@@ -1222,8 +1222,10 @@ async function activate(context) {
   async function refreshAccounts() {
     await model.refresh();
     try { const list = await client.request('account.list'); model.accounts = list.accounts.map(a => ({ ...a, name: accountName(a) })); model.providers = list.providers; } catch (e) { say('account.list: ' + e.message); }
-    // The list shows at once; each account's row follows its own status, not the slowest one's.
+    // The list shows at once, in the side bar and the open views (the composer, Continuity
+    // settings); each account's row follows its own status, not the slowest one's.
     accounts.refresh();
+    model.emitter.fire();
     await Promise.all(model.state.profiles.map(async p => {
       await refreshAccountStatus(p.id);
       await accountUsage.refresh(p, { active: model.state.runs.some(r => r.profile_id === p.id && ACTIVE.has(r.status)) });
