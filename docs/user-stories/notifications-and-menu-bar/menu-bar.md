@@ -3,6 +3,7 @@
 **Steps:**
 1. Click Overseer in the menu bar. Press Allow once or Deny on a waiting request, and pick an agent under To review.
 2. Stop the daemon and click the item again.
+
 **Expected:**
 - A summary such as "3 working · 1 to review", then Needs you, To review and the repositories.
 - The answers reach the agent. Picking an agent opens Overseer at it.

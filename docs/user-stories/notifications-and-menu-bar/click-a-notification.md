@@ -2,6 +2,7 @@
 
 **Steps:**
 1. Click the notification for a failed agent.
+
 **Expected:**
 - Overseer opens that agent's chat, with no "Allow … to open this link?" question.
 - Overseer's chat and its draft stay as they were.

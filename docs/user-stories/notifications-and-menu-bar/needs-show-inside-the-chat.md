@@ -2,6 +2,7 @@
 
 **Steps:**
 1. An agent asks for permission while I'm in Overseer's chat. Open its chat and click Allow once.
+
 **Expected:**
 - No pop-up appears.
 - The request is a card in the agent's chat with Allow once and Deny, styled like the other cards.

@@ -2,6 +2,7 @@
 
 **Steps:**
 1. Switch to another app. One agent asks for permission, one finishes, one fails.
+
 **Expected:**
 - One notification each, naming the agent and repository, for example "Needs your permission to use Write · shop-api". No repeats.
 - None while Overseer is in front.
