@@ -5,8 +5,8 @@
 2. Start another with Work in my checkout from the "…" menu.
 
 **Expected:**
-- The first agent works in its own copy. Files listed in `.worktreeinclude` are copied in, and the repository's setup command runs first, shown in Chat and Audit.
-- A failing setup holds the agent with Continue without it, Run it again and Stop the agent.
+- The first agent works in its own copy. Files listed in `.worktreeinclude` are copied in, and the repository's setup command runs first, shown in Chat and Audit. (Undecided: current behaviour)
+- A failing setup holds the agent with Continue without it, Run it again and Stop the agent. (Undecided: current behaviour)
 - The agent started with Work in my checkout edits my folder directly, for that agent only.
 - My own uncommitted work there is kept.
 
