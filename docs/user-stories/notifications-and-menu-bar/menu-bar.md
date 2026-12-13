@@ -7,6 +7,6 @@
 **Expected:**
 - Needs you, then To review, then a summary such as "3 working · 1 to review", then the repositories.
 - The answers reach the agent. Picking an agent opens Overseer at it.
-- With the daemon stopped, the item says so and Start Overseer brings it back.
+- With the daemon stopped, the item says so and Start Overseer brings it back. (Undecided: current behaviour)
 
 **Covered by:** Partly — the normal run checks only what the daemon gives the menu and the answers it takes. The real menu is checked only by ON SCREEN tests, which the normal run skips. `daemon/tests/menubar.rs`; `test/ui/scenario-menubar.js` and `test/ui/scenario-menubar-review.js` (ON SCREEN).
