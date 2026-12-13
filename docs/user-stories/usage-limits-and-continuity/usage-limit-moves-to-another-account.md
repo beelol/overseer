@@ -5,7 +5,7 @@
 
 **Expected:**
 - Overseer sends the next turn to another allowed account of the same tool (Work B), in the same conversation. It never picks an account that is off.
-- The chat shows one card: "Switched this agent to Work · B (was Work · A): its account reached its usage limit". The header names the new account.
+- The chat shows one card: "Switched this agent to Work · B". The header names the new account.
 - After A's limit resets, the agent stays on B.
 - If the account is signed out instead, the same move happens.
 
