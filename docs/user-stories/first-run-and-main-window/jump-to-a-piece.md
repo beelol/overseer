@@ -3,6 +3,7 @@
 **Steps:**
 1. Press ⌥⌘M and pick Agent Grid, Agent View or Overseer Chat.
 2. Do the same while a piece is in its own window.
+
 **Expected:**
 - The list shows Hierarchy, Overseer Chat, Agent View, Agent Chat and Agent Grid, once each.
 - Picking one puts the keyboard there. Drafts are kept.

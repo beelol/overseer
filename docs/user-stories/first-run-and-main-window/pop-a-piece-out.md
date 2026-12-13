@@ -4,6 +4,7 @@
 1. Click Pop out on each piece.
 2. Pick another agent in the list, and click a grid tile.
 3. Click Send back in each window.
+
 **Expected:**
 - Each piece gets its own window, titled with the agent's name.
 - The popped-out Agent view and agent chat follow the agent I pick. The popped-out grid keeps updating.

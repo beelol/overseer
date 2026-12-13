@@ -2,6 +2,7 @@
 
 **Steps:**
 1. Open Overseer.app with a brand-new profile.
+
 **Expected:**
 - The theme is Overseer Dark. There is no activity bar, tab strip, breadcrumbs, bottom panel or editor chat.
 - The left side shows only the agents list (Hierarchy) and Accounts.

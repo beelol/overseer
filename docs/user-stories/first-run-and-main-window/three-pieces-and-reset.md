@@ -3,6 +3,7 @@
 **Steps:**
 1. Open an agent and the Agent grid, drag a divider, and try the editor's split, move, join and close commands.
 2. Run Reset Overseer Layout.
+
 **Expected:**
 - Split, move, join and close change nothing. No piece has a tab you can drag.
 - Reset brings back Agent view, Agent grid and Overseer chat at their default widths, and closes any stray editor.

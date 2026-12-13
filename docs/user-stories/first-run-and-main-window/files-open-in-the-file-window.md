@@ -4,6 +4,7 @@
 1. In an agent's Code tab, click a file, then ⌘-click a file.
 2. Use Open beside, press ⌘N, open Settings and Show Daemon Log.
 3. Close File window tabs, then restart the app.
+
 **Expected:**
 - A plain click shows the file inside the Agent view.
 - Everything else opens as a tab in the File window, named after its agent, for example "main.ts · Fix sign-in".

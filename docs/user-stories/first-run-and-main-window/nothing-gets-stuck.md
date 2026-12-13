@@ -2,6 +2,7 @@
 
 **Steps:**
 1. Open each of the editor's own pages, previews, diffs, the terminal, side views and new windows, by menu and by shortcut.
+
 **Expected:**
 - Each one opens as a File window tab that closes, does nothing, or asks a question that Escape closes.
 - Nothing stays in the main window, no extra window opens, and the pieces keep their order and widths.

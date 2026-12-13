@@ -4,6 +4,7 @@
 1. Click the Mods button beside the Agent grid button. Open New Agent and Extension compatibility.
 2. Open Connection and Continuity, Local Models and Audio Mode.
 3. Close each one. Quit and reopen the app with a tool window open.
+
 **Expected:**
 - Mods, New Agent and Extension compatibility open in normal Mac windows. Opening Mods again reuses its window, at its remembered size.
 - Connection and Continuity, Local Models and Audio Mode are short lists that Escape closes.
