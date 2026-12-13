@@ -2,6 +2,7 @@
 
 **Steps:**
 1. Switch the theme from Overseer Dark to Overseer Light.
+
 **Expected:**
 - Open views change without a reload.
 - Icons stay visible, and colours come only from the theme.

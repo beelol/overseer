@@ -2,6 +2,7 @@
 
 **Steps:**
 1. Look at the status bar, the composer's heading, notifications and the Dock.
+
 **Expected:**
 - Each uses the Overseer mark, and no other Overseer logo exists.
 
