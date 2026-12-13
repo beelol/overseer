@@ -2,6 +2,7 @@
 
 **Steps:**
 1. Start a small Codex task. Allow one command, deny another, and send a follow-up.
+
 **Expected:**
 - Allow, deny and stop behave as in Codex, and edits land in the worktree.
 

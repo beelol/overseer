@@ -2,6 +2,7 @@
 
 **Steps:**
 1. Add a local-models account, start an OpenCode task, follow its edits, send a follow-up and stop it.
+
 **Expected:**
 - It works in its own worktree, Follow moves across files, and the follow-up and stop work.
 

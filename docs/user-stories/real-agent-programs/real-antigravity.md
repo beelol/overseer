@@ -2,6 +2,7 @@
 
 **Steps:**
 1. Start a task in Ask first. Allow its edit, deny its command, and send a follow-up.
+
 **Expected:**
 - The allowed edit happens, and the follow-up remembers the first turn.
 

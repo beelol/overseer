@@ -2,6 +2,7 @@
 
 **Steps:**
 1. Start a small Claude Code task. Allow its request, send a follow-up and stop a turn.
+
 **Expected:**
 - The request waits for me, the allowed edit lands, the follow-up works and Stop interrupts.
 
