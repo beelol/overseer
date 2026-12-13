@@ -1,10 +1,10 @@
 # As the owner, I set Overseer to Ask first, Steer or Auto.
 
 **Steps:**
-1. In Overseer's message box, open "…" and switch Auto on or off.
+1. In Overseer's message box, open "…" and switch Auto on or off. (Conflict: owner to decide)
 
 **Expected:**
-- At Auto, agents' waiting permissions are answered without me.
+- At Auto, agents' waiting permissions are answered without me. (Conflict: owner to decide)
 - At Steer, what I asked for goes out after a short pause in which I can cancel.
 - At Ask first, everything waits for my yes.
 
