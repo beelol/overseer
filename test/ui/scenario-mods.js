@@ -79,7 +79,7 @@ const MINE = ['caveman', 'trail-code', 'less-tool-noise'];
     const inherited = s.ctl('mods.why', { run_id: child }).inheritance;
     check('rendered native child inherits the immutable accepted parent plan without direct injection', inherited?.applied_fingerprints?.includes(v.fingerprint) && inherited?.plan_fingerprint === before.plan_fingerprint && await view.eval(`document.body.textContent.includes('Inherited parent turn') && document.body.textContent.includes(${JSON.stringify(before.plan_fingerprint)})`));
     // A separate Overseer scope, without a paid turn. Owner (fa1a933d9): Where it applies is two
-    // switches, Agents and Overseer, in the expanded row; the scope form is gone.
+    // switches, Agents and Overseer, in the expanded row; one repository or one agent is in a collapsed form below.
     await expand(v.fingerprint);
     await view.eval(`(() => { const b = document.querySelector('[data-mod=${JSON.stringify(v.fingerprint)}] .mod-binding[data-scope="overseer"] .mod-switch'); if (!b || b.disabled || b.getAttribute('aria-checked') !== 'false') throw Error('missing Overseer switch'); b.click(); })()`);
     await until(() => s.ctl('mods.list').bindings.some(b => b.scope.kind === 'overseer' && b.enabled), Boolean, 10000);
@@ -112,6 +112,16 @@ const MINE = ['caveman', 'trail-code', 'less-tool-noise'];
     await until(() => s.ctl('mods.list').bindings.filter(b => b.mod_id === 'caveman').every(b => !b.enabled), Boolean, 10000);
     await view.waitFor(`document.querySelector('[data-mod=${JSON.stringify(v.fingerprint)}] .mod-tags')?.textContent.includes('Off') && [...document.querySelectorAll('[data-mod=${JSON.stringify(v.fingerprint)}] .mod-switch')].every(b => b.getAttribute('aria-checked') === 'false')`, 10000);
     check('turned off everywhere, Caveman reaches no scope while its pinned version and the historical snapshot remain', s.ctl('mods.list').bindings.filter(b => b.mod_id === 'caveman').every(b => !b.enabled) && mine().some(x => x.fingerprint === v.fingerprint) && s.ctl('mods.why', { run_id: run }).last_turn.digest === before.digest);
+    // Mods story: one repository or one agent, from the form under the two switches.
+    await expand(v.fingerprint);
+    const narrow = `document.querySelector('[data-mod=${JSON.stringify(v.fingerprint)}] details.mod-narrow')`;
+    const offered = await view.eval(`(() => { const d = ${narrow}; if (!d) return null; d.open = true; const f = d.querySelector('form'); const [scope, , agent] = f.querySelectorAll('select'); scope.value = 'agent'; scope.dispatchEvent(new Event('change')); agent.value = ${JSON.stringify(run)}; return { summary: d.querySelector('summary').textContent, scopes: [...scope.options].map(o => o.textContent), agent: agent.value }; })()`);
+    await view.eval(`[...${narrow}.querySelectorAll('button')].find(b => b.textContent === 'Turn on for scope').click()`);
+    await until(() => s.ctl('mods.list').bindings.some(b => b.mod_id === 'caveman' && b.scope.kind === 'agent' && b.scope.run_id === run && b.enabled), Boolean, 10000).catch(() => null);
+    const bound = s.ctl('mods.list').bindings.filter(b => b.mod_id === 'caveman' && b.enabled).map(b => b.scope);
+    check('"One repository or one agent" opens the form, and turning it on applies Caveman to that one agent only', offered?.summary === 'One repository or one agent' && JSON.stringify(offered.scopes) === JSON.stringify(['One repository', 'One agent']) && bound.length === 1 && bound[0].kind === 'agent' && bound[0].run_id === run, { offered, bound });
+    await expand(v.fingerprint); await view.eval(`(() => { const d = ${narrow}; if (d) { d.open = true; d.scrollIntoView({ block: 'center' }); } })()`); await delay(400);
+    await modsScreenshot(s, 'mods-one-agent');
   } catch (e) { result.error = e.message; s.note('ERROR ' + e.stack); try { await s.screenshot('error'); } catch {} }
   finally { s.writeLog(); fs.writeFileSync(path.join(s.evidence, 'result.json'), JSON.stringify(result, null, 2)); await s.quit(); s.stopDaemon(); const failed = result.error || result.checks.some(c => !c.ok); console.log(failed ? 'SCENARIO FAILED' : 'SCENARIO PASSED', s.root); process.exit(failed ? 1 : 0); }
 })();

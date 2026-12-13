@@ -48,7 +48,7 @@ const MINE = ['clear-prose', 'caveman', 'less-tool-noise'];
     await click('Refresh'); await ready();
     // Caveman on for all agents: its row's switch is on.
     await view.waitFor(`${rowSwitch(caveman.fingerprint)}?.getAttribute('aria-checked') === 'true'`);
-    // Owner (fa1a933d9, "Mods toggles only"): the scope form is gone; Clear prose's row switch turns it
+    // Owner (fa1a933d9, "Mods toggles only"): the switches are the scope; Clear prose's row switch turns it
     // on for all agents, the same scope as Caveman, and the daemon refuses the competing style.
     await view.eval(`(() => { const b = ${rowSwitch(v.fingerprint)}; if (!b || b.disabled) throw Error('missing Clear prose switch'); b.click(); })()`);
     await view.waitFor(`/conflict/i.test(document.querySelector('#mods .mod-error')?.textContent || '')`);

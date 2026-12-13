@@ -50,7 +50,7 @@ const { dialog: confirmDialog, setModsWidth, clearModsWidth, modsScreenshot } = 
     const text = await view.eval(`document.querySelector(${JSON.stringify(row)}).textContent`);
     check('all nine skill names and qualified native routes render', v.skills.length === 9 && v.skills.every(n => text.includes(n)) && ['Codex', 'Claude Code', 'OpenCode'].every(name => text.includes(name)));
     check('unsupported routes, permissions and unavailable review limits stay explicit', ['CLI exec are unsupported', 'normal permissions', 'agent started with Auto in Codex or OpenCode', 'Missing reviewers stay unavailable', 'cannot erase session history'].every(value => text.includes(value)) && !text.includes('qualification pending'));
-    // Owner (fa1a933d9, "Mods toggles only"): the scope form and its Enable/Disable buttons are gone;
+    // Owner (fa1a933d9, "Mods toggles only"): the Enable/Disable buttons are gone;
     // Where it applies is the Agents and Overseer switches, and the row's switch is the Agents one.
     const agents = `${row} .mod-binding[data-scope="all_agents"]`;
     await view.eval(`(() => { const b = document.querySelector(${JSON.stringify(agents + ' .mod-switch')}); if (!b || b.disabled || b.getAttribute('aria-checked') !== 'false') throw Error('missing Agents switch'); b.click(); })()`);
