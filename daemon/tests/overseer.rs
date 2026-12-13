@@ -3722,3 +3722,6 @@ fn b3_a_proposal_done_by_hand_closes_itself() {
     assert!(result.starts_with("Already done by you:") && result.contains("archived"), "{result}");
     assert!(open_ids(&d).is_empty(), "nothing is left waiting for a yes: {:?}", open_ids(&d));
 }
+
+#[path = "overseer/conflict_rescans.rs"]
+mod conflict_rescans;

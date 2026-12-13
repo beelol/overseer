@@ -196,6 +196,19 @@ impl Daemon {
         let ts = crate::daemon::now();
         {
             let store = self.store.lock().unwrap();
+            // Read both statuses under the hold write lock so no finish can be missed.
+            if by == "overseer:auto" && release["kind"] == "agent_done" {
+                let keeper = release["id"].as_str().unwrap_or_default();
+                let mut held = store.conn.prepare("SELECT 1 FROM holds WHERE run_id IN (?1, ?2)")?;
+                if !store.overseer_level_auto() || held.exists([run_id, keeper])? {
+                    return Ok(json!({"run_id": run_id, "held": false}));
+                }
+                for agent in [run_id, keeper] {
+                    if !store.run(agent)?.is_some_and(|r| r.status == "running") {
+                        return Ok(json!({"run_id": run_id, "held": false}));
+                    }
+                }
+            }
             store.conn.execute("INSERT OR REPLACE INTO holds(run_id, set_by, reason, set_ms, release_on, card_id) VALUES(?1, ?2, ?3, ?4, ?5, ?6)", rusqlite::params![run_id, by, reason, ts, release.to_string(), card])?;
         }
         let mut stopped = false;
@@ -601,9 +614,26 @@ impl Daemon {
                 json!({"action": "assign", "keeper": keep, "by": by})
             }
             "sequence" => {
-                // The other agent waits until the keeper finishes, then is told to bring in its branch.
-                self.agent_hold(&other, &format!("waits for {keep_title} to finish before touching {}", paths.join(", ")), by, false, json!({"kind": "agent_done", "id": keep}), None)?;
-                self.queue_message(&other, &format!("{keep_title} is finishing its changes to {}. When it is done, bring in its branch before you continue with those files.", paths.join(", ")), "overseer", json!({"conflict": id}))?;
+                let auto = by == "overseer:auto";
+                if auto && kind != "same_lines" {
+                    return Ok(json!({"id": id, "state": "open"}));
+                }
+                let files = paths.join(", ");
+                let reason = format!("waits for {keep_title} to finish before touching {files}");
+                let release = json!({"kind": "agent_done", "id": keep});
+                let hold = self.agent_hold(&other, &reason, by, false, release, None)?;
+                if hold["held"] != true {
+                    return Ok(json!({"id": id, "state": "open"}));
+                }
+                if auto {
+                    let hint = format!("Git found conflicting edits with {keep_title} in {files}. Continue independent work in your worktree and leave the overlapping changes for integration.");
+                    if let Err(error) = self.steer_conflict(&other, &hint) {
+                        crate::log(&format!("could not steer for conflict {id}: {error}"));
+                    }
+                } else {
+                    let message = format!("{keep_title} is finishing its changes to {files}. When it is done, bring in its branch before you continue with those files.");
+                    self.queue_message(&other, &message, "overseer", json!({"conflict": id}))?;
+                }
                 json!({"action": "sequence", "first": keep, "then": other, "by": by, "reason": if by == "overseer:auto" { "preserve both agents' work" } else { "chosen from the conflict card" }})
             }
             "dismiss" => return self.conflict_dismiss(id, by),

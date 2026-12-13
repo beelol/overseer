@@ -75,6 +75,11 @@ pub fn codex_request(uuid: &str, thread: &str, turn: &str, text: &str) -> String
 
 pub const RPC_PREFIX: &str = "ovs-steer-";
 
+enum Delivery<'a> {
+    Message(&'a str),
+    ConflictHint,
+}
+
 impl Daemon {
     /// `run.steer`: the message goes into the running turn where the harness allows it, else to the
     /// queue (said so); an agent that is not working gets it as a normal follow-up.
@@ -112,14 +117,35 @@ impl Daemon {
     pub(crate) fn steer_into(self: &Arc<Self>, run: &Run, text: &str, source: &str) -> Result<std::result::Result<String, &'static str>> {
         let plan = plan(&run.harness, run.harness_version.as_deref());
         if let Plan::Queue(why) = plan { return Ok(Err(why)); }
-        self.steer_native(run, plan, text, source)
+        self.steer_native(run, plan, text, Delivery::Message(source))
+    }
+
+    /// A transient coordination hint is useful only inside this turn. It must never
+    /// answer a pending question, go to a successor, or cause a follow-up turn.
+    pub(crate) fn steer_conflict(self: &Arc<Self>, run_id: &str, text: &str) -> Result<()> {
+        let run = self.run(run_id)?;
+        let plan = plan(&run.harness, run.harness_version.as_deref());
+        if matches!(plan, Plan::Queue(_)) || run.status != "running" || self.queue_owner(run_id) != run_id {
+            return Ok(());
+        }
+        if self.open_question(run_id).is_some() || self.queued_messages(run_id)?["paused"] == true {
+            return Ok(());
+        }
+        if self.validate_follow_up_target(&run).is_ok() {
+            let _ = self.steer_native(&run, plan, text, Delivery::ConflictHint)?;
+        }
+        Ok(())
     }
 
     /// Writes the message to the live process, or says why it cannot (no live process or open
     /// turn yet, or the turn has just ended): the caller queues it instead.
-    fn steer_native(self: &Arc<Self>, run: &Run, plan: Plan, text: &str, source: &str) -> Result<std::result::Result<String, &'static str>> {
+    fn steer_native(self: &Arc<Self>, run: &Run, plan: Plan, text: &str, delivery: Delivery<'_>) -> Result<std::result::Result<String, &'static str>> {
         const NOT_YET: &str = "the agent is not running yet";
         const ENDING: &str = "its turn was ending";
+        let source = match delivery {
+            Delivery::Message(source) => source,
+            Delivery::ConflictHint => "overseer",
+        };
         let said = if source == "overseer" { format!("{}{text}", crate::overseer::session::FROM_OVERSEER) } else { text.to_string() };
         let uuid = uuid::Uuid::new_v4().to_string();
         // The tail reads the harness's output under this gate: once a turn's end is applied, its
@@ -129,6 +155,7 @@ impl Daemon {
         let line = {
             let store = self.store.lock().unwrap();
             let Some(current) = store.run(&run.id)? else { return Ok(Err(ENDING)) };
+            if matches!(delivery, Delivery::ConflictHint) && current.status != "running" { return Ok(Err(ENDING)); }
             if current.process_generation != run.process_generation { return Ok(Err(ENDING)); }
             if !matches!(current.status.as_str(), "starting" | "running" | "waiting_for_user") { return Ok(Err(NOT_YET)); }
             if !store.turns(&run.id)?.iter().any(|t| t.ended_ms.is_none()) { return Ok(Err(ENDING)); }
@@ -143,8 +170,11 @@ impl Daemon {
                 }
                 Plan::Queue(why) => return Ok(Err(why)),
             };
-            self.steers.lock().unwrap().entry(run.id.clone()).or_default()
-                .insert(uuid.clone(), Pending { text: said.clone(), source: source.to_string(), started: false });
+            // Only durable messages need a fallback when the harness rejects or drops a steer.
+            if matches!(delivery, Delivery::Message(_)) {
+                self.steers.lock().unwrap().entry(run.id.clone()).or_default()
+                    .insert(uuid.clone(), Pending { text: said.clone(), source: source.to_string(), started: false });
+            }
             line
         };
         if self.send_stdin_now(run, &line).is_err() {

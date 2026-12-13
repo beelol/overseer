@@ -8,6 +8,9 @@
 //! its target branch has *target moved*. Scans run when an agent's events say it changed
 //! something, after a short settle, and on a slow sweep for harnesses that report nothing.
 
+mod previous;
+mod recovery;
+
 use crate::daemon::{Daemon, ACTIVE};
 use crate::git;
 use crate::store::{Run, Task, Workspace};
@@ -51,8 +54,8 @@ impl Default for Coordination {
 }
 
 /// The kinds that need a decision; the others are advisory badges.
-pub fn needs_decision(kind: &str) -> bool {
-    matches!(kind, "same_lines" | "area_crossed")
+pub fn needs_decision(kind: &str, auto: bool) -> bool {
+    kind == "same_lines" || (!auto && kind == "area_crossed")
 }
 
 fn git_out(cwd: &Path, args: &[&str]) -> Result<(i32, String)> {
@@ -173,6 +176,15 @@ fn tree_of(cwd: &Path, commit: &str) -> Option<String> {
 fn inside(path: &str, area: &str) -> bool {
     let area = area.trim_end_matches('/');
     path == area || path.starts_with(&format!("{area}/"))
+}
+
+struct Finding {
+    kind: String,
+    a: String,
+    b: Option<String>,
+    target: Option<String>,
+    paths: Vec<String>,
+    lines: Value,
 }
 
 struct Party {
@@ -306,7 +318,7 @@ impl Daemon {
 
     fn scan_conflicts_inner(self: &Arc<Self>, root: &Run, asked: bool) -> Result<Value> {
         let started = Instant::now();
-        let (me, others) = self.parties(root, asked)?;
+        let (me, mut others) = self.parties(root, asked)?;
         let Some(me) = me else {
             return Ok(json!({"run_id": root.id, "skipped": "no worktree"}));
         };
@@ -324,15 +336,18 @@ impl Daemon {
                 self.check_guardrails(&root.id, &paths)?;
             }
         }
-        let mut found: BTreeMap<String, (String, String, Option<String>, Option<String>, Vec<String>, Value)> = BTreeMap::new();
+        let mut found: BTreeMap<String, Finding> = BTreeMap::new();
         let mut note = |key: String, kind: &str, a: &str, b: Option<&str>, target: Option<&str>, paths: Vec<String>, lines: Value| {
-            found.insert(key, (kind.into(), a.into(), b.map(str::to_string), target.map(str::to_string), paths, lines));
+            found.insert(key, Finding {
+                kind: kind.into(), a: a.into(), b: b.map(str::to_string),
+                target: target.map(str::to_string), paths, lines,
+            });
         };
         let my_area = self.area_of(&me.run.id);
         let mut base_trees = HashMap::new();
         let mut own_changes = HashMap::new();
         for other in &others {
-            let base_tree = match base_trees.entry(other.head.as_str()) {
+            let base_tree = match base_trees.entry(other.head.clone()) {
                 std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
                 std::collections::hash_map::Entry::Vacant(entry) => {
                     let Some(base) = git::merge_base(cwd, &me.head, &other.head) else { continue };
@@ -401,6 +416,8 @@ impl Daemon {
                 }
             }
         }
+        // A missing common base is not evidence that an overlap ended.
+        others.retain(|peer| base_trees.contains_key(&peer.head));
         let report = self.record_conflicts(&me, &others, found)?;
         Ok(json!({"run_id": root.id, "compared_with": others.len(), "ms": started.elapsed().as_millis() as u64, "open": report["open"], "opened": report["opened"], "closed": report["closed"]}))
     }
@@ -414,8 +431,7 @@ impl Daemon {
         snap.or_else(|| git::head(cwd))
     }
 
-    fn record_conflicts(&self, me: &Party, others: &[Party], found: BTreeMap<String, (String, String, Option<String>, Option<String>, Vec<String>, Value)>) -> Result<Value> {
-        use rusqlite::OptionalExtension;
+    fn record_conflicts(&self, me: &Party, others: &[Party], mut found: BTreeMap<String, Finding>) -> Result<Value> {
         let now = crate::daemon::now();
         let title = |id: &str| -> String {
             if id == me.run.id {
@@ -429,6 +445,7 @@ impl Daemon {
         let mut events = Vec::new();
         {
             let store = self.store.lock().unwrap();
+            let auto = store.overseer_level_auto();
             // A pair a later look at both worktrees already recorded keeps that record: this
             // scan read at least one of them before then.
             let stale: HashSet<&str> = {
@@ -444,32 +461,40 @@ impl Daemon {
                     false
                 }).map(|other| other.run.id.as_str()).collect()
             };
-            // Open conflicts this scan could have found again: those naming this run against a
-            // party that was compared, or its target.
+            // Only a fresh comparison can retire a decision or close an open conflict.
             let compared: HashSet<&str> = others.iter().map(|p| p.run.id.as_str())
                 .filter(|id| !stale.contains(id)).collect();
-            let mut stmt = store.conn.prepare("SELECT id, key, kind, run_a, run_b, paths FROM conflicts WHERE state='open' AND (run_a=?1 OR run_b=?1)")?;
-            let open: Vec<(String, String, String, String, Option<String>, String)> = stmt.query_map([&me.run.id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?.collect::<rusqlite::Result<_>>()?;
-            drop(stmt);
-            for (id, key, kind, a, b, _) in &open {
+            let mut open = HashMap::new();
+            for prior in previous::Previous::for_run(&store.conn, &me.run.id)? {
+                let previous::Previous { id, key, kind, run_a: a, run_b: b, .. } = &prior;
                 let other = if a == &me.run.id { b.as_deref() } else { Some(a.as_str()) };
-                let comparable = kind == "target_moved" || other.map(|o| compared.contains(o)).unwrap_or(false);
-                if comparable && !found.contains_key(key) {
-                    store.conn.execute("UPDATE conflicts SET state='gone', closed_ms=?2, last_ms=?2 WHERE id=?1", rusqlite::params![id, now])?;
-                    closed.push(id.clone());
-                    for run in [Some(a.as_str()), b.as_deref()].into_iter().flatten() {
-                        events.push((run.to_string(), "conflict_closed", json!({"id": id, "kind": kind, "state": "gone", "why": "the overlap is gone"})));
+                if kind != "target_moved" && !other.is_some_and(|o| compared.contains(o)) {
+                    continue;
+                }
+                if !prior.open {
+                    let paths = found.get(key).map(|entry| entry.paths.as_slice()).unwrap_or_default();
+                    if prior.covers(&store.conn, paths)? {
+                        found.remove(key);
                     }
+                    continue;
+                }
+                if found.contains_key(key) {
+                    open.insert(prior.key, (prior.id, prior.paths));
+                    continue;
+                }
+                store.conn.execute("UPDATE conflicts SET state='gone', closed_ms=?2, last_ms=?2 WHERE id=?1", rusqlite::params![id, now])?;
+                closed.push(id.clone());
+                for run in [Some(a.as_str()), b.as_deref()].into_iter().flatten() {
+                    events.push((run.to_string(), "conflict_closed", json!({"id": id, "kind": kind, "state": "gone", "why": "the overlap is gone"})));
                 }
             }
-            for (key, (kind, a, b, target, paths, lines)) in &found {
+            for (key, Finding { kind, a, b, target, paths, lines }) in &found {
                 let other = if a == &me.run.id { b.as_deref() } else { Some(a.as_str()) };
                 if other.is_some_and(|other| stale.contains(other)) {
                     continue;
                 }
-                let existing: Option<(String, String)> = store.conn.query_row("SELECT id, paths FROM conflicts WHERE key=?1 AND state='open'", [key], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
                 let paths_json = serde_json::to_string(paths)?;
-                match existing {
+                match open.remove(key) {
                     Some((id, old_paths)) => {
                         store.conn.execute("UPDATE conflicts SET paths=?2, lines=?3, last_ms=?4 WHERE id=?1", rusqlite::params![id, paths_json, lines.to_string(), now])?;
                         if old_paths != paths_json {
@@ -486,7 +511,7 @@ impl Daemon {
                         )?;
                         opened.push(id.clone());
                         for run in [Some(a.as_str()), b.as_deref()].into_iter().flatten() {
-                            events.push((run.to_string(), "conflict", json!({"id": id, "kind": kind, "state": "open", "paths": paths, "run_a": a, "run_b": b, "target": target, "title_a": title(a), "title_b": b.as_deref().map(title), "needs_decision": needs_decision(kind)})));
+                            events.push((run.to_string(), "conflict", json!({"id": id, "kind": kind, "state": "open", "paths": paths, "run_a": a, "run_b": b, "target": target, "title_a": title(a), "title_b": b.as_deref().map(title), "needs_decision": needs_decision(kind, auto)})));
                         }
                     }
                 }
@@ -513,44 +538,55 @@ impl Daemon {
         })?;
         let mut out: Vec<Value> = rows.collect::<rusqlite::Result<_>>()?;
         drop(stmt);
+        let auto = store.overseer_level_auto();
         for c in &mut out {
             let other = c["other"].as_str().map(str::to_string);
             let title = other.as_deref().and_then(|o| store.run(o).ok().flatten()).map(|r| r.title).or_else(|| c["target"].as_str().map(|t| format!("branch {t}")));
             c["other_title"] = json!(title);
-            c["needs_decision"] = json!(needs_decision(c["kind"].as_str().unwrap_or("")));
+            c["needs_decision"] = json!(needs_decision(c["kind"].as_str().unwrap_or(""), auto));
         }
         Ok(out)
     }
 
     /// Every conflict, open first; closed ones from the last hour follow when asked.
     pub fn conflicts_list(&self, run_id: Option<&str>, include_closed: bool) -> Result<Value> {
+        let conflicts = self.conflict_rows(run_id, include_closed, None)?;
+        Ok(json!({"conflicts": conflicts}))
+    }
+
+    // Publishing one card must not rehydrate the entire conflict history.
+    fn conflict_rows(&self, run_id: Option<&str>, include_closed: bool, id: Option<&str>) -> Result<Vec<Value>> {
         let store = self.store.lock().unwrap();
         let since = crate::daemon::now() - 3600 * 1000;
-        let mut stmt = store.conn.prepare("SELECT id, kind, repo, run_a, run_b, target, paths, first_ms, last_ms, state, resolution, closed_ms, lines FROM conflicts WHERE (state='open' OR (?2 AND last_ms > ?3)) AND (?1 IS NULL OR run_a=?1 OR run_b=?1) ORDER BY state='open' DESC, first_ms")?;
-        let rows = stmt.query_map(rusqlite::params![run_id, include_closed, since], |r| {
+        let mut stmt = store.conn.prepare("SELECT id, kind, repo, run_a, run_b, target, paths, first_ms, last_ms, state, resolution, closed_ms, lines FROM conflicts WHERE (state='open' OR (?2 AND last_ms > ?3)) AND (?1 IS NULL OR run_a=?1 OR run_b=?1) AND (?4 IS NULL OR id=?4) ORDER BY state='open' DESC, first_ms")?;
+        let rows = stmt.query_map(rusqlite::params![run_id, include_closed, since, id], |r| {
             Ok(json!({"id": r.get::<_, String>(0)?, "kind": r.get::<_, String>(1)?, "repo": r.get::<_, String>(2)?, "run_a": r.get::<_, String>(3)?, "run_b": r.get::<_, Option<String>>(4)?, "target": r.get::<_, Option<String>>(5)?,
                 "paths": serde_json::from_str::<Value>(&r.get::<_, String>(6)?).unwrap_or(json!([])), "first_ms": r.get::<_, i64>(7)?, "last_ms": r.get::<_, i64>(8)?, "state": r.get::<_, String>(9)?,
                 "resolution": r.get::<_, Option<String>>(10)?.and_then(|s| serde_json::from_str::<Value>(&s).ok()), "closed_ms": r.get::<_, Option<i64>>(11)?, "lines": serde_json::from_str::<Value>(&r.get::<_, String>(12)?).unwrap_or(json!({}))}))
         })?;
         let mut out: Vec<Value> = rows.collect::<rusqlite::Result<_>>()?;
         drop(stmt);
+        let auto = store.overseer_level_auto();
         for c in &mut out {
             for side in ["run_a", "run_b"] {
                 if let Some(id) = c[side].as_str() {
                     c[format!("title_{}", &side[4..])] = json!(store.run(id).ok().flatten().map(|r| r.title));
                 }
             }
-            c["needs_decision"] = json!(needs_decision(c["kind"].as_str().unwrap_or("")));
+            c["needs_decision"] = json!(needs_decision(c["kind"].as_str().unwrap_or(""), auto));
         }
-        Ok(json!({"conflicts": out}))
+        Ok(out)
     }
 
     /// A conflict is one durable conversation card. Updating the row and re-emitting the same
     /// message lets every surface replace it instead of leaving an obsolete open card behind.
     pub(crate) fn publish_conflict_card(&self, id: &str) -> Result<()> {
         use rusqlite::OptionalExtension;
-        let list = self.conflicts_list(None, true)?;
-        let conflict = list["conflicts"].as_array().and_then(|rows| rows.iter().find(|c| c["id"] == id)).cloned().ok_or_else(|| anyhow!("unknown conflict {id}"))?;
+        // The scanner and Auto can publish the same card concurrently.
+        let gate = self.work_unit_gate(&format!("conflict-card:{id}"));
+        let _guard = gate.lock().unwrap();
+        let mut rows = self.conflict_rows(None, true, Some(id))?;
+        let conflict = rows.pop().ok_or_else(|| anyhow!("unknown conflict {id}"))?;
         let kind = conflict["kind"].as_str().unwrap_or("conflict");
         let a = conflict["title_a"].as_str().unwrap_or("an agent");
         let b = conflict["title_b"].as_str().or(conflict["target"].as_str()).unwrap_or("its target");
@@ -563,7 +599,8 @@ impl Daemon {
         let state = conflict["state"].as_str().unwrap_or("open");
         let resolution = conflict["resolution"].clone();
         let text = if state == "resolved" && resolution["action"] == "sequence" && resolution["by"] == "overseer:auto" {
-            format!("Auto sequenced {a} then {b} to preserve both agents' work on {places}.")
+            let files = conflict["paths"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(", ");
+            format!("Auto sequenced {a} then {b} for conflicting edits in {files}.")
         } else if state == "resolved" {
             format!("Resolved: {a} and {b} — {}.", resolution["action"].as_str().unwrap_or("settled"))
         } else if state == "gone" {
@@ -581,29 +618,39 @@ impl Daemon {
             store.conn.query_row("SELECT seq,id,ts,source,surface FROM overseer_messages WHERE session_id=?1 AND json_valid(card) AND json_extract(card,'$.kind')='conflict' AND json_extract(card,'$.id')=?2 ORDER BY seq DESC LIMIT 1", rusqlite::params![sid, id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))).optional()?
         };
         if let Some((seq, message_id, ts, source, surface)) = old {
-            self.store.lock().unwrap().conn.execute("UPDATE overseer_messages SET text=?2,card=?3 WHERE id=?1", rusqlite::params![message_id, text, card.to_string()])?;
+            let changed = self.store.lock().unwrap().conn.execute(
+                "UPDATE overseer_messages SET text=?2,card=?3 WHERE id=?1 AND (text IS NOT ?2 OR card IS NOT ?3)",
+                rusqlite::params![message_id, text, card.to_string()],
+            )?;
+            if changed == 0 { return Ok(()); }
             let message = json!({"seq": seq, "id": message_id, "ts": ts, "source": source, "surface": surface, "text": text, "card": card});
             let run_id = session["run_id"].as_str();
             self.emit(None, run_id, "overseer_message", "daemon", "exact", json!({"session": sid, "message": message}))?;
         } else {
+            let advisory = session["level"] == "auto" && matches!(kind, "same_file" | "area_crossed");
+            if state == "gone" || (advisory && state == "open") { return Ok(()); }
             self.append_session_message(&sid, "card", None, &text, Some(&card))?;
         }
         Ok(())
     }
 
-    /// Auto uses the conservative deterministic choice: let the first stable run finish, hold the
-    /// other, then tell it to bring in that branch. This preserves both sides and spends no turn.
+    /// Only a failed trial merge can schedule Auto coordination. The two event copies
+    /// share a decision, including when one agent finished before the event was handled.
     pub(crate) fn auto_settle_conflict(self: &Arc<Self>, id: &str) -> Result<bool> {
-        use rusqlite::OptionalExtension;
-        if self.overseer_session()?["level"] != "auto" { return Ok(false); }
-        let row: Option<(String, String, Option<String>, String)> = {
+        let keeper = {
+            use rusqlite::OptionalExtension;
             let store = self.store.lock().unwrap();
-            store.conn.query_row("SELECT kind,run_a,run_b,state FROM conflicts WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).optional()?
+            if !store.overseer_level_auto() {
+                return Ok(false);
+            }
+            store.conn.query_row(
+                "SELECT run_a FROM conflicts WHERE id=?1 AND state='open' AND kind='same_lines' AND run_b IS NOT NULL",
+                [id], |row| row.get::<_, String>(0),
+            ).optional()?
         };
-        let Some((kind, a, b, state)) = row else { return Ok(true) };
-        if state != "open" { return Ok(true); }
-        if !needs_decision(&kind) || b.is_none() { return Ok(false); }
-        self.conflict_resolve(id, "sequence", Some(&a), "overseer:auto")?;
+        if let Some(keeper) = keeper {
+            self.conflict_resolve(id, "sequence", Some(&keeper), "overseer:auto")?;
+        }
         Ok(true)
     }
 
