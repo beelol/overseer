@@ -3,7 +3,7 @@
 // turn Follow off, edit the worktree from the review, send a follow-up, interrupt.
 const fs = require('fs');
 const path = require('path');
-const { Session, makeRepo, snapshotTree, startMock, openCodeConfig, latestVsix, delay, until, git } = require('./harness');
+const { Session, makeRepo, snapshotTree, startMock, writeOpenCodeConfig, latestVsix, delay, until, git } = require('./harness');
 // The standalone fixture daemon disables OpenCode unless a scenario names it; this one runs a mock OpenCode profile.
 const openCodeForStandalone = s => { if (!s.standalone) return {}; try { return { OVERSEER_OPENCODE_PATH: require('child_process').execFileSync('/usr/bin/which', ['opencode'], { encoding: 'utf8' }).trim() }; } catch { return {}; } };
 
@@ -31,7 +31,7 @@ const openCodeForStandalone = s => { if (!s.standalone) return {}; try { return 
     await cdp.key('Escape');
     check('profile created from UI', profile, profile && { id: profile.id, harness: profile.harness });
     fs.mkdirSync(path.join(profile.home, 'config/opencode'), { recursive: true });
-    fs.writeFileSync(path.join(profile.home, 'config/opencode/opencode.json'), openCodeConfig(await mock.port()));
+    writeOpenCodeConfig(path.join(profile.home, 'config/opencode'), await mock.port());
 
     // New task through the command palette and quick picks.
     await cdp.command('Overseer: Start an Agent with Quick Picks');

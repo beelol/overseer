@@ -6,7 +6,7 @@
 const fs = require('fs');
 const path = require('path');
 const cp = require('child_process');
-const { Session, makeRepo, startMock, openCodeConfig, latestVsix, delay, until, git } = require('./harness');
+const { Session, makeRepo, startMock, writeOpenCodeConfig, latestVsix, delay, until, git } = require('./harness');
 // The standalone fixture daemon disables OpenCode unless a scenario names it; this one runs a mock OpenCode profile.
 const openCodeForStandalone = s => { if (!s.standalone) return {}; try { return { OVERSEER_OPENCODE_PATH: require('child_process').execFileSync('/usr/bin/which', ['opencode'], { encoding: 'utf8' }).trim() }; } catch { return {}; } };
 
@@ -29,7 +29,7 @@ const openCodeForStandalone = s => { if (!s.standalone) return {}; try { return 
     await cdp.waitFor(`[...document.querySelectorAll('.statusbar-item')].some(e => /Overseer (?:dev-standalone-shell12 )?\\d+ active/.test(e.textContent))`, 60000, 'status bar');
     const profile = s.ctl('profile.create', { name: 'OpenCode mock', harness: 'opencode' });
     fs.mkdirSync(path.join(profile.home, 'config/opencode'), { recursive: true });
-    fs.writeFileSync(path.join(profile.home, 'config/opencode/opencode.json'), openCodeConfig(await mock.port()));
+    writeOpenCodeConfig(path.join(profile.home, 'config/opencode'), await mock.port());
     const taskA = s.ctl('task.create', { repo: repoA, harness: 'opencode', profile_id: profile.id, model: 'mock/mock-coder', prompt: 'sequence 10', title: 'A seq' });
     fixtureRuns.add(taskA.run.id);
     const wsA = taskA.workspace.path;
