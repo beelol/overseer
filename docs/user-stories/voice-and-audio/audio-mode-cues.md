@@ -1,7 +1,7 @@
 # As the owner, I turn on Audio Mode so I hear when an agent starts, finishes or needs me.
 
 **Steps:**
-1. In the agents list's "…" menu, choose Audio Mode… and turn it on.
+1. In the agents list's "…" menu, choose Audio Mode… and turn it on. (Undecided: current behaviour)
 2. Let agents start, finish and ask for permission.
 
 **Expected:**
