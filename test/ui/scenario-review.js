@@ -165,7 +165,7 @@ const openCodeForStandalone = s => { if (!s.standalone) return {}; try { return 
       await s.screenshot('edit-' + file.replace(/\W/g, ''));
     };
     await editLine(reviewB, 'a.txt', ' EDIT-IN-B', '/agent.edit/');
-    const saveB = await s.webviewPoint(reviewB, '#save-target');
+    const saveB = await s.webviewPoint(reviewB, '#save-target', { hit: 5000 }); // the button shows once the edit registers
     await cdp.click(saveB.x, saveB.y);
     await until(() => fs.readFileSync(path.join(wsB, 'a.txt'), 'utf8').includes('EDIT-IN-B'), Boolean, 20000);
     check('review edit wrote only B worktree', fs.readFileSync(path.join(wsB, 'a.txt'), 'utf8').includes('EDIT-IN-B') && fs.readFileSync(path.join(wsA, 'a.txt'), 'utf8') === aBefore && !fs.readFileSync(path.join(repoB, 'a.txt'), 'utf8').includes('EDIT-IN-B'), 'A unchanged, source repoB unchanged');
@@ -270,7 +270,7 @@ const openCodeForStandalone = s => { if (!s.standalone) return {}; try { return 
     await toView(reviewC, 'diffs');
     await reviewC.waitFor(`[...document.querySelectorAll('.diff-file')].some(e => e.querySelector('.file-path')?.textContent === 'a.txt' && e.dataset.loadState === 'rendered')`, 20000);
     await editLine(reviewC, 'a.txt', ' SAVED-FROM-REVIEW', '/user.change/');
-    const saveC = await s.webviewPoint(reviewC, '#save-target');
+    const saveC = await s.webviewPoint(reviewC, '#save-target', { hit: 5000 });
     await cdp.click(saveC.x, saveC.y);
     await until(() => fs.readFileSync(path.join(repoA, 'a.txt'), 'utf8').includes('SAVED-FROM-REVIEW'), Boolean, 20000);
     check('current-checkout review edit saved to the checkout path', fs.readFileSync(path.join(repoA, 'a.txt'), 'utf8').includes('SAVED-FROM-REVIEW'));
