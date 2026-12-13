@@ -2,10 +2,10 @@
 
 **Steps:**
 1. In New Agent, open the repository chip.
-2. Type a path (Tab completes it) and press Enter. Type the task and press Enter.
+2. Type a path (Tab completes it) and press Enter. Type the task and press Enter. (Undecided: current behaviour)
 
 **Expected:**
-- The picker lists recent repositories. A folder that isn't a Git repository is refused in the picker.
+- The picker lists recent repositories. A folder that isn't a Git repository is refused in the picker. (Undecided: current behaviour)
 - The new repository is added and the agent starts there.
 - No folder dialog ever opens.
 
