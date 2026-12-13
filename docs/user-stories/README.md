@@ -25,28 +25,28 @@ Some words used in the test notes:
 
 | Area | Stories | Covered | Partly | Not covered | Needs the owner/live |
 | --- | --- | --- | --- | --- | --- |
-| [First run and the main window](first-run-and-main-window/README.md) | 10 | 8 | 2 | 0 | 0 |
-| [Accounts and sign-in](accounts-and-sign-in/README.md) | 9 | 7 | 2 | 0 | 0 |
+| [First run and the main window](first-run-and-main-window/README.md) | 10 | 7 | 3 | 0 | 0 |
+| [Accounts and sign-in](accounts-and-sign-in/README.md) | 9 | 9 | 0 | 0 | 0 |
 | [Account groups](account-groups/README.md) | 6 | 4 | 2 | 0 | 0 |
 | [Usage limits and Continuity](usage-limits-and-continuity/README.md) | 7 | 5 | 1 | 0 | 1 |
-| [Starting agents](starting-agents/README.md) | 10 | 6 | 4 | 0 | 0 |
-| [Working with a running agent](working-with-a-running-agent/README.md) | 8 | 6 | 2 | 0 | 0 |
+| [Starting agents](starting-agents/README.md) | 10 | 10 | 0 | 0 | 0 |
+| [Working with a running agent](working-with-a-running-agent/README.md) | 8 | 8 | 0 | 0 | 0 |
 | [Real agent programs](real-agent-programs/README.md) | 4 | 0 | 1 | 0 | 3 |
 | [Overseer's chat](overseers-chat/README.md) | 15 | 9 | 6 | 0 | 0 |
 | [Overseer watching over agents, and goals](watching-over-agents-and-goals/README.md) | 8 | 0 | 8 | 0 | 0 |
 | [The agents list](agents-list/README.md) | 11 | 9 | 2 | 0 | 0 |
 | [The Agent grid](agent-grid/README.md) | 6 | 5 | 1 | 0 | 0 |
 | [Reviewing and landing changes](reviewing-and-landing-changes/README.md) | 11 | 9 | 2 | 0 | 0 |
-| [Projects, worktrees and files](projects-worktrees-and-files/README.md) | 8 | 5 | 3 | 0 | 0 |
+| [Projects, worktrees and files](projects-worktrees-and-files/README.md) | 8 | 4 | 4 | 0 | 0 |
 | [Mods and skills](mods-and-skills/README.md) | 10 | 3 | 7 | 0 | 0 |
 | [Notifications and the menu bar](notifications-and-menu-bar/README.md) | 4 | 1 | 3 | 0 | 0 |
-| [Voice and audio](voice-and-audio/README.md) | 6 | 5 | 0 | 0 | 1 |
+| [Voice and audio](voice-and-audio/README.md) | 6 | 4 | 1 | 0 | 1 |
 | [Swarm](swarm/README.md) | 4 | 4 | 0 | 0 | 0 |
 | [Phone remote](phone-remote/README.md) | 13 | 0 | 12 | 0 | 1 |
 | [Settings and themes](settings-and-themes/README.md) | 3 | 1 | 2 | 0 | 0 |
 | [Reliability](reliability/README.md) | 4 | 1 | 3 | 0 | 0 |
 | [Updating Overseer](updating-overseer/README.md) | 2 | 1 | 1 | 0 | 0 |
-| **Total** | **159** | **89** | **64** | **0** | **6** |
+| **Total** | **159** | **94** | **59** | **0** | **6** |
 
 No story has nothing at all behind it. The gaps are stories that are checked only halfway: often the daemon does the work but nothing checks what the app shows, or the reverse.
 
