@@ -446,6 +446,16 @@ async function activate(context) {
   context.subscriptions.push(vscode.workspace.onDidGrantWorkspaceTrust(sendStartDefaults));
   // An agent dragged from the side bar into the editor opens its chat there (AC-71): a read-only
   // virtual file per agent (overseer-chat:/<run id>/<title>.overseer-chat) shown by a custom editor.
+  // The app's slots are fixed, so the dropped editor closes and the agent opens in the Agent view.
+  outputs.intercept = async (runId, panel) => {
+    const dropped = () => vscode.window.tabGroups.all.some(g => g.tabs.some(t => t.input instanceof vscode.TabInputCustom && t.input.viewType === 'overseer.chatEditor'));
+    setTimeout(async () => {
+      panel.dispose();
+      for (let i = 0; i < 40 && dropped(); i++) await new Promise(r => setTimeout(r, 50));
+      await selectRun(runId).catch(error => say('drop: ' + error.message));
+    }, 0);
+    return true;
+  };
   context.subscriptions.push(
     vscode.workspace.registerFileSystemProvider('overseer-chat', chatFileSystem(), { isReadonly: true, isCaseSensitive: true }),
     vscode.window.registerCustomEditorProvider('overseer.chatEditor', outputs.chatEditorProvider(), { webviewOptions: { retainContextWhenHidden: true }, supportsMultipleEditorsPerDocument: false }));
