@@ -5,8 +5,8 @@
 2. Start a new agent on an account that is close to its limit.
 
 **Expected:**
-- Under each account, small chips such as "5 hours 2%" and "week 6%", exactly as the tool reported. "Usage not reported" when nothing came yet.
-- A chip near its limit is in the waiting colour.
+- Under each account, small chips such as "5 hours 2%" and "week 6%", exactly as the tool reported. "Usage not reported" when nothing came yet. (Undecided: current behaviour)
+- A chip near its limit is in the waiting colour. (Undecided: current behaviour)
 - Starting on an account near its limit warns, with the reset time, and offers another account.
 - Each turn shows its tokens and cost.
 
