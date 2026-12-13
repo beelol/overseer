@@ -1,4 +1,4 @@
-# As the owner, I run the same task with and without some mods and compare cost, tokens and results.
+# As the owner, I run the same task with and without some mods and compare cost, tokens and results. (Conflict: owner to decide)
 
 **Steps:**
 1. In the Mods menu choose Compare Mods, fill in the form and start. Open an arm's evidence.
