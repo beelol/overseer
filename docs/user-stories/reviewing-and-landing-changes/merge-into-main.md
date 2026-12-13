@@ -2,11 +2,11 @@
 
 **Steps:**
 1. Click Merge into main in the agent's chat or in Diffs.
-2. Read the files, edit the message, choose Squash, Merge commit or Rebase, and confirm.
+2. Read the files, edit the message, choose Squash, Merge commit or Rebase, and confirm. (Undecided: current behaviour)
 
 **Expected:**
-- One confirmation lists the files that will land, shows untracked files apart, says Git hooks will run, and proposes a message from the agent's own summary.
-- Squash lands one commit with my message. The pre-commit hook runs.
+- One confirmation lists the files that will land, shows untracked files apart, says Git hooks will run, and proposes a message from the agent's own summary. (Undecided: current behaviour)
+- Squash lands one commit with my message. The pre-commit hook runs. (Undecided: current behaviour)
 - Afterwards the chat, the list, the grid tile and the review read "Merged into main (abc1234)", and the chat offers Clean up.
 - Nothing merges unless I confirm. A target checkout with uncommitted changes is refused.
 
