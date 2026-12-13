@@ -3,6 +3,7 @@
 **Steps:**
 1. Talk to Overseer, click Pop out, then Send back.
 2. Quit and reopen the app.
+
 **Expected:**
 - The popped-out window shows the same messages, scrolled to the latest.
 - After a restart, the whole conversation is on screen.

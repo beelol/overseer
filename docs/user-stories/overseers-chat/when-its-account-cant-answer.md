@@ -2,6 +2,7 @@
 
 **Steps:**
 1. Overseer's account is signed out, or out of usage. Send Overseer a message.
+
 **Expected:**
 - With Continuity off: "Overseer couldn't answer: your Claude account … is signed out." with Sign in, and Retry on my message.
 - With no account available: "Overseer can't answer: no account is available.", with the reason for each account.

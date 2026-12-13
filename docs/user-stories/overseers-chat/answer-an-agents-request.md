@@ -3,6 +3,7 @@
 **Steps:**
 1. An agent Overseer started asks for permission.
 2. Click Allow once or Deny on the card in Overseer's chat.
+
 **Expected:**
 - The card appears by itself, naming the agent, with Allow once, Deny and Open.
 - One answer lets the agent go on. Both copies of the card settle.

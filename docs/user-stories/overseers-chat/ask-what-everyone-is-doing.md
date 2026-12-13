@@ -2,6 +2,7 @@
 
 **Steps:**
 1. Press ⌥⌘O, type "What is everyone doing?" and press Enter.
+
 **Expected:**
 - On a fresh install, the box already talks to Overseer. There is nothing to pick first.
 - Overseer answers with each agent and its status, and starts nothing.

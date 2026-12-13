@@ -2,6 +2,7 @@
 
 **Steps:**
 1. Have a conversation of 20 or more messages. Look at the chat at 1280×800 and 1440×900.
+
 **Expected:**
 - The message box is fully on screen at both sizes.
 

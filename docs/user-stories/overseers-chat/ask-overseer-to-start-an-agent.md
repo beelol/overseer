@@ -3,6 +3,7 @@
 **Steps:**
 1. Type "start an agent to write the API" and press Enter.
 2. Click Yes on Overseer's proposal.
+
 **Expected:**
 - Nothing starts before Yes.
 - After Yes, a new agent appears in the list and starts working. Its chat shows what Overseer added to the task.

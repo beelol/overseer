@@ -3,6 +3,7 @@
 **Steps:**
 1. Leave Overseer closed while agents finish in two repositories, and one fails.
 2. Open Overseer. Ask "What happened while I was away?".
+
 **Expected:**
 - The newest message is one line, for example "While you were away: 4 finished and 1 failed in shop-api; 3 finished in docs."
 - Asking gives the same line, with no model turn.

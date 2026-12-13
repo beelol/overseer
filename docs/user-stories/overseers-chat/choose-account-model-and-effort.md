@@ -3,6 +3,7 @@
 **Steps:**
 1. Click the model and account chip at the top of Overseer's chat and pick an account. Pick an effort beside it.
 2. Send a message. Later, remove that account.
+
 **Expected:**
 - The chip names Overseer's model, then its exact account.
 - The next turn runs on the chosen account, model and effort. The choice survives a restart.

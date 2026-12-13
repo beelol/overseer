@@ -2,6 +2,7 @@
 
 **Steps:**
 1. Let agents finish, and stop one.
+
 **Expected:**
 - Each one is reported once, as Overseer's own message, even before I've said anything to Overseer.
 - Two agents that finish together are one message naming both.

@@ -3,6 +3,7 @@
 **Steps:**
 1. An agent hits its usage limit, fails, or stops making progress.
 2. Read Overseer's card and click Yes on "Continue … on Work".
+
 **Expected:**
 - One card with a plain reason and no error codes anywhere.
 - Yes moves the same agent to another account, in the same worktree, and it finishes.

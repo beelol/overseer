@@ -2,6 +2,7 @@
 
 **Steps:**
 1. Let an agent finish. Read Overseer's card and click Yes on its proposal.
+
 **Expected:**
 - Passing work: "… did it", citing the test output, with a merge proposed.
 - Failing work: "… is not done yet", citing the failure, with a fix message proposed.

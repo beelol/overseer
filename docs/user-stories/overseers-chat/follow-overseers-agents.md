@@ -3,6 +3,7 @@
 **Steps:**
 1. Click the eye in Overseer's message box.
 2. Ask Overseer to start an agent, then to message another. Then click an agent myself.
+
 **Expected:**
 - Off (the default): nothing moves when Overseer acts.
 - On: the Agent view shows the agent Overseer acted on, and the keyboard stays in Overseer's chat. My own click wins until Overseer acts again.
