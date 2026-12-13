@@ -378,7 +378,9 @@ fn a_changed_runtime_or_pnpm_is_not_reused() {
     let first = install(&d, &f.recipe(&t.path().join("one"), BUILT, "\"dep-b\"", "", (0, 0))).unwrap();
     let r1 = receipt(&d, first["fingerprint"].as_str().unwrap());
     let inputs = d.home.path().join("mods/build-inputs");
-    let cached = fs::read_dir(&inputs).unwrap().flatten().map(|e| e.path()).find(|p| p.is_dir()).expect("an unpacked runtime");
+    // build-inputs also holds packages/; read_dir order is not fixed, so pick the runtime by name.
+    let cached = fs::read_dir(&inputs).unwrap().flatten().map(|e| e.path())
+        .find(|p| p.is_dir() && p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("runtime-"))).expect("an unpacked runtime");
     let node = cached.join("bin/node");
     let original = fs::read(&node).unwrap();
     fs::write(&node, b"#!/bin/sh\necho CHANGED\n").unwrap();

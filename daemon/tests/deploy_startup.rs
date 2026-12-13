@@ -18,5 +18,9 @@ fn normal_client_cannot_start_daemon_during_installation() {
     while !home.path().join("run/overseerd.sock").exists() {
         assert!(cleanup.0.try_wait().unwrap().is_none());assert!(std::time::Instant::now()<deadline,"startup did not resume");std::thread::sleep(Duration::from_millis(25));
     }
-    assert_eq!(unsafe {libc::flock(lock.as_raw_fd(),libc::LOCK_EX|libc::LOCK_NB)},0,"startup releases SH once ready");
+    // The socket file appears at bind, just before the guard is dropped: allow that step to finish.
+    let deadline=std::time::Instant::now()+Duration::from_secs(5);
+    while unsafe {libc::flock(lock.as_raw_fd(),libc::LOCK_EX|libc::LOCK_NB)}!=0 {
+        assert!(std::time::Instant::now()<deadline,"startup releases SH once ready");std::thread::sleep(Duration::from_millis(25));
+    }
 }
