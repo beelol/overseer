@@ -103,6 +103,10 @@ functions named below are the minified names in that build:
 
 OpenCode is local-models only, so it has no account usage limits.
 
+Antigravity (agy 1.5.21) types no usage limit or reset (`daemon/src/antigravity.rs`), so none is played:
+in the Continuity order tests (`daemon/tests/continuity_order.rs`, AC-315) it is only the agent a
+limit moves to.
+
 ## A login whose refresh fails mid-turn (`personal-claude/claude/oauth-expired.jsonl`)
 
 Overseer's chat on a Claude Code account whose stored login could no longer be refreshed (production

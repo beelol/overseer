@@ -180,6 +180,8 @@ const writeWhole = (file, text) => { const tmp = `${file}.${process.pid}.tmp`; f
 
     // ---------- (reset) every allowed account at its limit, local on: local, then back after the reset.
     s.ctl('settings.set', { values: { localFallbackEnabled: true } });
+    // Claude Code comes next in the order (AC-315): off, so a local model is all that is left.
+    s.ctl('account.set_enabled', { id: 'system-claude', enabled: false });
     { const homes = {}; for (const a of [A, B]) for (const p of [a.folder, fs.realpathSync(a.folder)]) homes[p] = 'quota-reset'; writeWhole(control, JSON.stringify({ codex: 'ok', claude: 'ok', homes, reset_seconds: 5 })); }
     const both = s.ctl('task.create', { repo, harness: 'codex', profile_id: A.id, title: 'Limits reached', prompt: 'write limits.txt done by the local model; say done', workspace_mode: 'current' });
     const local = await until(() => s.ctl('continuity.handoffs').handoffs.find(h => h.predecessor === both.run.id)?.successor, Boolean, 120000, 300).catch(() => null);
