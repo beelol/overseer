@@ -5053,6 +5053,11 @@ impl Daemon {
         for e in emitted {
             let _ = self.events.send(e);
         }
+        if process_gone {
+            if let Err(e) = crate::continuity::release_unused_model(self, run, "no agent is using it now") {
+                crate::log(&format!("local: the model could not be unloaded: {e}"));
+            }
+        }
         if (run.relation_source.as_deref() == Some("managed-delegation")
             || run.parent_run_id.is_none())
             && matches!(status, "completed" | "failed" | "interrupted") {

@@ -177,9 +177,11 @@ fn ac138_permission_modes_through_opencode() {
         assert_eq!((s["config"]["model"].as_str(), s["config"]["small_model"].as_str()), (Some("ollama/qwen3-coder:30b-64k"), Some("ollama/qwen3-coder:30b-64k")));
         assert!(s["config"].get("permission").is_none());
     }
-    // The model was loaded once, under the watchdog, and found loaded by the later runs.
-    let loads = l.o.asked("/api/generate");
-    assert_eq!(loads, vec![json!({"model": "qwen3-coder:30b-64k", "prompt": "", "keep_alive": "30m", "options": {"num_ctx": 65536}})]);
+    // Each run loaded the model under the watchdog, and Overseer unloaded it when the run ended.
+    let load = json!({"model": "qwen3-coder:30b-64k", "prompt": "", "keep_alive": "30m", "options": {"num_ctx": 65536}});
+    let unload = json!({"model": "qwen3-coder:30b-64k", "keep_alive": 0});
+    let asked = l.o.asked("/api/generate");
+    assert!(!asked.is_empty() && asked.chunks(2).all(|pair| pair == [load.clone(), unload.clone()]), "{asked:?}");
 }
 
 #[test]
@@ -309,7 +311,7 @@ fn ac140_a_local_run_passes_the_guard_before_it_starts() {
     assert_eq!(l.d.run(&run)["model"], "ollama/qwen3-coder:30b-64k", "the installed tag that already sets 64k is used");
     let m = &l.kinds(&run, "local_model")[0];
     assert_eq!((m["context"].as_u64(), m["already_loaded"].clone(), gib(&m["budget"]["budget"])), (Some(65536), json!(false), 51.2));
-    let loads = l.kinds(&run, "local_load");
+    let loads: Vec<Value> = l.kinds(&run, "local_load").into_iter().filter(|e| e["unloaded"] != true).collect();
     assert_eq!(loads.len(), 1);
     assert!(loads[0]["memory_before"]["available"].is_u64() && loads[0]["measured"]["size"] == 25_411_736_042u64);
     let c = l.d.call("task.create", task(json!({"model": "ollama/qwen2.5-coder:14b"})));
@@ -325,6 +327,53 @@ fn ac140_a_local_run_passes_the_guard_before_it_starts() {
     let c = d.call("task.create", task(json!({})));
     assert_eq!(c["launch_error"], "Ollama is not installed; a local model cannot run");
     assert_eq!(d.run(c["run"]["id"].as_str().unwrap())["status"], "failed");
+}
+
+// ---------------------------------------------------------------- Unloading a model nobody uses
+
+/// The unloads Ollama was asked for.
+fn unloads(o: &Ollama) -> Vec<String> {
+    o.asked("/api/generate").into_iter().filter(|b| b["keep_alive"] == 0).map(|b| b["model"].as_str().unwrap().to_string()).collect()
+}
+
+#[test]
+fn a_model_overseer_loaded_is_unloaded_once_its_last_agent_finishes() {
+    let l = local();
+    let (go_a, go_b) = (l.w.file("go-a"), l.w.file("go-b"));
+    let a = run_id(&l.start(&format!("until {}; say done", go_a.display()), Some("auto")));
+    let b = run_id(&l.start(&format!("until {}; say done", go_b.display()), Some("auto")));
+    l.d.wait_status(&a, |s| s == "running", 20);
+    l.d.wait_status(&b, |s| s == "running", 20);
+
+    // One agent finishes: the other still uses the model, so it stays loaded.
+    std::fs::write(&go_b, "").unwrap();
+    assert_eq!(l.done(&b)["status"], "completed");
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(l.o.loaded(), ["qwen3-coder:30b-64k"]);
+    assert!(unloads(&l.o).is_empty() && l.kinds(&b, "local_load").iter().all(|e| e["unloaded"] != true));
+
+    // The last one finishes: Overseer unloads it at once and says why.
+    std::fs::write(&go_a, "").unwrap();
+    assert_eq!(l.done(&a)["status"], "completed");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !l.o.loaded().is_empty() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(l.o.loaded().is_empty(), "{:?}", l.o.loaded());
+    assert_eq!(unloads(&l.o), ["qwen3-coder:30b-64k"]);
+    let unloaded: Vec<Value> = l.kinds(&a, "local_load").into_iter().filter(|e| e["unloaded"] == true).collect();
+    assert_eq!(unloaded, vec![json!({"tag": "qwen3-coder:30b-64k", "unloaded": true, "why": "no agent is using it now", "error": null})]);
+}
+
+#[test]
+fn a_model_overseer_did_not_load_stays_loaded() {
+    let l = local();
+    l.o.set_loaded("qwen3-coder:30b-64k", 25_411_736_042, 65536);
+    let run = run_id(&l.start("say done", Some("auto")));
+    assert_eq!(l.done(&run)["status"], "completed");
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(l.o.loaded(), ["qwen3-coder:30b-64k"]);
+    assert!(unloads(&l.o).is_empty() && l.kinds(&run, "local_load").is_empty(), "the owner's own copy is left alone");
 }
 
 fn _unused(_: &Path) {}
