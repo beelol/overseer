@@ -68,7 +68,7 @@ fn overseers_reply_streams_in_then_the_finished_message_replaces_it() {
     std::fs::write(&mode, "overseer").unwrap();
     let fixture = repo_root().join("fixtures/fake-harness/claude-fixture.js");
     let d = Daemon::start(&[("OVERSEER_CLAUDE_PATH", fixture.to_str().unwrap()), ("CLAUDE_FIXTURE_OVERSEER_MODE_FILE", mode.to_str().unwrap()),
-        ("CLAUDE_FIXTURE_STREAM_DELAY_MS", "60"),
+        ("CLAUDE_FIXTURE_STREAM_DELAY_MS", "150"),
         ("OVERSEER_HARNESS_ENV_PASSTHROUGH", "CLAUDE_FIXTURE_OVERSEER_MODE_FILE,CLAUDE_FIXTURE_STREAM_DELAY_MS"), ("OVERSEER_TEST_AUTO_DISABLED", "1")]);
     d.call("agent.cadence", json!({"cadence": "off", "by": "owner"}));
     let live = Live::open(&d);
@@ -76,7 +76,10 @@ fn overseers_reply_streams_in_then_the_finished_message_replaces_it() {
     // A reply that streams in.
     let sent = d.call("overseer.send", json!({"text": "What is everyone doing?", "surface": "ctl", "harness": "claude"}));
     let run = sent["run_id"].as_str().unwrap().to_string();
-    let s = wait_idle(&d);
+    wait_idle(&d);
+    // The reply is captured from the run's events after the turn ends.
+    let mut s = Value::Null;
+    until("Overseer's reply was captured", || { s = session(&d); !replies(&s).is_empty() });
     let (_, dir) = launch_info(&d, &run);
     let launch: Value = serde_json::from_slice(&std::fs::read(dir.join("launch.json")).unwrap()).unwrap();
     assert!(launch["args"].as_array().unwrap().iter().any(|a| a == "--include-partial-messages"), "Overseer's run asks for partial messages: {launch}");
