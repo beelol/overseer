@@ -20,7 +20,6 @@
 .mod-field input, .mod-field select, .mod-field textarea { box-sizing: border-box; padding: var(--ov-space-1) var(--ov-space-2); min-width: 0; width: 100%; max-width: 100%; }
 .mod-field textarea { resize: vertical; font: inherit; }
 .mod-check { flex-direction: row-reverse; justify-content: flex-end; align-items: center; gap: var(--ov-space-2); }
-.mod-check input { width: auto; flex: none; }
 .mod-binding { margin: var(--ov-space-4) 0; padding-top: var(--ov-space-2); border-top: 1px solid var(--ov-border); }
 .mod-badge { display: inline-block; margin-inline-start: var(--ov-space-2); padding: 0 var(--ov-space-2); border: 1px solid var(--ov-border); border-radius: var(--ov-radius-control); color: var(--ov-muted); font-size: var(--ov-font-sm); font-weight: var(--ov-weight-medium); vertical-align: middle; }
 .mod-folder { margin: var(--ov-space-3) 0; }
