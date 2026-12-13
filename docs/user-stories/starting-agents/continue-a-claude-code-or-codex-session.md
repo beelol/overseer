@@ -3,6 +3,7 @@
 **Steps:**
 1. Run "Overseer: Open a Claude Code or Codex Session…".
 2. Pick a session and choose Local or Worktree. Send a message.
+
 **Expected:**
 - The list shows this folder's sessions, newest first, with the first prompt, when, and how many messages.
 - The agent opens with the earlier conversation and the line "Opened from Claude Code · 2 earlier turns above".

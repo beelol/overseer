@@ -3,6 +3,7 @@
 **Steps:**
 1. Open the permission chip in the composer and choose Accept edits.
 2. Start an agent and read its header.
+
 **Expected:**
 - The chip starts on Auto and offers Auto, Accept edits and Ask first.
 - Every composer, and the phone, shows the same saved mode.

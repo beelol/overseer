@@ -2,6 +2,7 @@
 
 **Steps:**
 1. Pick Claude Code and type "/". Then pick Codex and type "/".
+
 **Expected:**
 - Claude Code lists its commands and skills with descriptions.
 - Codex lists none and says its "/" commands run only in its own terminal, so the message goes as written.

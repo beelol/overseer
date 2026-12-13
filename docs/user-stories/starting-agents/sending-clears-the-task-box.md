@@ -2,6 +2,7 @@
 
 **Steps:**
 1. In New Agent, type a task and press Enter.
+
 **Expected:**
 - The box is empty within one second and stays empty.
 - A "sent" sign shows within one second.

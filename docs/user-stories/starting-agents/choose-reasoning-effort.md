@@ -2,6 +2,7 @@
 
 **Steps:**
 1. Open the composer's options menu, pick an effort, and start the agent.
+
 **Expected:**
 - The menu offers only the efforts that account's model supports.
 - The agent runs at the chosen effort.

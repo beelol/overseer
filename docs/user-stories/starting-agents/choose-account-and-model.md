@@ -3,6 +3,7 @@
 **Steps:**
 1. Open the agent chip's Claude Code group. Under Accounts pick "Personal"; under Models pick "Opus".
 2. Type a task and start it.
+
 **Expected:**
 - The menu lists every account and, for the chosen account, its own models, with "Default" first.
 - The chip reads "Claude Code · Opus", and the agent runs on that account and model.
