@@ -2,11 +2,11 @@
 
 **Steps:**
 1. An agent reaches its limit with Continuity off, or with every other account off.
-2. Use the card: Show the exact error, Retry when it resets, or Continue on another account.
+2. Use the card: Show the exact error, Retry when it resets, or Continue on another account. (Conflict: owner to decide)
 
 **Expected:**
 - One "Usage limit reached" card with the reset time, for example "Resets at … (in 2h 5m)". (Undecided: current behaviour)
-- The tool's own words stay folded until asked for. No error codes anywhere.
+- The tool's own words stay folded until asked for. No error codes anywhere. (Conflict: owner to decide)
 - Retry when it resets schedules a retry, with Cancel retry. (Undecided: current behaviour)
 - Picking another account moves the same agent there, in the same worktree.
 

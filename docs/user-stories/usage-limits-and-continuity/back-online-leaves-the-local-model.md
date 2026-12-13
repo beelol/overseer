@@ -4,7 +4,7 @@
 1. The connection comes back and stays steady for 20 seconds.
 
 **Expected:**
-- Overseer moves the agent back to Claude Code or Codex once, by itself, with the same kind of "Switched this agent to …" card. The files and conversation carry over.
+- Overseer moves the agent back to Claude Code or Codex once, by itself, with the same kind of "Switched this agent to …" card. The files and conversation carry over. (Conflict: owner to decide)
 - The offline signs go away.
 - A connection that keeps dropping never causes a move.
 
