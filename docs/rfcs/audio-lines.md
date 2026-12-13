@@ -13,7 +13,7 @@ cannot add notification types or change their meaning. Legacy cue names are migr
 not additional exposed or automatically played notifications. In particular, accepting or denying
 a permission does not play `agent_unblocked` or `agent_stopped`: it is an action the owner just took.
 This supersedes only the old Audio Mode permission-answer cue clauses in AC-171/172 and the
-Voice Mode RFC. Their trusted confirmation, toast/Cancel, settle window, exactly-once delivery
+Voice Mode RFC. Their trusted confirmation, card/Cancel, settle window, exactly-once delivery
 and audio-arbiter obligations remain unchanged; conversational read-back still works. The AC-165
 Heard signal remains dedicated, non-spoken Voice Mode feedback with its existing latency bound;
 it must not expose or play an extra Audio Mode pack key such as `agent_queued`. Preserve its

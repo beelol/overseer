@@ -1,6 +1,6 @@
 # Side RFC: Voice Mode — talk to Overseer, redirect every agent
 
-**Audio notification revision:** [the twelve-line standard](audio-lines.md) and AC-275–AC-288 supersede the legacy permission-answer cue clauses below. Allow/Deny plays no additional Audio Mode cue. Keep the trusted read-back/confirmation, toast and Cancel, settle window, exactly-once answer and speech/cue arbitration behavior. Existing cue evidence describes the historical release, not qualification of this revision.
+**Audio notification revision:** [the twelve-line standard](audio-lines.md) and AC-275–AC-288 supersede the legacy permission-answer cue clauses below. Allow/Deny plays no additional Audio Mode cue. Keep the trusted read-back/confirmation, card and Cancel, settle window, exactly-once answer and speech/cue arbitration behavior. Existing cue evidence describes the historical release, not qualification of this revision.
 
 Status: owner request; the owner's answers are in. Not built yet. Tracked by AC-162
 to AC-177 under [Gate R](../overseer-rfc.md#gate-r--voice-mode-added-by-the-owner) in
@@ -52,7 +52,7 @@ Added the same day, about what is on screen:
 | Open floor | Fine. |
 | Who is spoken to | A setting: Overseer (the orchestrator, the default) or one agent. See [Talking to one agent](#talking-to-one-agent). |
 | Redirects | A spoken redirect goes out without a yes, after the 2 s window in which it can be cancelled. |
-| Permissions by voice | Yes, one at a time, after Overseer reads the request back. The owner must be sure it was taken: a sound (a Reactor key, under Audio Mode's rules: on and off, and the key for the clip) and a toast, and it can be cancelled. See [Answering a permission by voice](#answering-a-permission-by-voice). |
+| Permissions by voice | Yes, one at a time, after Overseer reads the request back. The owner must be sure it was taken: a sound (a Reactor key, under Audio Mode's rules: on and off, and the key for the clip) and a card in the chat, and it can be cancelled. See [Answering a permission by voice](#answering-a-permission-by-voice). |
 
 ## Proposed defaults, distinguished from the decisions above
 
@@ -415,7 +415,7 @@ The daemon enforces the tiers, whatever the plan says.
 | --- | --- | --- |
 | Look | Questions about the agents; select or track an agent; open the grid; mute | At once |
 | Steer | Add, redirect, stop an agent or every agent; up to three new agents | Answer, settle window, send. Stop skips the window |
-| Confirm | Set an agent to Auto or start one in Auto; answer a permission request; merge back; open a pull request; archive; more than three new agents | Read back in one sentence, then a yes by voice or click within 20 s. Silence or anything unclear is a no. A permission answer then plays its cue, shows its toast and waits out the settle window, where it can be cancelled (below) |
+| Confirm | Set an agent to Auto or start one in Auto; answer a permission request; merge back; open a pull request; archive; more than three new agents | Read back in one sentence, then a yes by voice or click within 20 s. Silence or anything unclear is a no. A permission answer then plays its cue, shows its card and waits out the settle window, where it can be cancelled (below) |
 | Not by voice | Accounts and sign-in; phone access and pairing; Continuity's download and install settings; workspace cleanup; stopping the daemon; changing these rules | Overseer opens the place in the UI and says so |
 
 Permission requests are answered one at a time. "Allow everything" is refused.
@@ -430,14 +430,14 @@ doubt it was taken.
    no need to ask; the conversation shows the same question with Yes and No.
 2. The owner answers. Only a clear yes or no counts; silence for 20 s or anything unclear is no
    answer, and the request stays waiting.
-3. At once: a sound and a toast. The sound is an Audio Mode cue, so it follows Audio Mode's rules:
+3. At once: a sound and a card in the chat. The sound is an Audio Mode cue, so it follows Audio Mode's rules:
    it plays only while Audio Mode is on, through the audio arbiter, and uses a Reactor key
-   (`agent_unblocked` for allow, `agent_stopped` for deny); no sound is added. The toast shows
+   (`agent_unblocked` for allow, `agent_stopped` for deny); no sound is added. The card shows
    whatever Audio Mode is set to: *Allowed: npm install for Codex* with **Cancel**, and a bar
    for the time left.
-4. The answer is held for the settle window (2 s). "Cancel", "no, wait" or the toast's Cancel
-   withdraws it: nothing reaches the agent, the request is waiting again, and the toast says so.
-5. After the window the answer goes to the agent once, and the toast reads *Sent*.
+4. The answer is held for the settle window (2 s). "Cancel", "no, wait" or the card's Cancel
+   withdraws it: nothing reaches the agent, the request is waiting again, and the card says so.
+5. After the window the answer goes to the agent once, and the card reads *Sent*.
 
 ## Audio Mode and Voice Mode together
 
@@ -449,7 +449,7 @@ One audio arbiter in the daemon decides what plays.
 | A routine cue is due while the owner speaks | It is dropped. |
 | An attention cue is due while the owner speaks | It waits for the end of the thought, at most 5 s. |
 | The heard signal | It reuses one of the twelve Reactor keys. No sound is added or generated. |
-| A permission answered by voice | `agent_unblocked` (allow) or `agent_stopped` (deny), like any cue: only while Audio Mode is on, and through this arbiter. The toast shows either way. |
+| A permission answered by voice | `agent_unblocked` (allow) or `agent_stopped` (deny), like any cue: only while Audio Mode is on, and through this arbiter. The card shows either way. |
 
 Each mode works with the other off. Audio Mode's rules and tests do not change.
 
@@ -688,7 +688,7 @@ a real room, their real voice, and the session.
 | 1. What does "not interrupt easily" mean? | Other voice modes stop at tiny noises when nobody is talking. A higher tolerance, and reasoning about whether the owner meant to talk to it: [the speech gate](#the-speech-gate) and [meant for Overseer](#meant-for-overseer). |
 | 2. Open floor, or say "Overseer" first? | Open floor is fine. Who is spoken to, Overseer or one agent, is a setting: [talking to one agent](#talking-to-one-agent). |
 | 3. May a spoken redirect go out without a yes? | Yes, after the 2 s window to cancel. |
-| 4. May permission requests be answered by voice? | Yes, one at a time, after the read-back; with a cue under Audio Mode's rules and a toast, and cancellable: [answering a permission by voice](#answering-a-permission-by-voice). |
+| 4. May permission requests be answered by voice? | Yes, one at a time, after the read-back; with a cue under Audio Mode's rules and a card in the chat, and cancellable: [answering a permission by voice](#answering-a-permission-by-voice). |
 | 5. Which animation for the mark? | Star. The large mark in the voice view and the small one in the strip are fine for now; the owner judges again on the build. |
 
 These defaults stand without an answer: the system voice first, picked by ear later; Overseer
@@ -914,7 +914,7 @@ conflict later. The pull request is retargeted to `main` when #14 merges.
 | 0. Find out | AC-162 | The spike: audio capture in Rust, the recognizer, echo cancellation, the microphone permission, the orchestrator's speed. Decisions written here. What needs no macOS prompt is measured on files first. |
 | 1. Hear | AC-163, AC-164, AC-172, AC-173, AC-177 | The Rust listener, the voice session in the daemon, the speech gate, the arbiter, privacy and bounds, and the voice view with the Star mark in every state, driven by simulated audio. Nothing is sent to agents yet. |
 | 2. Answer and send | AC-165, AC-166, AC-167, AC-168, AC-171 | The three answers, targets from context, delivery, new agents, the tiers. |
-| 3. Show and prove | AC-169, AC-170, AC-174, AC-175 | Cards and messages, correcting and cancelling, permission answers with cue and toast, the UI, failures. |
+| 3. Show and prove | AC-169, AC-170, AC-174, AC-175 | Cards and messages, correcting and cancelling, permission answers with cue and card, the UI, failures. |
 | 4. The owner | AC-162, AC-164, AC-176, AC-177 | The microphone prompt, the live checks and the session, while the 5-minute loop keeps the pull request current. |
 
 ## Acceptance
