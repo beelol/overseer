@@ -3,6 +3,7 @@
 **Steps:**
 1. With Voice Mode on, say "Overseer, someone should write the notes."
 2. Say "Follow the notes agent.", "Tell the notes agent to keep it short.", "Stop the notes agent."
+
 **Expected:**
 - Each request becomes a card with my words and the exact text the agent got.
 - An agent starts, Follow shows it, the redirect waits for the end of its turn, and Stop interrupts it.

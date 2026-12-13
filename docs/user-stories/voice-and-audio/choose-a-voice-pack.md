@@ -2,6 +2,7 @@
 
 **Steps:**
 1. Open the Voice pack window. Choose System voice, or add a pack folder, and press Play on a line.
+
 **Expected:**
 - Overseer's tones are the default. System voice speaks the lines with the Mac's voice.
 - A folder pack shows its own name. A partial pack says which events it covers; the rest use Overseer's tones.

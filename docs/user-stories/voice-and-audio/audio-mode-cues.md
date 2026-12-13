@@ -3,6 +3,7 @@
 **Steps:**
 1. In the agents list's "…" menu, choose Audio Mode… and turn it on.
 2. Let agents start, finish and ask for permission.
+
 **Expected:**
 - It is off on a new install.
 - Each event plays its cue once. Two agents needing me at once make one cue.

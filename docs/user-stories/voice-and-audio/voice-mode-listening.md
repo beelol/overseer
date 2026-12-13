@@ -2,6 +2,7 @@
 
 **Steps:**
 1. Click the microphone beside Send in Overseer's chat. Speak. Click it again.
+
 **Expected:**
 - The chat becomes the voice view, with the Overseer mark on top and the same cards below. The status bar says Listening.
 - The mark moves with my voice, never with typing or noise. Muted shows a mute sign.
