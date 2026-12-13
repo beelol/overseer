@@ -1,7 +1,7 @@
 # As the owner, I move an agent to another account from its account picker.
 
 **Steps:**
-1. Open the agent's account line and untick its account, or tick an account in another group.
+1. Open the agent's account line and click another account, in any group that is on.
 
 **Expected:**
 - It says the agent moves at its next turn.
