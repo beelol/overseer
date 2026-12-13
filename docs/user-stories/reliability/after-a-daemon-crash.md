@@ -4,7 +4,7 @@
 1. With agents running, the daemon is killed and starts again.
 
 **Expected:**
-- The app briefly shows "disconnected", starts the daemon again and reconnects. Layout and drafts are kept.
+- The app briefly shows "disconnected", starts the daemon again and reconnects. Layout and drafts are kept. (Undecided: current behaviour)
 - An agent still running is picked up again, never started twice. Output it wrote meanwhile is kept.
 - An agent whose process died is shown as lost, and never restarted on its own.
 
