@@ -3,6 +3,7 @@
 **Steps:**
 1. On page 2, with a filter and a sort, open a tile's agent.
 2. Work in it, then press ⌥⌘G.
+
 **Expected:**
 - The agent opens in the Agent view. Overseer's chat and its draft stay.
 - Back in the grid: the same page, filter, sort, tile tabs and drafts.

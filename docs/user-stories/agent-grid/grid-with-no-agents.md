@@ -2,6 +2,7 @@
 
 **Steps:**
 1. Open the grid with no agents and press New agent. Later, archive the last agent shown.
+
 **Expected:**
 - An empty grid with a New agent button. Nothing starts by itself.
 - New agent goes to Overseer's chat with my draft kept.

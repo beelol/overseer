@@ -2,6 +2,7 @@
 
 **Steps:**
 1. Sort by name, type a word in the filter, pick a status, and go to the next page and back.
+
 **Expected:**
 - The filter keeps only matching agents, and Clear filters brings all back.
 - Going back a page restores each tile's tab, file, scroll position and draft.

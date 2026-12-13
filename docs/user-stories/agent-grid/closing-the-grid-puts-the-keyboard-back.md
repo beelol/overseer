@@ -2,6 +2,7 @@
 
 **Steps:**
 1. Open the grid from the list's header, then close it.
+
 **Expected:**
 - The keyboard is in the Agent view or Overseer's chat, never nowhere.
 

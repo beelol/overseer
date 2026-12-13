@@ -2,6 +2,7 @@
 
 **Steps:**
 1. With 12 agents, press ⌥⌘G or the grid button.
+
 **Expected:**
 - Nine tiles show, with "Page 1 of 2 · 12 agents".
 - Each tile is the real Agent view, with its tabs, updating live.
