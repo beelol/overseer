@@ -3,6 +3,7 @@
 **Steps:**
 1. Turn on a mod and start an agent.
 2. Open "Applied to a turn" in Mods, or click the mods line in the agent's chat header.
+
 **Expected:**
 - The next turn carries the mod's exact text. Turned off, the next turn is unchanged.
 - The Applied view names the exact version and text.

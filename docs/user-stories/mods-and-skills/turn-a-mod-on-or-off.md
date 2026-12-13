@@ -2,6 +2,7 @@
 
 **Steps:**
 1. Click a mod's switch. Then open the row and use the switches under "Where it applies".
+
 **Expected:**
 - The row switch turns the mod on for all agents, and the row reads "On: All agents".
 - Overseer has its own switch, separate from the agents'.

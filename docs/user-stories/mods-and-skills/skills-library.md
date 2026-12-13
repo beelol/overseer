@@ -2,6 +2,7 @@
 
 **Steps:**
 1. Preview and install a skills library, switch it on, and start an agent.
+
 **Expected:**
 - Before installing, the card lists the skills and which tools support them.
 - Switched on, the next turn gets the skills natively in Claude Code, Codex and OpenCode, not pasted into the prompt.

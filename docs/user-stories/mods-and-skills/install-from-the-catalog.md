@@ -3,6 +3,7 @@
 **Steps:**
 1. In Mods, open a catalog mod such as Caveman and click Preview.
 2. Click Install after confirmation… and confirm.
+
 **Expected:**
 - The preview shows the exact pinned text or files, and installs nothing.
 - After installing, the card shows the version and the mod is still off.

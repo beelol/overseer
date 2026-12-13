@@ -2,6 +2,7 @@
 
 **Steps:**
 1. In the Mods menu, choose Install from GitHub… and paste `github.com/owner/repo@v1.0.0`. Preview and confirm.
+
 **Expected:**
 - The mod is pinned to the commit the tag names, and later upstream changes don't change it.
 - Links, submodules and missing versions are refused.

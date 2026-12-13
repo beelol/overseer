@@ -2,6 +2,7 @@
 
 **Steps:**
 1. In the Mods menu choose Compare Mods, fill in the form and start. Open an arm's evidence.
+
 **Expected:**
 - Four runs (no mods, each mod, both) on the same commit and prompt. The report shows cost, tokens and errors, and never my private prompt or account.
 - Cancelling stays cancelled.

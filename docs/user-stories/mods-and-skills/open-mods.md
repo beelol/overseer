@@ -2,6 +2,7 @@
 
 **Steps:**
 1. Click the Mods button. Click it again, then close the window.
+
 **Expected:**
 - Mods opens in its own Mac window, and opening it again reuses that window.
 - My unsent Overseer chat draft is kept.

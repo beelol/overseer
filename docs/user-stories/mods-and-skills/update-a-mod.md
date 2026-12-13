@@ -2,6 +2,7 @@
 
 **Steps:**
 1. Open Mods after the author pushed a new commit. Click Preview update, then accept.
+
 **Expected:**
 - The card shows "Update available". The preview shows the change.
 - Nothing changes until I accept. Accepting moves only that mod's pin.

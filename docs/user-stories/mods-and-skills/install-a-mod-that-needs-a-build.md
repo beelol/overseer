@@ -2,6 +2,7 @@
 
 **Steps:**
 1. Install a mod whose recipe has a build step, and look at its card.
+
 **Expected:**
 - Overseer builds it with its own pinned package tool. A tampered package or a serious security warning is refused.
 - The card shows what was built.
