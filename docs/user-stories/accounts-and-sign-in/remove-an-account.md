@@ -3,6 +3,7 @@
 **Steps:**
 1. Open the account's row menu → Remove Account…, and confirm.
 2. Later, add this computer's sign-in back from Add account.
+
 **Expected:**
 - Overseer asks first. For this computer's sign-in it says the tool's own login stays.
 - The account leaves Accounts and New Agent. Overseer keeps nothing about it. Other accounts are untouched.

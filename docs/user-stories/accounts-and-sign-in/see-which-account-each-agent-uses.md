@@ -2,6 +2,7 @@
 
 **Steps:**
 1. Start agents on different accounts. Look at the agents list, the Agent view, the Agent grid and the composer.
+
 **Expected:**
 - Each shows the tool, plan and shortened email, for example "Claude Max · dev…@work.example".
 - The account line stays in the same place on every tab.

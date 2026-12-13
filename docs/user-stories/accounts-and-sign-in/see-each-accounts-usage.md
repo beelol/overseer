@@ -3,6 +3,7 @@
 **Steps:**
 1. Run agents on a few accounts and look at Accounts.
 2. Start a new agent on an account that is close to its limit.
+
 **Expected:**
 - Under each account, small chips such as "5 hours 2%" and "week 6%", exactly as the tool reported. "Usage not reported" when nothing came yet.
 - A chip near its limit is in the waiting colour.

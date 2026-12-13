@@ -3,6 +3,7 @@
 **Steps:**
 1. Open Overseer on a Mac where Claude Code is signed in and Codex is not.
 2. Start an agent on that sign-in and look at its chat header, account switcher and usage-limit card.
+
 **Expected:**
 - The Claude row is named by its shortened email. The Codex row reads "ChatGPT" and "Not signed in". Both tooltips say "This computer's sign-in".
 - The agent's header, switcher and limit card use the same name.

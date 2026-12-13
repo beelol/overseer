@@ -2,6 +2,7 @@
 
 **Steps:**
 1. Add account → Local models · OpenCode, and type a label.
+
 **Expected:**
 - The account is made with nothing to sign in to, and Overseer says where its OpenCode settings folder is.
 - New Agent offers it for OpenCode.

@@ -3,6 +3,7 @@
 **Steps:**
 1. Open the agent menu and choose Add account… under Antigravity. Type a label and press Sign In.
 2. Paste the code from Google's page into the sign-in window.
+
 **Expected:**
 - Google's page opens in the browser, and "Open the page again" reopens it.
 - The sign-in window asks for "Code from Google" in one field.

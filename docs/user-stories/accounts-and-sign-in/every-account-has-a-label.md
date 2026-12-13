@@ -4,6 +4,7 @@
 1. Add an account and leave the label empty.
 2. Rename an account from its row menu.
 3. Look at Accounts.
+
 **Expected:**
 - An empty label is refused with "A label is required".
 - A new label stays, even after Overseer reads the account again.

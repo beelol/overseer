@@ -4,6 +4,7 @@
 1. Choose Sign Out on an account, or let its sign-in expire.
 2. Send an agent on it a message.
 3. Press "Sign in again" in its chat.
+
 **Expected:**
 - The row reads "Not signed in" with no leftover email. Its menu offers Sign In.
 - New Agent shows the account as unavailable with "Sign in first".
