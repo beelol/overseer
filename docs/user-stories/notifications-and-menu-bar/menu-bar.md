@@ -5,7 +5,7 @@
 2. Stop the daemon and click the item again.
 
 **Expected:**
-- A summary such as "3 working · 1 to review", then Needs you, To review and the repositories.
+- Needs you, then To review, then a summary such as "3 working · 1 to review", then the repositories.
 - The answers reach the agent. Picking an agent opens Overseer at it.
 - With the daemon stopped, the item says so and Start Overseer brings it back.
 
