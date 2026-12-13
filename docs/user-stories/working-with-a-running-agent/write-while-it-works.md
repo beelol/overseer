@@ -10,4 +10,4 @@
 - Ctrl+Enter queues it, shown as Queued, and sends it when the turn ends.
 - ⌥Enter stops the turn and sends the message at once.
 
-**Covered by:** Partly — no app test presses Enter while an agent works, though it is the normal way to steer; only the daemon is checked. `test/ui/scenario-parity.js` (queue and ⌥Enter, Claude Code); `daemon/tests/steer.rs` (Claude Code, Codex and OpenCode).
+**Covered by:** Covered. `test/ui/scenario-standalone-running-agent.js` (Enter, Ctrl+Enter and ⌥Enter pressed while Claude Code and Codex agents work, including a message Codex refuses mid-turn and a Claude Code version not checked for steering, each queued with the reason); `test/ui/scenario-parity.js`; `daemon/tests/steer.rs` (Claude Code, Codex and OpenCode).
