@@ -65,7 +65,7 @@ under `overseer.continuity.*`. The chat still uses the owner's verb for the mome
 | Memory | Read the machine's real memory and decide from it, on every machine, not tuned to the owner's. Cross-platform where practical; on macOS the Rust daemon asks the kernel directly. |
 | Models | Start with the Qwen coder family. |
 | Retry | Keep retrying for **36 hours** at most. |
-| Failover order | OpenAI, then Anthropic, then whatever other providers have accounts, then local. |
+| Failover order | At a usage limit: the same agent's other accounts, then Codex, then Claude Code, then Antigravity, then local, never back up by itself (the owner, 2026-12-12; AC-315). For an outage, the offer follows OpenAI, then Anthropic, then other providers with accounts, then local (AC-84). |
 | Prefetch | Kept as a feature, **on by default** (the owner changed this; it was *off until asked*). It acts only once model downloads are allowed, which stay opt-in, and then keeps a fitting local model downloaded. The one-time offer is made only to an owner who turned prefetch off. |
 | Downloads and Ollama install | Opt-in settings, off by default, offered in the first-use notice. |
 | Permission modes | Carried over on every handoff, never loosened. The OpenCode adapter gains Plan only, Accept edits, Auto and Ask first; until Ask first is verified, such a run waits and offers the move instead. |
@@ -764,7 +764,7 @@ state, the budget and the current pick.
 | Setting (`overseer.continuity.*`) | Default | Meaning |
 | --- | --- | --- |
 | `enabled` | `true` | Continuity: fail over and go local on its own. Off: wait and retry. |
-| `providerOrder` | `["openai", "anthropic"]` | Preference among working providers for failover; providers with accounts that are not listed follow in the order their accounts were added; `local` is always last. |
+| `providerOrder` | `["openai", "anthropic"]` | Preference among working providers for an outage's offer (a usage limit follows the fixed Continuity order of AC-315); providers with accounts that are not listed follow in the order their accounts were added; `local` is always last. |
 | `allowModelDownloads` | `false` | Pull models from the Ollama registry when a pick or prefetch needs one. |
 | `allowOllamaInstall` | `false` | Install Ollama (Homebrew or the verified official archive) when none is found. |
 | `prefetch` | `true` (was `false` until the owner's decision) | While online and downloads are allowed, keep the best-fitting eligible model downloaded. Nothing is downloaded while `allowModelDownloads` is off. Offered once when downloads are first allowed, if it was turned off. |
