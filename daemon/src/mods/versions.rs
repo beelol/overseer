@@ -226,25 +226,31 @@ fn complete(files: &[(String, Value)]) -> bool {
     count == Some(files.len() as u64)
 }
 
-/// The set the next use goes in: the latest, while it has fewer than `count` uses made under this
-/// count. Every `count` uses form one set.
-fn open_set<'a>(record: &Record, sets: &'a [Set]) -> Option<&'a Set> {
-    let count = record.count as u64;
-    sets.last().filter(|s| {
-        s.2.len() < record.count && s.2.iter().all(|f| f.1["count"].as_u64() == Some(count))
-    })
+/// The indices of the versions a set has used.
+fn indices(set: &Set) -> Vec<usize> {
+    let index = |f: &(String, Value)| f.1["index"].as_u64().map(|i| i as usize);
+    set.2.iter().filter_map(index).collect()
 }
 
-/// The version the next agent turn gets: the next in order, passing over any the open set already
-/// has or another running turn holds; when all are taken, the next.
+/// Unfinished sets made under the current versions, oldest first. Each set holds one use of
+/// each version.
+fn open_sets<'a>(record: &'a Record, sets: &'a [Set]) -> impl Iterator<Item = &'a Set> {
+    let current = |f: &(String, Value)| {
+        let version = f.1["index"]
+            .as_u64()
+            .and_then(|i| record.versions.get(i as usize));
+        f.1["count"].as_u64() == Some(record.count as u64)
+            && version.is_some_and(|v| f.1["file"] == v.file.as_str())
+    };
+    sets.iter()
+        .filter(move |s| s.2.len() < record.count && s.2.iter().all(current))
+}
+
+/// The version the next agent turn gets: the next in order, passing over any the oldest unfinished
+/// set already has or another running turn holds; when all are taken, the next.
 fn choose(store: &Store, data: &Path, skill: &str, record: &Record, run: &str) -> Result<usize> {
     let sets = sets(data, skill);
-    let in_set = open_set(record, &sets).map_or(vec![], |s| s.2.clone());
-    let mut taken: Vec<usize> = in_set
-        .iter()
-        .filter_map(|f| f.1["index"].as_u64())
-        .map(|i| i as usize)
-        .collect();
+    let mut taken = open_sets(record, &sets).next().map_or(vec![], indices);
     for hold in holds(store)? {
         if hold.skill == skill && hold.run != run && hold.used.is_none() {
             taken.extend(record.position(&hold.file));
@@ -335,7 +341,9 @@ pub fn record_use(
         .as_deref()
         .is_none_or(|text| digest(text) == hold.digest);
     let index = record.position(&hold.file).filter(|_| matches);
-    let (set, set_dir, held) = match open_set(&record, &sets) {
+    // The oldest unfinished set without this version, otherwise a new one.
+    let open = open_sets(&record, &sets).find(|s| index.is_some_and(|i| !indices(s).contains(&i)));
+    let (set, set_dir, held) = match open {
         Some(open) => (open.0, open.1.clone(), open.2.len()),
         None => {
             let n = sets.last().map_or(1, |s| s.0 + 1);
@@ -781,6 +789,39 @@ mod tests {
         );
         finish_turn(&store, data, "r1", &|_| None).unwrap();
         assert_eq!(turn(&store, data, "r2", true), "SECOND");
+    }
+
+    #[test]
+    fn more_agents_at_once_than_versions_fill_one_set_per_round() {
+        let (t, store) = (tempfile::tempdir().unwrap(), store());
+        let data = t.path();
+        add(data, SKILL, "SECOND", None).unwrap();
+        add(data, SKILL, "THIRD", None).unwrap();
+        // Five turns start before any uses its version: three versions, so two repeat.
+        let dirs: Vec<PathBuf> = (0..5)
+            .map(|i| data.join(format!("agents/r{i}")).join(SKILL))
+            .collect();
+        let texts: Vec<String> = (0..5)
+            .map(|i| assign(&store, data, SKILL, &format!("r{i}"), "t", &dirs[i], OWN).unwrap())
+            .collect();
+        for i in [4, 2, 0, 3, 1] {
+            record_use(&store, data, &dirs[i], Some(body(&texts[i])), &json!({})).unwrap();
+            finish_turn(&store, data, &format!("r{i}"), &|_| None).unwrap();
+        }
+        turn(&store, data, "r5", true);
+        let sets: Vec<Vec<String>> = sets(data, SKILL)
+            .iter()
+            .map(|s| {
+                let mut ids: Vec<String> =
+                    s.2.iter()
+                        .map(|f| f.0.split_once('-').unwrap().1.to_string())
+                        .collect();
+                ids.sort();
+                ids
+            })
+            .collect();
+        let all = ["own.json", "v2.json", "v3.json"];
+        assert_eq!(sets, [all, all], "each set holds one use of each version");
     }
 
     #[test]

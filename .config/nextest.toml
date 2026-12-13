@@ -20,6 +20,8 @@ goal-fixtures = { max-threads = 1 }
 brain-fixtures = { max-threads = 1 }
 mod-reference-fixtures = { max-threads = 1 }
 profile-probe-fixtures = { max-threads = 1 }
+# The skill version proofs each start their own daemons and real Claude Code CLI runs.
+skill-version-proofs = { max-threads = 1 }
 
 [profile.default]
 # This is a post-exit stdout/stderr drain allowance, not a test/product deadline.
@@ -122,6 +124,10 @@ priority = -20
 [[profile.default.overrides]]
 filter = 'package(overseerd) & binary(=protocol) & test(/^opencode_profile_probe_(deadline_covers_version_auth_and_releases_gate|defers_during_active_run_without_losing_last_status|failure_preserves_last_observation|queued_launch_defers_without_waiting_for_metadata_gate|serializes_with_first_launch)$/)'
 test-group = 'profile-probe-fixtures'
+
+[[profile.default.overrides]]
+filter = 'package(overseerd) & binary(=skill_versions_proof)'
+test-group = 'skill-version-proofs'
 
 # GOALS_TEST_LOCK serialized daemon/fixture deadlines in Cargo's shared process.
 [[profile.default.overrides]]

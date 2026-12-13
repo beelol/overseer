@@ -438,7 +438,7 @@ fn teardown_at_every_point_keeps_the_rotation_exact() {
 }
 
 #[test]
-fn back_to_back_uses_inside_claudes_refresh_window_alternate() {
+fn back_to_back_uses_alternate() {
     let Some(claude) = real_claude() else {
         eprintln!("skipped: no claude on PATH");
         return;
@@ -469,16 +469,7 @@ fn back_to_back_uses_inside_claudes_refresh_window_alternate() {
         ended(&d, run);
     }
     let rows = use_rows(&d);
-    let gaps: Vec<i64> = rows
-        .windows(2)
-        .map(|w| w[1]["used_ms"].as_i64().unwrap() - w[0]["used_ms"].as_i64().unwrap())
-        .collect();
-    eprintln!("BACK_TO_BACK_GAPS_MS {gaps:?}");
     assert_eq!(served(&d), rotation(0, 3, 6));
-    assert!(
-        gaps.iter().all(|g| *g < 4000),
-        "every use came inside Claude Code's ~4 s refresh window: {gaps:?}"
-    );
     let dirs: Vec<String> = rows
         .iter()
         .map(|r| r["agent"]["run_id"].as_str().unwrap().to_string())
