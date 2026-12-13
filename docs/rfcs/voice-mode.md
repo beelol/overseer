@@ -335,7 +335,7 @@ as the owner's words, and it cannot add a target.
 A request can start agents ("someone should write the migration note").
 
 - Each gets a prompt written for it, and the repository from the context.
-- Harness, account, model and workspace mode are the composer's remembered defaults (AC-59).
+- Harness, account and model are Overseer's own defaults, and each gets its own worktree (AC-59).
 - Up to three new agents per request without a yes; up to eight with one.
 - A problem (unknown repository, signed-out account, harness not installed, untrusted workspace)
   is one spoken line and a row in the card with its fix. The other targets are still sent.
