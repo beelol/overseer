@@ -4,7 +4,7 @@
 1. Turn on Hide accepted, accept some changes, turn it off, and reload.
 
 **Expected:**
-- Off (the default) shows every change, read only.
+- Off (the default) shows every change.
 - On hides accepted changes, shows Accept and Reject, and reads "N left to review".
 - The choice is kept per worktree after a reload, and in the popped-out Agent view.
 
