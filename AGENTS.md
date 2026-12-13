@@ -34,6 +34,9 @@ Rules for anyone changing this repository, people and coding agents alike (Claud
 - Some checks need a person's eyes or ears. When the owner asks for an owner check, run it with `scripts/dev test <check>` (`scripts/dev test --list` names them): it starts a dev instance, gives one step at a time and records what they say.
 - Clean up: `scripts/dev clean --name NAME` (or `--all`). Leave no test windows, daemons or runs going.
 
+## Code structure
+- Every code change follows [docs/engineering.md](docs/engineering.md): crate and file layout, readable functions, reuse, errors, comments and tests.
+
 ## Tests
 - Run what covers your change: `cargo test --workspace` (Rust), `node test/unit/run.js` (the app's code), and the UI scenario for a visible change. `scripts/test-all` runs everything; `--only=a,b` picks scenarios and `--no-ui` skips them. In a fresh checkout run `scripts/fetch-test-pnpm` once first.
 - UI scenarios run in a hidden build of the standalone app, "Overseer Test", made from a test VSIX (`node extension/scripts/package.js --test-hooks`); a release build ignores every `OVERSEER_TEST_*` hook. Full runs take a machine-wide lock: one at a time, and don't work around it.
