@@ -50,6 +50,7 @@ fn versioned(data: &Path, account: &Path) -> Vec<String> {
 /// skill in the account's folder has versions. `desktop` is the desktop login with no
 /// `CLAUDE_CONFIG_DIR` (Claude Code then keeps its state in `~/.claude.json`).
 pub fn claude_env(
+    store: &crate::store::Store,
     data: &Path,
     account: &Path,
     desktop: bool,
@@ -65,7 +66,9 @@ pub fn claude_env(
         Sha256::digest(account.display().to_string().as_bytes())
     );
     // One folder per agent, so each agent's turn has its own version of each skill.
-    let served = data.join("served-config/claude").join(format!("{run}-{}", &key[..8]));
+    let served = data
+        .join("served-config/claude")
+        .join(format!("{run}-{}", &key[..8]));
     crate::paths::ensure_private_dir(&served.join("skills"))?;
     for (name, path) in entries(account) {
         if name != "skills" {
@@ -103,8 +106,8 @@ pub fn claude_env(
             }
         }
         let own = std::fs::read_to_string(path.join("SKILL.md"))?;
-        let text = super::versions::assign(data, &name, run, turn, &target, &own)?;
-        super::versions::write_atomic(&target.join("SKILL.md"), text.as_bytes())?;
+        let text = super::versions::assign(store, data, &name, run, turn, &target, &own)?;
+        crate::paths::write_bytes_atomic(&target.join("SKILL.md"), text.as_bytes(), 0o600)?;
     }
     let mut env = BTreeMap::new();
     env.insert("CLAUDE_CONFIG_DIR".into(), served.display().to_string());
@@ -124,6 +127,10 @@ pub fn claude_env(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn store() -> crate::store::Store {
+        crate::store::Store::open(Path::new(":memory:")).unwrap()
+    }
 
     fn skill(root: &Path, name: &str, body: &str) {
         std::fs::create_dir_all(root.join(name).join("scripts")).unwrap();
@@ -153,18 +160,20 @@ mod tests {
 
     #[test]
     fn without_versions_the_launch_is_unchanged() {
-        let t = tempfile::tempdir().unwrap();
+        let (t, store) = (tempfile::tempdir().unwrap(), store());
         let account = t.path().join("acct");
         skill(&account.join("skills"), "plain-skill", "PLAIN");
-        assert!(claude_env(&t.path().join("data"), &account, true, "r1", "t1")
-            .unwrap()
-            .is_none());
+        assert!(
+            claude_env(&store, &t.path().join("data"), &account, true, "r1", "t1")
+                .unwrap()
+                .is_none()
+        );
         assert!(!t.path().join("data/served-config").exists());
     }
 
     #[test]
     fn a_versioned_skill_is_served_and_everything_else_is_linked_unchanged() {
-        let t = tempfile::tempdir().unwrap();
+        let (t, store) = (tempfile::tempdir().unwrap(), store());
         let (data, home) = (t.path().join("data"), t.path().join("home"));
         let account = home.join(".claude");
         skill(&account.join("skills"), "plain-skill", "PLAIN");
@@ -177,7 +186,9 @@ mod tests {
         let before = snapshot(&account);
         super::super::versions::add(&data, "rotating-skill", "SECOND", None).unwrap();
 
-        let env = claude_env(&data, &account, true, "r1", "t1").unwrap().unwrap();
+        let env = claude_env(&store, &data, &account, true, "r1", "t1")
+            .unwrap()
+            .unwrap();
         let served = PathBuf::from(&env["CLAUDE_CONFIG_DIR"]);
         assert_eq!(
             env["CLAUDE_SECURESTORAGE_CONFIG_DIR"], "",
@@ -207,10 +218,19 @@ mod tests {
                 .ends_with("OWN\n")
         );
         let dir = served.join("skills/rotating-skill");
-        super::super::versions::record_use(&data, &dir, Some("OWN\n"), &serde_json::json!({})).unwrap();
-        super::super::versions::finish_turn(&data, "r1", &|_| None).unwrap();
+        super::super::versions::record_use(
+            &store,
+            &data,
+            &dir,
+            Some("OWN\n"),
+            &serde_json::json!({}),
+        )
+        .unwrap();
+        super::super::versions::finish_turn(&store, &data, "r1", &|_| None).unwrap();
         // The next agent's turn has its own folder with the next version; the first keeps its own.
-        let next = claude_env(&data, &account, true, "r2", "t2").unwrap().unwrap();
+        let next = claude_env(&store, &data, &account, true, "r2", "t2")
+            .unwrap()
+            .unwrap();
         let next = PathBuf::from(&next["CLAUDE_CONFIG_DIR"]);
         assert_ne!(next, served);
         assert!(
@@ -218,7 +238,11 @@ mod tests {
                 .unwrap()
                 .ends_with("SECOND")
         );
-        assert!(std::fs::read_to_string(served.join("skills/rotating-skill/SKILL.md")).unwrap().ends_with("OWN\n"));
+        assert!(
+            std::fs::read_to_string(served.join("skills/rotating-skill/SKILL.md"))
+                .unwrap()
+                .ends_with("OWN\n")
+        );
         assert_eq!(
             snapshot(&account),
             before,
@@ -226,7 +250,9 @@ mod tests {
         );
 
         // A managed account keeps its own Keychain item: the one named after its folder.
-        let env = claude_env(&data, &account, false, "r3", "t3").unwrap().unwrap();
+        let env = claude_env(&store, &data, &account, false, "r3", "t3")
+            .unwrap()
+            .unwrap();
         assert_eq!(
             env["CLAUDE_SECURESTORAGE_CONFIG_DIR"],
             account.display().to_string()

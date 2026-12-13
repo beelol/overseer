@@ -1377,28 +1377,22 @@ pub fn parse_codex_app(v: &Value) -> Vec<Norm> {
                             out.push(Norm::ToolDetail { id, input, output, status, is_error, exit_code });
                         }
                     }
-                    // Codex's own parsed command: a read of a SKILL.md is a use of that skill.
-                    if done && item["status"] == "completed" {
-                        for action in item["commandActions"].as_array().into_iter().flatten().filter(|a| a["type"] == "read") {
-                            let path = Path::new(item["cwd"].as_str().unwrap_or_default()).join(s(&action["path"]));
-                            if path.file_name().is_some_and(|n| n == "SKILL.md") {
-                                if let Some(dir) = path.parent() {
-                                    out.push(Norm::SkillServed { dir: dir.display().to_string(), text: None });
-                                }
-                            }
-                        }
-                    }
-                    // A compound command Codex can't parse ("unknown") that ran: a SKILL.md it names
-                    // counts when the output holds that skill's own `name:` line.
-                    if done && item["exitCode"].is_i64() {
-                        let output = s(&item["aggregatedOutput"]);
+                    // A use of a skill: Codex's own parsed read of its SKILL.md, or a SKILL.md named
+                    // in a compound command Codex can't parse ("unknown") whose output holds that
+                    // skill's own `name:` line.
+                    if done {
                         let cwd = Path::new(item["cwd"].as_str().unwrap_or_default());
-                        for action in item["commandActions"].as_array().into_iter().flatten().filter(|a| a["type"] == "unknown") {
-                            for word in s(&action["command"]).split(|c: char| c.is_whitespace() || ";|&'\"<>()".contains(c)) {
-                                let path = cwd.join(word);
-                                let (Some(name), Some(dir)) = (path.file_name(), path.parent()) else { continue };
-                                let skill = dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                                if name == "SKILL.md" && !skill.is_empty() && output.lines().any(|l| l.trim() == format!("name: {skill}")) {
+                        let output = s(&item["aggregatedOutput"]);
+                        for action in item["commandActions"].as_array().into_iter().flatten() {
+                            let paths: Vec<String> = match action["type"].as_str() {
+                                Some("read") if item["status"] == "completed" => vec![s(&action["path"])],
+                                Some("unknown") if item["exitCode"].is_i64() => s(&action["command"]).split(|c: char| c.is_whitespace() || ";|&'\"<>()".contains(c)).map(String::from).collect(),
+                                _ => continue,
+                            };
+                            for path in paths.into_iter().map(|p| cwd.join(p)) {
+                                let (Some(dir), Some(skill)) = (path.parent(), path.parent().and_then(Path::file_name)) else { continue };
+                                let named = action["type"] == "read" || output.lines().any(|l| l.trim() == format!("name: {}", skill.to_string_lossy()));
+                                if path.file_name().is_some_and(|n| n == "SKILL.md") && named {
                                     out.push(Norm::SkillServed { dir: dir.display().to_string(), text: None });
                                 }
                             }

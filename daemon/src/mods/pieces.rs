@@ -9,10 +9,6 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-/// Folder pieces read for a listing: at most this many files and bytes per skill.
-const FOLDER_FILES: usize = 127;
-const FOLDER_BYTES: u64 = 4 * 1024 * 1024;
-
 /// One skill of a mod: its name, its files (path in the delivered folder, key in the mod,
 /// executable) and a fingerprint over their exact bytes.
 #[derive(Clone, Debug, PartialEq)]
@@ -107,63 +103,22 @@ pub(crate) fn files_for(bundle: &Bundle, names: &[String]) -> Vec<(String, Strin
         .collect()
 }
 
-/// The skill folders in one of a tool's own skill folders. Read only; a folder that is too large
-/// or unreadable is listed without a fingerprint.
+/// The skill folders in one of a tool's own skill folders, read only. Two folders with the same
+/// SKILL.md share a fingerprint.
 pub(crate) fn of_folder(root: &Path) -> Vec<Value> {
-    let Ok(entries) = std::fs::read_dir(root) else {
-        return vec![];
-    };
-    let mut names: Vec<String> = entries
-        .flatten()
-        .filter(|e| e.path().join("SKILL.md").is_file())
-        .filter_map(|e| e.file_name().to_str().map(str::to_string))
-        .filter(|name| !name.starts_with('.'))
+    let entries = std::fs::read_dir(root).into_iter().flatten().flatten();
+    let mut rows: Vec<(String, PathBuf)> = entries
+        .filter_map(|e| Some((e.file_name().to_str()?.to_string(), e.path())))
+        .filter(|(name, dir)| !name.starts_with('.') && dir.join("SKILL.md").is_file())
         .collect();
-    names.sort();
-    names
-        .into_iter()
-        .map(|name| {
-            let dir = root.join(&name);
-            json!({"name":name,"path":dir,"fingerprint":folder_fingerprint(&dir)})
+    rows.sort();
+    rows.into_iter()
+        .map(|(name, dir)| {
+            let text = std::fs::read(dir.join("SKILL.md")).ok();
+            let fingerprint = text.map(|t| format!("{:x}", Sha256::digest(t)));
+            json!({"name": name, "path": dir, "fingerprint": fingerprint})
         })
         .collect()
-}
-
-fn folder_fingerprint(dir: &Path) -> Option<String> {
-    let mut rows = BTreeMap::new();
-    let mut stack = vec![PathBuf::new()];
-    let mut bytes = 0;
-    while let Some(rel) = stack.pop() {
-        for entry in std::fs::read_dir(dir.join(&rel)).ok()?.flatten() {
-            let name = entry.file_name().to_str()?.to_string();
-            if name.starts_with('.') {
-                continue;
-            }
-            let rel = rel.join(&name);
-            let meta = std::fs::metadata(entry.path()).ok()?;
-            if meta.is_dir() {
-                if rel.components().count() > 8 {
-                    return None;
-                }
-                stack.push(rel);
-            } else if meta.is_file() {
-                bytes += meta.len();
-                if rows.len() >= FOLDER_FILES || bytes > FOLDER_BYTES {
-                    return None;
-                }
-                use std::os::unix::fs::PermissionsExt;
-                let data = std::fs::read(entry.path()).ok()?;
-                rows.insert(
-                    rel.display().to_string(),
-                    (
-                        format!("{:x}", Sha256::digest(&data)),
-                        meta.permissions().mode() & 0o111 != 0,
-                    ),
-                );
-            }
-        }
-    }
-    Some(fingerprint(&rows))
 }
 
 /// A tool's own skill folders for one account and repository, and whether each still loads when
@@ -210,22 +165,10 @@ pub(crate) fn tool_folders(
     }
 }
 
-/// Whether the tool's own settings (its built-in settings mod, e.g. "Claude Code settings") are on
-/// for all agents: the one setting that decides whether the owner's own skills are listed and sent.
-pub(crate) fn own_settings_on(
-    bindings: &[super::bindings::ModBinding],
-    spec: &super::builtin::Spec,
-) -> bool {
-    let all = bindings
-        .iter()
-        .filter(|b| b.mod_id == spec.id && matches!(b.scope, super::bindings::ModScope::AllAgents));
-    // No binding: the tool loads its own settings, as the plain CLI would (`bindings::user_settings`).
-    all.clone().next().is_none() || all.into_iter().any(|b| b.enabled)
-}
-
-/// `mods.skills.list`: every skill an agent on this tool, account and repository would find, one
-/// row per piece. A mod's pieces are listed while the mod is on; the owner's own skills while the
-/// tool's settings mod is on. A folder the tool still reads with its settings off is a `leak`.
+/// `mods.skills.list`: every skill an agent on this tool and account would find, one row per
+/// piece, as the binding resolver plans that agent's turn: a mod's pieces while the mod is on, the
+/// owner's own skills while the tool's settings mod is on. A folder the tool still reads with its
+/// settings off is a `leak`.
 pub fn list(d: &crate::daemon::Daemon, p: &Value) -> Result<Value> {
     let harness =
         crate::adapters::canonical_harness(p["harness"].as_str().unwrap_or_default()).to_string();
@@ -233,40 +176,60 @@ pub fn list(d: &crate::daemon::Daemon, p: &Value) -> Result<Value> {
         .as_str()
         .filter(|r| !r.is_empty())
         .map(PathBuf::from);
-    let (bindings, versions, profile) = {
+    let (plan, bundles, profile) = {
         let store = d.store.lock().unwrap();
-        let profile = match p["profile_id"].as_str() {
-            Some(id) => store.profile(id)?,
-            None => None,
+        let profile = p["profile_id"]
+            .as_str()
+            .map(|id| store.profile(id))
+            .transpose()?
+            .flatten();
+        let account_id = profile
+            .as_ref()
+            .map(|p| store.auto_account_pool_id(&p.id))
+            .transpose()?
+            .flatten();
+        let context = super::bindings::ModContext {
+            run_id: String::new(),
+            role: "agent".into(),
+            repo_key: String::new(),
+            harness: harness.clone(),
+            harness_version: None,
+            account_id,
+            model: None,
+            native_thread_exists: false,
+            local_model_selection: false,
         };
-        (
-            super::bindings::effective(&store)?,
-            super::library::versions(&store)?,
-            profile,
-        )
+        let bundles = super::library::versions(&store)?;
+        let plan =
+            super::bindings::resolve(&bundles, &super::bindings::effective(&store)?, &context, 0)?;
+        (plan, bundles, profile)
     };
-    let on: Vec<_> = bindings
-        .iter()
-        .filter(|b| b.enabled && matches!(b.scope, super::bindings::ModScope::AllAgents))
-        .collect();
     let mut pieces = Vec::new();
-    for bundle in &versions {
-        let Some(binding) = on
+    for decision in plan
+        .decisions
+        .iter()
+        .filter(|d| d.status == "selected" && d.delivery == "native_skills")
+    {
+        let Some(bundle) = bundles
             .iter()
-            .find(|b| b.mod_id == bundle.manifest.id && b.fingerprint == bundle.fingerprint)
+            .find(|b| b.fingerprint == decision.fingerprint)
         else {
             continue;
         };
-        for piece in of_bundle(bundle).into_iter().filter(|p| {
-            binding.filters.skills.is_empty() || binding.filters.skills.contains(&p.name)
-        }) {
+        for piece in of_bundle(bundle)
+            .into_iter()
+            .filter(|p| decision.skills.contains(&p.name))
+        {
             pieces.push(json!({"name":piece.name,"fingerprint":piece.fingerprint,"served_by":"overseer","versions":versions_ok(&harness, "mod"),
                 "source":{"kind":"mod","mod_id":bundle.manifest.id,"mod_name":bundle.manifest.name,"mod_fingerprint":bundle.fingerprint}}));
         }
     }
     let mut folders = Vec::new();
     if let Some(spec) = super::builtin::for_harness(&harness) {
-        let settings_on = own_settings_on(&bindings, spec);
+        let settings_on = plan
+            .user_settings
+            .as_ref()
+            .is_none_or(|u| u["enabled"] != false);
         let (account, _) = super::builtin::account_folder(spec, profile.as_ref());
         let home = std::env::var_os("HOME")
             .map(PathBuf::from)
@@ -281,20 +244,14 @@ pub fn list(d: &crate::daemon::Daemon, p: &Value) -> Result<Value> {
             if !listed && !leak {
                 continue;
             }
+            let source = if scope == "user" && root == account.join("skills") {
+                "account"
+            } else {
+                scope
+            };
             for row in of_folder(&root) {
-                let versions = if leak {
-                    false
-                } else {
-                    versions_ok(
-                        &harness,
-                        if scope == "user" && root == account.join("skills") {
-                            "account"
-                        } else {
-                            scope
-                        },
-                    )
-                };
-                pieces.push(json!({"name":row["name"],"fingerprint":row["fingerprint"],"served_by":"tool","leak":leak,"versions":versions,
+                pieces.push(json!({"name":row["name"],"fingerprint":row["fingerprint"],"served_by":"tool","leak":leak,
+                    "versions":!leak && versions_ok(&harness, source),
                     "source":{"kind":"folder","scope":scope,"path":row["path"],"tool":spec.label}}));
             }
         }
@@ -314,7 +271,7 @@ pub fn list(d: &crate::daemon::Daemon, p: &Value) -> Result<Value> {
 fn versions_ok(harness: &str, source: &str) -> bool {
     match (harness, source) {
         ("claude", "mod" | "account") => true,
-        ("codex-app" | "opencode", "mod") => true,
+        ("codex-app" | "opencode" | "opencode-serve" | "antigravity", "mod") => true,
         _ => false,
     }
 }

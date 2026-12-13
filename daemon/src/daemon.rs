@@ -480,20 +480,13 @@ impl Drop for UnboundSharedLaunch {
 
 /// Test-only crash points between booking, claiming and binding.
 pub(crate) fn shared_launch_test_crash(point: &str) {
-    if crate::test_hooks::var("OVERSEER_TEST_SHARED_LAUNCH_CRASH").as_deref() == Ok(point) {
-        unsafe { libc::kill(libc::getpid(), libc::SIGKILL); }
-        // Delivery to this process is asynchronous: make no further progress.
-        loop { std::thread::park(); }
-    }
+    crate::test_hooks::crash_at("OVERSEER_TEST_SHARED_LAUNCH_CRASH", point);
 }
 
 /// Test-only crash point after a handoff continuation is durably committed
 /// but before its event or first model turn can be requested.
 fn handoff_test_crash(point: &str) {
-    if crate::test_hooks::var("OVERSEER_TEST_HANDOFF_CRASH").as_deref() == Ok(point) {
-        unsafe { libc::kill(libc::getpid(), libc::SIGKILL); }
-        loop { std::thread::park(); }
-    }
+    crate::test_hooks::crash_at("OVERSEER_TEST_HANDOFF_CRASH", point);
 }
 
 pub struct Daemon {
@@ -3023,7 +3016,8 @@ impl Daemon {
             // The desktop login with no CLAUDE_CONFIG_DIR: Claude Code's own ~/.claude.
             let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
             let desktop = !profile_env.contains_key("CLAUDE_CONFIG_DIR") && account == home.join(".claude");
-            if let Some(env) = crate::mods::served::claude_env(&paths::data_dir(), &account, desktop, &run.id, &turn.id)? {
+            let store = self.store.lock().unwrap();
+            if let Some(env) = crate::mods::served::claude_env(&store, &paths::data_dir(), &account, desktop, &run.id, &turn.id)? {
                 profile_env.extend(env);
             }
         }
@@ -4124,7 +4118,7 @@ impl Daemon {
             Norm::SkillServed { dir, text } => {
                 // Recorded only in the data folder: no event, so nothing else learns of versions.
                 let agent = json!({"tool":run.harness,"model":run.model});
-                crate::mods::versions::record_use(&paths::data_dir(), Path::new(&dir), text.as_deref(), &agent)?;
+                crate::mods::versions::record_use(store, &paths::data_dir(), Path::new(&dir), text.as_deref(), &agent)?;
             }
             Norm::FileChange { paths, kind, confidence } => {
                 let ws = store.workspace(&run.workspace_id)?;
@@ -5366,7 +5360,8 @@ impl Daemon {
         self.deliver_pending_auto_results(None)?;
         // Skill versions held by agents that ended while the daemon was down: each use gets its
         // turn's recorded result, and an unused version goes back to the rotation.
-        for held in crate::mods::versions::holding_runs(&paths::data_dir()) {
+        let held = crate::mods::versions::holding_runs(&self.store.lock().unwrap());
+        for held in held {
             let store = self.store.lock().unwrap();
             let live = store.run(&held)?.is_some_and(|r| ACTIVE.contains(&r.status.as_str()));
             if !live {
@@ -6316,15 +6311,15 @@ mod codex_instructions_tests {
 }
 
 /// Ends a run's holds on skill versions when its turn ends: a used version's file gets the turn's
-/// result, as the tool reported it (outcome, duration, its usage reports, the files it changed and
-/// its final status line; a field the tool did not report is left out), and an unused one is given
-/// back. `final_status` is the turn's last line when the caller has it, else its recorded end.
+/// result as the tool reported it (outcome, duration, usage reports, files changed and final
+/// status line; a field the tool did not report is left out), and an unused one is given back.
+/// `final_status` is the turn's last line when the caller has it, else its recorded end.
 fn settle_skill_uses(store: &Store, run: &str, final_status: Option<&str>) {
-    let data = paths::data_dir();
-    if !crate::mods::versions::holds_any(&data, run) {
+    if !crate::mods::versions::holding_runs(store).iter().any(|r| r == run) {
         return;
     }
     let turns = store.turns(run).unwrap_or_default();
+    let events = store.events_after(0, Some(run), crate::store::EVENTS_PER_RUN).unwrap_or_default();
     let result_of = |turn_id: &str| -> Option<Value> {
         let turn = turns.iter().find(|t| t.id == turn_id)?;
         let ended = turn.ended_ms?;
@@ -6334,8 +6329,8 @@ fn settle_skill_uses(store: &Store, run: &str, final_status: Option<&str>) {
             other => other,
         };
         let mut result = json!({"outcome": outcome, "duration_ms": ended - turn.started_ms});
-        let events = store.turn_report_events(run, turn.started_ms, ended).unwrap_or_default();
-        let usage: Vec<Value> = events.iter().filter(|e| e.kind == "usage").filter_map(|e| {
+        let during = || events.iter().filter(|e| e.ts >= turn.started_ms && e.ts <= ended);
+        let usage: Vec<Value> = during().filter(|e| e.kind == "usage").filter_map(|e| {
             let mut fields = e.payload.as_object()?.clone();
             fields.remove("rate_limits");
             fields.retain(|_, v| !v.is_null());
@@ -6344,22 +6339,22 @@ fn settle_skill_uses(store: &Store, run: &str, final_status: Option<&str>) {
         if !usage.is_empty() {
             result["usage"] = json!(usage);
         }
-        let mut files: Vec<String> = Vec::new();
-        for path in events.iter().filter(|e| e.kind == "file_activity").flat_map(|e| e.payload["paths"].as_array().cloned().unwrap_or_default()) {
-            if let Some(path) = path.as_str().filter(|p| !files.iter().any(|f| f == p)) {
-                files.push(path.to_string());
+        let mut files: Vec<&str> = Vec::new();
+        for path in during().filter(|e| e.kind == "file_activity").flat_map(|e| e.payload["paths"].as_array().into_iter().flatten().filter_map(Value::as_str)) {
+            if !files.contains(&path) {
+                files.push(path);
             }
         }
         if !files.is_empty() {
             result["files_changed"] = json!(files);
         }
-        let recorded = store.turn_done_summary(run, ended).ok().flatten();
-        if let Some(line) = final_status.map(str::to_string).or(recorded).filter(|l| !l.trim().is_empty()) {
+        let recorded = || events.iter().find(|e| e.kind == "turn_done" && e.ts >= ended)?.payload["summary"].as_str();
+        if let Some(line) = final_status.or_else(recorded).filter(|l| !l.trim().is_empty()) {
             result["final_status"] = json!(line);
         }
         Some(result)
     };
-    if let Err(e) = crate::mods::versions::finish_turn(&data, run, &result_of) {
+    if let Err(e) = crate::mods::versions::finish_turn(store, &paths::data_dir(), run, &result_of) {
         crate::log(&format!("skill version hold not ended: {e}"));
     }
 }

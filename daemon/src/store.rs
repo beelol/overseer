@@ -380,6 +380,9 @@ impl Store {
               proposal_id TEXT PRIMARY KEY REFERENCES overseer_proposals(id), result TEXT NOT NULL, created_ms INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS turn_mods(turn_id TEXT PRIMARY KEY REFERENCES turns(id), run_id TEXT NOT NULL, content TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS mod_experiments(id TEXT PRIMARY KEY, content TEXT NOT NULL);
+            -- Each agent turn's hold on its skill version (`mods/versions.rs`), until the turn ends.
+            CREATE TABLE IF NOT EXISTS skill_version_holds(run_id TEXT NOT NULL, skill TEXT NOT NULL, turn_id TEXT NOT NULL,
+              file TEXT NOT NULL, dir TEXT NOT NULL, digest TEXT NOT NULL, used TEXT, PRIMARY KEY(run_id, skill));
             INSERT OR IGNORE INTO meta(key,value) VALUES('mods_revision','0');
             CREATE TABLE IF NOT EXISTS workspaces(
               id TEXT PRIMARY KEY, path TEXT NOT NULL, repo_root TEXT NOT NULL, common_dir TEXT NOT NULL,
@@ -2924,19 +2927,6 @@ impl Store {
             confidence: row.get("confidence")?,
             payload: json_col(row, "payload")?,
         })
-    }
-
-    /// A run's usage, file and turn-end events between two times: what a turn reported.
-    pub fn turn_report_events(&self, run: &str, from: i64, to: i64) -> Result<Vec<Event>> {
-        let mut stmt = self.conn.prepare("SELECT * FROM events WHERE run_id=?1 AND ts>=?2 AND ts<=?3 AND kind IN ('usage','file_activity') ORDER BY seq")?;
-        let rows = stmt.query_map(params![run, from, to], Self::map_event)?;
-        Ok(rows.collect::<std::result::Result<_, _>>()?)
-    }
-
-    /// The summary of a run's first turn end recorded at or after `ended`.
-    pub fn turn_done_summary(&self, run: &str, ended: i64) -> Result<Option<String>> {
-        let payload: Option<String> = self.conn.query_row("SELECT payload FROM events WHERE run_id=?1 AND kind='turn_done' AND ts>=?2 ORDER BY seq LIMIT 1", params![run, ended], |r| r.get(0)).optional()?;
-        Ok(payload.and_then(|p| serde_json::from_str::<Value>(&p).ok()).and_then(|v| v["summary"].as_str().map(String::from)))
     }
 
     pub fn events_after(&self, after: i64, run: Option<&str>, limit: i64) -> Result<Vec<Event>> {

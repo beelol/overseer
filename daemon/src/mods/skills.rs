@@ -150,7 +150,7 @@ pub(crate) fn configure(d: &Arc<Daemon>, run: &Run, turn: &str, saved: &mut Valu
             if let Some(name) = skill.filter(|n| super::versions::load(&data, n).is_some()) {
                 let own = String::from_utf8_lossy(&bytes).to_string();
                 let dir = path.join(format!("{under}skills")).join(name);
-                bytes = super::versions::assign(&data, name, &run.id, turn, &dir, &own)?.into_bytes();
+                bytes = super::versions::assign(&d.store.lock().unwrap(), &data, name, &run.id, turn, &dir, &own)?.into_bytes();
             }
             tree.write(&format!("{under}{dest}"), &bytes, if *exec { 0o500 } else { 0o600 })?;
         }

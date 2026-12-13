@@ -1,11 +1,14 @@
 //! Skill versions alternate exactly: across daemon restarts and crashes, back-to-back uses, agents
-//! running at once and long runs with versions added and removed. The REAL Claude Code CLI runs
-//! against the synthetic Messages API (fixtures/fake-anthropic); Codex and OpenCode run through
-//! their fixtures, and the installed Codex against a loopback Responses mock. No account, no paid
-//! turn. Every test checks the served sequence, by the served digest in each use file.
+//! running at once, long runs with versions added and removed, mixed tools and agents moved to
+//! another account or tool. The REAL Claude Code CLI runs against the synthetic Messages API
+//! (fixtures/fake-anthropic) with a throwaway config folder; Codex, OpenCode and Antigravity run
+//! through their fixtures, and the installed Codex against a loopback Responses mock. No account,
+//! no paid turn. Every test checks the served sequence, by the served digest in each use file.
 mod common;
 #[path = "common/ollama.rs"]
 mod ollama;
+#[path = "common/world.rs"]
+mod world;
 use common::*;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -70,15 +73,16 @@ fn fake_api(dir: &Path, script: Value, per_conversation: bool) -> Fake {
         log,
     }
 }
+/// The main-conversation request bodies so far, in order.
+fn main_bodies(fake: &Fake) -> Vec<String> {
+    let log = std::fs::read_to_string(&fake.log).unwrap_or_default();
+    let rows = log.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok());
+    rows.filter(|r| r["body"]["tools"].as_array().is_some_and(|t| !t.is_empty()))
+        .map(|r| r["body"].to_string())
+        .collect()
+}
 fn main_requests(fake: &Fake) -> usize {
-    std::fs::read_to_string(&fake.log)
-        .unwrap_or_default()
-        .lines()
-        .filter(|l| {
-            serde_json::from_str::<Value>(l)
-                .is_ok_and(|r| r["body"]["tools"].as_array().is_some_and(|t| !t.is_empty()))
-        })
-        .count()
+    main_bodies(fake).len()
 }
 
 fn claude_daemon(t: &tempfile::TempDir, claude: &Path, fake: &Fake) -> Daemon {
@@ -253,16 +257,10 @@ fn crashed(d: &mut Daemon) {
     }
 }
 
+/// Turns still holding a version, from the daemon's store.
 fn holds(d: &Daemon) -> usize {
-    std::fs::read_dir(
-        d.home
-            .path()
-            .join("skill-versions")
-            .join(SKILL)
-            .join("agents"),
-    )
-    .map(|r| r.count())
-    .unwrap_or(0)
+    let db = rusqlite::Connection::open(d.home.path().join("overseer.sqlite")).unwrap();
+    db.query_row("SELECT COUNT(*) FROM skill_version_holds", [], |r| r.get(0)).unwrap()
 }
 
 #[test]
@@ -414,21 +412,24 @@ fn teardown_at_every_point_keeps_the_rotation_exact() {
         );
     }
     assert_eq!(holds(&d), 0, "no turn still holds a version");
+    // Claude Code lists the one skill under its one name, and each use gets its turn's result as
+    // Claude Code reported it.
+    let first = &main_bodies(&fake)[0];
+    assert!(first.contains(&format!("hello-skills:{SKILL}")) && !first.contains("BODY-TWO"));
+    let result = &rows[0]["result"];
+    assert!(result["duration_ms"].as_i64().is_some_and(|ms| ms >= 0), "{result}");
+    assert!(result["usage"][0]["usage"]["output_tokens"].is_u64(), "Claude Code's own usage report: {result}");
+    assert_eq!(result["final_status"], "Done 1.", "{result}");
+    assert!(result.get("files_changed").is_none(), "no file was changed, so none is listed: {result}");
     let record: Value = serde_json::from_slice(
-        &std::fs::read(
-            d.home
-                .path()
-                .join("skill-versions")
-                .join(SKILL)
-                .join("versions.json"),
-        )
-        .unwrap(),
+        &std::fs::read(d.home.path().join("skill-versions").join(SKILL).join("versions.json")).unwrap(),
     )
     .unwrap();
     assert_eq!(
-        (record["last_index"].as_u64(), record["count"].as_u64()),
-        (Some(1), Some(3)),
-        "{record}"
+        record,
+        json!({"last_index": 1, "count": 3, "versions": [{"name": "own .md", "file": "SKILL.md"},
+            {"name": "v2", "file": "v2.md"}, {"name": "v3", "file": "v3.md"}]}),
+        "versions.json holds the rotation and nothing else"
     );
     eprintln!(
         "TEARDOWN_SEQUENCE {}",
@@ -447,16 +448,15 @@ fn back_to_back_uses_inside_claudes_refresh_window_alternate() {
     let fake = fake_api(t.path(), json!([invoke, {"text": "Done."}]), true);
     let d = claude_daemon(&t, &claude, &fake);
     // The owner's own skill: before this change every agent of the account shared one served folder.
-    let account = t.path().join("sys/.claude/skills").join(SKILL);
-    std::fs::create_dir_all(&account).unwrap();
-    std::fs::write(
-        account.join("SKILL.md"),
-        format!(
-            "---\nname: {SKILL}\ndescription: Fixture.\n---\n{}\n",
-            BODIES[0]
-        ),
-    )
-    .unwrap();
+    let account = t.path().join("sys/.claude");
+    for (name, body) in [(SKILL, BODIES[0]), ("other-skill", "OTHER-TEXT")] {
+        std::fs::create_dir_all(account.join("skills").join(name)).unwrap();
+        let text = format!("---\nname: {name}\ndescription: Fixture.\n---\n{body}\n");
+        std::fs::write(account.join("skills").join(name).join("SKILL.md"), text).unwrap();
+    }
+    std::fs::write(account.join("CLAUDE.md"), "OWNER-RULES-TEXT\n").unwrap();
+    let own_file = account.join("skills").join(SKILL).join("SKILL.md");
+    let before = std::fs::read(&own_file).unwrap();
     assert_eq!(add_versions(&d, &BODIES[1..3]), 3);
     let r = repo(&t.path().join("repo"));
     // Each next agent starts the moment the previous one's use is recorded.
@@ -484,6 +484,21 @@ fn back_to_back_uses_inside_claudes_refresh_window_alternate() {
         .map(|r| r["agent"]["run_id"].as_str().unwrap().to_string())
         .collect();
     assert_eq!(dirs, runs, "one use per agent");
+    let first = &main_bodies(&fake)[0];
+    assert!(first.contains(SKILL) && first.contains("other-skill"), "every own skill is listed under its name");
+    assert!(first.contains("OWNER-RULES-TEXT"), "the account's CLAUDE.md still loads");
+    assert_eq!(std::fs::read(&own_file).unwrap(), before, "the owner's skill is never written");
+
+    // Claude Code settings off: the owner's own skills are neither listed nor sent.
+    let list = d.call("mods.list", json!({}));
+    let row = list["builtin"].as_array().unwrap().iter().find(|r| r["id"] == "claude-settings").unwrap().clone();
+    d.call("mods.bind", json!({"expected_revision": list["revision"], "binding": {"id": "builtin-claude-settings-all-agents",
+        "mod_id": "claude-settings", "version": "1", "fingerprint": row["fingerprint"], "scope": {"kind": "all_agents"}, "enabled": false}}));
+    let seen = main_requests(&fake);
+    ended(&d, &agent(&d, &r, "claude", "off"));
+    let first = &main_bodies(&fake)[seen];
+    assert!(!first.contains(SKILL) && !first.contains("other-skill"), "off: not listed");
+    assert_eq!(use_rows(&d).len(), 6, "off: no use recorded");
 }
 
 /// `n` Claude agents start at once; each must get a different version and one use each.
@@ -925,4 +940,103 @@ fn mixed_rotation(tools: &[&str], uses: usize) {
         "one rotation per skill, whatever the tool"
     );
     assert_eq!(holds(&d), 0);
+}
+
+/// Overseer moves an agent mid-task: to another account on its usage limit (Continuity's own
+/// move), then to another tool from the limit card. The harnesses replay recorded accounts
+/// (fixtures/fake-harness/recorded-account.js, as in limit_replies.rs), each turn using the skill.
+#[test]
+fn moving_an_agent_to_another_account_and_another_tool_keeps_the_rotation() {
+    let w = world::World::new();
+    let t = tmp();
+    let r = repo(&t.path().join("repo"));
+    let fixture = repo_root().join("fixtures/fake-harness/recorded-account.js").display().to_string();
+    let system = t.path().join("system-home");
+    std::fs::create_dir_all(&system).unwrap();
+    let d = w.start(
+        &world::no_ollama(),
+        &[
+            ("OVERSEER_CLAUDE_PATH", fixture.as_str()),
+            ("OVERSEER_CODEX_PATH", fixture.as_str()),
+            ("OVERSEER_OPENCODE_PATH", "/nonexistent/opencode"),
+            ("OVERSEER_GEMINI_PATH", "/nonexistent/gemini"),
+            ("OVERSEER_TEST_SYSTEM_HOME", system.to_str().unwrap()),
+            ("OVERSEER_HARNESS_ENV_PASSTHROUGH", "RECORDED_SKILL_USE"),
+            ("RECORDED_SKILL_USE", SKILL),
+        ],
+    );
+    d.call("auto.mode.set", json!({"enabled": false}));
+    d.call("settings.set", json!({"values": {"enabled": true}}));
+    // Claude Code accounts A and B, and a Codex account O, each replaying a recorded account.
+    let account = |provider: &str, name: &str, folder: &str, recording: &str| -> (String, PathBuf) {
+        let created = d.call("account.create", json!({"provider": provider, "name": name, "group_id": "personal"}));
+        let home = PathBuf::from(created["account"]["home"].as_str().unwrap()).join(folder);
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join("recorded-account.json"), json!({"recording": recording}).to_string()).unwrap();
+        (created["account"]["id"].as_str().unwrap().to_string(), home)
+    };
+    let a = account("anthropic", "Claude A", "claude", "personal-claude");
+    let b = account("anthropic", "Claude B", "claude", "work-claude");
+    let o = account("openai", "Codex O", "codex", "personal-chatgpt");
+    for id in ["system-claude", "system-codex"] {
+        d.call("account.set_enabled", json!({"id": id, "enabled": false}));
+    }
+    let mode = |acct: &(String, PathBuf), m: &str| std::fs::write(acct.1.join("mode"), m).unwrap();
+    for x in [&a, &b, &o] {
+        mode(x, "ok");
+    }
+    install_skill_mod(&d, &t.path().join("mod"));
+    add_versions(&d, &BODIES[1..3]);
+
+    let done_on = |run: &str, profile: &str, uses: usize| {
+        wait_for("the turn on its account", 60, || {
+            let r = d.run(run);
+            r["profile_id"] == profile && r["status"] == "completed" && use_rows(&d).len() == uses
+        });
+    };
+    let got = d.call("task.create", json!({"repo": r, "harness": "claude", "profile_id": a.0, "prompt": "say OK", "title": "switching"}));
+    let run = got["run"]["id"].as_str().unwrap().to_string();
+    done_on(&run, &a.0, 1);
+    d.call("run.follow_up", json!({"run_id": run, "prompt": "again"}));
+    done_on(&run, &a.0, 2);
+
+    // A hits its usage limit: Continuity sends the next turn to B, on the same run.
+    mode(&a, "limit");
+    d.call("run.follow_up", json!({"run_id": run, "prompt": "again"}));
+    done_on(&run, &b.0, 3);
+    assert!(d.events(&run).iter().any(|e| e["kind"] == "account_switch"), "Overseer moved the turn to B");
+    d.call("run.follow_up", json!({"run_id": run, "prompt": "again"}));
+    done_on(&run, &b.0, 4);
+
+    // B hits its limit too, with no other Claude Code account on: the owner moves the task to
+    // Codex from the limit card, and the same run goes on there.
+    mode(&b, "limit");
+    d.call("account.set_enabled", json!({"id": a.0, "enabled": false}));
+    d.call("run.follow_up", json!({"run_id": run, "prompt": "again"}));
+    wait_for("the run to wait on its limit", 60, || {
+        ["waiting_for_connection", "failed"].contains(&d.run(&run)["status"].as_str().unwrap_or(""))
+    });
+    wait_for("the owner's move to Codex", 60, || {
+        let st = d.run(&run)["status"].as_str().unwrap_or("").to_string();
+        if ["running", "starting", "queued"].contains(&st.as_str()) {
+            return false;
+        }
+        let moved = d.try_call("run.limit_action", json!({"run_id": run, "action": "continue", "profile": o.0, "by": "owner"}));
+        match moved {
+            Ok(_) => true,
+            Err(e) if e.contains("still working") => false,
+            Err(e) => panic!("{e}"),
+        }
+    });
+    done_on(&run, &o.0, 5);
+    assert!(d.run(&run)["harness"].as_str().unwrap().starts_with("codex"), "{}", d.run(&run));
+    d.call("run.follow_up", json!({"run_id": run, "prompt": "again"}));
+    done_on(&run, &o.0, 6);
+
+    eprintln!("SWITCH_SEQUENCE {:?}", served(&d));
+    assert_eq!(served(&d), rotation(0, 3, 6), "the rotation goes on across both moves");
+    let tools: Vec<String> = use_rows(&d).iter().map(|r| r["agent"]["tool"].as_str().unwrap_or("").to_string()).collect();
+    assert_eq!(&tools[..4], ["claude"; 4]);
+    assert!(tools[4..].iter().all(|t| t.starts_with("codex")), "{tools:?}");
+    assert_eq!(holds(&d), 0, "no turn still holds a version");
 }
