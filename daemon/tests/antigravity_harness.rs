@@ -8,7 +8,7 @@ mod common;
 
 use common::*;
 use serde_json::{json, Value};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 /// The prompts of the recorded sessions, word for word.
@@ -28,6 +28,10 @@ struct A {
 }
 
 fn antigravity() -> A {
+    antigravity_with(&[])
+}
+
+fn antigravity_with(env: &[(&str, &str)]) -> A {
     let r = tmp();
     let fixtures = repo_root().join("fixtures/transcripts");
     let (agy, at) = (r.path().join("agy"), r.path().display().to_string());
@@ -42,7 +46,9 @@ if [ -e "{at}/effort-change" ]; then export AGY_REPLAY_EFFORT_CHANGE="$(cat "{at
 AGY_REPLAY_LOG="{at}/received" exec node "$f/antigravity-acp/replay.js" "$@"
 "##, f = fixtures.display())).unwrap();
     std::fs::set_permissions(&agy, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    let d = Daemon::start(&[("OVERSEER_ANTIGRAVITY_PATH", agy.to_str().unwrap())]);
+    let mut all = vec![("OVERSEER_ANTIGRAVITY_PATH", agy.to_str().unwrap())];
+    all.extend_from_slice(env);
+    let d = Daemon::start(&all);
     let repo = repo(&r.path().join("repo"));
     A { d, r, repo }
 }
@@ -513,3 +519,19 @@ fn agys_own_thought_level_change_becomes_the_agents_effort() {
     assert_eq!(levels.last(), Some(&json!("high")), "{levels:?}");
 }
 
+
+/// A dev daemon's vault gives the built-in account a home of its own (`OVERSEER_ANTIGRAVITY_HOME`,
+/// as `scripts/dev up --vault` sets): agy runs there, with its own keychain, never with the Mac's
+/// own sign-in, as Claude's and Codex's built-in logins do in a dev daemon.
+#[test]
+fn a_dev_daemons_built_in_account_runs_agy_in_its_own_home() {
+    let home = tmp();
+    let dir = home.path().join("logins/antigravity");
+    std::fs::create_dir_all(&dir).unwrap();
+    let a = antigravity_with(&[("OVERSEER_ANTIGRAVITY_HOME", dir.to_str().unwrap())]);
+    let run = a.start(CREATE_B, "acceptEdits", json!({}));
+    assert_eq!(a.d.wait_done(&run, 30)["status"], "completed");
+    let homes: Vec<String> = a.received().iter().filter(|m| m.get("argv").is_some()).filter_map(|m| m["home"].as_str().map(str::to_string)).collect();
+    assert!(!homes.is_empty() && homes.iter().all(|h| Path::new(h) == dir), "agy's home is the instance's own: {homes:?}");
+    assert!(dir.join("Library/Keychains/antigravity.keychain-db").exists(), "with its own keychain");
+}

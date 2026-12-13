@@ -178,6 +178,12 @@ pub fn system_home_override() -> Option<std::ffi::OsString> {
         .or_else(|| crate::test_hooks::var_os("OVERSEER_TEST_SYSTEM_HOME"))
 }
 
+/// The built-in Antigravity account's home in a dev daemon: the folder it was given
+/// (`OVERSEER_ANTIGRAVITY_HOME`). None means this Mac's own agy sign-in, as production uses.
+pub fn system_antigravity_home() -> Option<PathBuf> {
+    std::env::var_os("OVERSEER_ANTIGRAVITY_HOME").filter(|dir| !dir.is_empty()).map(PathBuf::from)
+}
+
 /// The desktop OpenCode login's folders, as the environment a harness gets. Production uses the
 /// Mac's own (the daemon's HOME and XDG folders: nothing is set). A dev or test daemon never does,
 /// the way Claude's and Codex's logins work there: it uses the folder it was given
