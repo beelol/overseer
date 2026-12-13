@@ -16,8 +16,9 @@
 //!   goes on there; with none in its group it fails with the reason and nothing starts, whatever
 //!   the other group has on;
 //! - limit: a usage limit x who started the task x Continuity x the starting harness x a second
-//!   account of its agent in its own group on or off: with Continuity on it moves to that account
-//!   (never another agent, never another group), else it waits;
+//!   account of its agent in its own group on or off: with Continuity on it moves to that account,
+//!   else down the Continuity order (Codex to its group's Claude Code, never back up, never another
+//!   group, AC-315); with Continuity off or nothing left it waits;
 //! - Overseer's own reply: its account x its group on/off x Continuity on/off.
 
 mod common;
@@ -459,10 +460,11 @@ fn loss_for(a: Acct, modes: bool) {
 
 /// Limit: a usage limit x who started it x Continuity x a second account of its agent in its own
 /// group on or off, in the default mode; and in every other mode, Continuity on. With Continuity
-/// on, Overseer sends the task's next turn to that account, in the same mode, never to another
-/// agent and never to the other group (whose account of the same agent stays on throughout); with
-/// Continuity off, or none of that agent on in its group, it waits (Codex) or stays on its limit
-/// card (Claude Code).
+/// on, Overseer sends the task's next turn to that account, in the same mode; with that account off, a Codex
+/// task goes down the Continuity order to its group's Claude Code account (AC-315). Never to the
+/// other group (whose account of the same agent stays on throughout) and never back up: a Claude
+/// Code task with nothing left stays on its limit card. With Continuity off it waits (Codex) or
+/// stays on its limit card (Claude Code).
 #[test]
 fn matrix_limit_work_chatgpt() { limit_for(WorkChatgpt) }
 #[test]
@@ -498,10 +500,18 @@ fn limit_for(a: Acct) {
         let before = l.started();
         let _ = reply(&l.d, "run.follow_up", json!({"run_id": run, "prompt": "Reply OK again"}));
         // The owner: with Continuity on, Overseer sends any task's next turn to another account
-        // of the same agent in its group; never another agent or group; none on there, the card.
+        // of the same agent in its group, else to the next agent in the order in its group (Codex
+        // to Claude Code, never back up); never another group; nothing left, the card.
         let may = continuity && !sibling_off;
+        let down = continuity && sibling_off && !a.claude();
         let (twin_before, mirror_before) = (l.last_launch(a.twin()), l.last_launch(a.mirror()));
-        if may {
+        if down {
+            let moved = l.wait("moved down", 25, || { let c = l.current(&task); (c["profile_id"] == l.id(a.twin()) && c["status"] == "completed").then_some(c) });
+            r.check(&case, moved.is_some(), format!("did not move to {:?}: {} on {}: {:?}", a.twin(), l.current(&task)["status"], l.current(&task)["profile_id"], l.trail(&run)));
+            let launch = l.last_launch(a.twin());
+            r.check(&case, launch != twin_before && launch["mode"] == "ok" && flags_mean(&launch, mode.effective()), format!("the move did not keep {mode:?}: {launch}"));
+            r.check(&case, l.last_launch(a.mirror()) == mirror_before, "an account of the other group was started".into());
+        } else if may {
             // The same run on the other account (one thread), its turn sent again there.
             let moved = l.wait("moved", 25, || { let c = l.current(&task); (c["profile_id"] != l.id(a) && c["status"] == "completed").then_some(c) });
             // The Codex app server (Ask first, Accept edits) keeps a managed account per run: a successor there.

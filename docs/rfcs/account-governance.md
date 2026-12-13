@@ -53,7 +53,7 @@ for <harness>" step on the account, not a separate account.
 
 ## UI sketch
 
-- **Accounts** view: one row per account, with a provider icon, name, plan, status dot,
+- **Accounts** view: one row per account: its label first, the plan as an outlined chip, the email in gray, no " · " between them and no status dot (the owner, 2026-11-28), with a plain tool icon, never a company logo,
   "follows ChatGPT app" badge where applicable, and inline Sign in / Re-sign in / Remove.
 - **New Task**: harness tiles, then compatible account tiles (disabled tiles explain why,
   e.g. "not signed in", "needs an OpenAI account"), then workspace and prompt. Styling is

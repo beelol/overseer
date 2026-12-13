@@ -24,7 +24,7 @@ Verified on macOS 26.6.2 (arm64), VS Code 1.139.0. Evidence index: verification 
 ## Everyday parity (AC-60)
 
 What people do in Claude Code or Codex directly, from Overseer's chat. "Live" means checked with a
-real harness (Claude Code with the existing login and haiku; Codex gpt-5.6-luna on
+real harness (Claude Code with the existing login and haiku; Codex gpt-6-luna on
 ChatGPT A); see AC-60.
 
 | Capability | Claude Code | Codex (exec) | Codex (app-server) | OpenCode | Generic |

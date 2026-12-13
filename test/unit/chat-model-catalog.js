@@ -89,6 +89,14 @@ try {
   composerModel = 'gpt-6-luna'; openComposer();
   assert.deepEqual(effortsShown(), ['Default', 'low', 'medium', 'high', 'xhigh', 'max'], "the composer: the model chosen in its agent menu");
   window.OverseerUI.closeMenu();
+  // A Codex agent's chat (its run is on Codex's app server, codex-app): the same models, and images.
+  const bar4 = d.createElement('div'), prompt4 = d.createElement('textarea'), tray4 = d.createElement('div');
+  d.body.append(bar4, prompt4, tray4);
+  window.OverseerPromptTools.create(prompt4, bar4, tray4, { post: () => {}, liveMode: true, harness: () => 'codex-app', target: () => null, catalog: () => codexCatalog });
+  window.OverseerUI.closeMenu(); bar4.querySelector('[data-action="tune"]').click();
+  assert.deepEqual(models().map(([label]) => label), ['Default model', 'GPT-6.1-Sol', 'GPT-6-Luna', 'Other model…'], "a Codex agent's chat lists its account's models");
+  assert.equal(bar4.querySelector('[data-action="attach"]').hidden, false, "a Codex agent's chat takes images");
+  window.OverseerUI.closeMenu();
   console.log('agent chat model list: the account catalogue with Default and Other model… PASS');
 } finally {
   dom.window.close();

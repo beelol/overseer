@@ -7,7 +7,8 @@
 //! Three accounts of one agent: Work A and Work B in Work, Personal P in Personal. A's turn ends on
 //! its usage limit, and:
 //! (a) Continuity on: the next turn goes to another account of the same agent (B or P, any group
-//!     that is on), on the same run (one thread), and nothing of the other agent starts;
+//!     that is on), on the same run (one thread), and nothing of the other agent starts (AC-315:
+//!     the same agent first);
 //! (b) P turned off: it goes to B, never to P;
 //! (c) B and P off: no account of its agent is on, so it waits on A with the
 //!     usage limit shown (the limit card's error event), and nothing else starts; the limit log says
@@ -71,8 +72,8 @@ fn lab(harness: &'static str) -> Lab {
         std::fs::write(home.join("recorded-account.json"), json!({"recording": recording}).to_string()).unwrap();
         accounts.push((created["account"]["id"].as_str().unwrap().to_string(), home));
     }
-    // Another agent's account, in Personal: Overseer never moves a task there by itself; the owner
-    // may, from the limit card, and the task's thread stays.
+    // Another agent's account, in Personal: outside the task's group (Work), so Overseer never moves
+    // the task there by itself (AC-322); the owner may, from the limit card, and the thread stays.
     let (other_provider, other_folder, other_rec) = if harness == "claude" { ("openai", "codex", "personal-chatgpt") } else { ("anthropic", "claude", "personal-claude") };
     let created = d.call("account.create", json!({"provider": other_provider, "name": "Other O", "group_id": "personal"}));
     let home = PathBuf::from(created["account"]["home"].as_str().unwrap()).join(other_folder);
@@ -203,7 +204,7 @@ fn limit_cases(harness: &'static str) {
     assert_eq!(l.moved_to(&run, &task, before), B, "{harness}: (b) Work B");
 
     // (c) B and P off: no account of its agent is on, so it waits on A. Another agent's account
-    // (O) is on, and Overseer never moves the task there by itself.
+    // (O) is on but in Personal, another group, so Overseer never moves the task there by itself.
     let (run, task) = l.started("nothing available");
     for i in [B, P] { l.d.call("account.set_enabled", json!({"id": l.id(i), "enabled": false})); }
     let before = l.starts().len();

@@ -10,7 +10,7 @@ Inspected commit: `fbc6eb807fd41d8fd1a004977e1aa637a4f7c900`.
 
 At that revision:
 
-- `LICENSE` is MIT with Artem Kotov and Bilal Itani notices. Preserve these when reusing code.
+- `LICENSE` is MIT with Artem Kotov and STATION 42 INTERACTIVE LLC notices. Preserve these when reusing code.
 - `package.json` describes a JavaScript VS Code extension and requires VS Code `^1.136.0`.
   Check installed editor compatibility before adopting it; do not silently lower this minimum.
 - `extension.js` resolves merge-base comparisons and collects untracked changes.

@@ -12,6 +12,8 @@
 //   (c) every other account off: nothing is available, so the limit card shows, with the
 //       harness's reset and three choices, and the task waits on A;
 //   (d) Continuity off: the limit card, and the task waits on A.
+// And for Codex, (e): every other Codex account off and Work's Claude B on: the task continues down
+// the Continuity order on Claude Code, on the same run, and the chat line names the reason (AC-315).
 // Only A answers with its limit (its `mode` file), so every start the harness logs after the
 // follow-up is A's when nothing else may run (Continuity's own retries on A included).
 // Every wait is on explicit state (the daemon's runs, the harness's own start log, the chat's DOM).
@@ -51,7 +53,7 @@ const { Session, makeRepo, latestVsix, until, repoRoot } = require('./harness');
     const h = await s.editorView(`document.body.dataset.gridOnly === '' && !!document.getElementById('home')`, 60000);
     await h.waitFor('window.__overseer.state().loaded === true', 30000);
     const work = s.ctl('account_group.add', { name: 'Work' }).group.id;
-    const made = [];
+    const made = [], byAgent = {};
     for (const id of ['system-claude', 'system-codex']) s.ctl('account.set_enabled', { id, enabled: false });
 
     for (const agent of ['claude', 'codex']) {
@@ -65,6 +67,7 @@ const { Session, makeRepo, latestVsix, until, repoRoot } = require('./harness');
         return { ...a, folder: home };
       };
       const A = make(`${word} A`, work, recording.work), B = make(`${word} B`, work, recording.work), P = make(`${word} P`, 'personal', recording.personal);
+      byAgent[agent] = { A, B, P };
       const mode = (a, m) => fs.writeFileSync(path.join(a.folder, 'mode'), m);
       const name = id => [A, B, P].find(a => a.id === id)?.name || id;
       // A task on A whose first turn completed; then A answers with its exact usage-limit reply.
@@ -164,6 +167,29 @@ const { Session, makeRepo, latestVsix, until, repoRoot } = require('./harness');
       for (const id of others) s.ctl('account.set_enabled', { id, enabled: true });
       for (const r of taskRuns(t.task)) { try { s.ctl('run.interrupt', { run_id: r.id }); } catch {} }
       await until(() => runOf(t.run), r => r && !['waiting_for_connection', 'queued', 'starting', 'running'].includes(r.status), 30000, 200);
+
+      // ---------- (e) Codex only: no other Codex account, Work's Claude B on: on to Claude Code.
+      if (agent === 'codex') {
+        const claudeB = byAgent.claude.B;
+        fs.writeFileSync(path.join(claudeB.folder, 'mode'), 'ok');
+        t = await started(`${word} down the order`);
+        for (const id of made.filter(id => id !== A.id && id !== claudeB.id)) s.ctl('account.set_enabled', { id, enabled: false });
+        before = starts().length;
+        s.ctl('run.follow_up', { run_id: t.run, prompt: 'Reply OK again' });
+        went = await until(() => runOf(t.run), r => r && r.profile_id === claudeB.id && r.status === 'completed', 60000, 200).catch(() => null);
+        after = starts().slice(before);
+        check('codex (e): with every other Codex account off, the next turn goes on Claude Code (Work · Claude B), on the same run, once',
+          !!went && went.harness === 'claude' && taskRuns(t.task).length === 1 && after.filter(x => x.harness === 'claude').length === 1,
+          went && { harness: went.harness, to: went.profile_id, starts: after });
+        chat = await chatOf(t.run);
+        line = await until(() => chat.eval(switchLine), x => !!x, 20000, 200).catch(() => null);
+        cards = await chat.eval(`document.querySelectorAll('.limit-card').length`);
+        check('codex (e): the chat line names Claude B and the reason, and there is no limit card',
+          !!line && line.startsWith(`Switched this agent to Work · ${claudeB.name} (was Work · ${A.name})`) && /its account reached its usage limit$/.test(line) && cards === 0, { line, cards });
+        await pictures('codex-e-down-the-order', chat);
+        for (const id of made) s.ctl('account.set_enabled', { id, enabled: true });
+        for (const r of taskRuns(t.task)) { try { s.ctl('run.interrupt', { run_id: r.id }); } catch {} }
+      }
 
       // ---------- (d) Continuity off: the limit card, and it waits on A.
       s.ctl('settings.set', { values: { enabled: false } });

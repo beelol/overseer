@@ -23,6 +23,9 @@ pub(crate) mod references;
 pub mod runner;
 pub(crate) mod read;
 pub(crate) mod skills;
+pub mod pieces;
+pub mod versions;
+pub mod served;
 
 use crate::{server::ProtoError, store::Store};
 use anyhow::Result;

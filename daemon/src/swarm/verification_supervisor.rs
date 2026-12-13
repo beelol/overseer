@@ -5,7 +5,7 @@ use super::{verification_dependencies as dependencies, verification_source as so
 use anyhow::{anyhow, bail, Result};
 use serde::{Deserialize, Serialize};
 use std::{
-    fs::{self, File, OpenOptions},
+    fs::{self, OpenOptions},
     io::{BufRead, BufReader, Read, Write},
     os::{
         fd::{AsRawFd, FromRawFd, RawFd},
@@ -197,18 +197,7 @@ pub(super) fn write(path: &Path, value: &impl Serialize) -> Result<()> {
     if bytes.len() as u64 > MAX_SPEC {
         bail!("verification journal exceeds its bound");
     }
-    let tmp = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4().simple()));
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .custom_flags(libc::O_NOFOLLOW)
-        .mode(0o600)
-        .open(&tmp)?;
-    file.write_all(&bytes)?;
-    file.sync_all()?;
-    fs::rename(&tmp, path)?;
-    File::open(path.parent().unwrap())?.sync_all()?;
-    Ok(())
+    crate::paths::write_bytes_atomic(path, &bytes, 0o600)
 }
 
 pub(super) fn socketpair() -> Result<(UnixStream, UnixStream)> {

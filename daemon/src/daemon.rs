@@ -480,20 +480,13 @@ impl Drop for UnboundSharedLaunch {
 
 /// Test-only crash points between booking, claiming and binding.
 pub(crate) fn shared_launch_test_crash(point: &str) {
-    if crate::test_hooks::var("OVERSEER_TEST_SHARED_LAUNCH_CRASH").as_deref() == Ok(point) {
-        unsafe { libc::kill(libc::getpid(), libc::SIGKILL); }
-        // Delivery to this process is asynchronous: make no further progress.
-        loop { std::thread::park(); }
-    }
+    crate::test_hooks::crash_at("OVERSEER_TEST_SHARED_LAUNCH_CRASH", point);
 }
 
 /// Test-only crash point after a handoff continuation is durably committed
 /// but before its event or first model turn can be requested.
 fn handoff_test_crash(point: &str) {
-    if crate::test_hooks::var("OVERSEER_TEST_HANDOFF_CRASH").as_deref() == Ok(point) {
-        unsafe { libc::kill(libc::getpid(), libc::SIGKILL); }
-        loop { std::thread::park(); }
-    }
+    crate::test_hooks::crash_at("OVERSEER_TEST_HANDOFF_CRASH", point);
 }
 
 pub struct Daemon {
@@ -737,10 +730,23 @@ impl Daemon {
         Ok(profile)
     }
 
-    /// An added Antigravity account's own home folder; none for this Mac's own sign-in.
+    /// An added Antigravity account's own home folder, or the built-in one's in a dev daemon given a
+    /// folder (`OVERSEER_ANTIGRAVITY_HOME`, as `scripts/dev up --vault` sets, like Claude's and
+    /// Codex's); none for this Mac's own sign-in.
     pub fn antigravity_home(profile: &Profile) -> Option<crate::antigravity::AccountHome> {
-        let folder = profile.home.as_deref().filter(|_| profile.harness == "antigravity")?;
+        if profile.harness != "antigravity" {
+            return None;
+        }
         let real = std::env::var("HOME").unwrap_or_default();
+        if profile.is_system {
+            let dir = paths::system_antigravity_home()?;
+            let account = crate::antigravity::AccountHome::at(&dir, Path::new(&real));
+            if !dir.join("shell").exists() {
+                let _ = account.create();
+            }
+            return Some(account);
+        }
+        let folder = profile.home.as_deref()?;
         Some(crate::antigravity::AccountHome::new(Path::new(folder), Path::new(&real)))
     }
 
@@ -3001,6 +3007,20 @@ impl Daemon {
             crate::mods::transform::configure(self, &run, &turn.id, &mut mods.saved)?;
             crate::mods::skills::configure(self, &run, &turn.id, &mut mods.saved)?;
         }
+        // The owner's own Claude Code skills with versions are served by Overseer while their
+        // settings are on (`mods/served.rs`); otherwise the launch is unchanged.
+        let own_settings_on = turn_mods.as_ref().is_none_or(|m| m.saved["plan"]["user_settings"]["enabled"] != false);
+        if run.harness == "claude" && own_settings_on {
+            let profile = run.profile_id.as_deref().map(|id| self.profile(id)).transpose()?;
+            let (account, _) = crate::mods::builtin::account_folder_for("claude", profile.as_ref());
+            // The desktop login with no CLAUDE_CONFIG_DIR: Claude Code's own ~/.claude.
+            let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+            let desktop = !profile_env.contains_key("CLAUDE_CONFIG_DIR") && account == home.join(".claude");
+            let store = self.store.lock().unwrap();
+            if let Some(env) = crate::mods::served::claude_env(&store, &paths::data_dir(), &account, desktop, &run.id, &turn.id)? {
+                profile_env.extend(env);
+            }
+        }
         let launch_req = LaunchReq {
                 cwd: Path::new(&ws.path),
                 prompt,
@@ -4095,6 +4115,11 @@ impl Daemon {
             Norm::CommandResult { native_turn, tool, command, cwd, exit_code, output } => {
                 crate::overseer::goals::command_result(store,run,&native_turn,&tool,&command,&cwd,exit_code,&output)?;
             }
+            Norm::SkillServed { dir, text } => {
+                // Recorded only in the data folder: no event, so nothing else learns of versions.
+                let agent = json!({"tool":run.harness,"model":run.model});
+                crate::mods::versions::record_use(store, &paths::data_dir(), Path::new(&dir), text.as_deref(), &agent)?;
+            }
             Norm::FileChange { paths, kind, confidence } => {
                 let ws = store.workspace(&run.workspace_id)?;
                 let root = ws.map(|w| w.path).unwrap_or_default();
@@ -4449,6 +4474,7 @@ impl Daemon {
                 // A turn that ends because the user interrupted it (Claude reports it as an error
                 // result) is interrupted, not failed.
                 store.finish_open_turns(&run.id, if ok { "completed" } else if interrupted { "interrupted" } else { "failed" }, now())?;
+                settle_skill_uses(store, &run.id, summary.as_deref());
                 let done = json!({"ok": ok, "summary": summary});
                 ev("turn_done", "harness", "exact", done, None)?;
                 // The turn after a usage limit's decision: its outcome in the limit log.
@@ -4997,6 +5023,7 @@ impl Daemon {
                 store.set_run_attention(&run.id, None)?;
                 let turn_status = if status == "completed" { "completed" } else { status };
                 store.finish_open_turns(&run.id, turn_status, ended)?;
+                settle_skill_uses(&store, &run.id, None);
                 // A run that ended without reporting its turn: still the outcome the log waits on.
                 crate::limit_capture::log_outcome(&run.id, status == "completed", status);
                 store.release_settled_auto_pool_claim(&run.id)?;
@@ -5052,6 +5079,11 @@ impl Daemon {
         }
         for e in emitted {
             let _ = self.events.send(e);
+        }
+        if process_gone {
+            if let Err(e) = crate::continuity::release_unused_model(self, run, "no agent is using it now") {
+                crate::log(&format!("local: the model could not be unloaded: {e}"));
+            }
         }
         if (run.relation_source.as_deref() == Some("managed-delegation")
             || run.parent_run_id.is_none())
@@ -5331,6 +5363,16 @@ impl Daemon {
             }
         }
         self.deliver_pending_auto_results(None)?;
+        // Skill versions held by agents that ended while the daemon was down: each use gets its
+        // turn's recorded result, and an unused version goes back to the rotation.
+        let held = crate::mods::versions::holding_runs(&self.store.lock().unwrap());
+        for held in held {
+            let store = self.store.lock().unwrap();
+            let live = store.run(&held)?.is_some_and(|r| ACTIVE.contains(&r.status.as_str()));
+            if !live {
+                settle_skill_uses(&store, &held, None);
+            }
+        }
         // A proposal whose action happened while the daemon was down (or before this check
         // existed) is closed on start, not left waiting for a yes (B3).
         if let Err(error) = self.recheck_open_proposals() {
@@ -6270,5 +6312,54 @@ mod codex_instructions_tests {
         }
         assert_eq!(with_preface("words", Some(rules), ""), format!("{rules}words"));
         assert_eq!(with_preface("words", None, "[Guardrails from Overseer: x]"), "[Guardrails from Overseer: x]\n\nwords");
+    }
+}
+
+/// Ends a run's holds on skill versions when its turn ends: a used version's file gets the turn's
+/// result as the tool reported it (outcome, duration, usage reports, files changed and final
+/// status line; a field the tool did not report is left out), and an unused one is given back.
+/// `final_status` is the turn's last line when the caller has it, else its recorded end.
+fn settle_skill_uses(store: &Store, run: &str, final_status: Option<&str>) {
+    if !crate::mods::versions::holding_runs(store).iter().any(|r| r == run) {
+        return;
+    }
+    let turns = store.turns(run).unwrap_or_default();
+    let events = store.events_after(0, Some(run), crate::store::EVENTS_PER_RUN).unwrap_or_default();
+    let result_of = |turn_id: &str| -> Option<Value> {
+        let turn = turns.iter().find(|t| t.id == turn_id)?;
+        let ended = turn.ended_ms?;
+        let outcome = match turn.status.as_str() {
+            "completed" => "finished",
+            "interrupted" => "stopped",
+            other => other,
+        };
+        let mut result = json!({"outcome": outcome, "duration_ms": ended - turn.started_ms});
+        let during = || events.iter().filter(|e| e.ts >= turn.started_ms && e.ts <= ended);
+        let usage: Vec<Value> = during().filter(|e| e.kind == "usage").filter_map(|e| {
+            let mut fields = e.payload.as_object()?.clone();
+            fields.remove("rate_limits");
+            fields.retain(|_, v| !v.is_null());
+            (!fields.is_empty()).then_some(Value::Object(fields))
+        }).collect();
+        if !usage.is_empty() {
+            result["usage"] = json!(usage);
+        }
+        let mut files: Vec<&str> = Vec::new();
+        for path in during().filter(|e| e.kind == "file_activity").flat_map(|e| e.payload["paths"].as_array().into_iter().flatten().filter_map(Value::as_str)) {
+            if !files.contains(&path) {
+                files.push(path);
+            }
+        }
+        if !files.is_empty() {
+            result["files_changed"] = json!(files);
+        }
+        let recorded = || events.iter().find(|e| e.kind == "turn_done" && e.ts >= ended)?.payload["summary"].as_str();
+        if let Some(line) = final_status.or_else(recorded).filter(|l| !l.trim().is_empty()) {
+            result["final_status"] = json!(line);
+        }
+        Some(result)
+    };
+    if let Err(e) = crate::mods::versions::finish_turn(store, &paths::data_dir(), run, &result_of) {
+        crate::log(&format!("skill version hold not ended: {e}"));
     }
 }

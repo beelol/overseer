@@ -66,6 +66,9 @@ pub const METHOD_CLASSES: &[(&str, &str)] = &[
     // The owner's local limit log is read on the Mac (`overseerd ctl limits.log`), not by a model.
     ("limits.log", NEVER),
     ("mods.list", "read"),
+    // Skill pieces and their folders stay on the Mac; the chat never sees versions.
+    ("mods.skills.list", NEVER),
+    ("mods.skills.versions.get", NEVER), ("mods.skills.versions.add", NEVER), ("mods.skills.versions.remove", NEVER),
     ("mods.why", "read"), ("mods.hooks", "read"),
     ("mods.bind", NEVER), ("mods.unbind", NEVER),
     ("mods.preview", NEVER), ("mods.install", NEVER), ("mods.remove", NEVER),

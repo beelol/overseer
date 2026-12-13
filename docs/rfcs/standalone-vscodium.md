@@ -14,7 +14,7 @@ Build the pinned upstream editor and exact Overseer payload with only the declar
 
 ### STANDALONE-AC-02 — Startup and workspace
 
-Fresh/empty windows open Overseer: Agents above Accounts on the left (2:1), Agent inspection in the center, independent primary chat on the right. Valid saved editor/layout choices survive. **Verify:** packaged cold/warm/reload/new-window/restart journeys, narrow/wide in three themes; reveal Explorer/terminal/Git and return without losing state. Retain AC48/72/73/79/264/305.
+Fresh/empty windows open Overseer: Agents above Accounts on the left (2:1), Agent inspection in the center, independent primary chat on the right. Valid saved editor/layout choices survive. **Verify:** packaged cold/warm/reload/new-window/restart journeys, narrow/wide in three themes; there is no Explorer, terminal or Git view to reveal (STANDALONE-AC-03). Retain AC48/72/73/79/264/305.
 
 ### STANDALONE-AC-03 — Editor and developer tools
 
@@ -51,7 +51,7 @@ Keep owner VS Code, default editor, credentials and daemon data untouched. Previ
 
 ### STANDALONE-AC-10 — Integrated release and performance
 
-Qualify the exact native payload against current applicable VS Code assertions; reuse shared exact-source proof and retain native boundaries/cleanup. **Verify:** report artifacts/commits, complete scenario/assertion mappings, logs and cleanup; benchmark startup median/p95 and idle memory against same-pin stock editor, retaining the original 20% regression/explicit owner-exception rule. Full suite at integrated closeout, not per feature; no fixed minute target.
+Qualify the exact native payload against the current applicable assertions (VS Code-only assertions are retired, AC-304); reuse shared exact-source proof and retain native boundaries/cleanup. **Verify:** report artifacts/commits, complete scenario/assertion mappings, logs and cleanup; benchmark startup median/p95 and idle memory against same-pin stock editor, retaining the original 20% regression/explicit owner-exception rule. Full suite at integrated closeout, not per feature; no fixed minute target.
 
 ### STANDALONE-AC-11 — Windows and recovery
 
@@ -75,7 +75,7 @@ Match current agent launch/full form, Auto, Continuity, Swarm, Mods, history, ap
 
 ### STANDALONE-AC-16 — Matching visual evidence
 
-Actual packaged standalone and VS Code show the same current workspace/states; document intentional native differences. **Verify:** inspect matched narrow/wide three-theme captures of fresh workspace, exact child Audit, Follow real edit, Diffs, optional Chat, nine-tile Grid, named Swarm, account/model and Auto/Continuity/Mods controls, pop-outs/restored/Reset. Bind source/payload/daemon versions, steps, failures and cleanup; screenshots alone do not prove interaction.
+The actual packaged standalone app shows the current workspace and states (VS Code is retired; the owner, 2026-11-23). **Verify:** inspect matched narrow/wide three-theme captures of fresh workspace, exact child Audit, Follow real edit, Diffs, optional Chat, nine-tile Grid, named Swarm, account/model and Auto/Continuity/Mods controls, pop-outs/restored/Reset. Bind source/payload/daemon versions, steps, failures and cleanup; screenshots alone do not prove interaction.
 
 ## Installed and dev builds
 

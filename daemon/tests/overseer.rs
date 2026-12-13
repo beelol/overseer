@@ -60,6 +60,9 @@ fn ac180_mcp_shim_serves_overseers_tools_from_the_daemon() {
     assert_eq!(replies.len(), 6, "{replies:?}");
     assert_eq!(replies[0]["result"]["serverInfo"]["name"], "overseer");
     assert_eq!(replies[0]["result"]["capabilities"]["tools"]["listChanged"], false);
+    // Overseer's own chat is the sender: its tools reach the agents, never "Overseer".
+    let told = replies[0]["result"]["instructions"].as_str().unwrap();
+    assert!(told.contains("goes from you to the agent you name") && !told.contains("speak to Overseer"), "{told}");
     let tools: Vec<&str> = replies[1]["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     assert_eq!(tools, ["roster", "mods", "agent", "conflicts", "conversation", "changes", "diff", "file", "search", "usage", "accounts", "projects", "check_in", "goal_check", "rally", "answer", "sessions", "open_session", "find_repos", "add_repo", "propose"]);
     let roster = replies[2]["result"]["content"][0]["text"].as_str().unwrap();
@@ -90,6 +93,7 @@ fn ac180_tokens_decide_who_may_call_what() {
     let tools = d.call("overseer.tools", json!({"token": agent}));
     let names: Vec<&str> = tools["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     assert_eq!(names, ["roster", "mods", "report", "ask", "claim"], "an agent has the roster, its Mods metadata and its channel");
+    assert!(tools["instructions"].as_str().unwrap().contains("speak to Overseer"), "an agent's tools speak to Overseer: {tools}");
     let err = d.try_call("overseer.tool", json!({"token": agent, "name": "agent", "arguments": {"id": "x"}})).unwrap_err();
     assert!(err.contains("no tool agent"), "{err}");
     assert!(d.try_call("overseer.token", json!({"run_id": "r", "role": "king"})).is_err());

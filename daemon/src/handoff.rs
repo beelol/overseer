@@ -198,11 +198,58 @@ fn clip(s: &str, max: usize) -> String {
 
 // ------------------------------------------------------------------ parking a run
 
-/// Whether Overseer, with Continuity on, would send this run's next turn to another account by
-/// itself for a usage limit: an account of the same agent (provider) that is on
-/// that keeps its permission mode. With none available, the limit card shows.
+/// Whether Overseer, with Continuity on, would send a signed-out run's next turn to another
+/// signed-in account of the same agent (provider) that is on and keeps its permission mode.
 fn continuity_would_move(d: &Daemon, run: &Run) -> bool {
     continuity::settings().enabled && next_account_target(d, run).is_some()
+}
+
+/// Whether Overseer, with Continuity on, would move a run at its usage limit by itself (AC-315):
+/// to `limit_target`, else to a local model. With neither, the limit card shows.
+fn limit_would_move(d: &Daemon, run: &Run) -> bool {
+    continuity::settings().enabled && (limit_target(d, run).is_some() || local_ready(d, run))
+}
+
+/// The order a usage limit moves down (AC-315): Codex, Claude Code, Antigravity, then local
+/// models (`own_local_target`). An agent outside it (Gemini) keeps to its own accounts.
+pub const LIMIT_ORDER: [&str; 3] = ["openai", "anthropic", "antigravity"];
+
+/// Where Overseer sends a run's next turn at its usage limit, with Continuity on (AC-315):
+/// another allowed account of its agent first, else the first later agent in `LIMIT_ORDER` with
+/// an allowed account available. Never an agent earlier in the order.
+pub fn limit_target(d: &Daemon, run: &Run) -> Option<Target> {
+    if crate::account_groups::is_overseer_run(&d.store.lock().unwrap().conn, &run.id) {
+        return next_account_target(d, run);
+    }
+    same_agent_target(d, run).or_else(|| next_agent_target(d, run))
+}
+
+/// The first agent after the run's own in `LIMIT_ORDER` with an allowed account available.
+fn next_agent_target(d: &Daemon, run: &Run) -> Option<Target> {
+    let here = provider_for_run(run);
+    let at = LIMIT_ORDER.iter().position(|p| *p == here)?;
+    let later = LIMIT_ORDER[at + 1..].iter().map(|p| p.to_string()).collect();
+    let status = continuity::status();
+    let look = Look { lenient: true, take_limited: false, offer_gemini: false };
+    targets_among(d, run, status.as_ref(), later, look)
+        .into_iter()
+        .find(|t| t.difference.is_none() && t.profile_id.is_some())
+}
+
+/// Whether a local model could take a run at its usage limit now, read without starting Ollama
+/// or downloading: local fallback on, local models in the agent's own group (AC-325), the local
+/// harness installed and a fitting model installed.
+fn local_ready(d: &Daemon, run: &Run) -> bool {
+    let settings = continuity::settings();
+    if !settings.local_fallback_enabled {
+        return false;
+    }
+    let own_group = crate::account_groups::require_own_group(&d.store.lock().unwrap().conn, run, opencode_bridge::LOCAL_PROFILE);
+    let program = if settings.local_harness == "codex" { "codex-app" } else { opencode_bridge::HARNESS };
+    if own_group.is_err() || crate::adapters::resolve_program(program).is_none() {
+        return false;
+    }
+    continuity::pick_value(d).is_ok_and(|p| p["ollama"]["running"] == true && p["pick"]["chosen"]["installed"] == true)
 }
 
 /// Where Overseer sends a run's next turn when its account can't serve it (signed out, or at its
@@ -226,10 +273,9 @@ fn signed_out_moves(d: &Daemon, run: &Run) -> bool {
     matches!(run.harness.as_str(), "codex-app" | "claude" | "antigravity") && continuity_would_move(d, run)
 }
 
-/// The account Overseer sends a task's next turn to when its account reached its usage limit, with
-/// Continuity on: another account of the same agent (the same provider and
-/// harness family), on, usable, signed in, best first, in the same
-/// permission mode. Never another agent: a task changes agent only when it starts (Auto routing).
+/// Another account of the same agent (the same provider and harness family), on, usable, signed
+/// in, best first, in the same permission mode: where a signed-out task goes, and where a task at
+/// its usage limit goes first (`limit_target`).
 pub fn same_agent_target(d: &Daemon, run: &Run) -> Option<Target> {
     let provider = provider_for_run(run);
     switch_targets(d, run).into_iter().find(|t| t.to == provider && t.difference.is_none() && t.profile_id.is_some())
@@ -317,9 +363,9 @@ pub fn park(
             "environment",
             clip(message, 200),
         )
-    } else if class == "quota" && (run.harness != "claude" || continuity_would_move(d, run)) {
+    } else if class == "quota" && (run.harness != "claude" || limit_would_move(d, run)) {
         // Claude Code's limit is its limit card's (retry at the reset or another account) unless
-        // Continuity is on and would send the next turn to another account of the same agent.
+        // Continuity is on and would move the next turn by itself (AC-315).
         let goal_owns_recovery = d.store.lock().unwrap().conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM agent_goals WHERE run_id=?1
              AND json_extract(content,'$.state') NOT IN ('cleared','done','stuck'))",
@@ -709,16 +755,20 @@ pub fn switch_targets(d: &Daemon, run: &Run) -> Vec<Target> {
     targets_in_order(d, run, status.as_ref(), true, false)
 }
 
+/// How `targets_among` looks at providers and accounts.
+#[derive(Clone, Copy)]
+struct Look {
+    /// Leave out only a provider Continuity found unreachable, not one it has not checked.
+    lenient: bool,
+    /// Keep a provider whose best account reports a usage warning.
+    take_limited: bool,
+    /// The owner is choosing: Gemini is offered and other groups are open.
+    offer_gemini: bool,
+}
+
 fn targets_in_order(d: &Daemon, run: &Run, status: Option<&Status>, same_provider: bool, offer_gemini: bool) -> Vec<Target> {
     let failing = provider_for_run(run);
     let settings = continuity::settings();
-    let mut found = Vec::new();
-    let (runs, stay) = {
-        let store = d.store.lock().unwrap();
-        // The owner choosing (`offer_gemini`) may leave the agent's group; Overseer by itself never.
-        let stay = if offer_gemini { None } else { crate::account_groups::group_to_stay_in(&store.conn, run) };
-        (store.runs().unwrap_or_default(), stay.map(|g| g.id))
-    };
     let mut order = provider_order(&settings.provider_order, failing);
     if same_provider {
         order.insert(0, failing.to_string());
@@ -726,16 +776,30 @@ fn targets_in_order(d: &Daemon, run: &Run, status: Option<&Status>, same_provide
     if offer_gemini && failing != gemini_bridge::PROVIDER && !order.iter().any(|p| p == gemini_bridge::PROVIDER) {
         order.push(gemini_bridge::PROVIDER.to_string());
     }
+    targets_among(d, run, status, order, Look { lenient: same_provider, take_limited: same_provider, offer_gemini })
+}
+
+/// The best account of each provider in `order` that the run may move to now.
+fn targets_among(d: &Daemon, run: &Run, status: Option<&Status>, order: Vec<String>, look: Look) -> Vec<Target> {
+    let failing = provider_for_run(run);
+    let settings = continuity::settings();
+    let mut found = Vec::new();
+    let (runs, stay) = {
+        let store = d.store.lock().unwrap();
+        // The owner choosing (`offer_gemini`) may leave the agent's group; Overseer by itself never.
+        let stay = if look.offer_gemini { None } else { crate::account_groups::group_to_stay_in(&store.conn, run) };
+        (store.runs().unwrap_or_default(), stay.map(|g| g.id))
+    };
     for provider in order {
         // Reachable, when Continuity knows. A move for a turned-off account is not about the
         // network: there only a provider Continuity found unreachable is left out, not one it has not
         // checked (found by the UI scenario, where Continuity's probes are off: a Claude task was
         // told no other account was on while a Codex account was). Gemini's hosts are not probed:
         // it is offered unless its runs report it unreachable.
-        let probed = !same_provider && provider != gemini_bridge::PROVIDER && provider != "antigravity";
+        let probed = !look.lenient && provider != gemini_bridge::PROVIDER && provider != "antigravity";
         let left_out = |h: Option<&continuity::Health>| if probed { h.is_none_or(|h| h.reachable != Some(true)) } else { h.is_some_and(|h| h.reachable == Some(false)) };
         if status.is_some_and(|status| left_out(status.providers.get(&provider)))
-            && !(same_provider && provider == failing)
+            && !(look.lenient && provider == failing)
         {
             continue;
         }
@@ -788,7 +852,7 @@ fn targets_in_order(d: &Daemon, run: &Run, status: Option<&Status>, same_provide
         };
         // A provider's usage warning keeps failover away from it; a task that lost its own
         // account may still go on there, best first (AC-314).
-        if limited && !same_provider {
+        if limited && !look.take_limited {
             continue;
         }
         // The model last used on that harness, otherwise the harness's own default.
@@ -1755,6 +1819,9 @@ fn switch_in_place(d: &Arc<Daemon>, run: &Run, target: &Target, reason: &str, by
     }
     let moved = d.run(&run.id)?;
     record_switch(d, &run, &moved, from.as_deref(), by)?;
+    if let Err(e) = continuity::release_unused_model(d, &run, "the agent moved off the local model") {
+        crate::log(&format!("local: the model could not be unloaded: {e}"));
+    }
     if let Some(turn) = resend {
         let opts = TurnOpts { retry_of: Some(turn.id.clone()), ..Default::default() };
         d.start_turn(&moved.id, &turn.prompt, false, &opts)?;
@@ -2409,6 +2476,9 @@ fn handoff_checked(
         detail.clone(),
     )?;
     d.emit(Some(&predecessor.task_id), Some(&predecessor.id), "status", "daemon", "exact", json!({"status": HANDED_OFF, "reason": format!("handed off to {} ({reason})", successor.id), "successor": successor.id}))?;
+    if let Err(e) = continuity::release_unused_model(d, predecessor, "the agent moved off the local model") {
+        crate::log(&format!("local: the model could not be unloaded: {e}"));
+    }
     // One thread: the switch card says it, nothing else.
     if !thread {
         announce(d, predecessor, &said);
@@ -2821,7 +2891,7 @@ fn pass(d: &Arc<Daemon>) -> Result<()> {
         let automatic = auto_recovery_target(d, &run, &wait)?;
         let degraded = status.state == Conn::Degraded && !status.acts_offline;
         // A usage limit: Overseer sends the next turn to another account of the same agent that
-        // is on, never to another agent; with none available the
+        // is on, else down the Continuity order (`limit_target`, AC-315); with none available the
         // task waits on its limit card. A provider that can't be reached: another provider's
         // account is offered, never taken by itself (a task changes agent only when it starts).
         // The daemon's own runs (Overseer's conversation, a watcher) follow Continuity whenever it
@@ -2829,6 +2899,8 @@ fn pass(d: &Arc<Daemon>) -> Result<()> {
         let offer_only = !quota && !signed_out && degraded && d.run_role(&run.id) == "agent";
         let elsewhere = if automatic.is_some() {
             None
+        } else if quota && settings.enabled {
+            limit_target(d, &run)
         } else if quota || signed_out {
             next_account_target(d, &run)
         } else if degraded {

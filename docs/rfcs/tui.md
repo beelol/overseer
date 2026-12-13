@@ -77,7 +77,7 @@ answer what they ask without leaving the keyboard. It must stay a view onto the 
 | / | Search agents by title, repository, harness, model, account or prompt (Esc clears) |
 | O / Ctrl-O | Phone access on or off / Devices: pair a phone, revoke, scope (Devices moved from `D` to Ctrl-O when `D` became dashboard mode, T-40) |
 | A | Accounts: sign-in status; `s` signs in (the provider's own login, in this terminal), `S` device code for ChatGPT |
-| S | Audio Mode: on or off, track, system voice, a private Commander folder, preview (the daemon plays) |
+| S | Audio Mode: on or off, voice pack, system voice, a voice pack folder, preview (the daemon plays) |
 | ctrl+v / ctrl+t / ctrl+a / ctrl+x (in `o`) | Voice Mode (T-35): on or off, mute, talk to Overseer or an agent, cancel the open spoken request; ctrl+y / ctrl+n answer a read-back or a plan that waits for a yes (else a proposal). The voice line on top shows the state and the words as they are heard; spoken requests are cards like typed ones |
 | ? | Help |
 | q | Quit (agents keep running) |
@@ -155,7 +155,7 @@ evidence/tui (`docs/verification/evidence/tui/README.md`).
   tests. **Verify:** clean `cargo build`, `cargo test` and `cargo clippy` for the crate; help
   output and README section.
 - [x] **T-13 — Live agents.** Tiny live runs with the real harnesses (Claude Code on its existing
-  login with haiku, and Codex with gpt-5.6-luna) show up and stream in the TUI, and a follow-up
+  login with haiku, and Codex with gpt-6-luna) show up and stream in the TUI, and a follow-up
   typed in the TUI reaches the live Claude agent. **Verify:** snapshots from the live session
   and the daemon's records of the typed follow-up.
 - [x] **T-14 — Changes view.** `v` shows what the focused agent changed, like the VS Code review:
@@ -215,12 +215,12 @@ evidence/tui (`docs/verification/evidence/tui/README.md`).
   head, base, title and body, the run has a `pull_request` event, and the target is unchanged.
 - [x] **T-23 — Audio Mode from the terminal.** `S` opens Audio Mode (Gate O in the main RFC). It
   shows what the daemon reports: on or off, whether playback is available, the track, the system
-  voice and whether a private Commander folder is set. From there the user turns Audio Mode on or
-  off, chooses Reactor, System voice or Commander, chooses an installed voice, enters a private
-  Commander folder, and previews the three core cues. Every change goes through the daemon and
-  is what VS Code then shows; a change made in VS Code shows in the terminal within 2 s. The TUI
+  voice and whether a voice pack folder is set. From there the user turns Audio Mode on or
+  off, chooses the Overseer pack, System voice or a folder pack (AC-327), chooses an installed voice, enters a
+  voice pack folder, and previews the three core cues. Every change goes through the daemon and
+  is what the app then shows; a change made in the app shows in the terminal within 2 s. The TUI
   never plays a sound and keeps no audio setting of its own. The folder's files stay where they
-  are; a folder that is not a Commander pack is refused with the daemon's reason. When the daemon
+  are; a folder that is not a voice pack is refused with the daemon's reason. When the daemon
   answers with an error, `S` says that Audio Mode is unavailable and changes nothing. `?` and
   `--help` list `S`. **Verify:** against a real daemon with its cue log: turning on from the TUI
   makes `audio.get` report on; a preview adds exactly that cue to the log; each track and the
@@ -237,7 +237,7 @@ evidence/tui (`docs/verification/evidence/tui/README.md`).
   more after it. `--no-bell` silences the bell in every case. **Verify:** T-19's test passes as it
   is on main. Against a real daemon with its cue log: off gives one bell and no cue; on gives one
   cue and no bell, with the title and the notice already changed; turned on through `ctl` while
-  the TUI runs, a need 2 s later gives a cue and no bell; on with the Commander folder removed
+  the TUI runs, a need 2 s later gives a cue and no bell; on with the pack folder removed
   gives the bell. With a client that answers `audio.get` with an error, and with one that never
   answers, the bell rings in the same pass. The real binary in a terminal writes a bell with Audio
   Mode off and none beyond the title's terminators with it on. The daemon and TUI suites pass on

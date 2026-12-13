@@ -105,3 +105,33 @@
   .mod-body { grid-template-columns: minmax(0, 1fr); }
 }
 #mods .mod-row[data-experiment] { padding: var(--ov-space-3) var(--ov-space-4); }
+/* Compare skills: drag a skill from the left into its group of versions on the right. Tokens only. */
+.skg-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--ov-space-4); margin: var(--ov-space-3) 0; }
+.skg-column { min-width: 0; }
+.skg-palette { display: flex; flex-direction: column; gap: var(--ov-space-2); }
+#mods .skg-chip { display: flex; align-items: center; gap: var(--ov-space-2); width: 100%; padding: var(--ov-space-2) var(--ov-space-3); border: 1px solid var(--ov-border); border-radius: var(--ov-radius-control); background: var(--ov-raised); color: var(--ov-text); font: inherit; text-align: start; cursor: grab; }
+#mods .skg-chip:hover { border-color: var(--ov-border-strong); background: var(--ov-hover); }
+#mods .skg-chip:focus-visible { outline: 1px solid var(--ov-focus); outline-offset: -1px; }
+#mods .skg-chip.skg-used { border-color: var(--ov-focus); }
+#mods .skg-chip:disabled { cursor: default; color: var(--ov-muted); background: none; }
+.skg-item.skg-next { border-color: var(--ov-focus); }
+.skg-run[data-state="running"] .skg-run-text { color: var(--ov-muted); }
+.skg-chip-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--ov-weight-medium); }
+.skg-chip-count { color: var(--ov-muted); font-size: var(--ov-font-xs); white-space: nowrap; }
+.skg-grip { color: var(--ov-faint); }
+.skg-sequence { list-style: none; margin: 0; padding: var(--ov-space-2); min-height: 96px; display: flex; flex-direction: column; gap: var(--ov-space-2); border: 1px dashed var(--ov-border-strong); border-radius: var(--ov-radius-card); background: var(--ov-bg); }
+.skg-sequence.skg-over { border-color: var(--ov-focus); background: var(--ov-accent-soft); }
+.skg-empty { margin: auto; color: var(--ov-faint); font-size: var(--ov-font-sm); }
+.skg-item { display: flex; align-items: center; gap: var(--ov-space-2); padding: var(--ov-space-1) var(--ov-space-1) var(--ov-space-1) var(--ov-space-2); border: 1px solid var(--ov-border); border-radius: var(--ov-radius-control); background: var(--ov-raised); min-width: 0; }
+.skg-letter { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: var(--ov-radius-pill); background: var(--ov-accent-bg); color: var(--ov-accent-fg); font-size: var(--ov-font-xs); font-weight: var(--ov-weight-semibold); }
+.skg-item-name { font-weight: var(--ov-weight-medium); white-space: nowrap; }
+.skg-item-skills { flex: 1; min-width: 0; color: var(--ov-muted); font-size: var(--ov-font-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#mods .skg-icon { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: var(--ov-radius-control); background: none; color: var(--ov-icon); cursor: pointer; }
+#mods .skg-icon:hover:not(:disabled) { background: var(--ov-hover); }
+#mods .skg-icon:disabled { opacity: .35; cursor: default; }
+.skg-progress { color: var(--ov-running); }
+.skg-runs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--ov-space-1); }
+.skg-run { display: flex; align-items: center; flex-wrap: wrap; gap: var(--ov-space-2); min-width: 0; }
+.skg-run-text { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: var(--ov-font-sm); }
+.skg-folder { font-family: var(--vscode-editor-font-family); font-size: var(--ov-font-xs); }
+@media (max-width: 480px) { .skg-item { flex-wrap: wrap; } .skg-item-skills { flex-basis: 100%; white-space: normal; } }

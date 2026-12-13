@@ -380,6 +380,20 @@ try { await startMetro({ allowExisting: false, timeoutMs: Number(process.env.MET
       const err = await call(p.socket, 'profile.login_command', { id: codexProfile.id }).then(() => null, x => x.message);
       assert.ok(/not installed/i.test(err || ''), `Codex cannot fall back to the Mac's login: ${err}`);
     }
+    // ~/.claude named: this Mac's own Claude sign-in, launched as production's built-in account is,
+    // with no CLAUDE_CONFIG_DIR (Claude Code finds that sign-in only without one).
+    const m = dev(homeA, rootA, ['up', '--name', 'm', '--owner-logins', '--no-build'], { json: true, extra: { CLAUDE_CONFIG_DIR: path.join(homeA, '.claude') } });
+    const me = envOf(m.pid);
+    assert.ok(!me.includes('CLAUDE_CONFIG_DIR=') && !me.includes('OVERSEER_CLAUDE_PATH='), `the daemon has no Claude folder and Claude is on: ${me}`);
+    const seen = new Set(fs.readdirSync(record));
+    const mr = makeRepo(path.join(tmp, 'repo-own-claude'));
+    const mrun = (await call(m.socket, 'task.create', { repo: mr, harness: 'claude', prompt: 'hi', title: 'Own Claude sign-in agent' })).run.id;
+    for (let k = 0; k < 100; k++) { const st = (await call(m.socket, 'state')).runs.find(x => x.id === mrun)?.status; if (/completed|failed|interrupted/.test(st || '')) break; await delay(200); }
+    assert.strictEqual((await call(m.socket, 'state')).runs.find(x => x.id === mrun).status, 'completed');
+    const own = fs.readdirSync(record).filter(f => f.startsWith('claude.') && !seen.has(f)).map(f => fs.readFileSync(path.join(record, f), 'utf8'));
+    assert.ok(own.length >= 1, 'the pinned Claude ran');
+    for (const env of own) assert.ok(!/^CLAUDE_CONFIG_DIR=/m.test(env), 'the built-in Claude launches with no CLAUDE_CONFIG_DIR');
+    dev(homeA, rootA, ['clean', '--name', 'm']);
     const none = dev(homeA, rootA, ['up', '--name', 'q', '--owner-logins', '--no-build'], { ok: false });
     assert.strictEqual(none.status, 1); assert.ok(none.stderr.includes('--owner-logins uses only the login folders it is given'), none.stderr);
     assert.ok(!fs.readdirSync(record).some(f => f.startsWith('codex.')), 'Codex never ran');

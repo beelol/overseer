@@ -170,7 +170,7 @@ files = ["~/notes/today.md"]   # read-only grants, shown at install; network is 
 ## Acceptance criteria
 
 Each criterion is verified on an isolated dev daemon and isolated standalone build, never the owner's
-production daemon. Live checks use one Claude Haiku or gpt-5.6-luna low turn, one attempt.
+production daemon. Live checks use one Claude Haiku or gpt-6-luna low turn, one attempt.
 
 ### MODHOOK-AC-01 — Install from GitHub, pinned
 Paste a GitHub URL with a tag or commit; Overseer shows the manifest, files, permissions and fingerprint,

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// SYNTHETIC OpenCode server (not the real harness, and no model): answers `--version` and
-// `serve --hostname H --port P` with the parts of OpenCode 1.15's HTTP API that Overseer's bridge
+// SYNTHETIC OpenCode server (not the real harness, and no model): answers `--version`, `auth list`
+// and `serve --hostname H --port P` with the parts of OpenCode 1.15's HTTP API that Overseer's bridge
 // uses, in the shapes recorded by the AC-139 spike. The prompt is a script, steps separated by ";":
 //
 //   write <file> <text>     the write tool (permission `edit`)
@@ -8,6 +8,8 @@
 //   sleep <seconds>         the bash tool running `sleep <seconds>`; an abort ends it
 //   until <file>            the bash tool waiting until <file> exists; an abort ends it
 //   say <text>              a reply
+//   skill <name>            the skill tool loading <name> from OPENCODE_CONFIG_CONTENT's skills.paths,
+//                           its part as OpenCode 1.19.6 reports it (fixtures/opencode-serve-skill)
 //   recall                  a reply naming the files this session wrote (also in earlier turns)
 //   child <text>            the task tool: a child session that replies <text>
 //   question                the question tool (permission `question`); waits for ever when allowed
@@ -27,14 +29,30 @@
 'use strict';
 const fs = require('fs');
 const http = require('http');
+const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
 
 const args = process.argv.slice(2);
 if (args[0] === '--version') { console.log(process.env.OPENCODE_FIXTURE_VERSION || '1.15.13-fixture'); process.exit(0); }
+if (args[0] === 'auth' && (args[1] === 'list' || args[1] === 'ls')) {
+  // As OpenCode 1.15's `auth list` prints it (src/cli/cmd/auth.ts, clack's intro and outro): the
+  // credentials file, then how many it holds.
+  const file = path.join(process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local/share'), 'opencode/auth.json');
+  let count = 0;
+  try { count = Object.keys(JSON.parse(fs.readFileSync(file, 'utf8'))).length; } catch { /* none */ }
+  const shown = file.startsWith(os.homedir()) ? file.replace(os.homedir(), '~') : file;
+  process.stdout.write(`\n\x1b[90m┌\x1b[39m  Credentials \x1b[90m${shown}\n\x1b[90m│\x1b[39m\n\x1b[90m└\x1b[39m  ${count} credentials\n\n`);
+  process.exit(0);
+}
 if (args[0] === 'run' && args[1] === '--help') {
   console.log(process.env.OPENCODE_FIXTURE_HELP === 'bare' ? 'opencode run' :
     'opencode run [message..]\n  --format <format>\n  -m, --model <provider/model>\n  --variant <variant>');
+  process.exit(0);
+}
+if (args[0] === 'debug' && args[1] === 'skill') {
+  const names = JSON.parse(process.env.MOD_SKILL_EXISTING || '[]');
+  console.log(JSON.stringify(names.map(name => ({ name, location: '/fixture/project/' + name + '/SKILL.md' }))));
   process.exit(0);
 }
 if (args[0] === 'debug' && args[1] === 'config' && args.includes('--pure')) {
@@ -203,6 +221,17 @@ async function turn(sid, body) {
     else if (verb === 'sleep') await bash(`sleep ${arg}`);
     else if (verb === 'until') await bash(`while [ ! -e ${arg} ]; do sleep 0.05; done`);
     else if (verb === 'say') say(arg);
+    else if (verb === 'skill') {
+      const roots = (JSON.parse(process.env.OPENCODE_CONFIG_CONTENT || '{}').skills || {}).paths || [];
+      const root = roots.find(r => fs.existsSync(path.join(r, arg, 'SKILL.md')));
+      if (!root) { say(`no skill ${arg}`); continue; }
+      const dir = path.join(root, arg), text = fs.readFileSync(path.join(dir, 'SKILL.md'), 'utf8');
+      if (process.env.MOD_SKILL_CAPTURE) fs.appendFileSync(process.env.MOD_SKILL_CAPTURE, JSON.stringify({ served: dir, text }) + '\n');
+      const body = text.replace(/^---\n[\s\S]*?\n---\n/, '').trim();
+      const output = [`<skill_content name="${arg}">`, `# Skill: ${arg}`, '', body, '', `Base directory for this skill: ${dir}`,
+        'Relative paths in this skill (e.g., scripts/, reference/) are relative to this base directory.', 'Note: file list is sampled.', '', '<skill_files>', '', '</skill_files>', '</skill_content>'].join('\n');
+      await tool('skill', { name: arg }, 'skill', [arg], {}, async () => ({ text: output, title: `Loaded skill: ${arg}`, metadata: { name: arg, dir, truncated: false } }));
+    }
     else if (verb === 'recall') say((session.files || []).join(', ') || 'nothing yet');
     else if (verb === 'astext' || verb === 'astext-always') {
       session.afterNudge = verb === 'astext' ? [`write ${arg}`, 'say done'] : ['astext-always']; save();
