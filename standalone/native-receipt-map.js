@@ -1227,20 +1227,6 @@ module.exports={
    "reason": "Shared payload assertions retain this scenario; actual installed webview/command/tab authority must satisfy the listed native host contracts."
   },
   {
-   "id": "ui:popout",
-   "kind": "native",
-   "hostIds": [
-    "startup-activation",
-    "native-tabs-focus",
-    "editor-input-diffs",
-    "detached-windows-reset"
-   ],
-   "sourcePaths": [
-    "test/ui/scenario-popout.js"
-   ],
-   "reason": "Shared payload assertions retain this scenario; actual installed webview/command/tab authority must satisfy the listed native host contracts."
-  },
-  {
    "id": "ui:pr",
    "kind": "native",
    "hostIds": [
