@@ -2,6 +2,7 @@
 
 **Steps:**
 1. Run `scripts/deploy` while an agent is running.
+
 **Expected:**
 - It waits until no agent runs, then installs the new build and restarts the daemon once.
 - With `--no-wait` and an agent running, it changes nothing and says why.

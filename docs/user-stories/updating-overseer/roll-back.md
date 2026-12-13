@@ -2,6 +2,7 @@
 
 **Steps:**
 1. Run `scripts/deploy --rollback`, then `scripts/deploy --status`.
+
 **Expected:**
 - The previous build is installed and running.
 - Agents, accounts and data are unchanged, and logins are untouched.
