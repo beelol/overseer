@@ -5,7 +5,7 @@
 2. Look at the top of the list and at the status bar.
 
 **Expected:**
-- "Needs you" is the first group, with a plain count (2), listing only agents that wait for me, each with what it asks ("Approve").
+- "Needs you" is the first group, with a plain count (2), listing only agents that wait for me, each with what it asks ("Approve"). (Undecided: current behaviour)
 - The status bar shows the same count.
 - A program stuck at a prompt such as "Continue? [y/N]" also lands in Needs you.
 

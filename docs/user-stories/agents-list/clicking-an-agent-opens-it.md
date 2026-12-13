@@ -8,7 +8,7 @@
 **Expected:**
 - The agent opens in the middle every time. The widths don't change.
 - Two quick clicks end on the second agent.
-- An agent whose files can't be read shows its title and one plain sentence.
+- An agent whose files can't be read shows its title and one plain sentence. (Undecided: current behaviour)
 - An agent Overseer starts doesn't take over the view or the keyboard.
 
 **Covered by:** Covered. `test/ui/scenario-agent-opens-every-time.js`; `test/ui/scenario-own-layout.js`.
