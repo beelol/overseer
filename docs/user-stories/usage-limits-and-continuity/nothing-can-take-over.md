@@ -3,6 +3,7 @@
 **Steps:**
 1. An agent reaches its limit with Continuity off, or with every other account off.
 2. Use the card: Show the exact error, Retry when it resets, or Continue on another account.
+
 **Expected:**
 - One "Usage limit reached" card with the reset time, for example "Resets at … (in 2h 5m)".
 - The tool's own words stay folded until asked for. No error codes anywhere.

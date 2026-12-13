@@ -2,6 +2,7 @@
 
 **Steps:**
 1. With Continuity on, an agent on account Work A reaches its usage limit.
+
 **Expected:**
 - Overseer sends the next turn to another allowed account of the same tool (Work B), in the same conversation. It never picks an account that is off.
 - The chat shows one card: "Switched this agent to Work · B (was Work · A): its account reached its usage limit". The header names the new account.

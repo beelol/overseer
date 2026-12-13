@@ -2,6 +2,7 @@
 
 **Steps:**
 1. Start a real Codex or Claude Code agent. Turn Wi-Fi off, then on.
+
 **Expected:**
 - The same moves as above happen with the real programs, the real network and a real local model.
 

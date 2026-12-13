@@ -4,6 +4,7 @@
 1. Read the first-use notice "Continuity is on" above the composer.
 2. Turn Continuity off or on, allow or forbid model downloads and installing Ollama, and untick accounts or local models.
 3. Restart, or open a second window.
+
 **Expected:**
 - The notice shows once per Mac.
 - The choices survive a reload, a second window and a restart.
