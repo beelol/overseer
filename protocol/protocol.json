@@ -3138,7 +3138,7 @@
     },
     "overseer.chat_tools": {
       "class": "mac_only",
-      "summary": "Choose whether Overseer's chat works as its full tool or restricted",
+      "summary": "Choose whether Overseer's chat is Unrestricted or Limited",
       "phone": "not_yet",
       "reason": "Overseer itself (Gate S) came after the phone's first milestone; Talk to Overseer on the phone (AC-128) opens what it needs",
       "params": "json",
