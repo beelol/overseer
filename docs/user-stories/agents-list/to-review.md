@@ -2,6 +2,7 @@
 
 **Steps:**
 1. Three agents finish. Look under Needs you, and click one agent in To review.
+
 **Expected:**
 - "To review" sits right under Needs you, with a count, newest first.
 - Each repository row says how many of its agents are left to review.

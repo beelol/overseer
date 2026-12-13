@@ -4,6 +4,7 @@
 1. Click an agent. Close its Agent view. Click it again.
 2. Click two agents quickly.
 3. While Overseer starts an agent on its own, keep typing in Overseer's chat.
+
 **Expected:**
 - The agent opens in the middle every time. The widths don't change.
 - Two quick clicks end on the second agent.

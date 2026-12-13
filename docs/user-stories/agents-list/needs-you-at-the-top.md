@@ -3,6 +3,7 @@
 **Steps:**
 1. Two agents ask for permission while others work, finish or fail.
 2. Look at the top of the list and at the status bar.
+
 **Expected:**
 - "Needs you" is the first group, with a plain count (2), listing only agents that wait for me, each with what it asks ("Approve").
 - The status bar shows the same count.

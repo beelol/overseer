@@ -5,6 +5,7 @@
 2. Point at a finished agent's row and click Archive, or press ⌘⌫.
 3. Click again without moving the mouse.
 4. Show the Archived group and click Restore.
+
 **Expected:**
 - A stopped agent moves to To review at once. An archived agent's row goes at once.
 - The second click does nothing to the row that slid under the mouse.
