@@ -3,6 +3,7 @@
 **Steps:**
 1. In the agent's chat menu, choose Set goal…, type the condition, and choose how it is checked.
 2. When it waits on me, click Holds or Not yet. Later, Clear it.
+
 **Expected:**
 - The agent's row shows "Goal: Waiting on you". The chat shows the condition and its state.
 - Holds marks it done. Clear leaves a "Cleared by the owner" record.

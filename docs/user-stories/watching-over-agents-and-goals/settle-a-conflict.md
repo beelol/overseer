@@ -3,6 +3,7 @@
 **Steps:**
 1. Two agents edit the same lines of a file.
 2. On the conflict card in Overseer's chat, choose Assign, Sequence, Share or Dismiss.
+
 **Expected:**
 - The card names both agents and the file and line.
 - The choice is carried out. For example, Sequence holds one agent until the other finishes.

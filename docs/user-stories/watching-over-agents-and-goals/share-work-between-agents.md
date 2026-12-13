@@ -3,6 +3,7 @@
 **Steps:**
 1. Ask "Share what Big change did with Reader" and say Yes.
 2. Start a second agent in a repository where another is working.
+
 **Expected:**
 - A large change is shared as a patch and a branch. The card shows each agent's delivery state.
 - The new agent's chat shows my words, and Overseer's briefing as one folded card.

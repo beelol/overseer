@@ -2,6 +2,7 @@
 
 **Steps:**
 1. Ask Overseer to hold an agent until something happens. Later, release it.
+
 **Expected:**
 - While held, the agent starts no turn. Queued messages wait.
 - The list, its grid tile and its chat say it is held, and why.

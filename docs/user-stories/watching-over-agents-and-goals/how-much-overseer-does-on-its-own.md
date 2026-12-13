@@ -2,6 +2,7 @@
 
 **Steps:**
 1. In Overseer's message box, open "…" and switch Auto on or off.
+
 **Expected:**
 - At Auto, agents' waiting permissions are answered without me.
 - At Steer, what I asked for goes out after a short pause in which I can cancel.

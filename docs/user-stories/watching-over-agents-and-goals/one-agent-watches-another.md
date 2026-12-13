@@ -3,6 +3,7 @@
 **Steps:**
 1. Ask Overseer to have Reviewer watch Docs build.
 2. Reviewer raises a concern.
+
 **Expected:**
 - The list marks "watched" and "watching".
 - The concern shows in both agents' chats and as a card in Overseer's chat.

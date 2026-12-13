@@ -2,6 +2,7 @@
 
 **Steps:**
 1. An agent working beside others asks Overseer a question.
+
 **Expected:**
 - The question shows in Overseer's chat, and Overseer's answer reaches the agent.
 

@@ -2,6 +2,7 @@
 
 **Steps:**
 1. Tell Overseer the goal and say Yes to its proposal.
+
 **Expected:**
 - Overseer's chat shows "Overseer goal · <condition> · Set by owner".
 - Overseer keeps checking until the goal holds, and stops when it holds or can't make progress.
