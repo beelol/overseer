@@ -2,6 +2,7 @@
 
 **Steps:**
 1. With agents running, the daemon is killed and starts again.
+
 **Expected:**
 - The app briefly shows "disconnected", starts the daemon again and reconnects. Layout and drafts are kept.
 - An agent still running is picked up again, never started twice. Output it wrote meanwhile is kept.

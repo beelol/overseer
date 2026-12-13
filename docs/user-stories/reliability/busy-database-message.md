@@ -2,6 +2,7 @@
 
 **Steps:**
 1. While Overseer's database is busy, stop an agent whose chat is on screen and one whose chat is not.
+
 **Expected:**
 - The on-screen chat shows "Overseer could not read or save its own data just now. Try again in a moment."
 - The other agent is named in the window's status line, with the same words.

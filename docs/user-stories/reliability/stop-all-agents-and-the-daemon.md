@@ -2,6 +2,7 @@
 
 **Steps:**
 1. Choose Stop Agents and Daemon… from the agents list's menu and confirm.
+
 **Expected:**
 - The confirmation says how many agents are running.
 - After confirming, every agent stops, the daemon exits, and nothing is left running.

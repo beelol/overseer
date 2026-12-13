@@ -2,6 +2,7 @@
 
 **Steps:**
 1. Start an agent, quit the app, and reopen it.
+
 **Expected:**
 - The agent kept running, and its view and history come back.
 - On quitting with agents running, Overseer sends one notification naming them and how to stop them.
