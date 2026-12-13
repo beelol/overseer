@@ -7,4 +7,4 @@
 - The menu offers only the efforts that account's model supports.
 - The agent runs at the chosen effort.
 
-**Covered by:** Partly — only Antigravity is checked to run at the chosen effort. For Claude Code and Codex only the menu's list is checked. `test/ui/scenario-standalone-codex-efforts.js`; `test/ui/scenario-standalone-antigravity.js`.
+**Covered by:** Covered. `test/ui/scenario-standalone-starting-agents.js` (Claude Code at the picked effort with `--effort`, Codex at the picked effort on its turn, each menu offering only that model's efforts); `test/ui/scenario-standalone-codex-efforts.js`; `test/ui/scenario-standalone-antigravity.js`.

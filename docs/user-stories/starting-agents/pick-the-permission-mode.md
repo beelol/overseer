@@ -9,4 +9,4 @@
 - Every composer, and the phone, shows the same saved mode.
 - The new agent's header says its mode. An agent moved from Claude Code to Codex keeps it.
 
-**Covered by:** Partly — the test starts the agent through the daemon, not by pressing Enter in the composer. It checks the mode Overseer recorded, not the mode each tool was started with. `test/ui/scenario-standalone-permission-mode.js`.
+**Covered by:** Covered. `test/ui/scenario-standalone-starting-agents.js` (Accept edits chosen on the composer's chip, agents started with Enter, the header, Claude Code's `--permission-mode` and Codex's thread approval and sandbox); `test/ui/scenario-standalone-permission-mode.js`.
