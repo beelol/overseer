@@ -2,6 +2,7 @@
 
 **Steps:**
 1. Open the swarm in the agents list.
+
 **Expected:**
 - The swarm shows its name and job count. Inside are the director, the workers and the jobs, a page at a time.
 - Capacity explains blocked or reduced work. A rename and a restart keep the folder.
