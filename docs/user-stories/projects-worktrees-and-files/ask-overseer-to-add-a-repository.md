@@ -2,6 +2,7 @@
 
 **Steps:**
 1. In Overseer's chat, ask it to find "shop-api" and add it.
+
 **Expected:**
 - Overseer lists matching checkouts, leaving out copies and its own worktrees.
 - The chosen one becomes a project.

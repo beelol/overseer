@@ -3,6 +3,7 @@
 **Steps:**
 1. In New Agent, leave Worktree ticked (the default) and start an agent.
 2. Start another with Worktree unticked.
+
 **Expected:**
 - The ticked agent works in its own copy. Files listed in `.worktreeinclude` are copied in, and the repository's setup command runs first, shown in Chat and Audit.
 - A failing setup holds the agent with Continue without it, Run it again and Stop the agent.

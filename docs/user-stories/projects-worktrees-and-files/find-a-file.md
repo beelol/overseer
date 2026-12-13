@@ -3,6 +3,7 @@
 **Steps:**
 1. In an agent's Code or Diffs, press ⌘T, type part of a name and press Enter.
 2. Press ⌘T in Overseer's chat, type a name, and pick which agent's copy to open.
+
 **Expected:**
 - In an agent, ⌘T searches only its worktree, and the file opens in its Code.
 - Elsewhere, ⌘T searches every agent. A file several agents have is one row that names them.

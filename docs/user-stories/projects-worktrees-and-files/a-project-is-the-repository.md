@@ -2,6 +2,7 @@
 
 **Steps:**
 1. Start an agent in a repository. Open a Claude Code session from one of its worktrees. Start an agent inside that worktree.
+
 **Expected:**
 - The list shows one project named after the repository, with all three agents.
 
