@@ -24,6 +24,7 @@ async function terminalPage() {
     }
     const sessionId = termSessions.get(t.targetId);
     const r = await termCdp.call('Runtime.evaluate', { expression: `(() => { return !!document.querySelector(${JSON.stringify(TERMINAL_INPUT)}); })()`, returnByValue: true }, sessionId).catch(() => null);
+    if (!r) termSessions.delete(t.targetId); // detached (the window reloaded): attach again next time
     if (r?.result?.value) return sessionId;
   }
 }
@@ -126,8 +127,8 @@ async function terminalPage() {
       await cdp.key('Escape');
       // The standalone app opens a terminal as a tab of the File window, its own window.
       await s.hostProbe.command('workbench.action.terminal.newWithProfile', [{ profileName: `ansi-${slug}` }]);
-      const term = await until(() => terminalPage(), Boolean, 15000, 250);
-      if (!term) throw Error('No terminal in the File window.');
+      const term = await until(() => terminalPage(), Boolean, 30000, 250);
+      if (!term) throw Error('No terminal in the File window: ' + JSON.stringify(await s.hostProbe.tabs().catch(e => e.message)).slice(0, 1000));
       const printed = path.join(s.root, `terminal-colors-${slug}`);
       if (!await until(() => fs.existsSync(printed), Boolean, 15000)) {
         const shown = await cdp.call('Runtime.evaluate', { expression: `[...document.querySelectorAll('.xterm-rows')].map(r => r.innerText).join('\\n---\\n')`, returnByValue: true }, term).catch(e => ({ result: { value: e.message } }));

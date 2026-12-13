@@ -95,9 +95,12 @@ const CHAT = '#agent-chat-view #conv';
     check("a retry is not what Overseer's proposal offers, so it stays open", proposalFor(limited)?.state === 'open', proposalFor(limited)?.state);
 
     // ---------- Continue on Work: the same task and worktree; Overseer's proposal closes.
+    const seen = Math.max(0, ...events().map(e => e.seq));
     await click('Continue on Work');
     const next = await until(() => s.ctl('state').runs.find(r => r.profile_id === work && r.task_id === run(limited).task_id), Boolean, 30000, 250);
-    const nextStatus = next ? await waitStatus(next.id, /completed|failed/) : null;
+    // The same run was 'failed' (limited) before the click: read the status it ends with after it.
+    const ended = () => events().find(e => e.seq > seen && e.kind === 'status' && /^(completed|failed)$/.test(e.payload?.status || ''));
+    const nextStatus = next ? (await until(ended, Boolean, 30000, 250))?.payload.status ?? null : null;
     const before = run(limited);
     // A switch keeps the agent's thread: the same run goes on, on Work (run-actions.js).
     check('Continue on Work goes on on the second account, in the same agent and worktree', !!next && next.id === limited && next.workspace_id === before.workspace_id && nextStatus === 'completed',
