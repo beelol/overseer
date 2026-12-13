@@ -18,7 +18,7 @@
   function facts(pairs) { const dl = el('dl', 'mod-facts'); for (const [k, v] of pairs) { dl.append(el('dt', null, k), el('dd', null, String(v ?? 'Unknown'))); } return dl; }
   function bindingForm(version, { builtin = false } = {}) {
     const form = el('form', 'mod-binding-form'); form.dataset.fingerprint = version.fingerprint; form.setAttribute('aria-label', `Enable ${version.name} for a scope`);
-    const scope = select([['all_agents', 'All agents (excludes Overseer and watchers)'], ['repository', 'Repository'], ['watchers', 'Watchers'], ['agent', 'One agent'], ['overseer', 'Overseer']], 'all_agents');
+    const scope = select([['repository', 'One repository'], ['agent', 'One agent']], 'repository');
     const repo = select([...new Set([state.repoKey, ...(state.repositories || [])].filter(Boolean))].map(k => [k, k]));
     const run = select((state.runs || []).map(r => [r.id, r.title]), state.runId);
     const repoField = field('Repository identity', repo), runField = field('Agent', run);
@@ -156,6 +156,9 @@
       area.append(n);
     }
     if (v.applies || v.harness) area.append(line(`Harnesses: ${v.applies || v.harness}.`));
+    // One repository or one agent: a narrower place than the two switches.
+    const narrow = details('One repository or one agent', bindingForm(v, { builtin })); narrow.className = 'mod-narrow';
+    area.append(narrow);
     return area;
   }
   function builtinRow(v) {
