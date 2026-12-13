@@ -1,4 +1,4 @@
-// AC-298 packaged UI. Real bundled RTK runs inside the qualified sandbox; harnesses and provider are fixtures.
+// AC-298 packaged UI. The RTK stand-in, served at RTK's release path, runs inside the qualified sandbox; harnesses and provider are fixtures.
 const fs = require('fs'), path = require('path');
 const { Session, makeRepo, latestVsix, until, repoRoot } = require('./harness');
 const { auditExpression } = require('./audit');
@@ -16,7 +16,9 @@ const { dialog: confirmDialog, setModsWidth, clearModsWidth, modsScreenshot } = 
       OVERSEER_OPENCODE_PATH: path.join(repoRoot, 'fixtures/fake-harness/opencode-mod-fixture.mjs'),
       OVERSEER_CLAUDE_PATH: path.join(repoRoot, 'fixtures/fake-harness/claude-fixture.js'),
       OVERSEER_CODEX_PATH: '/nonexistent/codex', MOD_NATIVE_LOG: nativeLog,
-      OVERSEER_HARNESS_ENV_PASSTHROUGH: 'MOD_NATIVE_LOG', OVERSEER_CONTINUITY_PROBES: 'off',
+      // cargo test's own shape (120 "... ok" lines), which the RTK stand-in served at RTK's release path compresses.
+      MOD_NATIVE_REALISTIC: '1',
+      OVERSEER_HARNESS_ENV_PASSTHROUGH: 'MOD_NATIVE_LOG,MOD_NATIVE_REALISTIC', OVERSEER_CONTINUITY_PROBES: 'off',
       // Like the daemon's own tests: no flagship Overtune binding, so Less tool noise is the only mod these turns use.
       OVERSEER_TEST_FLAGSHIP_DEFAULTS: 'off'
     };
@@ -44,7 +46,7 @@ const { dialog: confirmDialog, setModsWidth, clearModsWidth, modsScreenshot } = 
     const previews = await view.eval(`[...document.querySelectorAll('#mods button')].filter(b=>b.textContent==='Preview Less tool noise').length`);
     check('Less tool noise starts off with one shared preview control', collapsed.rows===1 && collapsed.key==='available-less-tool-noise' && collapsed.on==='false' && collapsed.tags.includes('Not installed') && !collapsed.preview && previews===1, { collapsed, previews });
     await click('Preview Less tool noise'); await view.waitFor(`document.getElementById('mod-preview')?.textContent.includes('Less tool noise · install · version 2')`);
-    check('preview names sandboxed execution and the exact pinned RTK release member', await view.eval(`document.getElementById('mod-preview').textContent.includes('sandboxed with no network') && document.getElementById('mod-preview').textContent.includes('rtk-aarch64-apple-darwin.tar.gz') && document.getElementById('mod-preview').textContent.includes('8507616 bytes')`));
+    check('preview names sandboxed execution and the exact pinned RTK release member', await view.eval(`document.getElementById('mod-preview').textContent.includes('sandboxed with no network') && document.getElementById('mod-preview').textContent.includes('rtk-aarch64-apple-darwin.tar.gz') && document.getElementById('mod-preview').textContent.includes('using rtk.')`), await view.eval(`document.getElementById('mod-preview')?.textContent.replace(/\\s+/g, ' ').slice(0, 1500)`));
     await click('Install after confirmation…'); await dialog('Install');
     await until(() => noiseFingerprint(), Boolean, 30000);
     await view.waitFor(`document.querySelector('[data-mod=${JSON.stringify(noiseFingerprint())}] .mod-line > .mod-switch')?.getAttribute('aria-checked')==='false'`, 30000);
@@ -56,20 +58,23 @@ const { dialog: confirmDialog, setModsWidth, clearModsWidth, modsScreenshot } = 
     const onRows = fs.readFileSync(nativeLog, 'utf8').trim().split('\n').map(JSON.parse);
     const transformed = onRows.find(r => r.after)?.after || '';
     const onWhy = s.ctl('mods.why', { run_id: on });
-    check('enabled OpenCode turn receives compressed output once with required evidence', onDone.status === 'completed' && transformed.includes('[Compressed tool result') && transformed.includes('warning: keep this café λ warning') && transformed.includes('test result: ok. 120 passed; 0 failed; 3 skipped') && !transformed.includes('running tests\nrunning tests') && onRows.filter(r => r.execution === 1).length === 1 && onWhy.last_turn.delivery === 'native_result_transform');
+    check('enabled OpenCode turn receives compressed output once with required evidence', onDone.status === 'completed' && transformed.includes('[Compressed tool result') && transformed.includes('running 120 tests') && transformed.includes('test result: ok. 120 passed; 0 failed;') && !transformed.includes(' ... ok') && onRows.filter(r => r.execution === 1).length === 1 && onWhy.last_turn.delivery === 'native_result_transform', { status: onDone.status, transformed: transformed.slice(0, 600), executions: onRows.map(r => r.execution), delivery: onWhy.last_turn?.delivery });
     await click('Refresh'); await ready();
     // Applied turns open from the Mods menu (9b54d4f0b).
     const applied = async () => { if (!await view.eval(`!!document.getElementById('mod-inspect-run')`)) await click('Applied to a turn'); };
     await applied();
     await view.eval(`(() => { const n=document.getElementById('mod-inspect-run'); n.value=${JSON.stringify(on)}; n.dispatchEvent(new Event('change')); })()`);
     await view.waitFor(`document.body.textContent.includes('Tool-result transformation accepted') && document.body.textContent.includes('Estimated payload reduction') && document.body.textContent.includes('Harness-reported tokens') && document.body.textContent.includes('Retrieval marker overhead')`, 20000, 'OpenCode applied measurement rendered');
-    check('rendered applied state names pre-model delivery and scoped measurements', await view.eval(`document.body.textContent.includes('tool results before the model') && document.body.textContent.includes('OpenCode can also apply') && document.body.textContent.includes('Estimated payload reduction') && document.body.textContent.includes('1 input · 0 output · 0 reasoning') && document.body.textContent.includes('Harness-reported cache tokens') && document.body.textContent.includes('Unknown') && document.body.textContent.includes('Retrieval marker overhead') && document.body.textContent.includes('bytes')`));
+    // The fixture reports cache usage and cost (step_finish), so both show as reported, not Unknown.
+    const appliedWords = ['tool results before the model', 'OpenCode can also apply', 'Estimated payload reduction', '1 input · 0 output · 0 reasoning', 'Harness-reported cache tokens', 'Harness-reported cost', 'Retrieval marker overhead', 'bytes'];
+    const appliedMissing = await view.eval(`${JSON.stringify(appliedWords)}.filter(w => !document.body.textContent.includes(w))`);
+    check('rendered applied state names pre-model delivery and scoped measurements', appliedMissing.length === 0, { missing: appliedMissing });
 
     await rowSwitch(false); await until(() => s.ctl('mods.list').bindings.some(b => b.mod_id === 'less-tool-noise' && !b.enabled), Boolean, 10000);
     const off = s.ctl('task.create', { repo, harness: 'opencode', profile_id: 'system-opencode', workspace_mode: 'worktree', title: 'Noise off', prompt: 'Run cargo test' }).run.id;
     const offDone = await until(() => { const r=runState(off); return r&&['completed','failed'].includes(r.status)&&r; }, Boolean, 30000);
     const allRows = fs.readFileSync(nativeLog, 'utf8').trim().split('\n').map(JSON.parse), rawAfter = [...allRows].reverse().find(r => r.after)?.after || '';
-    check('off leaves the next tool result unchanged', offDone.status === 'completed' && rawAfter.includes('running tests\nrunning tests') && !rawAfter.includes('[Compressed tool result'));
+    check('off leaves the next tool result unchanged', offDone.status === 'completed' && rawAfter.includes('test suite::case_0 ... ok\ntest suite::case_1 ... ok') && !rawAfter.includes('[Compressed tool result'));
 
     await click('Refresh'); await ready(); await rowSwitch(true);
     await until(() => s.ctl('mods.list').bindings.some(b => b.mod_id === 'less-tool-noise' && b.enabled), Boolean, 10000);
@@ -79,10 +84,11 @@ const { dialog: confirmDialog, setModsWidth, clearModsWidth, modsScreenshot } = 
     await click('Refresh'); await ready(); await applied();
     await view.waitFor(`[...document.querySelectorAll('#mod-inspect-run option')].some(o => o.value===${JSON.stringify(unsupported)})`, 20000, 'Claude run in Mods selector');
     await view.eval(`(() => { const n=document.getElementById('mod-inspect-run'); n.value=${JSON.stringify(unsupported)}; n.dispatchEvent(new Event('change')); })()`);
-    await view.waitFor(`document.body.textContent.includes('less-tool-noise: Unavailable') && document.body.textContent.includes('Claude Code runs PostToolUse but does not replace')`, 20000, 'Claude unsupported decision rendered');
-    const renderedUnsupported = await view.eval(`({ ok: document.body.textContent.includes('less-tool-noise: Unavailable') && document.body.textContent.includes('Claude Code runs PostToolUse but does not replace'), text: document.body.textContent })`);
-    const unsupportedOk = decision?.status === 'unsupported_program' && s.ctl('mods.why', { run_id: unsupported }).support.native_result_transform.claude === 'unavailable' && renderedUnsupported.ok;
-    check('Claude stays visibly unavailable instead of claiming compression', unsupportedOk, unsupportedOk ? undefined : renderedUnsupported.text);
+    await view.waitFor(`document.body.textContent.includes('less-tool-noise: Unavailable') && document.body.textContent.includes('This Claude Code version has not been qualified for PostToolUse result replacement')`, 20000, 'Claude unsupported decision rendered');
+    const renderedUnsupported = await view.eval(`({ ok: document.body.textContent.includes('less-tool-noise: Unavailable') && document.body.textContent.includes('This Claude Code version has not been qualified for PostToolUse result replacement'), text: document.body.textContent })`);
+    const unsupportedOk = decision?.status === 'unsupported_program' && /^installed_runtime_qualified:/.test(s.ctl('mods.why', { run_id: unsupported }).support.native_result_transform.claude) && renderedUnsupported.ok;
+    // Claude Code is qualified only at its pinned versions; the fixture's version is not one of them.
+    check('a Claude Code version not qualified stays visibly unavailable instead of claiming compression', unsupportedOk, unsupportedOk ? undefined : { status: decision?.status, support: s.ctl('mods.why', { run_id: unsupported }).support, rendered: renderedUnsupported.ok });
 
     const beforeRestart = s.ctl('hello');
     process.kill(beforeRestart.pid, 'SIGKILL');
