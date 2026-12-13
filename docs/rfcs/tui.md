@@ -155,7 +155,7 @@ evidence/tui (`docs/verification/evidence/tui/README.md`).
   tests. **Verify:** clean `cargo build`, `cargo test` and `cargo clippy` for the crate; help
   output and README section.
 - [x] **T-13 — Live agents.** Tiny live runs with the real harnesses (Claude Code on its existing
-  login with haiku, and Codex with gpt-5.6-luna) show up and stream in the TUI, and a follow-up
+  login with haiku, and Codex with gpt-6-luna) show up and stream in the TUI, and a follow-up
   typed in the TUI reaches the live Claude agent. **Verify:** snapshots from the live session
   and the daemon's records of the typed follow-up.
 - [x] **T-14 — Changes view.** `v` shows what the focused agent changed, like the VS Code review:

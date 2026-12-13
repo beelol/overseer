@@ -102,7 +102,7 @@ use, and to see on every task which account it started on.
   - "Use:" is one chip in the existing chip row ("Use: Personal ▾");
   - the side bar gets an "Accounts" section header (only Hierarchy and Accounts have titles).
 - **Live tests:** fresh sign-ins in an isolated dev copy (never copied logins), trivial prompts, at
-  most 12 turns on gpt-5.6-luna low and Haiku at its lowest effort. Whether two Claude logins stay
+  most 12 turns on gpt-6-luna low and Haiku at its lowest effort. Whether two Claude logins stay
   apart on one Mac is checked first.
 
 ### Owner answers evening

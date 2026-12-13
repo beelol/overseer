@@ -769,7 +769,7 @@ without the owner may not raise; macOS 26's newer `SpeechAnalyzer` is Swift only
 the recognizer: it needs no second prompt, and it met the budget.
 
 **The orchestrator on Codex.** Overseer's session also runs on Codex through its app server. Its
-time to the first sentence on a warm session needs one paid turn (gpt-5.6-luna at low effort, on an
+time to the first sentence on a warm session needs one paid turn (gpt-6-luna at low effort, on an
 authorized account), not taken in a build that runs local models only.
 
 **The owner's first check.** On speakers, "what's running?" was answered aloud without

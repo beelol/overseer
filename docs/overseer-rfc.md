@@ -41,7 +41,7 @@ Linux and unavailable native-telemetry criteria; it must disclose those gaps.
 | Descendants | Recursive native children/grandchildren. Investigate missing signals; keep a limited harness usable with the relevant AC unchecked and its limitation visible. |
 | Routing | Auto mode is desirable later; initially let harnesses handle their own delegation. |
 | Verification | The implementing agent may verify and check ACs with evidence; a later review pass follows. Use only tiny hello-world-style paid prompts and minimal tokens. Two OpenAI accounts exist, but agent login access is unproven. |
-| Scope and authority | Planning updates now; do not start implementation or harness tests without explicit confirmation. Restrict project changes and publication to the confirmed project repository; other work is verification only. |
+| Scope and authority | Build and test without asking, and merge pull requests that pass the suite; UI changes also need the owner's visual sign-off first. Restrict project changes and publication to the confirmed project repository; other work is verification only. |
 
 ## Proposed defaults, distinguished from confirmed decisions
 

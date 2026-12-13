@@ -1032,7 +1032,7 @@ Granted by the owner for this goal:
 - **Model downloads for verification:** the Qwen coders that are not installed (`qwen2.5-coder` 32b,
   7b, 3b and 1.5b), about 28 GB.
 - **Ollama install test:** in an isolated folder, with the owner's own Ollama untouched.
-- **Light paid turns:** ChatGPT accounts on `gpt-5.6-luna` at low effort only; Claude lightly. One
+- **Light paid turns:** ChatGPT accounts on `gpt-6-luna` at low effort only; Claude lightly. One
   attempt per step, no retry loops against paid accounts.
 - **Commits, a branch and one new pull request** in `beelol/overseer`, kept current with main by
   merging main into the branch. Nothing from this goal goes to main except through that pull
