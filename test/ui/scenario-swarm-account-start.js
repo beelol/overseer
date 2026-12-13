@@ -113,12 +113,12 @@ const { Session, makeRepo, latestVsix, delay, repoRoot, newAgentEnabled } = requ
     assert(accountBox, 'personal account row is not visible');
     await cdp.click(accountBox.x, accountBox.y);
     await delay(300);
-    // The fixture worker is a system row too, named the way a sign-in with no account is ("Not
-    // signed in", provider "Account"): filter for it on its own.
+    // The fixture worker is a system row too; accounts are always labelled, so it is found by its
+    // label ("Fixture worker", provider "Account"): filter for it on its own.
     const input = await cdp.evalWorkbench(`(() => { const b=document.querySelector('.quick-input-widget input')?.getBoundingClientRect(); return b&&{x:b.left+b.width/2,y:b.top+b.height/2}; })()`);
     assert(input, 'Swarm account picker has no search input');
     await cdp.click(input.x, input.y);
-    await cdp.key('a', { meta: true }); await cdp.type('Not signed in'); await delay(300);
+    await cdp.key('a', { meta: true }); await cdp.type('Fixture worker'); await delay(300);
     const workerBox = await cdp.evalWorkbench(`(() => { const row = [...document.querySelectorAll('.quick-input-widget .monaco-list-row')].find(r => r.offsetParent && r.textContent.includes('Account')); if (!row) return null; const b=row.getBoundingClientRect(); return {x:b.left+12,y:b.top+b.height/2}; })()`);
     assert(workerBox, 'fixture worker row is not visible');
     await cdp.click(workerBox.x, workerBox.y);

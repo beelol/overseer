@@ -59,7 +59,7 @@ const { Session, makeRepo, latestVsix, delay, until, repoRoot } = require('./har
         codeLang: code?.querySelector('.codeblock-lang')?.textContent, highlighted: !!code?.querySelector('[class^="hljs-"]'), link: last.querySelector('a')?.title,
         longPath: last.querySelector('.md-long')?.textContent, longPathTitle: last.querySelector('.md-long')?.title?.split('\\n')[0],
         steps: document.querySelector('#conv .steps-fold > summary')?.textContent, edits: [...document.querySelectorAll('#conv .edit-path')].map(e => e.textContent),
-        foot: document.querySelector('#conv .turn-foot')?.textContent, composerPinned: (() => { const c = document.querySelector('.chat-bottom').getBoundingClientRect(); return Math.round(innerHeight - c.bottom) < 4; })() }; })()`);
+        foot: document.querySelector('#conv .turn-foot:not([hidden])')?.textContent, composerPinned: (() => { const c = document.querySelector('.chat-bottom').getBoundingClientRect(); return Math.round(innerHeight - c.bottom) < 4; })() }; })()`);
     s.note('layout', layout);
     check('your prompt is a bubble on the right; the agent reply is plain text in a centered column of about 720 px',
       layout.userBubble && layout.agentPlain && layout.userRight < 30 && layout.centered && layout.columnWidth === Math.min(768, layout.available), layout);

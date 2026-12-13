@@ -134,7 +134,7 @@ const OWN = 'Claude Pro · ana…@personal.example';
 
     // The Accounts view says the same.
     const accounts = await (await s.accountsView(20000)).eval(`[...document.querySelectorAll('#accounts .atree-row')].map(r => r.innerText.replace(/\\s+/g, ' ').trim())`);
-    check('the Accounts view: this computer\'s sign-in and the named account with plan and email', accounts.some(a => a.includes(EMAIL) && /Max/.test(a)) && accounts.some(a => /Personal/.test(a) && /Pro · ana…@personal\.example/.test(a)), accounts);
+    check('the Accounts view: this computer\'s sign-in and the named account with plan and email', accounts.some(a => a.includes(EMAIL) && /Max/.test(a)) && accounts.some(a => /Personal/.test(a) && /\bPro ana…@personal\.example/.test(a)), accounts); // label, plan chip, email: no dot between
 
     // Nothing says "Your login", in the workbench or in any Overseer view.
     const texts = [await cdp.evalWorkbench(`document.body.innerText`), ...(await Promise.all([comp].map(f => f.eval(`document.body.innerText`))))];

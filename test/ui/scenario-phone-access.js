@@ -416,7 +416,8 @@ function lint() {
     for (let t = 0; t < 15000 && !/interrupted|failed|completed/.test(s.ctl('state').runs.find(r => r.id === stopped)?.status || ''); t += 300) await delay(300);
     const chat = await s.agentView(stopped, { view: 'chat' }).then(async frame => {
       await frame.waitFor(`[...document.querySelectorAll('#conv .sys')].some(e => /from Spare Phone/.test(e.textContent))`, 20000);
-      return frame.eval(`({ sys: [...document.querySelectorAll('#conv .sys')].map(e => e.textContent.trim()) })`);
+      // The worktree's base line ("This repository has no remote, ...") is not the phone's words.
+      return frame.eval(`({ sys: [...document.querySelectorAll('#conv .sys:not(.worktree-base)')].map(e => e.textContent.trim()) })`);
     }).catch(error => ({ error: error.message }));
     const commands = events('remote_command').filter(e => e.run_id === stopped).map(e => ({ source: e.source, method: e.payload.method }));
     await s.screenshot('stopped-from-a-phone');

@@ -128,6 +128,8 @@ const VIEWS = ['fresh-app', 'agent-audit', 'agent-code', 'agent-diffs', 'agent-c
     const taken = new Set(result.shots.map(x => `${x.view}-${x.theme}`));
     for (const v of VIEWS) for (const t of THEMES) if (!taken.has(`${v}-${t[0]}`) && !result.missing.some(m => m.view === v && m.theme === t[0])) result.missing.push({ view: v, theme: t[0], why: 'not taken' });
     if (result.missing.length) result.error = `${result.missing.length} of ${VIEWS.length * THEMES.length} screenshots missing`;
+    // The gallery's one check, as the release receipt reads it.
+    result.checks = [{ name: `every gallery view is pictured in every theme (${VIEWS.length * THEMES.length} screenshots)`, ok: !result.missing.length, detail: { shots: result.shots.length, missing: result.missing } }];
   } catch (error) { result.error = error.message; s.note('ERROR ' + error.stack); try { await s.screenshot('error'); } catch {} }
   finally {
     if (out) fs.writeFileSync(path.join(out, 'gallery.json'), JSON.stringify(result, null, 2));

@@ -21,6 +21,8 @@ const { Session, makeRepo, latestVsix, delay, until } = require('./harness');
     const a = make('Drag me'), b = make('Open me beside'), c = make('Pin me');
     for(let i=0;i<9;i++)make('Recent '+i);
     await until(() => !s.ctl('state').runs.some(r => ['queued', 'starting', 'running'].includes(r.status)), Boolean, 60000, 300);
+    // Reviewed, so each agent is listed once (in its repository), not also under To review.
+    s.ctl('review.seen', { marks: Object.fromEntries(s.ctl('state').runs.map(r => [r.id, Date.now()])) });
     await s.openOverseerView();
     const rowPoint = title => cdp.waitFor(`(() => { const r = [...document.querySelectorAll('.monaco-list-row')].filter(r => r.offsetParent && r.querySelector('.label-name')?.textContent.trim() === ${JSON.stringify(title)}).pop(); if (!r) return null; const b = r.getBoundingClientRect(); return { x: b.left + 70, y: b.top + b.height / 2 }; })()`, 15000, title);
     const editorPoint = () => cdp.evalWorkbench(`(() => { const e = document.querySelector('.part.editor') .getBoundingClientRect(); return { x: e.left + e.width / 2, y: e.top + e.height / 2 }; })()`);

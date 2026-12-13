@@ -53,7 +53,7 @@ const { initialSettings, runSettings } = require('./settings-qualification');
     check('home shows the conversation\'s head and a one-line hint of what to ask from the first visit', first.head && /Ask what your agents are doing/.test(first.hint), first);
     // The editor tab already says Overseer; the head names the model and account it runs on instead.
     check('home\'s head does not repeat the tab\'s "Overseer", and leads with Overseer\'s model and account', !first.title && !/\bOverseer\b/.test(first.headText) && /^Default model · \S/.test(first.account), { title: first.title, headText: first.headText, account: first.account });
-    check('with Overseer as the target there is no repository, agent, model or workspace choice to make', JSON.stringify(first.choices) === JSON.stringify(['target', 'auto']), first.choices);
+    check('with Overseer as the target there is no repository, agent, model or workspace choice to make', JSON.stringify(first.choices) === JSON.stringify(['target', 'auto', 'permission']) /* AC-328: Overseer's permission mode */, first.choices);
     for (const [theme, tag] of THEMES) { if (tag !== 'overseer') await setTheme(theme); await s.screenshot(`first-visit-${tag}`); }
     await setTheme('Overseer');
 
