@@ -3,6 +3,7 @@
 **Steps:**
 1. Put every Codex account in Work and turn Work off.
 2. Pick Codex in New Agent.
+
 **Expected:**
 - New Agent says "Every Codex account is in a group that is off (Work). Turn one on to start." with a link that opens Accounts.
 - With no account at all for that tool, it says "Add an account for this agent." with Add account.

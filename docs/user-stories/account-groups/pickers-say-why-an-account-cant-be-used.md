@@ -3,6 +3,7 @@
 **Steps:**
 1. Turn Work off and sign one account out.
 2. Open New Agent's account picker, an agent's account picker and the "Use" menu.
+
 **Expected:**
 - Work's accounts are dimmed with "Work is off", and choosing one does nothing.
 - The agent's picker lists every account; the ones it can't use are disabled with "Turned off", "Not signed in" or "This agent's account".

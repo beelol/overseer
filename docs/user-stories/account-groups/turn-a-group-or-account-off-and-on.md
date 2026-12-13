@@ -4,6 +4,7 @@
 1. Click "Work" in the group switch, or untick an account in Accounts.
 2. Restart Overseer.
 3. Turn it back on.
+
 **Expected:**
 - The switch reads "Personal · Work off". Work's accounts dim with "Work is off".
 - Nothing starts on an account that is off, and Overseer reads nothing from it in the background.

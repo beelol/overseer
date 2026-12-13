@@ -3,6 +3,7 @@
 **Steps:**
 1. With two or more groups, open the "Use" chip under Overseer's chat and tick or untick groups.
 2. Ask Overseer to start an agent.
+
 **Expected:**
 - The chip appears only once there is more than one group. It reads "Any account" when every group is ticked. A group that is off can't be ticked.
 - Overseer starts new agents only in ticked groups. Agents already running stay where they are.

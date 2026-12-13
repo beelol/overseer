@@ -3,6 +3,7 @@
 **Steps:**
 1. Add a group "Work". Add an account from Work's "Add account" row.
 2. Move an account with Move to Group… or by dragging it onto a group. Rename and delete an empty group.
+
 **Expected:**
 - With only Personal, no group row and no "Use" chip show.
 - Groups are listed with Personal first and "Add group" last. Under each group are its tools, then "Add account".

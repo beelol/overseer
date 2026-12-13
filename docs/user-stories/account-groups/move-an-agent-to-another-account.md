@@ -2,6 +2,7 @@
 
 **Steps:**
 1. Open the agent's account line and untick its account, or tick an account in another group.
+
 **Expected:**
 - It says the agent moves at its next turn.
 - The next turn runs on the chosen account in the same conversation. A card says "Switched this agent to … (was …): you moved it".
