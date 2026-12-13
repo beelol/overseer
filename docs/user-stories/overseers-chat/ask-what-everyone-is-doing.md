@@ -1,7 +1,7 @@
 # As the owner, I ask Overseer what my agents are doing and get one answer that matches reality.
 
 **Steps:**
-1. Press ⌥⌘O, type "What is everyone doing?" and press Enter.
+1. Press ⌥⌘O, type "What is everyone doing?" and press Enter. (Undecided: current behaviour)
 
 **Expected:**
 - On a fresh install, the box already talks to Overseer. There is nothing to pick first.
