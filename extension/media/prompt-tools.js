@@ -21,6 +21,8 @@
   // the running agent and every later turn, not only on the next message.
   const LIVE_MODES = [['manual', 'Ask first', 'shield'], ['acceptEdits', 'Accept edits', 'edit'], ['auto', 'Auto', 'rocket']];
   const LIVE_HARNESSES = ['claude', 'codex', 'codex-app'];
+  // An agent on Codex's app server (codex-app) is a Codex agent: Codex's options.
+  const family = harness => harness === 'codex-app' ? 'codex' : harness;
   const MAX_IMAGES = 4, MAX_BYTES = 5 * 1024 * 1024;
 
   /** The list's entry for a model id. */
@@ -36,7 +38,7 @@
   function effortsFor(harness, catalog, modelId) {
     const models = catalog?.models || [];
     const chosen = modelEntry(catalog, modelId) || (!modelId ? models.find(m => m.isDefault) : undefined);
-    return Array.isArray(chosen?.efforts) && chosen.efforts.length ? chosen.efforts : (OPTIONS[harness] || { efforts: [] }).efforts;
+    return Array.isArray(chosen?.efforts) && chosen.efforts.length ? chosen.efforts : (OPTIONS[family(harness)] || { efforts: [] }).efforts;
   }
   /** The "Reasoning effort" part of a menu: Default, then each level; `choose('')` is Default. */
   function effortItems(levels, current, choose, idPrefix = '') {
@@ -60,7 +62,7 @@
     document.body.append(pop);
     let mention = null, results = [], active = 0, seq = 0;
 
-    const opts = () => OPTIONS[ctx.harness()] || { model: false, efforts: [], modes: [] };
+    const opts = () => OPTIONS[family(ctx.harness())] || { model: false, efforts: [], modes: [] };
     function renderTray() {
       tray.replaceChildren();
       for (const [i, img] of state.images.entries()) {
@@ -84,7 +86,7 @@
       tray.hidden = !tray.children.length;
       tune.setAttribute('aria-pressed', String(!!set.length));
       tune.disabled = !(o.model && !ctx.noModel) && !efforts().length && !o.modes.length && !liveOn();
-      attach.hidden = !['claude', 'codex'].includes(ctx.harness());
+      attach.hidden = !['claude', 'codex'].includes(family(ctx.harness()));
       ctx.onChange && ctx.onChange();
     }
     // The model list is the account's own catalogue (G9), the one the New Agent composer shows:
