@@ -10,6 +10,23 @@ const cp = require('child_process');
 const { Session, makeRepo, latestVsix, delay, until, repoRoot } = require('./harness');
 
 const THEMES = ['Overseer Dark', 'Overseer Light', 'Default High Contrast'];
+const TERMINAL_INPUT = '.terminal-wrapper .xterm-helper-textarea, .terminal-instance .xterm-helper-textarea';
+const termSessions = new Map();
+let termCdp;
+/** The CDP session of the window (not the main one) that shows a terminal; else undefined. */
+async function terminalPage() {
+  const { targetInfos } = await termCdp.call('Target.getTargets');
+  for (const t of targetInfos.filter(t => t.type === 'page' && t.targetId !== termCdp.attachedWorkbenchTargetId && !/^devtools|vscode-webview/.test(t.url))) {
+    if (!termSessions.has(t.targetId)) {
+      const { sessionId } = await termCdp.call('Target.attachToTarget', { targetId: t.targetId, flatten: true }).catch(() => ({}));
+      if (!sessionId) continue;
+      termSessions.set(t.targetId, sessionId);
+    }
+    const sessionId = termSessions.get(t.targetId);
+    const r = await termCdp.call('Runtime.evaluate', { expression: `(() => { return !!document.querySelector(${JSON.stringify(TERMINAL_INPUT)}); })()`, returnByValue: true }, sessionId).catch(() => null);
+    if (r?.result?.value) return sessionId;
+  }
+}
 
 (async () => {
   const s = new Session('look');
@@ -30,11 +47,15 @@ const THEMES = ['Overseer Dark', 'Overseer Light', 'Default High Contrast'];
 
     const repo = makeRepo(path.join(s.root, 'look-repo'), { dirty: false });
     const settingsFile = path.join(s.profile, 'User/settings.json');
-    s.settings({ 'workbench.colorTheme': THEMES[0] });
+    // One terminal profile per theme that prints the ANSI sample itself, then stays a shell: a hidden
+    // window gets no keyboard input to type it with.
+    const ansiProfile = slug => ({ path: '/bin/sh', args: ['-c', "printf '\\033[31mred \\033[32mgreen \\033[33myellow \\033[34mblue \\033[35mmagenta \\033[36mcyan \\033[0mdefault\\n'; touch \"$0\"; exec /bin/sh", path.join(s.root, `terminal-colors-${slug}`)] });
+    const slugOf = theme => theme.replace(/^Default /, '').replace(/\W+/g, '-').toLowerCase();
+    s.settings({ 'workbench.colorTheme': THEMES[0], 'terminal.integrated.profiles.osx': Object.fromEntries(THEMES.map(t => [`ansi-${slugOf(t)}`, ansiProfile(slugOf(t))])) });
     s.install(latestVsix());
     s.launch(repo, { OVERSEER_CODEX_PATH: cli, OVERSEER_CLAUDE_PATH: path.join(repoRoot, 'fixtures/fake-harness/claude-fixture.js'), OVERSEER_TEST_SYSTEM_HOME: sys, FIXTURE_LOGIN_ACCOUNT_FILE: next, CLAUDE_FIXTURE_MODE_FILE: modeFile,
       OVERSEER_HARNESS_ENV_PASSTHROUGH: 'FIXTURE_LOGIN_ACCOUNT_FILE,OVERSEER_TEST_SYSTEM_HOME,CLAUDE_FIXTURE_MODE_FILE' });
-    const cdp = await s.connect();
+    const cdp = await s.connect(); termCdp = cdp;
     await cdp.waitFor(`[...document.querySelectorAll('.statusbar-item')].some(e => /Overseer (?:dev-standalone-shell12 )?\\d+ active/.test(e.textContent))`, 60000, 'status bar');
     fs.writeFileSync(modeFile, 'showcase');
     const show = s.ctl('task.create', { repo, harness: 'claude', profile_id: 'system-claude', title: 'Refresh sessions once', prompt: 'Make expired sessions refresh once.' });
@@ -88,7 +109,7 @@ const THEMES = ['Overseer Dark', 'Overseer Light', 'Default High Contrast'];
     // Screenshots per theme: dashboard (chat + diff), grid, terminal, accounts.
     for (const theme of THEMES) {
       await setTheme(theme);
-      const slug = theme.replace(/^Default /, '').replace(/\W+/g, '-').toLowerCase();
+      const slug = slugOf(theme);
       await s.selectRun(show.run.id, { settle: 2000 });
       const review=await s.agentView(show.run.id,{view:'diffs'});
       await review.waitFor(`!!document.querySelector('.editor.modified .view-line')`,20000);
@@ -103,13 +124,19 @@ const THEMES = ['Overseer Dark', 'Overseer Light', 'Default High Contrast'];
       await dash.eval(`document.querySelector('[data-chip="target"]').click()`);
       await s.screenshot(`composer-agent-menu-${slug}`);
       await cdp.key('Escape');
-      await cdp.command('Terminal: Create New Terminal');
-      await cdp.waitFor(`document.activeElement?.matches('.terminal-wrapper .xterm-helper-textarea, .terminal-instance .xterm-helper-textarea')`, 15000, 'focused terminal input');
+      // The standalone app opens a terminal as a tab of the File window, its own window.
+      await s.hostProbe.command('workbench.action.terminal.newWithProfile', [{ profileName: `ansi-${slug}` }]);
+      const term = await until(() => terminalPage(), Boolean, 15000, 250);
+      if (!term) throw Error('No terminal in the File window.');
       const printed = path.join(s.root, `terminal-colors-${slug}`);
-      await cdp.type("printf '\\033[31mred \\033[32mgreen \\033[33myellow \\033[34mblue \\033[35mmagenta \\033[36mcyan \\033[0mdefault\\n'; touch " + JSON.stringify(printed));
-      await cdp.key('Enter');
-      if (!await until(() => fs.existsSync(printed), Boolean, 15000)) throw Error('ANSI sample did not run in the integrated terminal.');
-      await s.screenshot(`terminal-${slug}`);
+      if (!await until(() => fs.existsSync(printed), Boolean, 15000)) {
+        const shown = await cdp.call('Runtime.evaluate', { expression: `[...document.querySelectorAll('.xterm-rows')].map(r => r.innerText).join('\\n---\\n')`, returnByValue: true }, term).catch(e => ({ result: { value: e.message } }));
+        const tabs = await s.hostProbe.tabs().catch(e => e.message);
+        throw Error('ANSI sample did not run in the integrated terminal: ' + JSON.stringify({ shown: shown?.result?.value || '', tabs }).slice(0, 2000));
+      }
+      await delay(300);
+      const { data } = await cdp.call('Page.captureScreenshot', { format: 'png' }, term);
+      fs.writeFileSync(path.join(s.evidence, `terminal-${slug}.png`), Buffer.from(data, 'base64'));
       await cdp.command('View: Toggle Terminal'); await delay(800);
     }
   } catch (error) {
