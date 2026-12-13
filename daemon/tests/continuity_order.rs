@@ -132,6 +132,13 @@ impl Lab {
         assert_eq!(self.d.wait_done(&run, 60)["status"], "completed", "the first turn");
         (run, got["task"]["id"].clone())
     }
+    /// The handoff's chat event: its target, and the goal it carries (the task's first prompt).
+    fn announced(&self, run: &str, profile: &str) -> Value {
+        let event = self.d.events(run).into_iter().find(|e| e["kind"] == "handoff").expect("the handoff's chat line");
+        assert_eq!(event["payload"]["target"]["profile_id"], profile, "{event}");
+        assert_eq!(event["payload"]["record"]["goal"], "say OK", "the goal goes with it: {event}");
+        event
+    }
     fn task_runs(&self, task: &Value) -> Vec<Value> {
         self.d.runs().into_iter().filter(|r| &r["task_id"] == task).collect()
     }
@@ -210,8 +217,7 @@ fn ac315_a_codex_task_moves_down_the_order_one_step_at_a_time() {
     assert_eq!((successor["harness"].as_str(), successor["profile_id"].as_str()), (Some("antigravity"), Some("system-antigravity")), "{successor}");
     assert_eq!((&successor["task_id"], &successor["workspace_id"]), (&task, &workspace));
     l.wait("Antigravity's turn", || (l.agy_prompts() >= 1).then_some(()));
-    let announced = l.d.events(&run).into_iter().find(|e| e["kind"] == "handoff").expect("the handoff's chat line");
-    assert_eq!(announced["payload"]["target"]["profile_id"], "system-antigravity", "{announced}");
+    l.announced(&run, "system-antigravity");
     l.wait("the successor to settle", || (!["queued", "starting", "running"].contains(&l.d.run(successor["id"].as_str().unwrap())["status"].as_str().unwrap_or(""))).then_some(()));
     std::thread::sleep(Duration::from_millis(1500));
     assert_eq!(l.handoffs_from(&run).len(), 1, "exactly one continuation");
@@ -233,6 +239,7 @@ fn ac315_a_claude_task_skips_codex_then_goes_to_antigravity_then_local() {
     let handoff = l.wait("the move to Antigravity", || l.handoffs_from(&run).into_iter().next());
     let successor = l.d.run(handoff["successor"].as_str().unwrap());
     assert_eq!((successor["harness"].as_str(), &successor["task_id"]), (Some("antigravity"), &task), "{successor}");
+    l.announced(&run, "system-antigravity");
     assert_eq!(l.starts_since(before, "codex"), 0, "Codex is earlier in the order");
     l.stop_all();
 
@@ -248,6 +255,8 @@ fn ac315_a_claude_task_skips_codex_then_goes_to_antigravity_then_local() {
     assert_eq!(handoff["reason"], "quota_exhausted:anthropic", "{handoff}");
     let local = l.d.run(handoff["successor"].as_str().unwrap());
     assert_eq!((local["harness"].as_str(), &local["task_id"]), (Some("opencode-serve"), &task), "{local}");
+    assert_eq!(local["workspace_id"], l.d.run(&run)["workspace_id"], "the same workspace");
+    l.announced(&run, local["profile_id"].as_str().unwrap());
     std::thread::sleep(Duration::from_millis(1500));
     assert_eq!(l.handoffs_from(&run).len(), 1, "exactly one continuation");
     assert_eq!((l.starts_since(before, "codex"), l.agy_prompts()), (0, prompts), "neither Codex nor the turned-off Antigravity");
