@@ -43,7 +43,7 @@ pub fn own_work(mode: &str) -> &'static str {
     if mode == RESTRICTED {
         return "You never write code, edit files or run commands: agents do the work, you orchestrate them.";
     }
-    "You answer and find things out with your own tools, the ones this session has besides Overseer's. A change to a project is made by an agent in that project's worktree, never by you in the owner's checkout. Overseer's tools are for seeing and steering the other agents."
+    "You answer and find things out with your own tools, the ones this session has besides your Overseer tools. A change to a project is made by an agent in that project's worktree, never by you in the owner's checkout. Your Overseer tools are for seeing and steering the other agents."
 }
 
 /// Codex's policy for a turn of the chat in full: the owner's default mode, and where it may write.
