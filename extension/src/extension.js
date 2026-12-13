@@ -1416,7 +1416,8 @@ async function activate(context) {
       if (!group) return;
       const created = await client.request('account.create', { provider: provider.id, name, group_id: group });
       await refreshAccounts();
-      if (provider.id === 'local') { noticeCenter.say(`Created ${name}. OpenCode uses local providers; configure them in its folder: ${created.account.home}`); return; }
+      // Its OpenCode reads $XDG_CONFIG_HOME/opencode, and the daemon sets XDG_CONFIG_HOME to <home>/config.
+      if (provider.id === 'local') { noticeCenter.say(`Created ${name}. Nothing to sign in to: it runs local models. Its OpenCode settings folder: ${path.join(created.account.home, 'config', 'opencode')}`); return; }
       const choice = await vscode.window.showInformationMessage(`Created ${created.account.name}. Sign in now?`, 'Sign In');
       if (choice) await signIn(created.account.id);
     })),
