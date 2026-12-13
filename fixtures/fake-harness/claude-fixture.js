@@ -30,8 +30,9 @@
 //                director's tools it follows CLAUDE_FIXTURE_SWARM_SCRIPT, with a worker's tools
 //                CLAUDE_FIXTURE_SWARM_WORKERS; every step goes through the daemon's MCP tools and is
 //                written to the script's trace file. Scripted choices, not model reasoning.
-// `--version` prints CLAUDE_FIXTURE_VERSION as Claude Code does when it is set; `--help` lists the
-// flags the daemon's director qualification looks for unless CLAUDE_FIXTURE_HELP=bare.
+// `--version` prints CLAUDE_FIXTURE_VERSION as Claude Code does when it is set (or the version in
+// CLAUDE_FIXTURE_VERSION_FILE, read at each call, so one test can start agents on two versions);
+// `--help` lists the flags the daemon's director qualification looks for unless CLAUDE_FIXTURE_HELP=bare.
 const fs = require('fs');
 const path = require('path');
 const readline = require('readline');
@@ -99,7 +100,9 @@ if (!process.argv.includes('-p')) {
   // CLAUDE_FIXTURE_VERSION_DELAY_MS: `--version` answers late, as Node starts on a loaded Mac.
   const versionDelay = Number(process.env.CLAUDE_FIXTURE_VERSION_DELAY_MS || 0);
   if (process.argv.includes('--version') && versionDelay > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, versionDelay);
-  console.log(process.env.CLAUDE_FIXTURE_VERSION ? `${process.env.CLAUDE_FIXTURE_VERSION} (Claude Code)` : 'claude-fixture 0.0.0 (synthetic)');
+  const versionFile = process.env.CLAUDE_FIXTURE_VERSION_FILE;
+  const version = (versionFile && fs.existsSync(versionFile) && fs.readFileSync(versionFile, 'utf8').trim()) || process.env.CLAUDE_FIXTURE_VERSION;
+  console.log(version ? `${version} (Claude Code)` : 'claude-fixture 0.0.0 (synthetic)');
   process.exit(0);
 }
 // CLAUDE_FIXTURE_START_LOG: one line per session process started (not --version or auth reads),

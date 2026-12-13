@@ -240,10 +240,26 @@ async function delegateBrowserThenDiagnose(config, cwd) {
   }
 }
 
+// FIXTURE_TOKEN_USAGE_REPEAT=n: a turn's `thread/tokenUsage/updated` (ThreadTokenUsageUpdatedNotification
+// in the pinned 0.165 schema), sent n times: Codex resends its token snapshot on every usage or
+// rate-limit update (core session/mod.rs 5340-5380, app-server bespoke_event_handling.rs
+// 1642-1663), as the live run delivered an agent's first two turns twice each. `last` is that run's
+// first gpt-6-luna turn; `total`, the thread's running count, is that times the thread's turns so far.
+function tokenUsage(out, threadId, turnId, turns) {
+  const repeat = Number(process.env.FIXTURE_TOKEN_USAGE_REPEAT || 0);
+  if (!(repeat > 0)) return;
+  const last = { totalTokens: 13777, inputTokens: 13772, cachedInputTokens: 11520, cacheWriteInputTokens: 0, outputTokens: 5, reasoningOutputTokens: 0 };
+  const total = Object.fromEntries(Object.entries(last).map(([k, v]) => [k, v * turns]));
+  for (let i = 0; i < repeat; i++) out({ method: 'thread/tokenUsage/updated', params: { threadId, turnId, tokenUsage: { total, last, modelContextWindow: 258400 } } });
+}
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const imageFacts = file => { try { const b = fs.readFileSync(file); return { bytes: b.length, png: b.subarray(0, 8).equals(PNG) }; } catch { return { bytes: null, png: false }; } };
+
 function session(out) {
   let thread = null, turn = 'turn-1', approvalId = 7, sawUnsupportedError = false;
   let pendingTurnTimer = null;
   let steerTurn = null; // the turn a `steer` mode fixture is still working on
+  let steerTurns = 0;
   let cwd = process.cwd();
   let threadConfig = {};
   // The run's own connection (an agent's attach, whose initialize names Overseer's title), as
@@ -260,6 +276,10 @@ function session(out) {
   const self = { out, close() { if (pendingTurnTimer) clearTimeout(pendingTurnTimer); pendingTurnTimer = null; } };
   self.onLine = line => {
   let m; try { m = JSON.parse(line); } catch { return; }
+  // CODEX_FIXTURE_MODE_FILE: FIXTURE_MODE read at each message, so a test can change it between
+  // turns of one long-lived app server.
+  const modeFile = process.env.CODEX_FIXTURE_MODE_FILE;
+  if (modeFile && fs.existsSync(modeFile)) process.env.FIXTURE_MODE = fs.readFileSync(modeFile, 'utf8').trim();
   if (process.env.FIXTURE_MODE === 'native-pending' && !m.method && m.id !== undefined) {
     fs.appendFileSync(path.join(cwd, 'native-pending-answers.jsonl'), JSON.stringify(m) + '\n');
     // Simulated protected command effect: no provider/shell operation is run.
@@ -429,18 +449,8 @@ function session(out) {
     rolloutLine(file, { type: 'event_msg', payload: { type: 'agent_message', message: reply } });
     rolloutLine(file, { type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: reply }] } });
     out({ method: 'item/completed', params: { threadId: id, turnId: turn, item: { type: 'agentMessage', id: 'msg-' + turn, text: reply } } });
-    // FIXTURE_TOKEN_USAGE_REPEAT=n: the turn's `thread/tokenUsage/updated` (ThreadTokenUsageUpdatedNotification
-    // in the pinned 0.165 schema), sent n times: Codex resends its token snapshot on every usage or
-    // rate-limit update (core session/mod.rs 5340-5380, app-server bespoke_event_handling.rs
-    // 1642-1663), as the live run delivered an agent's first two turns twice each. `last` is that run's first gpt-6-luna turn; `total`, the thread's
-    // running count, is that times the thread's turns so far (so it survives a server restart).
-    const repeat = Number(process.env.FIXTURE_TOKEN_USAGE_REPEAT || 0);
-    if (repeat > 0) {
-      const last = { totalTokens: 13777, inputTokens: 13772, cachedInputTokens: 11520, cacheWriteInputTokens: 0, outputTokens: 5, reasoningOutputTokens: 0 };
-      const turns = userPrompts(file).length;
-      const total = Object.fromEntries(Object.entries(last).map(([k, v]) => [k, v * turns]));
-      for (let i = 0; i < repeat; i++) out({ method: 'thread/tokenUsage/updated', params: { threadId: id, turnId: turn, tokenUsage: { total, last, modelContextWindow: 258400 } } });
-    }
+    // The thread's turns come from its rollout, so the count survives a server restart.
+    tokenUsage(out, id, turn, userPrompts(file).length);
     out({ method: 'turn/completed', params: { threadId: id, turn: { id: turn, status: 'completed', error: null } } });
   }
   else if (m.method === 'thread/start' || m.method === 'thread/resume') {
@@ -468,7 +478,12 @@ function session(out) {
       // turn/steer as an app server without it would (-32601).
       const prompt = m.params.input?.[0]?.text ?? '';
       steerTurn = turn;
+      steerTurns += 1;
       mark('steer_turn:' + prompt);
+      // The turn as Codex took it, on one line: model, effort, and each input (an image with its
+      // file's size and whether it is a PNG).
+      const input = (m.params.input || []).map(i => i.type === 'localImage' ? { type: i.type, path: i.path, ...imageFacts(i.path) } : { type: i.type, text: i.text });
+      mark('steer_input:' + JSON.stringify({ model: m.params.model ?? null, effort: m.params.effort ?? null, input }));
       out({ method: 'item/completed', params: { threadId: thread, turnId: turn, item: { type: 'agentMessage', id: 'msg-start-' + turn, text: 'working on: ' + prompt } } });
       const release = process.env.FIXTURE_STEER_RELEASE;
       const tick = () => {
@@ -476,6 +491,7 @@ function session(out) {
         if (!release || fs.existsSync(release)) {
           steerTurn = null;
           out({ method: 'item/completed', params: { threadId: thread, turnId: turn, item: { type: 'agentMessage', id: 'msg-end-' + turn, text: 'finished: ' + prompt } } });
+          tokenUsage(out, thread, turn, steerTurns);
           out({ method: 'turn/completed', params: { threadId: thread, turn: { id: turn, status: 'completed', error: null } } });
           mark('steer_done:' + prompt);
         } else pendingTurnTimer = setTimeout(tick, 25);
