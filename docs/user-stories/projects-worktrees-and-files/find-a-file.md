@@ -6,7 +6,7 @@
 
 **Expected:**
 - In an agent, ⌘T searches only its worktree, and the file opens in its Code.
-- Elsewhere, ⌘T searches every agent. A file several agents have is one row that names them.
+- Elsewhere, ⌘T searches every agent. A file several agents have is one row that says how many others have it.
 - No plain editor opens, and the three pieces stay put.
 
 **Covered by:** Covered. `test/ui/scenario-standalone-find-files.js` (real ⌘T and typing).
