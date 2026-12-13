@@ -2,6 +2,7 @@
 
 **Steps:**
 1. Agents → New agent. Pick the repository, the tool, the account and model, type the task and tap Start.
+
 **Expected:**
 - Only repositories Overseer knows are offered, with the account's own models.
 - Start sends one request and opens the new agent. An account in a group that is off is refused with a reason.

@@ -2,6 +2,7 @@
 
 **Steps:**
 1. Open Accounts on the phone. Switch a group off, then on. Sign in a Codex account with a code.
+
 **Expected:**
 - The same groups, accounts, plans and usage as the Mac. A switch on either side shows on the other.
 - A Claude account says "Sign in on the Mac". No login ever reaches the phone.

@@ -2,6 +2,7 @@
 
 **Steps:**
 1. Look at the app icon, the launch screen and the screens, in light and dark mode.
+
 **Expected:**
 - The icon, launch image and header use Overseer's own mark.
 - Screens use Overseer Light or Overseer Dark and follow the phone's setting.

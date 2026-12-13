@@ -4,6 +4,7 @@
 1. In Overseer's chat, open More options (…) → Phone Access… → Pair a Phone….
 2. Scan the code in Overseer Remote and keep the phone's name.
 3. On the Mac, click Pair.
+
 **Expected:**
 - The window shows a code that works once and expires after two minutes, with New code.
 - Nothing pairs until I click Pair. Don't Pair pairs nothing.

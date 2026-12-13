@@ -2,6 +2,7 @@
 
 **Steps:**
 1. Tap an agent. Read the conversation. Tap Changes, open a file, and accept or reject a change.
+
 **Expected:**
 - The conversation matches the Mac's, and new output arrives live.
 - Changes lists the files. Accept and reject change the files on the Mac.

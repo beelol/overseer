@@ -2,6 +2,7 @@
 
 **Steps:**
 1. Open the phone app and tap Agents. Use the filters or search.
+
 **Expected:**
 - Every agent, grouped by repository, with the ones that need me first.
 - Each row names its account. Changes on the Mac show without a refresh.

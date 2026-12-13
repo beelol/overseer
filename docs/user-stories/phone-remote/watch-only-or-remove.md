@@ -2,6 +2,7 @@
 
 **Steps:**
 1. Open Phone Access on the Mac. On the phone's row choose Watch only, Rename… or Revoke….
+
 **Expected:**
 - A watch-only phone still reads everything, but every change is refused, and it shows no buttons that change things.
 - Revoke asks first, ends the phone's session at once, and its key never works again. The phone offers pairing again.

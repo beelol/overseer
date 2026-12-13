@@ -2,6 +2,7 @@
 
 **Steps:**
 1. Open the phone app on Overseer. Send a message, answer a proposal, and change Overseer's permission mode.
+
 **Expected:**
 - It is the same conversation as on the Mac, and my message is recorded once, from the phone.
 - A mode change on the phone shows on the Mac, and the other way round.

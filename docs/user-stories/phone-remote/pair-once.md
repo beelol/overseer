@@ -2,6 +2,7 @@
 
 **Steps:**
 1. Close and reopen the phone app. Restart or update Overseer on the Mac. Turn phone access off and on.
+
 **Expected:**
 - The phone reconnects by itself, as the same device, with no code and no question.
 - The Mac shows it as "last seen …" while away and "connected" when back.

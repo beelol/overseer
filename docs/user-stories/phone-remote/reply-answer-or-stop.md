@@ -4,6 +4,7 @@
 1. Open an agent, type a message and send it.
 2. Tap Allow or Deny on a request.
 3. Tap Stop.
+
 **Expected:**
 - The message goes once, even if the connection drops or the phone retries.
 - If the Mac answered first, the phone shows that answer. Only one answer reaches the agent.

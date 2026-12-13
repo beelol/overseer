@@ -2,6 +2,7 @@
 
 **Steps:**
 1. Allow notifications on the phone. An agent asks for permission while I'm away from the Mac. Tap the notification or its Allow.
+
 **Expected:**
 - A notification within 5 seconds, such as "Claude · shop-api — Needs your permission", with no private text unless I turned it on.
 - Tapping opens that agent. Allow unblocks it.

@@ -2,6 +2,7 @@
 
 **Steps:**
 1. Open a finished agent → More → Merge back, Pull request or Clean up.
+
 **Expected:**
 - Merge back shows its plan first, then merges or cancels cleanly.
 - Pull request pushes and opens the pull request with the Mac's GitHub sign-in.
