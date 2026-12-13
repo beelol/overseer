@@ -9,4 +9,4 @@
 - After A's limit resets, the agent stays on B.
 - If the account is signed out instead, the same move happens.
 
-**Covered by:** Partly — tested for Claude Code and Codex only; Antigravity and OpenCode limits are not tested. The move after a sign-out is checked only in the daemon. `test/ui/scenario-standalone-limit-replies.js` (each tool's exact recorded limit reply); `test/ui/scenario-standalone-account-groups-flows.js` (the card and header); `test/ui/scenario-standalone-continuity-way-back.js` (stays on B); `daemon/tests/limit_replies.rs`; `daemon/tests/handoff.rs::ac295_each_usage_limit_moves_to_whichever_allowed_account_is_available_never_to_one_still_at_its_limit`.
+**Covered by:** Partly — the move after a sign-out is checked only in the daemon. `test/ui/scenario-standalone-limit-replies.js` (each tool's exact recorded limit reply); `test/ui/scenario-standalone-account-groups-flows.js` (the card and header); `test/ui/scenario-standalone-continuity-way-back.js` (stays on B); `daemon/tests/limit_replies.rs`; `daemon/tests/handoff.rs::ac295_each_usage_limit_moves_to_whichever_allowed_account_is_available_never_to_one_still_at_its_limit`.
