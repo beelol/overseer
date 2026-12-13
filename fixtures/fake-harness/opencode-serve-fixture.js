@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// SYNTHETIC OpenCode server (not the real harness, and no model): answers `--version` and
-// `serve --hostname H --port P` with the parts of OpenCode 1.15's HTTP API that Overseer's bridge
+// SYNTHETIC OpenCode server (not the real harness, and no model): answers `--version`, `auth list`
+// and `serve --hostname H --port P` with the parts of OpenCode 1.15's HTTP API that Overseer's bridge
 // uses, in the shapes recorded by the AC-139 spike. The prompt is a script, steps separated by ";":
 //
 //   write <file> <text>     the write tool (permission `edit`)
@@ -27,11 +27,22 @@
 'use strict';
 const fs = require('fs');
 const http = require('http');
+const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
 
 const args = process.argv.slice(2);
 if (args[0] === '--version') { console.log(process.env.OPENCODE_FIXTURE_VERSION || '1.15.13-fixture'); process.exit(0); }
+if (args[0] === 'auth' && (args[1] === 'list' || args[1] === 'ls')) {
+  // As OpenCode 1.15's `auth list` prints it (src/cli/cmd/auth.ts, clack's intro and outro): the
+  // credentials file, then how many it holds.
+  const file = path.join(process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local/share'), 'opencode/auth.json');
+  let count = 0;
+  try { count = Object.keys(JSON.parse(fs.readFileSync(file, 'utf8'))).length; } catch { /* none */ }
+  const shown = file.startsWith(os.homedir()) ? file.replace(os.homedir(), '~') : file;
+  process.stdout.write(`\n\x1b[90m┌\x1b[39m  Credentials \x1b[90m${shown}\n\x1b[90m│\x1b[39m\n\x1b[90m└\x1b[39m  ${count} credentials\n\n`);
+  process.exit(0);
+}
 if (args[0] === 'run' && args[1] === '--help') {
   console.log(process.env.OPENCODE_FIXTURE_HELP === 'bare' ? 'opencode run' :
     'opencode run [message..]\n  --format <format>\n  -m, --model <provider/model>\n  --variant <variant>');
