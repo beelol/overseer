@@ -1,7 +1,7 @@
-# As the owner, I press ⌥⌘M, or use Overseer › Jump To, to go straight to a piece.
+# As the owner, I press ⌥⌘M, or use Overseer › Jump To, to go straight to a piece. (Undecided: current behaviour)
 
 **Steps:**
-1. Press ⌥⌘M and pick Agent Grid, Agent View or Overseer Chat.
+1. Press ⌥⌘M and pick Agent Grid, Agent View or Overseer Chat. (Undecided: current behaviour)
 2. Do the same while a piece is in its own window.
 
 **Expected:**
