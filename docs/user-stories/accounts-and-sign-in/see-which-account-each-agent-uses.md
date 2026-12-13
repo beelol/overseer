@@ -4,7 +4,7 @@
 1. Start agents on different accounts. Look at the agents list, the Agent view, the Agent grid and the composer.
 
 **Expected:**
-- Each shows the tool, plan and shortened email, for example "Claude Max · dev…@work.example".
+- Each shows the tool, the account's label, its plan as an outlined chip and the shortened email in gray (for example dev…@work.example), with no " · " between them.
 - The account line stays in the same place on every tab.
 - The full email is never shown.
 
