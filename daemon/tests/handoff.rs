@@ -497,8 +497,9 @@ fn ac280_all_account_quota_routes_exhausted_need_the_owner_once() {
     l.online();
     l.behave("quota", "ok");
 
-    // The owner: a usage limit never sends the task to another agent. With no other
-    // Codex account available, the Codex run itself waits.
+    // Every allowed route is exhausted: no other Codex account, Claude Code turned off and no local
+    // model (AC-315), so the Codex run itself waits.
+    l.d.call("account.set_enabled", json!({"id": "system-claude", "enabled": false}));
     let created = l.start("codex", "say quota recovery", None);
     let first = run_id(&created);
     let claude_run = first.clone();
@@ -529,7 +530,7 @@ fn ac280_all_account_quota_routes_exhausted_need_the_owner_once() {
     assert_eq!(heard.iter().filter(|line| *line == "folder:agent_cannot_continue").count(), 1, "{heard:?}");
     assert_eq!(heard.iter().filter(|line| *line == "folder:agent_failed").count(), 0, "{heard:?}");
     assert_eq!(heard.iter().filter(|line| *line == "folder:agent_sign_in_required").count(), 0, "{heard:?}");
-    assert!(l.handoffs().is_empty() && l.starts("claude").is_empty(), "never another agent");
+    assert!(l.handoffs().is_empty() && l.starts("claude").is_empty(), "nothing left to move to");
     l.d.call("run.interrupt", json!({"run_id": claude_run}));
     let stopped = l.d.run(&claude_run);
     assert_eq!((stopped["status"].as_str(), stopped["attention"].is_null()), (Some("interrupted"), true),
@@ -1231,11 +1232,11 @@ fn ac84_fail_over_to_the_best_working_provider() {
 
 #[test]
 fn ac91_a_usage_limit_with_local_fallback_off_waits_on_its_limit_card() {
-    // The owner: Overseer sends a task's next turn after a usage limit only to another
-    // account of the same agent; never to another provider. With none available and local fallback
-    // off, the task waits on its limit card and no local model is asked.
+    // With no other account of the same agent, Claude Code turned off and local fallback off
+    // (AC-315), the task waits on its limit card and no local model is asked.
     let l = lab_with(vec![ollama::qwen3_coder_30b(), ollama::qwen3_coder_30b_64k(), ollama::qwen25_coder_14b()]);
     l.set(json!({"localFallbackEnabled": false}));
+    l.d.call("account.set_enabled", json!({"id": "system-claude", "enabled": false}));
     l.online();
     l.behave("quota", "ok");
     let created = l.start("codex", "write provider-chain.txt continued locally; say done", None);
@@ -1249,12 +1250,13 @@ fn ac91_a_usage_limit_with_local_fallback_off_waits_on_its_limit_card() {
 }
 
 #[test]
-fn ac295_quota_failure_stays_on_the_same_agent_and_visible_as_one_task() {
-    // The owner: with Continuity on, a usage limit with no other account of the same
-    // agent available leaves the task waiting, visibly, never moved to Claude Code; with local
-    // fallback off it does not go local either, with the network down too.
+fn ac295_quota_failure_with_nothing_left_waits_visibly_as_one_task() {
+    // With Continuity on, a usage limit with no other account of the same agent, Claude Code
+    // turned off and local fallback off leaves the task waiting, visibly (AC-315); it does not go
+    // local either, with the network down too.
     let l = lab();
     l.set(json!({"localFallbackEnabled": false}));
+    l.d.call("account.set_enabled", json!({"id": "system-claude", "enabled": false}));
     l.online();
     l.behave("quota", "ok");
     let created = l.start("codex", "write quota.txt continued; say done", None);
@@ -1265,7 +1267,7 @@ fn ac295_quota_failure_stays_on_the_same_agent_and_visible_as_one_task() {
         event["status"] == "waiting_for_connection" && event["reason"].as_str()
             .is_some_and(|reason| reason.contains("usage limit")));
     std::thread::sleep(Duration::from_secs(2));
-    assert!(l.handoffs().is_empty() && l.starts("claude").is_empty(), "never another agent: {:?}", l.handoffs());
+    assert!(l.handoffs().is_empty() && l.starts("claude").is_empty(), "Claude Code is off: {:?}", l.handoffs());
     // Nothing moved, so nothing switches back.
     no_way_back(&l, &first);
 
@@ -1298,14 +1300,15 @@ fn ac295_quota_failure_waits_when_continuity_is_off() {
     assert_eq!(l.d.run(&run)["status"], "waiting_for_connection");
 }
 
-/// Three Codex accounts the task may use, the system one off, and the fixture's behaviour per
+/// Three Codex accounts the task may use, the system ones off (Claude Code too, so a limit stays
+/// with Codex, AC-315), and the fixture's behaviour per
 /// account: `homes` maps an account's CODEX_HOME to how it answers (`ok`, `quota`, `quota-reset`).
 struct Three { ids: [String; 3], homes: [String; 3] }
 
 fn three_accounts(l: &Lab) -> Three {
     let mk = |name: &str| l.d.call("profile.create", json!({"name": name, "harness": "codex"}));
     let made = [mk("One"), mk("Two"), mk("Three")];
-    l.d.call("account.set_enabled", json!({"id": "system-codex", "enabled": false}));
+    for id in ["system-codex", "system-claude"] { l.d.call("account.set_enabled", json!({"id": id, "enabled": false})); }
     Three {
         ids: made.clone().map(|p| p["id"].as_str().unwrap().to_string()),
         homes: made.map(|p| PathBuf::from(p["home"].as_str().unwrap()).join("codex").display().to_string()),
@@ -1606,9 +1609,10 @@ fn ac93_flapping_never_switches_and_each_forced_return_doubles_the_wait() {
 fn ac93_a_usage_limit_goes_local_and_back_to_the_cloud_20_seconds_after_the_reset() {
     // Every allowed account at its limit (one here) and local fallback on: the agent continues on the
     // local model; once the limit has reset and the account has passed its check for 20 seconds,
-    // Overseer switches it back to Codex.
+    // Overseer switches it back to Codex. Claude Code is off, so the order leaves only local (AC-315).
     let l = lab();
     l.online();
+    l.d.call("account.set_enabled", json!({"id": "system-claude", "enabled": false}));
     write_whole(&l.w.file("harness.json"), &json!({"codex": "quota-reset", "claude": "ok", "reset_seconds": 6}).to_string());
     let c = l.start("codex", "write limit.txt done locally; say done", None);
     let first = run_id(&c);
@@ -2338,23 +2342,28 @@ fn failover_goes_only_to_accounts_whose_group_is_on() {
     assert!(targets["online"].as_array().unwrap().iter().all(|t| t["profile_id"] != "system-claude"), "its group is off: {targets}");
 }
 
-/// AC-315: an owner-started task whose account reaches its usage limit never moves to another agent
-/// by itself, though Continuity is on; with no other account of its agent available
-/// it waits on its card.
+/// AC-315: an owner-started Codex task at its usage limit, with no other Codex account, goes on
+/// on Claude Code in the same run; with Claude Code at its limit too, on a local model.
 #[test]
-fn ac315_a_usage_limit_on_an_owner_task_never_leads_to_another_account() {
+fn ac315_a_usage_limit_moves_down_the_order_to_claude_code_then_local() {
     let l = lab();
     l.online();
     l.behave("quota", "ok");
     let c = l.d.call("task.create", json!({"repo": l.repo, "harness": "codex", "prompt": "write limited.txt hi; say done", "title": "limited"}));
     let run = run_id(&c);
-    // No other account it may use: with local fallback on it goes to a local model (like offline, AC-325), never to another cloud account.
+    let on_claude = l.until(&run, "done on Claude Code", |r| r["profile_id"] == "system-claude" && r["status"] == "completed");
+    assert_eq!(on_claude["harness"], "claude");
+    assert!(l.handoffs().is_empty(), "the same run: {:?}", l.handoffs());
+    assert_eq!(l.starts("claude").len(), 1, "one Claude Code turn");
+    l.behave("quota", "quota");
+    l.d.call("run.follow_up", json!({"run_id": run, "prompt": "write more.txt hi; say done"}));
     let local = l.successor(&run);
     assert_eq!(l.status(&local, "completed")["harness"], "opencode-serve");
     std::thread::sleep(Duration::from_secs(1));
-    assert_eq!(l.handoffs().len(), 1, "{:?}", l.handoffs());
-    assert!(l.starts("claude").is_empty(), "another account was started");
-    assert_eq!(l.d.run(&run)["profile_id"], "system-codex");
+    let handoffs = l.handoffs();
+    assert_eq!(handoffs.len(), 1, "{handoffs:?}");
+    assert_eq!(handoffs[0]["reason"], "quota_exhausted:anthropic");
+    assert_eq!(l.starts("claude").len(), 2, "no retry loop on Claude Code");
 }
 
 /// AC-323: Overseer's own account turned off with Continuity on: its reply moves to an account
