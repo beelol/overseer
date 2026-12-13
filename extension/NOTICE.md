@@ -5,7 +5,7 @@
 The review UI in `branch-diff/` is derived from Branch Diff (Local),
 https://github.com/beelol/branch-diff at commit `fbc6eb807fd41d8fd1a004977e1aa637a4f7c900`,
 itself a fork of Artem Kotov's Branch Diff View. MIT License; the original notice is kept
-in `branch-diff/LICENSE` (Copyright (c) 2026 Artem Kotov; Copyright (c) 2026 Bilal Itani).
+in `branch-diff/LICENSE` (Copyright (c) 2026 Artem Kotov; Copyright (c) 2026 STATION 42 INTERACTIVE LLC).
 
 Overseer modifications: `review/panel.js` (Overseer-selected worktree and comparison base,
 comparison/base control, Follow wiring), `review/browser.js` and `review/browser.css`
