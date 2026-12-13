@@ -805,6 +805,38 @@ fn load(d: &Daemon, tag: &str, context: u64) -> Result<Value> {
     loaded.map(|l| json!({"loaded": l, "detail": outcome}))
 }
 
+/// The local model tags that agents other than `except` use while in one of `statuses`.
+fn local_tags_in_use(runs: &[crate::store::Run], except: &str, statuses: &[&str]) -> Vec<String> {
+    let mut tags = Vec::new();
+    for run in runs {
+        let using = run.id != except && run.parent_run_id.is_none() && is_local(run) && statuses.contains(&run.status.as_str());
+        if let Some(model) = run.model.as_deref().filter(|_| using) {
+            tags.push(crate::opencode_bridge::tag_of(model).to_string());
+        }
+    }
+    tags
+}
+
+/// Unloads the local model `run` used once no other agent uses it, if Overseer loaded it.
+pub fn release_unused_model(d: &Daemon, run: &crate::store::Run, why: &str) -> Result<()> {
+    let Some(model) = run.model.as_deref().filter(|_| run.parent_run_id.is_none() && is_local(run)) else {
+        return Ok(());
+    };
+    let tag = crate::opencode_bridge::tag_of(model);
+
+    let runs = d.store.lock().unwrap().runs()?;
+    let in_use = local_tags_in_use(&runs, &run.id, ACTIVE).iter().any(|t| t == tag);
+    let ours = local::loaded_by_overseer(&d.store.lock().unwrap().conn).contains(tag);
+    if in_use || !ours {
+        return Ok(());
+    }
+
+    let unloaded = local::unload(tag);
+    local::note_unloaded(&d.store.lock().unwrap().conn, tag);
+    d.emit(Some(&run.task_id), Some(&run.id), "local_load", "daemon", "exact", json!({"tag": tag, "unloaded": unloaded.is_ok(), "why": why, "error": unloaded.err().map(|e| e.to_string())}))?;
+    Ok(())
+}
+
 /// Is this a run on a local model?
 pub fn is_local(run: &crate::store::Run) -> bool {
     run.harness == crate::opencode_bridge::HARNESS
@@ -930,7 +962,7 @@ pub fn prepare_local_run(d: &Arc<Daemon>, run: &mut crate::store::Run, profile_e
     let eligible = |base: &str| settings.allow_unverified_models || l.catalogue.iter().any(|e| e.tag == base && e.verified_with(&settings.local_harness));
     let base_of = |tag: &str| l.inventory.models.iter().find(|m| m.tag == tag).map(|m| m.base.clone()).unwrap_or_else(|| tag.to_string());
     // The other local agents that are working now, by the tag they run.
-    let busy: Vec<String> = d.store.lock().unwrap().runs()?.iter().filter(|r| r.id != run.id && r.parent_run_id.is_none() && is_local(r) && ["starting", "running", "waiting_for_user"].contains(&r.status.as_str())).filter_map(|r| r.model.as_deref().map(|m| crate::opencode_bridge::tag_of(m).to_string())).collect();
+    let busy = local_tags_in_use(&d.store.lock().unwrap().runs()?, &run.id, &["starting", "running", "waiting_for_user"]);
     let ours = local::loaded_by_overseer(&d.store.lock().unwrap().conn);
     let replaceable = |x: &local::Loaded| ours.contains(&x.tag) && !busy.contains(&x.tag);
     let automatic_allowed = |base: &str| automatic.as_ref().is_none_or(|options| options.allowed.as_ref().is_none_or(|allowed| allowed.contains(base)));
