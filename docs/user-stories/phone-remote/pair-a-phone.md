@@ -6,7 +6,7 @@
 3. On the Mac, click Pair.
 
 **Expected:**
-- The window shows a code that works once and expires after two minutes, with New code.
+- The window shows a code that works once and expires after two minutes, with New code. (Undecided: current behaviour)
 - Nothing pairs until I click Pair. Don't Pair pairs nothing.
 - Then the phone is listed as connected, with Full control.
 
