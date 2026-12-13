@@ -7,6 +7,6 @@
 **Expected:**
 - The menu lists every account and, for the chosen account, its own models, with "Default" first.
 - The chip reads "Claude Code · Opus", and the agent runs on that account and model.
-- The choice is the default next time and survives a restart.
+- The next new agent starts on Overseer's own default again.
 
 **Covered by:** Covered. `test/ui/scenario-standalone-starting-agents.js` (a Codex agent started with Enter on a picked model, checked on its run and on Codex's turn); `test/ui/scenario-agent-models.js`; `test/ui/scenario-standalone-antigravity.js`; `test/ui/scenario-standalone-codex-efforts.js`.

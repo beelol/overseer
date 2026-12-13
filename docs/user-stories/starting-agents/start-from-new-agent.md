@@ -8,6 +8,6 @@
 **Expected:**
 - The new agent opens in the Agent view in the middle, with its task as the title. Overseer chat stays on the right.
 - The command palette offers New Agent as soon as Overseer is ready, also after a reload or restart.
-- Next time, New Agent starts on the last agent program and repository I used.
+- Next time, New Agent starts on Overseer's own default agent program, model and account, in the last repository I used.
 
 **Covered by:** Covered. `test/ui/scenario-composer.js` (Claude Code and Codex started by keyboard; real ⌥⌘N); `test/ui/scenario-new-agent-palette.js`; `test/ui/scenario-arrangement.js`.
