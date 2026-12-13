@@ -4,6 +4,7 @@
 1. In the agent's reply box, press Esc while it works.
 2. On an agent with two queued messages, press Stop.
 3. Use Send queued, Remove on one message, or Clear.
+
 **Expected:**
 - Esc stops the agent and keeps what I typed. With nothing running, Esc does nothing.
 - After Stop, nothing queued is sent. The chat shows "Queue paused" with both messages in order.

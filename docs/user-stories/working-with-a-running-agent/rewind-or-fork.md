@@ -3,6 +3,7 @@
 **Steps:**
 1. On one of my messages, choose Rewind to here and confirm.
 2. Or choose Fork from here.
+
 **Expected:**
 - The confirmation lists every file that goes back.
 - After Rewind the files are as they were before that message, the message is back in the reply box, and the chat says how many files were put back.

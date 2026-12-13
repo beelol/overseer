@@ -5,6 +5,7 @@
 2. Pick a model, an effort or a permission mode for this message.
 3. Paste an image, type "@READ" and pick README.md, and send.
 4. Press Up in the empty box.
+
 **Expected:**
 - "/" lists the tool's commands, and the message reaches the tool exactly as typed.
 - The model, effort and mode apply to that message.

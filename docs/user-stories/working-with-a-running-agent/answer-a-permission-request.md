@@ -4,6 +4,7 @@
 1. An agent in Ask first asks to run a command or write a file. Open its chat.
 2. Press Allow once, Allow for this session or Decline, or type a reply.
 3. Or press Shift+Tab to move the agent to Accept edits, or answer from its tile in the grid.
+
 **Expected:**
 - The card names the tool ("Claude Code asks to use Bash") and shows the whole command, or the file path.
 - Allow for this session means the same tool is not asked again. An answered card shrinks to one line.

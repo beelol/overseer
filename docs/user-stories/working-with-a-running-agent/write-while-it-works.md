@@ -4,6 +4,7 @@
 1. While it works, type and press Enter.
 2. Or press Ctrl+Enter.
 3. Or press ⌥Enter.
+
 **Expected:**
 - Enter sends the message into the running turn where the tool allows it. Otherwise it is queued and the chat says why.
 - Ctrl+Enter queues it, shown as Queued, and sends it when the turn ends.

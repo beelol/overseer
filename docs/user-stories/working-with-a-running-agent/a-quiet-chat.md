@@ -2,6 +2,7 @@
 
 **Steps:**
 1. Stop a turn halfway. Let another turn fail. Let the tool shorten its conversation (compact it).
+
 **Expected:**
 - A stopped turn reads "Stopped", with no empty error card.
 - A failed turn shows its reason once.

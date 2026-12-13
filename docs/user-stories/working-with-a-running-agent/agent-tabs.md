@@ -3,6 +3,7 @@
 **Steps:**
 1. Click an agent in the agents list.
 2. Switch between the tabs.
+
 **Expected:**
 - Chat opens first.
 - Code follows the file the agent is editing, at the changed line.
