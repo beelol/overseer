@@ -101,7 +101,7 @@ test('update commits the confirmed preview through the declared install method',
   assert.deepStrictEqual(client.calls.map(c => c.method), ['mods.preview']);
   choice = true;
   await h.handle({ action: 'install', previewId: 'preview1' });
-  assert.deepStrictEqual(client.calls.filter(c => !['mods.list', 'mods.compare.list', 'mods.why', 'events.list'].includes(c.method)), [
+  assert.deepStrictEqual(client.calls.filter(c => !['mods.list', 'mods.compare.list', 'mods.skills.list', 'mods.why', 'events.list'].includes(c.method)), [
     { method: 'mods.preview', params: { source: 'bundled:clear-prose', operation: 'update' } },
     { method: 'mods.install', params: { preview_id: 'preview1', fingerprint: 'fp', confirm: true, move_bindings: true } },
   ]);

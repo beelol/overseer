@@ -566,6 +566,7 @@ mod tests {
                 delivery: "per_turn_context",
                 activation: "next_turn",
                 children: "parent_turn",
+                skills: vec![],
             }],
         };
         prepare(plan, &context).unwrap()
@@ -626,7 +627,7 @@ mod tests {
             prepared.plan.decisions.push(ModDecision {
                 binding_id: id.into(), mod_id: id.into(), fingerprint: format!("{id}-fp"),
                 status: "selected", reason: "selected", required: false, delivery,
-                activation: "next_turn", children: "parent_turn",
+                activation: "next_turn", children: "parent_turn", skills: vec![],
             });
         }
         prepared.attach_context(crate::mods::trail::ContextResult {

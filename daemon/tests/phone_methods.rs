@@ -733,6 +733,10 @@ async fn ac269_mods_phone_reads_and_all_local_management_refused() {
         ("mods.compare.create", json!({})),
         ("mods.compare.advance", json!({"experiment_id":"phone-boundary-fixture"})),
         ("mods.compare.cancel", json!({"experiment_id":"phone-boundary-fixture"})),
+        ("mods.skills.list", json!({"harness":"claude"})),
+        ("mods.skills.versions.get", json!({"skill":"phone-boundary-fixture"})),
+        ("mods.skills.versions.add", json!({"skill":"phone-boundary-fixture","text":"refused"})),
+        ("mods.skills.versions.remove", json!({"skill":"phone-boundary-fixture","ids":["v2"]})),
         // Voice packs (AC-327) are not mods: their own boundary is tested in voice_packs.rs.
     ];
     let protocol: Value = serde_json::from_str(include_str!("../../protocol/protocol.json")).unwrap();

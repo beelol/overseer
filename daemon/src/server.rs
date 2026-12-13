@@ -1843,6 +1843,10 @@ pub fn dispatch(d: &Arc<Daemon>, method: &str, p: &Value) -> Result<Value> {
 fn dispatch_inner(d: &Arc<Daemon>, method: &str, p: &Value) -> Result<Value> {
     Ok(match method {
         "mods.list" => crate::mods::library::list_checked(d, p)?,
+        "mods.skills.list" => crate::mods::pieces::list(d, p)?,
+        "mods.skills.versions.get" => crate::mods::versions::rpc("get", p)?,
+        "mods.skills.versions.add" => crate::mods::versions::rpc("add", p)?,
+        "mods.skills.versions.remove" => crate::mods::versions::rpc("remove", p)?,
         "mods.preview" => crate::mods::library::preview(d, p)?,
         "mods.install" => crate::mods::library::install(d, p)?,
         "mods.remove" => crate::mods::library::remove(d, p)?,
@@ -3760,7 +3764,6 @@ fn dispatch_inner(d: &Arc<Daemon>, method: &str, p: &Value) -> Result<Value> {
         }
         "auto.usage.export" => {
             use std::io::Write;
-            use std::os::unix::fs::OpenOptionsExt;
             let path = std::path::Path::new(s(p, "path")?);
             if !path.is_absolute() {
                 return Err(anyhow!("export path must be absolute"));
@@ -3774,20 +3777,17 @@ fn dispatch_inner(d: &Arc<Daemon>, method: &str, p: &Value) -> Result<Value> {
             let thread_usage_observations = store.auto_thread_usage_observations(5000)?;
             let work_units = store.auto_work_observations(5000)?;
             drop(store);
-            let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path)?;
-            let result = serde_json::to_writer_pretty(&mut file, &json!({
-                "schema_version": 3, "generated_ms": crate::daemon::now(),
-                "measurements": rows, "aggregates": aggregates,
-                "thread_usage_observations": thread_usage_observations,
-                "work_units": work_units,
-                "note": "Local usage observations and daily summaries; missing fields are unknown, not zero."
-            })).and_then(|_| file.write_all(b"\n").map_err(serde_json::Error::io));
-            if let Err(error) = result {
-                drop(file);
-                let _ = std::fs::remove_file(path);
-                return Err(error.into());
-            }
-            file.sync_all()?;
+            // A new file only: an existing one is never overwritten.
+            crate::paths::write_atomic(path, 0o600, false, |file| {
+                serde_json::to_writer_pretty(&mut *file, &json!({
+                    "schema_version": 3, "generated_ms": crate::daemon::now(),
+                    "measurements": rows, "aggregates": aggregates,
+                    "thread_usage_observations": thread_usage_observations,
+                    "work_units": work_units,
+                    "note": "Local usage observations and daily summaries; missing fields are unknown, not zero."
+                }))?;
+                Ok(file.write_all(b"\n")?)
+            })?;
             json!({"path": path, "count": rows.len()})
         }
         "auto.usage.clear" => {

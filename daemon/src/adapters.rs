@@ -24,6 +24,8 @@ pub enum Norm {
     /// Actual app-server command completion. No exit code is inferred from prose.
     CommandResult { native_turn: String, tool: String, command: String, cwd: String, exit_code: i64, output: String },
     FileChange { paths: Vec<String>, kind: String, confidence: &'static str },
+    /// A skill used from the folder it was read in, with the text served when the tool echoes it.
+    SkillServed { dir: String, text: Option<String> },
     /// Native child run. `only_if_known` updates never create a child (e.g. a tool
     /// result whose tool_use id may not belong to a delegation).
     Child { native_id: String, parent_native: Option<String>, title: Option<String>, status: Option<String>, text: Option<String>, only_if_known: bool, evidence: String },
@@ -762,7 +764,8 @@ pub fn launch(harness: &str, req: &LaunchReq) -> Result<Launch> {
             if let Some(account) = crate::antigravity::AccountHome::of_env(&req.profile_env, &real_home) {
                 account.unlock()?;
             }
-            let (_, args, start) = crate::gemini_bridge::agy_launch_parts(&program, req.prompt, model, effort, req.permission_mode, req.resume_session, req.images)?;
+            let roots = match req.mods { Some(mods) => crate::mods::skills::antigravity_roots(&mods.saved)?, None => Vec::new() };
+            let (_, args, start) = crate::gemini_bridge::agy_launch_parts(&program, req.prompt, model, effort, req.permission_mode, req.resume_session, req.images, &roots)?;
             (args, Some(start), false)
         }
         "generic" => {
@@ -1374,6 +1377,27 @@ pub fn parse_codex_app(v: &Value) -> Vec<Norm> {
                             out.push(Norm::ToolDetail { id, input, output, status, is_error, exit_code });
                         }
                     }
+                    // A use of a skill: Codex's own parsed read of its SKILL.md, or a SKILL.md named
+                    // in a compound command Codex can't parse ("unknown") whose output holds that
+                    // skill's own `name:` line.
+                    if done {
+                        let cwd = Path::new(item["cwd"].as_str().unwrap_or_default());
+                        let output = s(&item["aggregatedOutput"]);
+                        for action in item["commandActions"].as_array().into_iter().flatten() {
+                            let paths: Vec<String> = match action["type"].as_str() {
+                                Some("read") if item["status"] == "completed" => vec![s(&action["path"])],
+                                Some("unknown") if item["exitCode"].is_i64() => s(&action["command"]).split(|c: char| c.is_whitespace() || ";|&'\"<>()".contains(c)).map(String::from).collect(),
+                                _ => continue,
+                            };
+                            for path in paths.into_iter().map(|p| cwd.join(p)) {
+                                let (Some(dir), Some(skill)) = (path.parent(), path.parent().and_then(Path::file_name)) else { continue };
+                                let named = action["type"] == "read" || output.lines().any(|l| l.trim() == format!("name: {}", skill.to_string_lossy()));
+                                if path.file_name().is_some_and(|n| n == "SKILL.md") && named {
+                                    out.push(Norm::SkillServed { dir: dir.display().to_string(), text: None });
+                                }
+                            }
+                        }
+                    }
                     if done && item["status"] == "completed" {
                         if let (Some(turn),Some(tool),Some(command),Some(cwd),Some(code),Some(output)) =
                             (params["turnId"].as_str(),item["id"].as_str(),item["command"].as_str(),item["cwd"].as_str(),item["exitCode"].as_i64(),item["aggregatedOutput"].as_str()) {
@@ -1445,6 +1469,35 @@ mod command_exit_results {
     fn detail(status: &str, exit_code: Value) -> (bool, Option<i64>) {
         let row = json!({"method":"item/completed","params":{"turnId":"t","item":{"type":"commandExecution","id":"c1","command":"cargo test","cwd":"/w","commandActions":[],"status":status,"exitCode":exit_code,"aggregatedOutput":"error: test failed"}}});
         parse_codex_app(&row).into_iter().find_map(|n| match n { Norm::ToolDetail { is_error, exit_code, .. } => Some((is_error, exit_code)), _ => None }).unwrap()
+    }
+
+    /// Each tool's own report of a skill use: the folder and, where the tool echoes it, the text.
+    #[test]
+    fn each_tool_reports_a_skill_use_with_its_folder() {
+        let served = |norms: Vec<Norm>| norms.into_iter().find_map(|n| match n { Norm::SkillServed { dir, text } => Some((dir, text)), _ => None });
+        // Claude Code 2.1.311: its synthetic message after the Skill tool (stream-json).
+        let claude = json!({"type":"user","isSynthetic":true,"parent_tool_use_id":null,"message":{"role":"user",
+            "content":[{"type":"text","text":"Base directory for this skill: /served/skills/example-skill\n\nBODY\n"}]}});
+        assert_eq!(served(parse_claude(&claude)), Some(("/served/skills/example-skill".into(), Some("BODY\n".into()))));
+        let plain = json!({"type":"user","message":{"role":"user","content":[{"type":"text","text":"Base directory for this skill: /x\n\nY"}]}});
+        assert_eq!(served(parse_claude(&plain)), None, "only Claude Code's own synthetic message counts");
+        // Codex: the recorded item (fixtures/codex-skill-read), its own parsed read of the SKILL.md.
+        let mut item: Value = serde_json::from_str(include_str!("../../fixtures/codex-skill-read/command-item.json")).unwrap();
+        item["type"] = json!("commandExecution"); item["id"] = json!("c1"); item["aggregatedOutput"] = json!("BODY");
+        let codex = json!({"method":"item/completed","params":{"turnId":"t","item":item}});
+        assert_eq!(served(parse_codex_app(&codex)), Some(("/probe/skills/example-skill".into(), None)));
+        // Codex 0.174.0, live: one compound command ("unknown", exit 1) that printed the served SKILL.md.
+        let item: Value = serde_json::from_str(include_str!("../../fixtures/codex-skill-read/compound-read-item.json")).unwrap();
+        let dirs: Vec<String> = parse_codex_app(&json!({"method":"item/completed","params":{"turnId":"t","item":item.clone()}})).into_iter()
+            .filter_map(|n| match n { Norm::SkillServed { dir, .. } => Some(dir), _ => None }).collect();
+        assert!(dirs.iter().any(|d| d.starts_with("/probe/overseer/runs/") && d.ends_with("/skills/live-check")), "{dirs:?}");
+        let mut silent = item; silent["aggregatedOutput"] = json!("/probe/overseer/worktrees\n");
+        assert_eq!(served(parse_codex_app(&json!({"method":"item/completed","params":{"turnId":"t","item":silent}}))), None, "named but not printed");
+        // OpenCode 1.15.13: the skill tool's output and metadata.dir.
+        let output = "<skill_content name=\"example-skill\">\n# Skill: example-skill\n\nBODY\n\nBase directory for this skill: file:///served/example-skill\nRelative paths in this skill are relative to this base directory.";
+        let opencode = json!({"type":"tool_use","part":{"tool":"skill","callID":"k1","state":{"status":"completed","input":{"name":"example-skill"},
+            "output":output,"metadata":{"name":"example-skill","dir":"/served/example-skill"}}}});
+        assert_eq!(served(parse_opencode(&opencode)), Some(("/served/example-skill".into(), Some("BODY".into()))));
     }
 
     #[test]
@@ -1683,6 +1736,13 @@ pub fn parse_claude(v: &Value) -> Vec<Norm> {
                         match &parent {
                             Some(p) => out.push(Norm::Child { native_id: p.clone(), parent_native: None, title: None, status: None, text: Some(if ty == "user" { format!("Prompt: {text}") } else { text }), only_if_known: true, evidence: "claude parent_tool_use_id".into() }),
                             None if ty == "assistant" => out.push(Norm::Text { role: "assistant".into(), text }),
+                            // Claude Code's own message after the Skill tool: the folder and the text served.
+                            None if v["isSynthetic"] == true => {
+                                let full = s(&c["text"]);
+                                if let Some((dir, body)) = full.strip_prefix("Base directory for this skill: ").and_then(|r| r.split_once("\n\n")) {
+                                    out.push(Norm::SkillServed { dir: dir.to_string(), text: Some(body.to_string()) });
+                                }
+                            }
                             None => {}
                         }
                     }
@@ -1889,6 +1949,12 @@ pub(crate) fn opencode_error(message: &str, error: &Value) -> Norm {
     }
 }
 
+/// The skill text in OpenCode's skill tool output (1.15.13 and 1.19.6): after its heading, before
+/// "Base directory for this skill".
+pub fn opencode_skill_body(output: &str) -> Option<&str> {
+    output.split_once("\n\n").map(|(_, rest)| rest).and_then(|rest| rest.rsplit_once("\n\nBase directory for this skill: ")).map(|(body, _)| body)
+}
+
 pub fn parse_opencode(v: &Value) -> Vec<Norm> {
     let ty = v["type"].as_str().unwrap_or_default();
     let part = &v["part"];
@@ -1923,6 +1989,12 @@ pub fn parse_opencode(v: &Value) -> Vec<Norm> {
                     only_if_known: false,
                     evidence: format!("opencode task tool call {} ({})", s(&part["callID"]), if child.is_some() { "child session id reported" } else { "child session id not reported; call id used" }),
                 });
+            }
+            // OpenCode's skill tool: the folder it loaded and the text it served.
+            if tool == "skill" && status == "completed" {
+                if let (Some(dir), Some(text)) = (state["metadata"]["dir"].as_str(), output) {
+                    out.push(Norm::SkillServed { dir: dir.to_string(), text: opencode_skill_body(text).map(str::to_string) });
+                }
             }
             if ["edit", "write", "patch", "multiedit"].contains(&tool.as_str()) && status == "completed" {
                 if let Some(p) = input["filePath"].as_str().or(input["file_path"].as_str()) {

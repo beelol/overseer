@@ -111,43 +111,40 @@ fn fetch(v: &Arc<Voice>, url: &str, target: &PathBuf, bytes: u64, sha: &str) -> 
         .parent()
         .ok_or_else(|| anyhow!("no folder for the model"))?;
     crate::paths::ensure_private_dir(dir)?;
-    let part = target.with_extension("part");
     let resp = ureq::get(url).call()?;
     let mut reader = resp.into_reader();
-    let mut file = std::fs::File::create(&part)?;
-    let mut hash = sha2::Sha256::new();
-    let mut received = 0u64;
-    let mut buf = vec![0u8; 1 << 16];
-    let mut last = std::time::Instant::now();
-    loop {
-        let n = reader.read(&mut buf)?;
-        if n == 0 {
-            break;
+    // A download that fails or does not match is never kept.
+    crate::paths::write_atomic(target, 0o644, true, |file| {
+        let mut hash = sha2::Sha256::new();
+        let mut received = 0u64;
+        let mut buf = vec![0u8; 1 << 16];
+        let mut last = std::time::Instant::now();
+        loop {
+            let n = reader.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            file.write_all(&buf[..n])?;
+            hash.update(&buf[..n]);
+            received += n as u64;
+            if received > bytes {
+                bail!("the download is larger than the model");
+            }
+            if last.elapsed().as_millis() >= 500 {
+                last = std::time::Instant::now();
+                let p = json!({"state": "downloading", "received": received, "bytes": bytes});
+                v.st.lock().unwrap().download = Some(p.clone());
+                v.emit(json!({"kind": "download", "progress": p}));
+            }
         }
-        file.write_all(&buf[..n])?;
-        hash.update(&buf[..n]);
-        received += n as u64;
-        if received > bytes {
-            let _ = std::fs::remove_file(&part);
-            bail!("the download is larger than the model");
+        let got = hash
+            .finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>();
+        if received != bytes || got != sha {
+            bail!("the model did not match its checksum and was deleted");
         }
-        if last.elapsed().as_millis() >= 500 {
-            last = std::time::Instant::now();
-            let p = json!({"state": "downloading", "received": received, "bytes": bytes});
-            v.st.lock().unwrap().download = Some(p.clone());
-            v.emit(json!({"kind": "download", "progress": p}));
-        }
-    }
-    file.sync_all()?;
-    let got = hash
-        .finalize()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect::<String>();
-    if received != bytes || got != sha {
-        let _ = std::fs::remove_file(&part);
-        bail!("the model did not match its checksum and was deleted");
-    }
-    std::fs::rename(&part, target)?;
-    Ok(())
+        Ok(())
+    })
 }

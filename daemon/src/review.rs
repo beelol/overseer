@@ -392,8 +392,6 @@ fn inside(root: &Path, real: &Path) -> Result<()> {
 /// anything is created in it. The new content is written to a file that did not exist, under a
 /// name nobody can know beforehand and never through a link, and then takes the target's place.
 fn write_inside(root: &Path, target: &Path, bytes: &[u8]) -> Result<()> {
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
     let parent = target.parent().ok_or_else(|| refuse("the path must be inside the workspace"))?;
     // The nearest folder that exists decides, before any folder is made.
     let mut existing = parent;
@@ -409,26 +407,10 @@ fn write_inside(root: &Path, target: &Path, bytes: &[u8]) -> Result<()> {
     if std::fs::symlink_metadata(&target).is_ok_and(|m| !m.is_file()) {
         return Err(ProtoError::new("not_editable", "this is not a regular file").into());
     }
-    let tmp = parent.join(format!(".overseer-{}.tmp", uuid::Uuid::new_v4().simple()));
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true).custom_flags(libc::O_NOFOLLOW).mode(0o600);
-    let written = (|| -> Result<()> {
-        let mut file = options.open(&tmp)?;
-        file.write_all(bytes)?;
-        if let Ok(meta) = std::fs::metadata(&target) {
-            file.set_permissions(meta.permissions())?;
-        } else {
-            use std::os::unix::fs::PermissionsExt;
-            file.set_permissions(std::fs::Permissions::from_mode(0o644))?;
-        }
-        file.sync_all()?;
-        std::fs::rename(&tmp, &target)?;
-        Ok(())
-    })();
-    if written.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    written
+    use std::os::unix::fs::PermissionsExt;
+    // A replaced file keeps its permissions; a new one is 0644.
+    let mode = std::fs::metadata(&target).map_or(0o644, |m| m.permissions().mode() & 0o7777);
+    crate::paths::write_bytes_atomic(&target, bytes, mode)
 }
 
 pub struct Hunk {

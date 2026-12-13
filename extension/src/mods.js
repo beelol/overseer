@@ -3,8 +3,9 @@ const vscode = require('vscode');
 const T = require('./mods-text');
 const { accountLabel } = require('./views');
 const { page, localRoots } = require('./webview-html');
+const SG = require('../media/skill-groups');
 const Plain = require('../media/plain-words.js');
-const MUTATIONS = new Set(['preview', 'local', 'github', 'install', 'bind', 'unbind', 'remove', 'compareCreate', 'compareAdvance', 'compareCancel', 'installAndEnable']);
+const MUTATIONS = new Set(['preview', 'local', 'github', 'install', 'bind', 'unbind', 'remove', 'compareCreate', 'compareAdvance', 'compareCancel', 'installAndEnable', 'skillVersionAdd', 'skillVersionRemove']);
 const REFRESH = new Set(['mods_changed', 'mods_applied', 'turn_started', 'turn_ended', 'status']);
 class ModsPanel {
   constructor({ context, client, model, log, openColumn }) {
@@ -32,7 +33,7 @@ class ModsPanel {
         const panel = vscode.window.createWebviewPanel('overseer.mods', 'Mods', this.windows ? { viewColumn, preserveFocus: false } : viewColumn ?? vscode.ViewColumn.Active, { enableScripts: true, localResourceRoots: localRoots(this.context.extensionUri), retainContextWhenHidden: true });
         this.panel = panel; panel.iconPath = vscode.Uri.joinPath(this.context.extensionUri, 'media', 'overseer-logo.png');
         const owner = this.windows ? require('./standalone').standalonePresentationOwner(this.context) : '';
-        panel.webview.html = page(panel.webview, this.context.extensionUri, { title: 'Mods', css: ['mods-panel.css'], js: ['mods-panel.js'], bodyAttrs: owner ? `data-standalone-owner='${owner}' data-tool='mods'` : '', body: '<main id="mods" aria-busy="true"><h1>Mods</h1><p role="status">Reading the daemon library…</p></main>' });
+        panel.webview.html = page(panel.webview, this.context.extensionUri, { title: 'Mods', css: ['mods-panel.css'], js: ['skill-groups.js', 'mods-panel.js'], bodyAttrs: owner ? `data-standalone-owner='${owner}' data-tool='mods'` : '', body: '<main id="mods" aria-busy="true"><h1>Mods</h1><p role="status">Reading the daemon library…</p></main>' });
         panel.onDidDispose(() => { if (this.panel === panel) { this.panel = undefined; this.preview = undefined; clearTimeout(this.timer); } });
         panel.webview.onDidReceiveMessage(m => this.handle(m).catch(async e => { this.fail(e); if (/revision|changed/i.test(e.message)) { await this.refresh().catch(() => {}); this.fail(e); } }));
         return panel;
@@ -56,9 +57,12 @@ class ModsPanel {
     if ((comparisons.experiments || []).some(experiment => ['planned','running'].includes(experiment.state))) {
       comparisons = await this.client.request('mods.compare.list', {});
     }
+    // Compare skills: the skills one tool finds, and the chosen skill's versions.
+    const skills = await this.client.request('mods.skills.list', { harness: this.skillTool || 'claude' }).catch(() => ({ pieces: [] }));
+    const group = this.skillName ? await this.client.request('mods.skills.versions.get', { skill: this.skillName }).catch(() => undefined) : undefined;
     const applied = runId ? await this.client.request('mods.why', { run_id: runId }) : undefined;
     if (seq !== this.sequence || runId !== this.runId || !this.client.connected) return;
-    this.data = data; this.comparisons = comparisons.experiments || []; this.applied = applied; this.error = undefined; this.push();
+    this.data = data; this.comparisons = comparisons.experiments || []; this.skillPieces = skills.pieces || []; this.skillNote = skills.versions_note; this.skillGroup = group; this.applied = applied; this.error = undefined; this.push();
     // Replay a bounded page on open/reconnect; the daemon remains the story authority.
     try { const history = await this.client.request('events.list', { limit: 1000 }); if (seq === this.sequence) { const merged = new Map([...((history.events || []).filter(e => ['mods_changed', 'mods_applied'].includes(e.kind))), ...this.story].map(e => [e.seq || e.id, e])); this.story = [...merged.values()].slice(-30); this.push(); } } catch { /* Older daemon: current state still works. */ }
   }
@@ -69,7 +73,9 @@ class ModsPanel {
       repositories: [...new Set((this.model.all?.workspaces || []).map(w => w.common_dir).filter(Boolean))],
       compareRepositories: [...new Set((this.model.all?.workspaces || []).map(w => w.repo_root || w.common_dir).filter(Boolean))],
       profiles: (this.model.all?.profiles || []).map(p => ({ id:p.id, name:p.name, harness:p.harness, account:p.account?.short || p.account?.label || '' })),
-      comparisons: this.comparisons || [], repoKey: this.applied?.context?.repo_key, story: this.story, qualification: T.qualification(this.data) });
+      comparisons: this.comparisons || [],
+      skillTool: this.skillTool || 'claude', skillPieces: this.skillPieces || [], skillNote: this.skillNote, skillGroup: this.skillGroup,
+      repoKey: this.applied?.context?.repo_key, story: this.story, qualification: T.qualification(this.data) });
   }
   revision(m) { if (!this.data || m.revision !== this.data.revision) throw new Error('Mods changed. Refresh and review the current bindings before trying again.'); return m.revision; }
   version(fp) { const v = [...(this.data?.installed || []), ...(this.data?.builtin || [])].find(v => v.fingerprint === fp); if (!v) throw new Error('That pinned version is no longer installed. Refresh the library.'); return v; }
@@ -86,6 +92,22 @@ class ModsPanel {
     if (found.folder) await vscode.commands.executeCommand('revealFileInOS', uri);
     else await this.files.show(uri);
   }
+  /** A skill's results folder, only as the daemon listed it. */
+  async openEvals(m) {
+    if (!this.skillGroup?.results || this.skillGroup.skill !== m.skill) throw new Error('That skill is no longer open. Refresh Mods.');
+    const uri = vscode.Uri.file(this.skillGroup.results);
+    try { await vscode.workspace.fs.stat(uri); } catch { vscode.window.showInformationMessage('No results yet. The folder appears when an agent first uses the skill.'); return; }
+    await vscode.commands.executeCommand('revealFileInOS', uri);
+  }
+  /** Versions chosen as .md files: each file's text is one version. */
+  async addVersions(skill) {
+    const picked = await vscode.window.showOpenDialog({ canSelectMany: true, filters: { Markdown: ['md'] }, openLabel: 'Add versions' });
+    for (const uri of picked || []) {
+      const text = Buffer.from(await vscode.workspace.fs.readFile(uri)).toString('utf8');
+      const label = require('path').basename(uri.fsPath).replace(/\.md$/i, '');
+      await this.client.request('mods.skills.versions.add', { skill, text, label });
+    }
+  }
   async confirm(title, detail, label) { return await vscode.window.showWarningMessage(title, { modal: true, detail }, label) === label; }
   async handle(m = {}) {
     if (MUTATIONS.has(m.action) && !vscode.workspace.isTrusted) throw new Error('Managing Mods requires a trusted workspace. This view is read-only.');
@@ -93,6 +115,9 @@ class ModsPanel {
     if (m.action === 'inspect') { this.runId = m.runId || undefined; return this.refresh(); }
     if (m.action === 'openRun') { if (!m.runId) return; await vscode.commands.executeCommand('overseer.selectRun', String(m.runId)); return; }
     if (m.action === 'openPath') return this.openPath(m);
+    if (m.action === 'openEvals') return this.openEvals(m);
+    if (m.action === 'skillTool') { this.skillTool = SG.TOOLS.some(t => t[0] === m.harness) ? m.harness : 'claude'; this.skillName = undefined; return this.refresh(); }
+    if (m.action === 'skillGroupOpen') { this.skillName = String(m.skill || '') || undefined; return this.refresh(); }
     if (m.action === 'link') { const u = T.safeUrl(m.url); if (!u) throw new Error('Only HTTP and HTTPS source links can be opened.'); return vscode.env.openExternal(vscode.Uri.parse(u)); }
     if (!MUTATIONS.has(m.action)) return;
     if (!this.client.connected) throw new Error('Reconnect before managing Mods.');
@@ -150,6 +175,12 @@ class ModsPanel {
         permission_mode:m.permission_mode ? String(m.permission_mode) : undefined, context_limit:Number(m.context_limit) || undefined,
         trail_fingerprint:trail.fingerprint, rtk_fingerprint:rtk.fingerprint, style_fingerprint:style?.fingerprint, ...(skills ? { skill_fingerprint:skills.fingerprint } : {}) });
       await this.client.request('mods.compare.advance', { experiment_id:created.id });
+    } else if (m.action === 'skillVersionAdd') {
+      await this.addVersions(String(m.skill));
+    } else if (m.action === 'skillVersionRemove') {
+      const ids = m.ids || [];
+      if (ids.length > 1 && !await this.confirm(`Remove all ${ids.length} versions of ${m.skill}?`, 'Agents then get its own .md. The versions are deleted from Overseer; the results already saved stay.', 'Remove')) return this.push();
+      await this.client.request('mods.skills.versions.remove', { skill: String(m.skill), ids: (m.ids || []).map(String) });
     } else if (m.action === 'compareAdvance') {
       await this.client.request('mods.compare.advance', { experiment_id:String(m.experimentId) });
     } else if (m.action === 'compareCancel') {

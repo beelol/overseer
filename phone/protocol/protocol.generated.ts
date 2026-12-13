@@ -408,6 +408,7 @@ export interface ModFilters {
   harnesses: Array<string>;
   accounts: Array<string>;
   models: Array<string>;
+  skills?: Array<string> | null;
 }
 
 export interface ModBindingInput {
@@ -2458,6 +2459,59 @@ export interface Methods {
     support: unknown;
     updates: Array<unknown>;
   } };
+  /** List the skills an agent on one tool, account and repository finds, one row per skill. The Mac only: Skill folders are read on the Mac. */
+  "mods.skills.list": { class: 'mac_only'; params: {
+    harness: string;
+    profile_id?: string | null;
+    repo?: string | null;
+  }; result: {
+    harness: string;
+    pieces: Array<unknown>;
+    folders: Array<unknown>;
+    versions_note: string;
+  } };
+  /** A skill's versions in serving order and the one served next. The Mac only: Skill versions are kept on the Mac. */
+  "mods.skills.versions.get": { class: 'mac_only'; params: {
+    skill: string;
+  }; result: {
+    skill: string;
+    count: number;
+    index: number;
+    next: string;
+    last_index: number;
+    versions: Array<unknown>;
+    results: string;
+    sets: Array<unknown>;
+  } };
+  /** Add a version (the text of a SKILL.md) to a skill. The Mac only: Skill versions are kept on the Mac. */
+  "mods.skills.versions.add": { class: 'mac_only'; params: {
+    skill: string;
+    text: string;
+    label?: string | null;
+  }; result: {
+    skill: string;
+    count: number;
+    index: number;
+    next: string;
+    last_index: number;
+    versions: Array<unknown>;
+    results: string;
+    sets: Array<unknown>;
+  } };
+  /** Remove added versions of a skill; its own .md stays. The Mac only: Skill versions are kept on the Mac. */
+  "mods.skills.versions.remove": { class: 'mac_only'; params: {
+    skill: string;
+    ids: Array<string>;
+  }; result: {
+    skill: string;
+    count: number;
+    index: number;
+    next: string;
+    last_index: number;
+    versions: Array<unknown>;
+    results: string;
+    sets: Array<unknown>;
+  } };
   /** List local Compare Mods experiments. */
   "mods.compare.list": { class: 'read'; params: Record<string, never>; result: {
     experiments: Array<unknown>;
@@ -2929,6 +2983,10 @@ export const METHOD_CLASS = {
   "run.limit_action": 'control',
   "run.mode": 'mac_only',
   "mods.list": 'read',
+  "mods.skills.list": 'mac_only',
+  "mods.skills.versions.get": 'mac_only',
+  "mods.skills.versions.add": 'mac_only',
+  "mods.skills.versions.remove": 'mac_only',
   "mods.compare.list": 'read',
   "mods.compare.get": 'read',
   "mods.compare.create": 'mac_only',

@@ -132,13 +132,15 @@ LOGINS AND PAID TURNS
   OpenCode are off, the desktop logins point at an empty folder, Ollama at a closed port, and
   Continuity's network probes are off. --owner-logins (per instance, shown by status) uses the
   real harnesses with the owner's logins from the folders it is given, and only those: set
-  CLAUDE_CONFIG_DIR and/or CODEX_HOME. A harness without a folder is off, and the Mac's default
-  login (~/.claude, ~/.codex) is used only when named (CLAUDE_CONFIG_DIR=~/.claude launches Claude
-  with no CLAUDE_CONFIG_DIR, as production does). Paid turns then follow AGENTS.md (ChatGPT:
+  CLAUDE_CONFIG_DIR and/or CODEX_HOME. A harness without a folder is off (OpenCode and
+  Antigravity always are), and the Mac's default login (~/.claude, ~/.codex, agy's) is used only
+  when named (CLAUDE_CONFIG_DIR=~/.claude launches Claude with no CLAUDE_CONFIG_DIR, as production
+  does). Paid turns then follow AGENTS.md (ChatGPT:
   gpt-6-luna at low effort; Claude: haiku, light use). Nothing here signs in or out.
   --vault gives the instance its own account vault instead, like production's but separate from
   it and from every other instance: real harnesses, empty default logins inside the instance
-  (Claude, Codex, and OpenCode's config, data and auth under logins/opencode), and accounts
+  (Claude, Codex, OpenCode's config, data and auth under logins/opencode, and Antigravity's home
+  with its own keychain under logins/antigravity), and accounts
   added in the app stored in the instance's data. A restart keeps the vault; clean removes it.
 
 RULES
@@ -350,6 +352,10 @@ function daemonEnv(i, meta) {
     // OpenCode folder to give, so OpenCode stays off there rather than share production's.
     if (meta.vault && dirs.OPENCODE_HOME) env.OVERSEER_OPENCODE_HOME = dirs.OPENCODE_HOME;
     else env.OVERSEER_OPENCODE_PATH = NO_LOGIN;
+    // Antigravity's built-in account the same way: its own home in the vault (agy keeps its
+    // sign-in in that home's keychain), and off with --owner-logins, never the Mac's own agy.
+    if (meta.vault && dirs.ANTIGRAVITY_HOME) env.OVERSEER_ANTIGRAVITY_HOME = dirs.ANTIGRAVITY_HOME;
+    else env.OVERSEER_ANTIGRAVITY_PATH = NO_LOGIN;
   }
   if (meta.logins !== 'owner') {
     Object.assign(env, {
@@ -408,7 +414,7 @@ function loginDirs(old) {
 function loginsFor(o, i, old) {
   if (o['--vault'] || (!o['--owner-logins'] && old?.vault)) {
     const login_dirs = {};
-    for (const [k, dir] of [['CLAUDE_CONFIG_DIR', 'claude'], ['CODEX_HOME', 'codex'], ['OPENCODE_HOME', 'opencode']]) {
+    for (const [k, dir] of [['CLAUDE_CONFIG_DIR', 'claude'], ['CODEX_HOME', 'codex'], ['OPENCODE_HOME', 'opencode'], ['ANTIGRAVITY_HOME', 'antigravity']]) {
       login_dirs[k] = path.join(i.dir, 'logins', dir);
       fs.mkdirSync(login_dirs[k], { recursive: true, mode: 0o700 });
     }

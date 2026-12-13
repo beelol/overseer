@@ -38,3 +38,20 @@ pub fn var(name: &str) -> Result<String, std::env::VarError> {
 pub fn is_set(name: &str) -> bool {
     var_os(name).is_some()
 }
+
+/// A test crash point: SIGKILLs this process when hook `name` is set to `point`.
+#[inline(always)]
+pub fn crash_at(name: &str, point: &str) {
+    if var(name).as_deref() == Ok(point) {
+        // libc's own kill(2) and getpid(2): this file also builds alone (tests/test_hooks.rs).
+        extern "C" {
+            fn kill(pid: i32, sig: i32) -> i32;
+            fn getpid() -> i32;
+        }
+        unsafe { kill(getpid(), 9) };
+        // Delivery is asynchronous: make no further progress.
+        loop {
+            std::thread::park();
+        }
+    }
+}

@@ -145,9 +145,9 @@ pub fn start_line(prompt: &str, model: Option<&str>, mode: &str, session: Option
 
 /// The start request of an Antigravity turn: also the effort (agy's thought level) and the
 /// pictures to send with the prompt, each as its MIME type and file.
-pub fn agy_start_line(prompt: &str, model: Option<&str>, effort: Option<&str>, mode: &str, session: Option<&str>, images: &[(String, std::path::PathBuf)]) -> String {
+pub fn agy_start_line(prompt: &str, model: Option<&str>, effort: Option<&str>, mode: &str, session: Option<&str>, images: &[(String, std::path::PathBuf)], roots: &[String]) -> String {
     let images: Vec<Value> = images.iter().map(|(mime, path)| json!({"mime": mime, "path": path})).collect();
-    format!("{}\n", json!({"op": "start", "prompt": prompt, "model": model, "effort": effort, "mode": mode, "session": session, "images": images}))
+    format!("{}\n", json!({"op": "start", "prompt": prompt, "model": model, "effort": effort, "mode": mode, "session": session, "images": images, "roots": roots}))
 }
 
 /// `always`: the owner chose the request's "Allow for this session" offer.
@@ -175,11 +175,12 @@ pub fn launch_parts(gemini: &Path, prompt: &str, model: Option<&str>, mode: Opti
 
 /// The launch of an Antigravity turn: `overseerd antigravity-bridge <agy> --`, which starts
 /// `agy acp` itself in the account's environment.
-pub fn agy_launch_parts(agy: &Path, prompt: &str, model: Option<&str>, effort: Option<&str>, mode: Option<&str>, session: Option<&str>, images: &[(String, std::path::PathBuf)]) -> Result<(String, Vec<String>, String)> {
+/// `roots`: the turn's skill folders, each an extra workspace root (its `.agents/skills`).
+pub fn agy_launch_parts(agy: &Path, prompt: &str, model: Option<&str>, effort: Option<&str>, mode: Option<&str>, session: Option<&str>, images: &[(String, std::path::PathBuf)], roots: &[String]) -> Result<(String, Vec<String>, String)> {
     let mode = mode.unwrap_or(DEFAULT_MODE);
     agy_wanted_mode(mode)?;
     let exe = std::env::current_exe()?.display().to_string();
-    Ok((exe, vec!["antigravity-bridge".into(), agy.display().to_string(), "--".into()], agy_start_line(prompt, model, effort, mode, session, images)))
+    Ok((exe, vec!["antigravity-bridge".into(), agy.display().to_string(), "--".into()], agy_start_line(prompt, model, effort, mode, session, images, roots)))
 }
 
 /// The mode Overseer asks agy for: agy's own names (`agy acp` 1.5.21's session modes default,
@@ -289,6 +290,13 @@ pub fn parse(v: &Value) -> Vec<Norm> {
             }
             if status == "pending" || status == "in_progress" || status.is_empty() {
                 out.push(Norm::Tool { name: name.clone(), id: Some(id.clone()), summary: clip(&format!("{} [{}]", v["input"], if status.is_empty() { "pending" } else { &status }), 1000) });
+            }
+            // agy 1.5.25: a skill use is its completed `read_file` of the skill's SKILL.md.
+            if status == "completed" && v["kind"] == "read" {
+                let path = Path::new(v["input"]["Path"].as_str().unwrap_or_default());
+                if let (Some("SKILL.md"), Some(dir)) = (path.file_name().and_then(|n| n.to_str()), path.parent()) {
+                    out.push(Norm::SkillServed { dir: dir.display().to_string(), text: None });
+                }
             }
             let output = v["output"].as_str().map(|o| clip(o, 8192));
             out.push(Norm::ToolDetail { id, input: Some(v["input"].clone()).filter(|i| !i.is_null()), output, status: Some(status.clone()).filter(|s| !s.is_empty()), is_error: status == "failed", exit_code: None });
@@ -1095,7 +1103,12 @@ fn run_agy_turn(b: &mut Bridge, start: &Value, mode: &str, session: Option<&str>
 
     let cwd = cwd.display().to_string();
     let servers = b.channel.servers.clone();
-    let params = json!({"sessionId": session, "cwd": cwd, "mcpServers": servers});
+    let mut params = json!({"sessionId": session, "cwd": cwd, "mcpServers": servers});
+    // The turn's skill folders, as extra workspace roots where agy offers them.
+    let roots: Vec<Value> = start["roots"].as_array().cloned().unwrap_or_default();
+    if !roots.is_empty() && info["agentCapabilities"]["sessionCapabilities"]["additionalDirectories"].is_object() {
+        params["additionalDirectories"] = json!(roots);
+    }
     let opened = match session {
         Some(id) => {
             let method = if info["agentCapabilities"]["sessionCapabilities"]["resume"].is_object() { "session/resume" } else { "session/load" };
@@ -1104,7 +1117,7 @@ fn run_agy_turn(b: &mut Bridge, start: &Value, mode: &str, session: Option<&str>
             b.turn.replaying = false;
             opened.map(|r| (id.to_string(), r))
         }
-        None => settle(b, "session/new", json!({"cwd": cwd, "mcpServers": servers}), "Antigravity could not start a conversation")?
+        None => settle(b, "session/new", { let mut p = params.clone(); p.as_object_mut().unwrap().remove("sessionId"); p }, "Antigravity could not start a conversation")?
             .map(|r| (text(&r["sessionId"]), r)),
     };
     let Some((session_id, opened)) = opened else { return Ok(()) };
@@ -1263,6 +1276,21 @@ mod tests {
         assert!(norms.contains(&Norm::FileChange { paths: vec!["/w/a.txt".into()], kind: "edit".into(), confidence: "tool-input" }));
         assert!(norms.iter().any(|n| matches!(n, Norm::Context(v) if v["window"] == 1048576)));
         assert!(norms.contains(&Norm::Text { role: "assistant".into(), text: "done".into() }));
+    }
+
+    /// agy 1.5.25, recorded (`fixtures/antigravity-skill-read`): the skill served as an extra
+    /// workspace root, read with `read_file`, is one use of that folder.
+    #[test]
+    fn a_recorded_agy_skill_read_is_a_skill_use() {
+        let mut t = Turn { flavor: Flavor::Antigravity, cwd: "/probe/work".into(), ..Default::default() };
+        let mut lines: Vec<Value> = include_str!("../../fixtures/antigravity-skill-read/updates.jsonl").lines()
+            .flat_map(|l| t.update(&serde_json::from_str(l).unwrap())).collect();
+        lines.extend(t.flush());
+        let used: Vec<Norm> = lines.iter().flat_map(parse).filter(|n| matches!(n, Norm::SkillServed { .. })).collect();
+        assert_eq!(used, [Norm::SkillServed { dir: "/probe/served-root/.agents/skills/live-check".into(), text: None }]);
+        assert!(lines.iter().any(|l| l["b"] == "text" && l["text"] == "LIVE-CHECK DELTA"));
+        let start: Value = serde_json::from_str(agy_start_line("go", None, None, "auto", None, &[], &["/r".into()]).trim()).unwrap();
+        assert_eq!(start["roots"], json!(["/r"]));
     }
 
     #[test]

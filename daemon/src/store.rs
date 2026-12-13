@@ -380,6 +380,9 @@ impl Store {
               proposal_id TEXT PRIMARY KEY REFERENCES overseer_proposals(id), result TEXT NOT NULL, created_ms INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS turn_mods(turn_id TEXT PRIMARY KEY REFERENCES turns(id), run_id TEXT NOT NULL, content TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS mod_experiments(id TEXT PRIMARY KEY, content TEXT NOT NULL);
+            -- Each agent turn's hold on its skill version (`mods/versions.rs`), until the turn ends.
+            CREATE TABLE IF NOT EXISTS skill_version_holds(run_id TEXT NOT NULL, skill TEXT NOT NULL, turn_id TEXT NOT NULL,
+              file TEXT NOT NULL, dir TEXT NOT NULL, digest TEXT NOT NULL, used TEXT, PRIMARY KEY(run_id, skill));
             INSERT OR IGNORE INTO meta(key,value) VALUES('mods_revision','0');
             CREATE TABLE IF NOT EXISTS workspaces(
               id TEXT PRIMARY KEY, path TEXT NOT NULL, repo_root TEXT NOT NULL, common_dir TEXT NOT NULL,

@@ -178,6 +178,12 @@ pub fn system_home_override() -> Option<std::ffi::OsString> {
         .or_else(|| crate::test_hooks::var_os("OVERSEER_TEST_SYSTEM_HOME"))
 }
 
+/// The built-in Antigravity account's home in a dev daemon: the folder it was given
+/// (`OVERSEER_ANTIGRAVITY_HOME`). None means this Mac's own agy sign-in, as production uses.
+pub fn system_antigravity_home() -> Option<PathBuf> {
+    std::env::var_os("OVERSEER_ANTIGRAVITY_HOME").filter(|dir| !dir.is_empty()).map(PathBuf::from)
+}
+
 /// The desktop OpenCode login's folders, as the environment a harness gets. Production uses the
 /// Mac's own (the daemon's HOME and XDG folders: nothing is set). A dev or test daemon never does,
 /// the way Claude's and Codex's logins work there: it uses the folder it was given
@@ -333,6 +339,36 @@ pub fn ensure_private_dir(path: &std::path::Path) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     std::fs::create_dir_all(path)?;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
+}
+
+/// Writes a file whole or not at all: `fill` writes a new temporary file beside it (tempfile),
+/// which is synced with `mode` and moved into place, then the folder is synced. With
+/// `replace` false an existing file is never overwritten.
+pub fn write_atomic(
+    path: &Path,
+    mode: u32,
+    replace: bool,
+    fill: impl FnOnce(&mut std::fs::File) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let mut file = tempfile::NamedTempFile::new_in(dir)?;
+    fill(file.as_file_mut())?;
+    file.as_file().set_permissions(std::fs::Permissions::from_mode(mode))?;
+    file.as_file().sync_all()?;
+    if replace {
+        file.persist(path)?;
+    } else {
+        file.persist_noclobber(path)?;
+    }
+    std::fs::File::open(dir)?.sync_all()?;
+    Ok(())
+}
+
+/// `write_atomic` of the whole of `bytes`, replacing the file.
+pub fn write_bytes_atomic(path: &Path, bytes: &[u8], mode: u32) -> anyhow::Result<()> {
+    use std::io::Write;
+    write_atomic(path, mode, true, |f| Ok(f.write_all(bytes)?))
 }
 
 #[cfg(test)]

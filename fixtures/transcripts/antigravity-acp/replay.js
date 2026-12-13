@@ -13,6 +13,9 @@
 // `current_mode_update` to that mode is sent before each prompt's answer, as when agy changes its
 // own mode. With AGY_REPLAY_EFFORT_CHANGE set to one of agy's thought levels, agy's recorded
 // `config_option_update` showing that level (thought-level.jsonl) is sent the same way. With
+// AGY_REPLAY_SKILL_USE set to a skill name, agy's recorded read of a served skill
+// (../../antigravity-skill-read) is sent before each prompt's answer, naming that skill's SKILL.md in
+// the session's extra workspace roots (`additionalDirectories`). With
 // AGY_REPLAY_LOG set, each process's home folder, arguments and OVERSEER_* variable names, and every
 // message it receives, are added to that file.
 'use strict';
@@ -53,6 +56,19 @@ const modeChange = process.env.AGY_REPLAY_MODE_CHANGE && recordings.flat().map(r
 const effortChange = process.env.AGY_REPLAY_EFFORT_CHANGE && read('thought-level.jsonl').map(r => r.msg)
   .find(m => m.method === 'session/update' && m.params.update.sessionUpdate === 'config_option_update'
     && m.params.update.configOptions.some(o => o.id === 'thought_level' && o.currentValue === process.env.AGY_REPLAY_EFFORT_CHANGE));
+
+/** agy 1.5.25's recorded skill read, for AGY_REPLAY_SKILL_USE: its tool_call and tool_call_update. */
+const skillUse = process.env.AGY_REPLAY_SKILL_USE;
+const skillRead = skillUse && fs.readFileSync(path.join(here, '../../antigravity-skill-read/updates.jsonl'), 'utf8')
+  .split('\n').filter(Boolean).map(JSON.parse).filter(u => u.sessionUpdate.startsWith('tool_call'));
+let roots = [];
+function sendSkillRead(sessionId) {
+  const root = roots.find(r => fs.existsSync(path.join(r, '.agents/skills', skillUse, 'SKILL.md')));
+  if (!root) return;
+  const file = path.join(root, '.agents/skills', skillUse, 'SKILL.md');
+  const recorded = '/probe/served-root/.agents/skills/live-check/SKILL.md';
+  for (const u of skillRead) send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: JSON.parse(JSON.stringify(u).split(recorded).join(file)) } });
+}
 
 const promptText = p => ((p.params && p.params.prompt) || []).filter(b => b.type === 'text').map(b => b.text).join('\n');
 function find(msg) {
@@ -109,11 +125,13 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
   log(msg);
   if (!msg.method && replies.has(msg.id)) { const go = replies.get(msg.id); replies.delete(msg.id); go(); return; }
   if (msg.method === 'session/cancel' || msg.id === undefined) return;
+  if (msg.method === 'session/new' || msg.method === 'session/resume' || msg.method === 'session/load') roots = (msg.params && msg.params.additionalDirectories) || [];
   // Each request is answered in turn, as agy does on one connection.
   busy = busy.then(async () => {
     const exchange = find(msg);
     if (!exchange) { send({ jsonrpc: '2.0', id: msg.id, error: { code: -32602, message: `the recordings hold no answer to ${msg.method}` } }); return; }
     if (modeChange && msg.method === 'session/prompt') send({ ...modeChange, params: { ...modeChange.params, sessionId: msg.params.sessionId } });
+    if (skillRead && msg.method === 'session/prompt') sendSkillRead(msg.params.sessionId);
     if (effortChange && msg.method === 'session/prompt') send({ ...effortChange, params: { ...effortChange.params, sessionId: msg.params.sessionId } });
     await play(exchange, msg.id);
   });

@@ -39,6 +39,11 @@ impl AccountHome {
         Self { dir: profile.join("antigravity"), real: real.to_path_buf() }
     }
 
+    /// agy's home at `dir` itself: a dev daemon's own login for the built-in account.
+    pub fn at(dir: &Path, real: &Path) -> Self {
+        Self { dir: dir.to_path_buf(), real: real.to_path_buf() }
+    }
+
     /// The account folder a launch environment names (`env`), if it is an added account's.
     pub fn of_env(env: &BTreeMap<String, String>, real: &str) -> Option<Self> {
         let shell = Path::new(env.get("ZDOTDIR")?);
