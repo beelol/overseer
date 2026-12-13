@@ -1,8 +1,8 @@
-# As the owner, I see what an agent wants to do, and allow or decline it.
+# As the owner, I see what an agent wants to do, and allow or deny it.
 
 **Steps:**
 1. An agent in Ask first asks to run a command or write a file. Open its chat.
-2. Press Allow once, Allow for this session or Decline, or type a reply.
+2. Press Allow once, Allow for this session or Deny, or type a reply.
 3. Or press Shift+Tab to move the agent to Accept edits, or answer from its tile in the grid.
 
 **Expected:**
