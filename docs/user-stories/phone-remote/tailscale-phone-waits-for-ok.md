@@ -2,7 +2,7 @@
 
 **Steps:**
 1. The phone tries to connect over Tailscale.
-2. On the Mac, open Phone Access and choose "Allow 100.64.0.2". Then pair as usual.
+2. On the Mac, open Phone Access and choose Allow this address for the phone's address (for example 100.64.0.2). Then pair as usual.
 
 **Expected:**
 - Before I allow it, the phone is refused and the Mac shows one request with an Allow button.
