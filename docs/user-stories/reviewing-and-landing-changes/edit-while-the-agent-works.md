@@ -4,6 +4,7 @@
 1. In Diffs, type into a changed line and click Save your edits (or ⌘S).
 2. In Code, use Manual Edit (⌥⌘E), type and press ⌘S.
 3. Leave an edit unsaved while the agent writes the same line, then reload.
+
 **Expected:**
 - Saving writes my text to that agent's worktree only.
 - When the agent writes the same line, both versions are kept and my draft is not overwritten.

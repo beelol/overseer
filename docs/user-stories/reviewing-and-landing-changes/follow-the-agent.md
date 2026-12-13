@@ -2,6 +2,7 @@
 
 **Steps:**
 1. Open a working agent and click Code, with Follow on.
+
 **Expected:**
 - Code opens each edited file in order, with the changed lines in view, and ends on the last edit.
 - Follow follows only the agent I opened.

@@ -3,6 +3,7 @@
 **Steps:**
 1. Open an agent and click Diffs.
 2. Click Latest run, Entire worktree, then Since task start.
+
 **Expected:**
 - Diffs opens on "Since task start" and lists every changed file, including ones the agent committed and new untracked files.
 - Latest run shows only the last turn's files. Entire worktree shows the agent's branch against where it started.

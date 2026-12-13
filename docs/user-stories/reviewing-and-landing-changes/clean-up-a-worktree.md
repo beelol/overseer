@@ -2,6 +2,7 @@
 
 **Steps:**
 1. After merging, click Clean up in the agent's chat, or choose Clean Up Worktree….
+
 **Expected:**
 - A worktree with a running agent can't be removed.
 - Uncommitted work is removed only after I confirm.

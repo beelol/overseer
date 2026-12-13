@@ -2,6 +2,7 @@
 
 **Steps:**
 1. Merge an agent whose change conflicts with main, and confirm. Click Cancel merge.
+
 **Expected:**
 - The chat says "Merge stopped: conflicts in a.txt" with Finish merge and Cancel merge. Main is untouched.
 - Cancel puts the worktree back exactly as it was.

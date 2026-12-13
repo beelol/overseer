@@ -2,6 +2,7 @@
 
 **Steps:**
 1. Turn on Hide accepted. Click Reject on one change, Accept on another, and Accept file or Reject file on a file.
+
 **Expected:**
 - Reject puts back only that change on disk. Other changes stay.
 - Accept writes nothing. It hides the change and lowers "N left to review".

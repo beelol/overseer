@@ -3,6 +3,7 @@
 **Steps:**
 1. Click Merge into main in the agent's chat or in Diffs.
 2. Read the files, edit the message, choose Squash, Merge commit or Rebase, and confirm.
+
 **Expected:**
 - One confirmation lists the files that will land, shows untracked files apart, says Git hooks will run, and proposes a message from the agent's own summary.
 - Squash lands one commit with my message. The pre-commit hook runs.
