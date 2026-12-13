@@ -106,7 +106,7 @@ const SLASH_NOTE = 'Codex runs its / commands only in its own terminal. This mes
 
     // "/": Codex runs its commands only in its own terminal; the message reaches Codex as typed.
     await focusBox(cxView); await cdp.type('/'); await delay(300);
-    const slash = await cxView.eval(`(() => { const p = document.getElementById('slash-menu'); return { open: !!p && !p.hidden, items: p ? p.querySelectorAll('.slash-item').length : 0, note: p?.querySelector('.slash-note')?.textContent || '' }; })()`);
+    const slash = await cxView.eval(`(() => { const p = document.getElementById('agent-chat-slash-menu'); return { open: !!p && !p.hidden, items: p ? p.querySelectorAll('.slash-item').length : 0, note: p?.querySelector('.slash-note')?.textContent || '' }; })()`);
     await s.screenshot('codex-slash-note');
     check('"/" in a Codex agent\'s reply box says Codex runs its / commands only in its own terminal, with no commands offered', slash.open && slash.items === 0 && slash.note === SLASH_NOTE, slash);
     const before = codexInputs().length;
