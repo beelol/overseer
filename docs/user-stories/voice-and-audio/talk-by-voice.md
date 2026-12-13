@@ -6,7 +6,7 @@
 
 **Expected:**
 - Each request becomes a card with my words and the exact text the agent got.
-- An agent starts, Follow shows it, the redirect waits for the end of its turn, and Stop interrupts it.
+- An agent starts, Follow shows it, the redirect stops its turn and sends my words as its next turn, and Stop interrupts it.
 - A permission answered by voice can be cancelled for a moment.
 
-**Covered by:** Covered. `test/ui/scenario-zero-friction.js`; `test/ui/scenario-voice.js`; `test/ui/scenario-one-view.js`; `daemon/tests/voice.rs`.
+**Covered by:** Partly — the test queues the message until the turn ends instead of stopping the turn (AC-188). `test/ui/scenario-zero-friction.js`; `test/ui/scenario-voice.js`; `test/ui/scenario-one-view.js`; `daemon/tests/voice.rs`.
