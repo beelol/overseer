@@ -6,7 +6,7 @@
 3. Use Send queued, Remove on one message, or Clear.
 
 **Expected:**
-- Esc stops the agent and keeps what I typed. With nothing running, Esc does nothing.
+- Esc stops the agent and keeps what I typed. With nothing running, Esc does nothing. (Undecided: current behaviour)
 - After Stop, nothing queued is sent. The chat shows "Queue paused" with both messages in order.
 - Send queued sends them in order. Remove takes out one. Clear sends nothing.
 

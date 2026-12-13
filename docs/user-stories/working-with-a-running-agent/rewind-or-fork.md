@@ -5,8 +5,8 @@
 2. Or choose Fork from here.
 
 **Expected:**
-- The confirmation lists every file that goes back.
-- After Rewind the files are as they were before that message, the message is back in the reply box, and the chat says how many files were put back.
-- Fork makes "<title> (fork)" in its own worktree. The original is untouched.
+- The confirmation lists every file that goes back. (Undecided: current behaviour)
+- After Rewind the files are as they were before that message, the message is back in the reply box, and the chat says how many files were put back. (Undecided: current behaviour)
+- Fork makes "<title> (fork)" in its own worktree. The original is untouched. (Undecided: current behaviour)
 
 **Covered by:** Covered. `test/ui/scenario-rewind-fork.js`; `daemon/tests/rewind_fork.rs`. Checked with Claude Code only.
