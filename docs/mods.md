@@ -13,15 +13,15 @@ In VS Code, open the Command Palette and choose **Overseer: Mods**. The same lib
 
 ## Your own harness settings
 
-Three built-in mods stand for the settings you already have: **Claude Code: your settings**, **Codex: your settings** and **OpenCode: your settings**. Each one points at your existing files and the harness reads them where they are. Overseer never copies, changes or writes them. Their cards in the Mods list name the account's folder (a desktop-linked account's own folder, or the folder of an account Overseer signed in) and the exact files, with Open for each.
+Three built-in mods stand for the settings you already have: **Claude Code settings**, **Codex settings** and **OpenCode settings**. Each one points at your existing files and the harness reads them where they are. Overseer never copies, changes or writes them. Their cards in the Mods list name the account's folder (a desktop-linked account's own folder, or the folder of an account Overseer signed in) and the exact files, with Open for each.
 
 They start **on for all agents** and **off for Overseer's own session**. Turn them on or off like any mod: all agents, a repository, watchers, one agent or Overseer's session. Other mods never turn them off. The agent's head and the Applied view list them, so you can see whether your global `CLAUDE.md` reached an agent.
 
 | Built-in | Off means |
 | --- | --- |
-| Claude Code: your settings | `--setting-sources project,local`. An explicit `--setting-sources` launch argument still wins. |
-| Codex: your settings | Codex runs on its app server, which has no switch that skips your settings (`codex app-server` loads the user layer unconditionally). So off starts the agent's server on a Codex home in Overseer's data that holds only links to the account's `auth.json` and `sessions/`: your `config.toml`, `AGENTS.md`, `$CODEX_HOME/skills` and Codex's plugins (`-c features.plugins=false`, so Codex never syncs its plugin repository into that empty home) stay out, and the login and past threads are the account's own. `~/.agents/skills` still loads, since Codex reads it from your home folder. |
-| OpenCode: your settings | Not applied: OpenCode has no switch that skips your global configuration without changing `HOME`. The card and the Applied view say so. |
+| Claude Code settings | `--setting-sources project,local`. An explicit `--setting-sources` launch argument still wins. |
+| Codex settings | Codex runs on its app server, which has no switch that skips your settings (`codex app-server` loads the user layer unconditionally). So off starts the agent's server on a Codex home in Overseer's data that holds only links to the account's `auth.json` and `sessions/`: your `config.toml`, `AGENTS.md`, `$CODEX_HOME/skills` and Codex's plugins (`-c features.plugins=false`, so Codex never syncs its plugin repository into that empty home) stay out, and the login and past threads are the account's own. `~/.agents/skills` still loads, since Codex reads it from your home folder. |
+| OpenCode settings | Not applied: OpenCode has no switch that skips your global configuration without changing `HOME`. The card and the Applied view say so. |
 
 The tstack skills are **babysit-pr, council, file-pr, full-send, full-stop, leaving-pr-comments, modernize, sol-loop and takeover**. Their presence does not imply that every harness supports every delegation or review route. The library reports the actual supported route and required permissions.
 

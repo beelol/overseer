@@ -65,7 +65,7 @@ under `overseer.continuity.*`. The chat still uses the owner's verb for the mome
 | Memory | Read the machine's real memory and decide from it, on every machine, not tuned to the owner's. Cross-platform where practical; on macOS the Rust daemon asks the kernel directly. |
 | Models | Start with the Qwen coder family. |
 | Retry | Keep retrying for **36 hours** at most. |
-| Failover order | At a usage limit: the same agent's other accounts, then Codex, then Claude Code, then Antigravity, then local, never back up by itself (the owner, 2026-12-12; AC-315). For an outage, the offer follows OpenAI, then Anthropic, then other providers with accounts, then local (AC-84). |
+| Failover order | At a usage limit: the same agent's other accounts, then Codex, then Claude Code, then Antigravity, then local, never back up by itself (the owner, 2026-12-12; AC-315). When the network drops, Overseer moves the task to the local model by itself; for one provider's outage, the offer follows OpenAI, then Anthropic, then other providers with accounts, then local (AC-84). |
 | Prefetch | Kept as a feature, **on by default** (the owner changed this; it was *off until asked*). It acts only once model downloads are allowed, which stay opt-in, and then keeps a fitting local model downloaded. The one-time offer is made only to an owner who turned prefetch off. |
 | Downloads and Ollama install | Opt-in settings, off by default, offered in the first-use notice. |
 | Permission modes | Carried over on every handoff, never loosened. The OpenCode adapter gains Plan only, Accept edits, Auto and Ask first; until Ask first is verified, such a run waits and offers the move instead. |

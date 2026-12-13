@@ -675,14 +675,14 @@ This supersedes the answer "global `~/.claude` and `~/.codex` rules: ignored by 
 
 | Built-in mod | Harness | Your files it brings in | Off means |
 | --- | --- | --- | --- |
-| **Claude Code: your settings** | Claude Code | The account's `CLAUDE_CONFIG_DIR` (default `~/.claude`): `CLAUDE.md`, `settings.json` (hooks, enabled plugins), `skills/`, `agents/`, `output-styles/`, plus `~/.claude.json` MCP servers | `--setting-sources project,local` |
-| **Codex: your settings** | Codex | `$CODEX_HOME` (default `~/.codex`): `AGENTS.md` / `AGENTS.override.md`, `config.toml` (MCP, hooks, plugins, `developer_instructions`), plus `~/.agents/skills` | a Codex home with links to only `auth.json` and `sessions/` (the app server has no ignore-user-config switch); `~/.agents/skills` still loads |
-| **OpenCode: your settings** | OpenCode | `~/.config/opencode/` (`opencode.json`, `AGENTS.md`, agents, commands, plugins, skills) | An empty run `OPENCODE_CONFIG_DIR` (spike) |
+| **Claude Code settings** | Claude Code | The account's `CLAUDE_CONFIG_DIR` (default `~/.claude`): `CLAUDE.md`, `settings.json` (hooks, enabled plugins), `skills/`, `agents/`, `output-styles/`, plus `~/.claude.json` MCP servers | `--setting-sources project,local` |
+| **Codex settings** | Codex | `$CODEX_HOME` (default `~/.codex`): `AGENTS.md` / `AGENTS.override.md`, `config.toml` (MCP, hooks, plugins, `developer_instructions`), plus `~/.agents/skills` | a Codex home with links to only `auth.json` and `sessions/` (the app server has no ignore-user-config switch); `~/.agents/skills` still loads |
+| **OpenCode settings** | OpenCode | `~/.config/opencode/` (`opencode.json`, `AGENTS.md`, agents, commands, plugins, skills) | An empty run `OPENCODE_CONFIG_DIR` (spike) |
 
 - **Default: on for all agents, off for Overseer's own session.** An agent then behaves exactly as the plain CLI would on this account, which is the bar Overseer has to beat. This is a proposal; the owner can flip it.
 - **Scopes as for any mod.** Each mod is harness-specific by nature. The owner's "claude / codex / all" choice is enabling one, the other, or both, at any scope: all agents, a repository, a group, one agent, or Overseer's session.
 - **No hidden isolation.** Other mods never turn these off by themselves. A mod that truly conflicts with your settings, such as two output styles, is shown as a slot conflict before launch, under the precedence rules above.
-- **Shown where it applies.** The Applied view and the agent's head list "Claude Code: your settings", like any other mod, so you always know whether your global `CLAUDE.md` reached the agent.
+- **Shown where it applies.** The Applied view and the agent's head list "Claude Code settings", like any other mod, so you always know whether your global `CLAUDE.md` reached the agent.
 - **Accounts.** A desktop-linked account's folder is the desktop app's own, and the mod reads it in place. An account Overseer signed in has its own `CLAUDE_CONFIG_DIR`, and the mod brings in that folder's files. The card names which folder.
 
 **Build order:**
