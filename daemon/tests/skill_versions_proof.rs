@@ -644,83 +644,6 @@ fn a_long_run_with_versions_added_and_removed_matches_the_rotation() {
     assert_eq!(holds(&d), 0);
 }
 
-fn fixture_rotation(harness: &str) {
-    let t = tmp();
-    let capture = t.path().join("capture.jsonl");
-    let (key, fixture) = match harness {
-        "codex-app" => (
-            "OVERSEER_CODEX_PATH",
-            "fixtures/fake-harness/codex-skills-fixture.mjs",
-        ),
-        _ => (
-            "OVERSEER_OPENCODE_PATH",
-            "fixtures/fake-harness/opencode-skills-fixture.mjs",
-        ),
-    };
-    let fixture = repo_root().join(fixture);
-    let mut d = Daemon::start(&[
-        ("OVERSEER_TEST_AUTO_DISABLED", "1"),
-        (key, fixture.to_str().unwrap()),
-        ("MOD_SKILL_CAPTURE", capture.to_str().unwrap()),
-        ("MOD_SKILL_USE", SKILL),
-        // Codex's catalog with names as listed from a process root (no plugin prefix).
-        ("MOD_SKILL_MODE", "bare"),
-        (
-            "OPENCODE_CONFIG_CONTENT",
-            r#"{"skills":{"paths":[],"urls":[]}}"#,
-        ),
-        (
-            "OVERSEER_HARNESS_ENV_PASSTHROUGH",
-            "MOD_SKILL_CAPTURE,MOD_SKILL_USE,MOD_SKILL_MODE,OPENCODE_CONFIG_CONTENT",
-        ),
-    ]);
-    install_skill_mod(&d, &t.path().join("mod"));
-    add_versions(&d, &BODIES[1..3]);
-    let r = repo(&t.path().join("repo"));
-    for n in 0..7 {
-        if n == 3 {
-            d.kill9();
-            restart(&mut d, None);
-        }
-        if n == 5 {
-            d.shutdown();
-            restart(&mut d, None);
-        }
-        let run = agent(&d, &r, harness, &format!("f{n}"));
-        let state = ended(&d, &run);
-        assert_eq!(state["status"], "completed", "{state}");
-    }
-    // What the tool itself read, from its own capture, and what Overseer recorded, agree.
-    let read: Vec<String> = std::fs::read_to_string(&capture)
-        .unwrap()
-        .lines()
-        .filter_map(|l| {
-            serde_json::from_str::<Value>(l).ok()?["text"]
-                .as_str()
-                .map(String::from)
-        })
-        .map(|text| text.rsplit("\n---\n").next().unwrap().trim().to_string())
-        .collect();
-    let want = rotation(0, 3, 7);
-    assert_eq!(read, want, "{harness}: the tool read each version in turn");
-    assert_eq!(
-        served(&d),
-        want,
-        "{harness}: and every use is recorded as that version"
-    );
-    assert_eq!(holds(&d), 0);
-}
-
-#[test]
-fn codex_alternates_through_its_fixture_across_restarts() {
-    fixture_rotation("codex-app");
-}
-
-#[test]
-fn opencode_alternates_through_its_fixture_across_restarts() {
-    fixture_rotation("opencode");
-}
-
 #[test]
 #[ignore = "requires the installed Codex app server; loopback Responses mock, no account, no paid turn"]
 fn installed_codex_alternates_against_a_loopback_mock() {
@@ -909,9 +832,13 @@ fn mixed_rotation(tools: &[&str], uses: usize) {
     add_versions(&d, &BODIES[1..3]);
     let r = repo(&t.path().join("repo"));
     for n in 0..uses {
+        // A SIGKILL and a clean stop partway through: the rotation goes on where it was.
         if n == 7 {
-            // A SIGKILL partway through: the rotation goes on where it was.
             d.kill9();
+            restart(&mut d, None);
+        }
+        if n == 10 {
+            d.shutdown();
             restart(&mut d, None);
         }
         let run = agent(&d, &r, tools[n % tools.len()], &format!("m{n}"));
@@ -939,6 +866,20 @@ fn mixed_rotation(tools: &[&str], uses: usize) {
         rotation(0, 3, uses),
         "one rotation per skill, whatever the tool"
     );
+    // What the Codex and OpenCode fixtures read, from their own capture, is what Overseer recorded.
+    let read: Vec<String> = std::fs::read_to_string(&capture)
+        .unwrap()
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok()?["text"].as_str().map(String::from))
+        .map(|text| text.rsplit("\n---\n").next().unwrap().trim().to_string())
+        .collect();
+    let recorded: Vec<String> = served(&d)
+        .into_iter()
+        .zip(&by)
+        .filter(|(_, tool)| tool.starts_with("codex") || tool.starts_with("opencode"))
+        .map(|(body, _)| body)
+        .collect();
+    assert_eq!(read, recorded, "each tool read the version Overseer recorded");
     assert_eq!(holds(&d), 0);
 }
 

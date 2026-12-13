@@ -226,41 +226,25 @@ fn complete(files: &[(String, Value)]) -> bool {
     count == Some(files.len() as u64)
 }
 
-/// Unfinished sets made under the current versions, oldest first, with the indices they hold. A
-/// set started before a later set under another count, or holding a removed version, stays as is.
-fn open_sets<'a>(record: &Record, sets: &'a [Set]) -> Vec<(&'a Set, Vec<usize>)> {
-    let count = Some(record.count as u64);
-    let current = |f: &(String, Value)| {
-        let index = f.1["index"].as_u64().map(|i| i as usize);
-        let version = index.and_then(|i| record.versions.get(i));
-        f.1["count"].as_u64() == count && version.is_some_and(|v| f.1["file"] == v.file.as_str())
-    };
-    let since = sets
-        .iter()
-        .rposition(|s| s.2.first().is_some_and(|f| f.1["count"].as_u64() != count))
-        .map_or(0, |i| i + 1);
-    sets[since..]
-        .iter()
-        .filter(|s| !s.2.is_empty() && s.2.len() < record.count && s.2.iter().all(current))
-        .map(|s| {
-            let held =
-                s.2.iter()
-                    .filter_map(|f| f.1["index"].as_u64())
-                    .map(|i| i as usize);
-            (s, held.collect())
-        })
-        .collect()
+/// The set the next use goes in: the latest, while it has fewer than `count` uses made under this
+/// count. Every `count` uses form one set.
+fn open_set<'a>(record: &Record, sets: &'a [Set]) -> Option<&'a Set> {
+    let count = record.count as u64;
+    sets.last().filter(|s| {
+        s.2.len() < record.count && s.2.iter().all(|f| f.1["count"].as_u64() == Some(count))
+    })
 }
 
-/// The version the next agent turn gets: the next in order, passing over any the oldest
-/// unfinished set already has or another running turn holds; when all are taken, the next.
+/// The version the next agent turn gets: the next in order, passing over any the open set already
+/// has or another running turn holds; when all are taken, the next.
 fn choose(store: &Store, data: &Path, skill: &str, record: &Record, run: &str) -> Result<usize> {
     let sets = sets(data, skill);
-    let mut taken = open_sets(record, &sets)
-        .into_iter()
-        .next()
-        .map(|s| s.1)
-        .unwrap_or_default();
+    let in_set = open_set(record, &sets).map_or(vec![], |s| s.2.clone());
+    let mut taken: Vec<usize> = in_set
+        .iter()
+        .filter_map(|f| f.1["index"].as_u64())
+        .map(|i| i as usize)
+        .collect();
     for hold in holds(store)? {
         if hold.skill == skill && hold.run != run && hold.used.is_none() {
             taken.extend(record.position(&hold.file));
@@ -351,20 +335,12 @@ pub fn record_use(
         .as_deref()
         .is_none_or(|text| digest(text) == hold.digest);
     let index = record.position(&hold.file).filter(|_| matches);
-    // The oldest unfinished set without this version, otherwise a new one.
-    let open = open_sets(&record, &sets);
-    let (set, set_dir, held) = match open
-        .iter()
-        .find(|s| index.is_some_and(|i| !s.1.contains(&i)))
-    {
-        Some((s, _)) => (s.0, s.1.clone(), s.2.len()),
+    let (set, set_dir, held) = match open_set(&record, &sets) {
+        Some(open) => (open.0, open.1.clone(), open.2.len()),
         None => {
             let n = sets.last().map_or(1, |s| s.0 + 1);
-            (
-                n,
-                sets_dir(data, &hold.skill).join(format!("set-{n:02}")),
-                0,
-            )
+            let dir = sets_dir(data, &hold.skill).join(format!("set-{n:02}"));
+            (n, dir, 0)
         }
     };
     std::fs::create_dir_all(&set_dir)?;
