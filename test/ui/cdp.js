@@ -47,7 +47,8 @@ class Cdp {
     }
     const data = this.dragData;
     if (data) {
-      for (const type of ['dragEnter', 'dragOver', 'drop']) { await this.call('Input.dispatchDragEvent', { type, x: to.x, y: to.y, data }, this.workbench); await delay(120); }
+      // Hover like a real drag: Chromium sends `dragover` only once the target under the pointer stays the same.
+      for (const type of ['dragEnter', 'dragOver', 'dragOver', 'dragOver', 'drop']) { await this.call('Input.dispatchDragEvent', { type, x: to.x, y: to.y, data }, this.workbench); await delay(120); }
     }
     await this.call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: to.x, y: to.y, button: 'left', clickCount: 1 }, this.workbench);
     await this.call('Input.setInterceptDrags', { enabled: false }, this.workbench);
