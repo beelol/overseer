@@ -73,10 +73,12 @@ use, and to see on every task which account it started on.
   OpenCode (for example Fireworks) are out of scope for now.
 - **Your own choices:** "Continue on another account" and your Yes to an Overseer proposal count as
   your choice.
-- **A usage limit stays on the same agent**: with Continuity on, Overseer sends
-  the task's next turn to another account of the same agent (provider and harness) inside the
-  allowed set; never to another agent. With none available, or Continuity off, the limit card shows and
-  the task waits. A task changes agent only when it starts, through Auto routing.
+- **A usage limit tries the same agent first, then moves down the order**: with Continuity on,
+  Overseer sends the task's next turn to another available account of the same agent inside the
+  allowed set. When every allowed account of that agent is exhausted, it continues on the next agent
+  in the order Codex, Claude Code, Antigravity, then local models, as a handoff in the same task and
+  workspace. It never moves back up the order by itself. With nothing left, or Continuity off, the
+  limit card shows and the task waits.
 - **A sign-out mid-task moves the same way**: when Codex's app server
   or Claude Code reports in its typed fields that the task's account is signed out, Overseer sends
   the turn to the next signed-in account of the same agent inside the allowed set, with the same
