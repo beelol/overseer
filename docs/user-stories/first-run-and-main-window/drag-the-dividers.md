@@ -7,7 +7,7 @@
 
 **Expected:**
 - The widths follow the drag and keep their proportions through a resize, a pop-out and a relaunch.
-- Overseer chat never gets narrower than 280 px and the Agent view never narrower than 360 px. (Undecided: current behaviour)
+- Overseer chat never gets narrower than 280 px and the Agent view never narrower than 360 px.
 - Reset brings back the default widths.
 
 **Covered by:** Covered. `test/ui/scenario-standalone-resize-slots.js` (real mouse drags); `test/ui/scenario-layout-persist.js` (widths survive a resize, a daemon reconnect and a theme change).

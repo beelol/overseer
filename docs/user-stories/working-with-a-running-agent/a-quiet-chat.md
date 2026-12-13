@@ -6,6 +6,6 @@
 **Expected:**
 - A stopped turn reads "Stopped", with no empty error card.
 - A failed turn shows its reason once.
-- A compaction shows one "Conversation compacted" card with only what the tool reported. (Undecided: current behaviour)
+- A compaction shows one "Conversation compacted" card with only what the tool reported.
 
 **Covered by:** Covered. `test/ui/scenario-endings.js`; `test/ui/scenario-standalone-compaction-notice.js` (Claude Code and Codex).

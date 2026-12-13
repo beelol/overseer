@@ -1,7 +1,7 @@
 # As the owner, I finish an agent's work from the phone.
 
 **Steps:**
-1. Open a finished agent → More → Merge back, Pull request or Clean up. (Undecided: current behaviour)
+1. Open a finished agent → More → Merge back, Pull request or Clean up.
 
 **Expected:**
 - Merge back shows its plan first, then merges or cancels cleanly.

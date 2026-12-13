@@ -5,7 +5,7 @@
 
 **Expected:**
 - An empty grid with a Start agent button. Nothing starts by itself.
-- Start agent goes to Overseer's chat with my draft kept. (Undecided: current behaviour)
+- Start agent goes to Overseer's chat with my draft kept.
 - Archiving the last agent leaves an empty grid, and restoring it brings it back.
 
 **Covered by:** Covered. `test/ui/scenario-grid-entry.js`; `test/ui/scenario-agent-grid.js`.

@@ -1,8 +1,8 @@
 # First run and the main window
 
-10 stories: 7 Covered, 3 Partly.
+10 stories: 8 Covered, 2 Partly.
 
-- [First launch opens as Overseer](first-launch.md) — Partly
+- [First launch opens as Overseer](first-launch.md) — Covered
 - [The window keeps its three pieces, and Reset puts them back](three-pieces-and-reset.md) — Partly
 - [Files open in the File window, never in the main window](files-open-in-the-file-window.md) — Covered
 - [Nothing the editor opens gets stuck](nothing-gets-stuck.md) — Covered

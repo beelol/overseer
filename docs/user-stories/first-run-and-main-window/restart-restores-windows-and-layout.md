@@ -6,7 +6,7 @@
 
 **Expected:**
 - Each popped-out piece comes back in its own window, on the same display and at the same size, with no extra window.
-- If its agent was archived or its display is gone, the piece returns to the main window with no error. (Undecided: current behaviour)
+- If its agent was archived or its display is gone, the piece returns to the main window with no error.
 - The divider widths, the selected agent, its tab, file, scroll position, paused Follow, drafts and folded folders all come back.
 - The running agent is still running.
 

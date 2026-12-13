@@ -5,7 +5,7 @@
 2. Click Allow once or Deny on the card in Overseer's chat.
 
 **Expected:**
-- The card appears by itself, naming the agent, with Allow once, Deny and Open. (Undecided: current behaviour)
+- The card appears by itself, naming the agent, with Allow once, Deny and Open.
 - One answer lets the agent go on. Both copies of the card settle.
 - An agent that Overseer started and that runs out of usage shows one card saying no other account can take it.
 - Agents I started myself don't show up here.

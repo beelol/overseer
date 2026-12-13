@@ -5,7 +5,7 @@
 2. Ask Overseer to start an agent.
 
 **Expected:**
-- The chip appears only once there is more than one group. It reads "Any account" when every group is ticked. A group that is off can't be ticked. (Undecided: current behaviour)
+- The chip appears only once there is more than one group. It reads "Any account" when every group is ticked. A group that is off can't be ticked.
 - Overseer starts new agents only in ticked groups. Agents already running stay where they are.
 - The choice survives a restart.
 

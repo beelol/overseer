@@ -5,6 +5,6 @@
 
 **Expected:**
 - Claude Code lists its commands and skills with descriptions.
-- Codex lists none and says its "/" commands run only in its own terminal, so the message goes as written. (Undecided: current behaviour)
+- Codex lists none and says its "/" commands run only in its own terminal, so the message goes as written.
 
 **Covered by:** Covered. `test/ui/scenario-slash-menu.js` (last section); `test/ui/scenario-standalone-composer-slash-note.js`.

@@ -5,7 +5,7 @@
 2. Pick Codex in New Agent.
 
 **Expected:**
-- New Agent says "Every Codex account is in a group that is off (Work). Turn one on to start." with a link that opens Accounts. (Undecided: current behaviour)
-- With no account at all for that tool, it says "Add an account for this agent." with Add account. (Undecided: current behaviour)
+- New Agent says "Every Codex account is in a group that is off (Work). Turn one on to start." with a link that opens Accounts.
+- With no account at all for that tool, it says "Add an account for this agent." with Add account.
 
 **Covered by:** Partly — the "no account at all" message is not checked. `test/ui/scenario-standalone-account-groups-flows.js` (Codex, group off); `test/ui/scenario-standalone-account-groups-use.js` (Claude Code, group off).

@@ -25,7 +25,7 @@ Some words used in the test notes:
 
 | Area | Stories | Covered | Partly | Not covered | Needs the owner/live |
 | --- | --- | --- | --- | --- | --- |
-| [First run and the main window](first-run-and-main-window/README.md) | 10 | 7 | 3 | 0 | 0 |
+| [First run and the main window](first-run-and-main-window/README.md) | 10 | 8 | 2 | 0 | 0 |
 | [Accounts and sign-in](accounts-and-sign-in/README.md) | 9 | 9 | 0 | 0 | 0 |
 | [Account groups](account-groups/README.md) | 6 | 4 | 2 | 0 | 0 |
 | [Usage limits and Continuity](usage-limits-and-continuity/README.md) | 7 | 5 | 1 | 0 | 1 |
@@ -38,7 +38,7 @@ Some words used in the test notes:
 | [The Agent grid](agent-grid/README.md) | 6 | 5 | 1 | 0 | 0 |
 | [Reviewing and landing changes](reviewing-and-landing-changes/README.md) | 11 | 9 | 2 | 0 | 0 |
 | [Projects, worktrees and files](projects-worktrees-and-files/README.md) | 8 | 4 | 4 | 0 | 0 |
-| [Mods and skills](mods-and-skills/README.md) | 10 | 3 | 7 | 0 | 0 |
+| [Mods and skills](mods-and-skills/README.md) | 9 | 3 | 6 | 0 | 0 |
 | [Notifications and the menu bar](notifications-and-menu-bar/README.md) | 4 | 1 | 3 | 0 | 0 |
 | [Voice and audio](voice-and-audio/README.md) | 6 | 4 | 1 | 0 | 1 |
 | [Swarm](swarm/README.md) | 4 | 4 | 0 | 0 | 0 |
@@ -46,7 +46,7 @@ Some words used in the test notes:
 | [Settings and themes](settings-and-themes/README.md) | 3 | 1 | 2 | 0 | 0 |
 | [Reliability](reliability/README.md) | 4 | 1 | 3 | 0 | 0 |
 | [Updating Overseer](updating-overseer/README.md) | 2 | 1 | 1 | 0 | 0 |
-| **Total** | **159** | **94** | **59** | **0** | **6** |
+| **Total** | **158** | **95** | **57** | **0** | **6** |
 
 No story has nothing at all behind it. The gaps are stories that are checked only halfway: often the daemon does the work but nothing checks what the app shows, or the reverse.
 

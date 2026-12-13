@@ -10,7 +10,7 @@
 - [Overseer's message box stays on screen](message-box-stays-on-screen.md) — Covered
 - [Overseer's conversation survives pop-out and restart](conversation-survives-pop-out-and-restart.md) — Partly
 - [Follow Overseer's agents](follow-overseers-agents.md) — Covered
-- [Choose Overseer's account, model and effort](choose-account-model-and-effort.md) — Partly
+- [Choose Overseer's account and model](choose-account-model-and-effort.md) — Partly
 - [Overseer tells me when its agents finish](told-when-agents-finish.md) — Covered
 - [Overseer tells me what happened while I was away](what-happened-while-away.md) — Covered
 - [Overseer checks finished work and offers the next step](checks-finished-work.md) — Partly

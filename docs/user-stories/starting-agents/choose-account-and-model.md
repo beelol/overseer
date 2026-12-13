@@ -1,7 +1,7 @@
 # As the owner, I pick which account and which of its models a new agent runs on.
 
 **Steps:**
-1. Open the agent chip's Claude Code group. Under Accounts pick "Personal"; under Models pick "Opus". (Undecided: current behaviour)
+1. Open the agent chip's Claude Code group. Under Accounts pick "Personal"; under Models pick "Opus".
 2. Type a task and start it.
 
 **Expected:**

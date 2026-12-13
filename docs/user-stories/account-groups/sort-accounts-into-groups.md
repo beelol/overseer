@@ -5,7 +5,7 @@
 2. Move an account with Move to Group… or by dragging it onto a group. Rename and delete an empty group.
 
 **Expected:**
-- With only Personal, no group row and no "Use" chip show. (Undecided: current behaviour)
+- With only Personal, no group row and no "Use" chip show.
 - Groups are listed with Personal first and "Add group" last. Under each group are its tools, then "Add account".
 - An account lands in the group it was added from. A group with accounts cannot be deleted.
 - Agent labels carry their group, for example "Work · …".
