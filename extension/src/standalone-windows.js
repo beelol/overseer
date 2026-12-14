@@ -97,6 +97,7 @@ class StandaloneWindows {
     // AC-66: an Agent view slot left empty goes, so Overseer chat (and the grid) take its width.
     arrangement.closeEmptyGroups = () => this.closeEmptySlots();
     arrangement.gridSlot = () => this.slotColumn('grid');
+    arrangement.fitSlots = () => this.enqueue(() => this.fixedLayout());
     arrangement.placeGrid = options => this.enqueue(() => this.showGrid(options), { propagate: true });
     arrangement.detachedGroup = group => [...this.roles].some(role => this.panel(role)?.viewColumn === group.viewColumn) || this.toolGroup(group);
     context.subscriptions.push(this);
@@ -873,6 +874,8 @@ class StandaloneWindows {
     this.checkingWidths = true;
     try {
       const slots = this.slots();
+      // One slot has no divider: the next split is a new arrangement, not a width the owner set.
+      if (slots.length < 2) this.sized = undefined;
       if (slots.length < 2 || !this.mainActive()) { this.seenWidths = undefined; return; }
       const pieces = slots.map(slot => slot.piece || 'agentView'), key = pieces.join('|');
       const now = await this.mainLayout();

@@ -93,6 +93,13 @@ const tick = async w => { await w.checkWidths(); await w.checkWidths(); await w.
   await tick(w);
   assert.deepStrictEqual(shares(), [0.6, 0.4], JSON.stringify(sizes));
 
+  // The Agent view closes and a new one opens at an even split: not a width the owner chose.
+  slots('overseer.center'); sizes = [1900];
+  await w.checkWidths();
+  slots('overseer.review', 'overseer.center'); sizes = [950, 950];
+  await tick(w);
+  assert.deepStrictEqual(shares(), [0.6, 0.4], JSON.stringify(sizes));
+
   // While an operation runs or the app restores, nothing is read or remembered.
   const before = JSON.stringify(store.get('overseer.standalone.windows.widths'));
   sizes = [700, 1200]; w.busy = 1;
