@@ -107,6 +107,23 @@ const CHAT = ['ui.js', 'plain-words.js', 'markdown.js', 'context-meter.js', 'pro
     assert.equal(rows[0].querySelector('.muted').title, "Will be sent after this turn: this agent can't take messages mid-turn");
     assert.match(rows[1].textContent, /^Queued2\. plain queued/);
 
+    // A changing queue preserves the same focused message even if its row number changes.
+    const messages = Array.from({ length: 7 }, (_, i) => ({ id: i + 1, text: 'Direction ' + (i + 1) }));
+    const queue = () => w.document.querySelector('#queued .queued-items');
+    chat.setRun({ ...busy, queued: { paused: true, messages } });
+    queue().scrollTop = 64;
+    queue().querySelector('button[data-queue-id="5"]').focus();
+    chat.setRun({ ...busy, queued: { paused: true, messages: messages.slice(1) } });
+    assert.equal(queue().scrollTop, 64);
+    assert.equal(w.document.activeElement.dataset.queueId, '5');
+    w.document.activeElement.click();
+    assert.deepEqual(posted.pop(), { type: 'steer', how: 'cancel', id: 5 });
+    const remaining = messages.filter(message => message.id !== 5);
+    chat.setRun({ ...busy, queued: { paused: true, messages: remaining } });
+    assert.equal(w.document.activeElement, queue(), 'removing the focused row does not focus a different Remove button');
+    chat.setRun({ ...busy, run: { ...run, id: 'r-2' }, queued: { paused: true, messages: remaining } });
+    assert.equal(queue().scrollTop, 0, 'a new agent opens its own queue at the top');
+
     // Idle: Enter is a normal follow-up.
     chat.setRun({ ...busy, run: { ...run, status: 'completed' }, active: false });
     m = type('and now this');
@@ -175,7 +192,10 @@ const CHAT = ['ui.js', 'plain-words.js', 'markdown.js', 'context-meter.js', 'pro
     home.session({ ...base, run_status: 'completed' });
     assert.equal(task.placeholder, 'Tell Overseer what to do, or ask what is going on', 'and stops saying it once the answer is done');
     console.log('PASS Overseer\'s box: the words while it answers');
-  } finally { w.close(); }
+  } finally {
+    // Let the pending visibility observer read the document before JSDOM tears it down.
+    setImmediate(() => w.close());
+  }
 }
 {
   // The composer posts how: Enter steers, Ctrl+Enter / ⌘Enter queue.
