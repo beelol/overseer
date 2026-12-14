@@ -94,7 +94,8 @@ const { Session, makeRepo, latestVsix, delay, git, repoRoot } = require('./harne
     check('it works in its own worktree, not the checkout', ws && ws.kind === 'worktree' && ws.path !== repo, ws);
     // worktrees/<project-name>/<worktree-name>.
     check('its worktree is in a folder named after the project', ws && path.basename(path.dirname(ws.path)) === path.basename(repo) && path.basename(path.dirname(path.dirname(ws.path))) === 'worktrees', ws && ws.path);
-    const running = agent && await dash.waitFor(`[...document.querySelectorAll('.worktree-setup')].some(e => /Setting up the worktree/.test(e.textContent))`, 15000).then(() => true, () => false);
+    // The agent's chat is its Agent view's (Overseer's own chat stays beside it).
+    const running = agent && await cdp.webview(`document.body.dataset.runId === ${JSON.stringify(agent.id)} && [...document.querySelectorAll('.worktree-setup')].some(e => /Setting up the worktree/.test(e.textContent))`, 15000).then(() => true, () => false);
     if (running) await s.screenshot('setup-running-in-chat');
     check('while the setup runs, the chat says so', running);
     const done = agent && await waitRun(agent.id, /completed|failed|interrupted|waiting_for_user/);

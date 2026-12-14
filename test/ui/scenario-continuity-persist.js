@@ -1,6 +1,5 @@
-// EXCLUSIVE: its second window of the same standalone app has no host probe of its own, so its commands go through the real command palette.
 // Packaged-UI scenario for AC-98 (the deferred gap): the persistent Continuity control is
-// daemon-backed and holds across two separate VS Code windows and a reload, stays beside the
+// daemon-backed (a change another client makes reaches the open window) and holds across a reload, stays beside the
 // Overseer/direct-agent selector in order across target modes with Overseer's mark, and — with
 // Continuity turned off from the control — an offline fixture waits instead of transitioning.
 //
@@ -21,10 +20,9 @@ const OFFLINE = { system: 'none' };
 const G = 2 ** 30;
 
 (async () => {
-  // One owned fixture daemon, two windows: two isolated profiles in VS Code; in the standalone app
-  // (one private daemon per profile) a second window of the same profile, in the same theme.
-  const a = new Session('continuity-persist'), b = a.secondWindow('continuity-persist-second');
-  const bTheme = b.secondWindow ? 'Overseer Dark, second window of the same profile' : 'Overseer Light';
+  // One owned fixture daemon and the app's one window (it opens no second window of itself); the
+  // daemon's own settings call stands in for another client.
+  const a = new Session('continuity-persist');
   const result = { checks: [] };
   const check = (name, ok, detail) => { result.checks.push({ name, ok: !!ok, detail }); a.note(`${ok ? 'PASS' : 'FAIL'} ${name}`, detail); };
   const fx = name => path.join(repoRoot, 'fixtures/fake-harness', name);
@@ -82,10 +80,8 @@ const G = 2 ** 30;
 
   try {
     const repo = makeRepo(path.join(a.root, 'persist-repo'), { dirty: false });
-    for (const [s, theme] of [[a, 'Overseer Dark'], [b, 'Overseer Light']]) {
-      s.settings({ 'workbench.colorTheme': theme, 'overseer.layout.mode': 'composer', 'overseer.home.sendTo': 'overseer' });
-      s.install(process.env.CONTINUITY_VSIX || latestVsix());
-    }
+    a.settings({ 'workbench.colorTheme': 'Overseer Dark', 'overseer.layout.mode': 'composer', 'overseer.home.sendTo': 'overseer' });
+    a.install(process.env.CONTINUITY_VSIX || latestVsix());
 
     // ---- Window A (Overseer Dark): the control is present, daemon-backed defaults ----
     a.launch(repo, env);
@@ -106,24 +102,14 @@ const G = 2 ** 30;
     await a.screenshot('a-popover-dark');
     await viewA.eval(`document.querySelectorAll('[popover]:popover-open').forEach(e => e.hidePopover())`);
 
-    // ---- Window B (Overseer Light) on the SAME daemon reflects the daemon-backed state ----
-    b.launch(repo, env);
-    let viewB = await connect(b);
-    const shapeB = await until(() => controlShape(viewB), s => s.present && s.overseerMark, 15000, 200);
-    check(`the control is present beside the selector in the second window with the Loops and Overseer marks (${bTheme})`, shapeB.present && shapeB.title === 'Continuity is on' && shapeB.loopsMark && shapeB.beside && shapeB.overseerMark, shapeB);
-    const bDownloads = await until(() => switchState(viewB, 'allowModelDownloads'), v => v === 'allowed', 15000, 200);
-    const bInstall = await until(() => switchState(viewB, 'allowOllamaInstall'), v => v === 'allowed', 15000, 200);
-    check('the second window reflects the daemon-backed switch state set in the first (two windows, one daemon)', bDownloads === 'allowed' && bInstall === 'allowed', { bDownloads, bInstall });
-    await b.screenshot('b-overseer-light');
-
-    // ---- Toggle in B, then RELOAD A: A reflects it (daemon-backed across a reload and the other window) ----
-    await openPopover(viewB);
-    await clickInPopover(viewB, '[data-continuity="allow:allowModelDownloads"]');
-    check('turning the switch off in the second window updates the daemon', (await waitDaemon('allowModelDownloads', false)) === false, daemon().allowModelDownloads);
+    // ---- Another client turns the switch off in the daemon: the open window follows, and after a reload too ----
+    a.ctl('settings.set', { values: { allowModelDownloads: false } });
+    const followed = await until(() => switchState(viewA, 'allowModelDownloads'), v => v === 'off', 15000, 200);
+    check('a change another client makes in the daemon reaches the open window (one daemon, no window-local copy)', followed === 'off', { followed });
     await a.reload(); // acknowledge the new workbench document before reconnecting its composer
     viewA = await connect(a);
     const aReload = await until(() => switchState(viewA, 'allowModelDownloads'), v => v === 'off', 15000, 200);
-    check('after a reload the control reflects the setting changed in the other window (daemon-backed, not local)', aReload === 'off', { aReload });
+    check('after a reload the control reflects the setting changed by the other client (daemon-backed, not local)', aReload === 'off', { aReload });
     shapeA = await controlShape(viewA);
     check('the control remains beside the selector after the reload', shapeA.present && shapeA.beside && shapeA.loopsMark, shapeA);
     await a.screenshot('a-after-reload-dark');
@@ -136,13 +122,15 @@ const G = 2 ** 30;
     check('switching to direct-agent mode keeps the selector first and the Continuity control beside it, in order', agentMode.present && agentMode.targetMode === 'agent' && agentMode.beside && agentMode.loopsMark && !agentMode.overseerMark, agentMode);
     await a.screenshot('a-agent-mode-dark');
 
-    // ---- Continuity OFF from the control (disabled state): the control remains; an offline fixture waits ----
-    await openPopover(viewB);
-    await clickInPopover(viewB, '[data-continuity="toggle"]');
+    // ---- Continuity OFF from the control (disabled state), in Overseer Light: the control remains; an offline fixture waits ----
+    writeSetting(a, 'workbench.colorTheme', 'Overseer Light');
+    await viewA.waitFor(`document.body.classList.contains('vscode-light')`, 15000);
+    await openPopover(viewA);
+    await clickInPopover(viewA, '[data-continuity="toggle"]');
     check('turning Continuity off from the control updates the daemon', (await waitDaemon('enabled', false)) === false, daemon().enabled);
-    const offShape = await until(() => controlShape(viewB), s => s.present && s.title === 'Continuity is off', 15000, 200);
+    const offShape = await until(() => controlShape(viewA), s => s.present && s.title === 'Continuity is off', 15000, 200);
     check('the control remains and reads "Continuity is off" in the disabled state', offShape.present && offShape.title === 'Continuity is off' && offShape.beside, offShape);
-    await b.screenshot('b-continuity-off-light');
+    await a.screenshot('a-continuity-off-light');
 
     writeWhole(netFile, JSON.stringify(OFFLINE));
     let conn; for (let i = 0; i < 40; i++) { await delay(400); conn = a.ctl('connection.status').status; if (conn.state === 'offline') break; }
@@ -155,18 +143,17 @@ const G = 2 ** 30;
     a.ctl('run.interrupt', { run_id: t.run.id });
 
     // Back on, so nothing is left waiting.
-    await openPopover(viewB);
-    await clickInPopover(viewB, '[data-continuity="toggle"]');
+    await openPopover(viewA);
+    await clickInPopover(viewA, '[data-continuity="toggle"]');
     check('turning Continuity back on from the control updates the daemon', (await waitDaemon('enabled', true)) === true, daemon().enabled);
     writeWhole(netFile, JSON.stringify(ONLINE));
   } catch (error) {
     a.note('ERROR ' + (error.stack || error.message)); result.error = error.message;
     try { await a.screenshot('error-a'); } catch {}
-    try { await b.screenshot('error-b'); } catch {}
   } finally {
-    a.writeLog(); b.writeLog();
-    a.writeScenarioResult(result, [b]);
-    if (!process.env.KEEP_OPEN) { await a.quit(); await b.quit(); a.stopDaemon(); }
+    a.writeLog();
+    a.writeScenarioResult(result);
+    if (!process.env.KEEP_OPEN) { await a.quit(); a.stopDaemon(); }
     ollama.kill();
     const failed = result.error || result.checks.some(c => !c.ok);
     console.log(failed ? 'SCENARIO FAILED' : 'SCENARIO PASSED', a.root);

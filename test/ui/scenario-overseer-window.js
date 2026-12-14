@@ -76,7 +76,8 @@ const { fitWidths } = require('../../extension/src/standalone-windows'); Module.
     const roles = async () => (((await nativeLists(s, [owner]))[owner]) || []).map(w => w.role);
     const host = s.hostProbe;
     const stray = async () => (await host.tabs()).filter(t => !/overseer\./.test(t.viewType || '') && !/^overseer-inspection:/.test(t.uri || ''));
-    const command = name => home.eval(`window.overseerApi.postMessage({type:'command',command:${JSON.stringify(name)},args:[]})`);
+    // A webview command with no arguments sends none (webview-commands.js refuses an args array).
+    const command = name => home.eval(`window.overseerApi.postMessage({type:'command',command:${JSON.stringify(name)}})`);
 
     const finished = s.ctl('task.create', { repo, harness: 'generic', program: '/bin/sh', args: ['-c', "sed -i '' 's/^L3: original$/L3: done/' b.txt; echo done"], prompt: '', title: 'Finished edit' });
     await until(() => s.ctl('state').runs.find(r => r.id === finished.run.id)?.status, st => st === 'completed', 20000, 100);
@@ -91,7 +92,7 @@ const { fitWidths } = require('../../extension/src/standalone-windows'); Module.
       { groups: start.groups, shares: shares(start), sections: start.sections, tabs: start.tabs, roles: startRoles, agent: slotOf(start, agent), chat: slotOf(start, home) });
     await s.screenshot('slots-at-startup');
 
-    // ---------- 2. Clutter: the grid opened, a divider dragged, two pieces popped out, a stray editor.
+    // ---------- 2. Clutter: the grid opened, a divider dragged, an untitled editor.
     await command('overseer.toggleGrid');
     await s.editorView(`document.body.dataset.gridOnly === '1' && !!document.querySelector('.agent-grid-board')`, 45000);
     const three = await untilOk(layout, l => l.groups.length === 3, 20000, 250) || await layout();
@@ -99,15 +100,17 @@ const { fitWidths } = require('../../extension/src/standalone-windows'); Module.
     await host.command('workbench.action.files.newUntitledFile');
     const strayIn = await untilOk(stray, t => t.length === 1, 10000, 150);
     const cluttered = await layout();
-    check('clutter: the grid opened, a divider dragged, a stray editor in a slot',
-      three.groups.length === 3 && !atDefaults(dragged) && strayIn?.length === 1,
+    // An untitled editor opens as a tab of the File window (its own window), never in a slot.
+    check('clutter: the grid opened, a divider dragged, an untitled editor in the File window, not a slot',
+      three.groups.length === 3 && !atDefaults(dragged) && strayIn?.length === 1 && cluttered.groups.length === 3 && (await roles()).includes('tool:files'),
       { three: three.groups, dragged: shares(dragged), roles: await roles(), stray: strayIn, now: cluttered.groups });
     await s.screenshot('cluttered');
 
     // ---------- 3. Reset Overseer Layout: every piece back in its slot.
     await cdp.command('Overseer: Reset Overseer Layout');
-    const oneWindow = await untilOk(roles, r => r?.length === 1 && r[0] === 'main', 30000, 250);
-    const afterReset = await untilOk(stray, t => t.length === 0, 15000, 200);
+    // One main window holds the pieces; the File window, with the owner's untitled editor, is left as it is.
+    const oneWindow = await untilOk(roles, r => r?.filter(x => x !== 'tool:files').join() === 'main', 30000, 250);
+    const afterReset = await stray();
     const reset = await untilOk(layout, l => l.groups.length === 3 && atDefaults(l), 20000, 250) || await layout();
     const agentBack = await s.agentView(finished.run.id).catch(() => null);
     const gridBack = await s.editorView(`document.body.dataset.gridOnly === '1' && !!document.querySelector('.agent-grid-board')`, 20000).catch(() => null);
@@ -117,7 +120,7 @@ const { fitWidths } = require('../../extension/src/standalone-windows'); Module.
     check('Reset puts every piece back in its slot: Agent view | Agent grid | Overseer chat in the one window at the default widths',
       !!oneWindow && reset.groups.length === 3 && atDefaults(reset) && placed.agentView === 0 && placed.grid === 1 && placed.chat === 2,
       { roles: await roles(), groups: reset.groups, shares: shares(reset), want: defaults(reset), placed });
-    check('Reset closes the stray editor and leaves no tab row', afterReset?.length === 0 && reset.tabs === 0, { stray: afterReset, tabs: reset.tabs });
+    check('Reset leaves no tab row in the main window and the untitled editor in the File window', afterReset?.length === 1 && reset.tabs === 0 && (await roles()).includes('tool:files'), { stray: afterReset, tabs: reset.tabs, roles: await roles() });
     check('Reset leaves the agents list in the side bar', reset.sections.some(t => /^hierarchy$/i.test(t)), reset.sections);
     const conversation = chatBack && await chatBack.eval(`window.__overseer?.mode?.()`).catch(() => null);
     check("Overseer chat is still Overseer's conversation after Reset (not an agent's)", conversation === 'composer', conversation);

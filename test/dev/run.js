@@ -191,8 +191,10 @@ try { await startMetro({ allowExisting: false, timeoutMs: Number(process.env.MET
 
   await check("AC-211: AGENTS.md's section says when, the command, cleanup and never production", () => {
     const text = fs.readFileSync(path.join(repo, 'AGENTS.md'), 'utf8');
-    const sec = text.slice(text.indexOf('## Running a dev Overseer'), text.indexOf('\n## ', text.indexOf('## Running a dev Overseer') + 5));
-    for (const s of ['scripts/dev up --name', 'scripts/dev clean --name', 'Never use production as a test fixture', 'verified remote main only', 'scripts/dev --help']) assert.ok(sec.includes(s), `AGENTS.md section has ${s}`);
+    const heading = '## Running Overseer while you work on it';
+    assert.ok(text.includes(heading), `AGENTS.md has "${heading}"`);
+    const sec = text.slice(text.indexOf(heading), text.indexOf('\n## ', text.indexOf(heading) + 5));
+    for (const s of ['scripts/dev up --name', 'scripts/dev clean --name', "Never touch the installed Overseer's data", 'Never run `scripts/deploy` unless the owner asked', 'scripts/dev --help']) assert.ok(sec.includes(s), `AGENTS.md section has ${s}`);
   });
 
   await check('AC-206: two instances start side by side from the checkout, each with its own everything', () => {
@@ -743,12 +745,13 @@ spawnSync(process.execPath, ['-e', 'setTimeout(()=>{},60000)'], { stdio: 'ignore
   // Where cargo put it: CARGO_TARGET_DIR when set (as scripts/dev resolves it), else <repo>/target.
   const bin = path.join(process.env.CARGO_TARGET_DIR ? path.resolve(repo, process.env.CARGO_TARGET_DIR) : path.join(repo, 'target'), 'debug/overseerd');
   // Like every test's fixture daemon (daemon/tests/common, test/ui/harness.js), this one reaches
-  // no network: no flagship mods and an empty stand-in catalog, so its own background downloads
-  // (and their scratch folders under mods/fetch) never change the folder this check compares.
+  // no network: every harness overridden (no pinned harness download), no flagship mods and an
+  // empty stand-in catalog, so its own background downloads (and their scratch folders under
+  // mods/fetch) never change the folder this check compares.
   const quietCatalog = path.join(tmp, 'std-catalog'); fs.mkdirSync(path.join(quietCatalog, 'github'), { recursive: true });
   fs.writeFileSync(path.join(quietCatalog, 'catalog.json'), '[]\n');
   const stdEnv = { ...process.env, HOME: homeB, OVERSEER_CONTINUITY_PROBES: 'off', OVERSEER_CODEX_PATH: '/nonexistent/x', OVERSEER_CLAUDE_PATH: '/nonexistent/x', OVERSEER_OPENCODE_PATH: '/nonexistent/x',
-    OVERSEER_TEST_FLAGSHIP_DEFAULTS: 'off', OVERSEER_TEST_GITHUB_BASE: path.join(quietCatalog, 'github'), OVERSEER_TEST_MOD_CATALOG: path.join(quietCatalog, 'catalog.json'), OVERSEER_GATEWAY_MDNS: 'off' };
+    OVERSEER_ANTIGRAVITY_PATH: '/nonexistent/x', OVERSEER_TEST_FLAGSHIP_DEFAULTS: 'off', OVERSEER_TEST_GITHUB_BASE: path.join(quietCatalog, 'github'), OVERSEER_TEST_MOD_CATALOG: path.join(quietCatalog, 'catalog.json'), OVERSEER_GATEWAY_MDNS: 'off' };
   for (const k of ['OVERSEER_HOME', 'OVERSEER_SOCKET', 'OVERSEER_INSTANCE']) delete stdEnv[k];
   let std, stdSocket, stdData, before, filesBefore;
 
@@ -776,7 +779,8 @@ spawnSync(process.execPath, ['-e', 'setTimeout(()=>{},60000)'], { stdio: 'ignore
     dev(homeB, rootB, ['down', '--name', 'd']);
     dev(homeB, rootB, ['clean', '--all']);
     assert.strictEqual(await snapshot(stdSocket), before, 'after they are cleaned');
-    assert.deepStrictEqual(listing(stdData), filesBefore, "the standard data folder's files");
+    const filesAfter = listing(stdData);
+    assert.deepStrictEqual({ added: filesAfter.filter(f => !filesBefore.includes(f)), removed: filesBefore.filter(f => !filesAfter.includes(f)) }, { added: [], removed: [] }, "the standard data folder's files");
     for (const trace of [rootB, 'dev-c', 'dev-d']) assert.deepStrictEqual(mentions(stdData, trace), [], `nothing in the standard data folder mentions ${trace}`);
     assert.ok(!fs.existsSync(path.join(homeB, 'Library/LaunchAgents')), 'no launch agent');
     for (const p of ['Library/Application Support/Code', '.vscode']) assert.ok(!fs.existsSync(path.join(homeB, p)), `no ${p}`);

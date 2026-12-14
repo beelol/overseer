@@ -4,9 +4,10 @@
 const fs=require('fs'),path=require('path'),net=require('net');
 // Command ids the probe may run: Overseer's own and the workbench's (cdp.command resolves palette
 // titles to these), and the few a test fires as another extension would (an extension's page, a
-// preview, a default-placement open, Release Notes). Anything else is refused. An argument
+// preview, a default-placement open, Release Notes) and the editor's own typing (a hidden window
+// gets no keyboard input). Anything else is refused. An argument
 // { $file: '/absolute/path' } is passed as that file's Uri.
-const COMMAND=/^((overseer|workbench|notifications)\.[A-Za-z0-9._-]+|vscode\.(open|diff)|markdown\.showPreview|extension\.open|git\.showOutput|update\.showCurrentReleaseNotes)$/;
+const COMMAND=/^((overseer|workbench|notifications)\.[A-Za-z0-9._-]+|vscode\.(open|diff)|markdown\.showPreview|extension\.open|git\.showOutput|update\.showCurrentReleaseNotes|cursorBottom|type)$/;
 const uris=(vscode,args)=>args.map(arg=>arg&&typeof arg==='object'&&typeof arg.$file==='string'&&arg.$file.startsWith('/')?vscode.Uri.file(arg.$file):arg);
 function start(vscode,config){
  const root=fs.realpathSync(config.root),mark=JSON.parse(fs.readFileSync(path.join(root,'.ovs-test-run'),'utf8'));

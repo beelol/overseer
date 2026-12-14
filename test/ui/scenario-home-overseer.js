@@ -53,7 +53,7 @@ const { initialSettings, runSettings } = require('./settings-qualification');
     check('home shows the conversation\'s head and a one-line hint of what to ask from the first visit', first.head && /Ask what your agents are doing/.test(first.hint), first);
     // The editor tab already says Overseer; the head names the model and account it runs on instead.
     check('home\'s head does not repeat the tab\'s "Overseer", and leads with Overseer\'s model and account', !first.title && !/\bOverseer\b/.test(first.headText) && /^Default model · \S/.test(first.account), { title: first.title, headText: first.headText, account: first.account });
-    check('with Overseer as the target there is no repository, agent, model or workspace choice to make', JSON.stringify(first.choices) === JSON.stringify(['target', 'auto']), first.choices);
+    check('with Overseer as the target there is no repository, agent, model or workspace choice to make', JSON.stringify(first.choices) === JSON.stringify(['target', 'auto', 'permission']) /* AC-328: Overseer's permission mode */, first.choices);
     for (const [theme, tag] of THEMES) { if (tag !== 'overseer') await setTheme(theme); await s.screenshot(`first-visit-${tag}`); }
     await setTheme('Overseer');
 
@@ -113,8 +113,10 @@ const { initialSettings, runSettings } = require('./settings-qualification');
     let second;
     for (let i = 0; i < 80 && !(second = agents().find(r => /write the changelog/.test(r.title))); i++) await delay(250);
     await delay(1000);
-    await cdp.command('Overseer: Open Overseer View'); await delay(1200);
-    const home = await view.eval(`(() => { document.body.dataset.mode === 'composer' || null; return document.querySelector('#target')?.dataset.target; })()`);
+    await cdp.command('Overseer: Open Overseer View');
+    // The home view takes the remembered choice back when it shows again (a fixed 1.2 s was too short on a loaded Mac).
+    await view.waitFor(`document.querySelector('#target')?.dataset.target === 'overseer'`, 10000).catch(() => {});
+    const home = await view.eval(`document.querySelector('#target')?.dataset.target`);
     check('New Agent starts one agent directly, then home sends to Overseer again (the remembered choice is unchanged)', viaNew === 'agent' && !!second && userSettings()['overseer.home.sendTo'] === 'overseer' && home === 'overseer', { viaNew, second: second?.title, home, sendTo: userSettings()['overseer.home.sendTo'] });
   } catch (error) {
     s.note('ERROR ' + (error.stack || error.message)); result.error = error.message;

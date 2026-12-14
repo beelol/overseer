@@ -2,7 +2,7 @@
 // Preserve three-file/distant-line movement, manual viewport/selection during live edits,
 // independent primary chat, Chat on explicit selection, and deliberate Follow resumption.
 const fs = require('fs'), path = require('path');
-const { Session, makeRepo, startMock, openCodeConfig, latestVsix, delay, until, git } = require('./harness');
+const { Session, makeRepo, startMock, writeOpenCodeConfig, latestVsix, delay, until, git } = require('./harness');
 // The standalone fixture daemon disables OpenCode unless a scenario names it; this one runs a mock OpenCode profile.
 const openCodeForStandalone = s => { if (!s.standalone) return {}; try { return { OVERSEER_OPENCODE_PATH: require('child_process').execFileSync('/usr/bin/which', ['opencode'], { encoding: 'utf8' }).trim() }; } catch { return {}; } };
 (async () => {
@@ -22,7 +22,7 @@ const openCodeForStandalone = s => { if (!s.standalone) return {}; try { return 
     await cdp.waitFor(`[...document.querySelectorAll('.statusbar-item')].some(e => /Overseer/.test(e.textContent))`, 60000, 'extension');
     const profile = s.ctl('profile.create', { name: 'OpenCode mock', harness: 'opencode' });
     fs.mkdirSync(path.join(profile.home, 'config/opencode'), { recursive: true });
-    fs.writeFileSync(path.join(profile.home, 'config/opencode/opencode.json'), openCodeConfig(await mock.port()));
+    writeOpenCodeConfig(path.join(profile.home, 'config/opencode'), await mock.port());
     const other = s.ctl('task.create', { repo, harness: 'generic', program: '/bin/sh', args: ['-c', "sed -i '' 's/^L7: original$/L7: other agent/' a.txt"], prompt: '', title: 'Other agent' });
     const done = await until(() => s.ctl('state').runs.find(r => r.id === other.run.id)?.status, status => status === 'completed', 20000, 100);
     if (done !== 'completed') throw Error('Other fixture did not complete');

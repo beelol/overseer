@@ -150,11 +150,10 @@ const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
     check('⌥⌘F also works from the side bar; Enter keeps the search; Escape in the box and the title bar\'s Clear Search each clear it and bring the list back', openedFromSide && narrowed && clearedByKey && clearedByMouse, { openedFromSide, narrowed, clearedByKey, clearedByMouse });
 
     // The status filters: the box's filter button, or Filter Agents… (a VS Code menu).
-    const LABEL = { all: 'All', working: 'Working', needs: 'Needs you', done: 'Done', failed: 'Failed', archived: 'Archived' };
+    const LABEL = { all: 'All', working: 'Working', needs: 'Needs you', done: 'Done', failed: 'Failed' };
     const filterReady = {
       working: labels => labels.includes('Still working') && !labels.includes('Beta docs'),
       done: labels => labels.includes('Beta docs') && !labels.includes('Still working'),
-      archived: labels => labels.includes('Alpha refactor') && !labels.includes('Beta docs'),
       all: labels => labels.includes('Beta docs') && labels.includes('Still working') && !labels.includes('Alpha refactor'),
     };
     const pickFilter = async value => {
@@ -169,12 +168,12 @@ const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
     await pickFilter('working'); const onlyWorking = await agentLabels(); const workingSaid = await s.agentsDescription();
     await s.screenshot('filter-working');
     await pickFilter('done'); const onlyDone = await agentLabels();
-    await pickFilter('archived'); const onlyArchived = await agentLabels();
     await pickFilter('all'); const everything = await agentLabels();
-    check('the status filters narrow the list (Working, Done, Archived) and All brings it back; the Agents title says the filter and how many are shown',
+    // Archived agents are not a filter any more: they show in the Archived group (overseer.sideBar.showArchived), as row-guard-archive checks.
+    check('the status filters narrow the list (Working, Done) and All brings it back, never with an archived agent; the Agents title says the filter and how many are shown',
       onlyWorking.includes('Still working') && !onlyWorking.includes('Beta docs') && /Working · 1 agent/.test(workingSaid) && onlyDone.includes('Beta docs') && !onlyDone.includes('Still working') &&
-      onlyArchived.includes('Alpha refactor') && !onlyArchived.includes('Beta docs') && everything.includes('Beta docs') && everything.includes('Still working') && !everything.includes('Alpha refactor'),
-      { onlyWorking, workingSaid, onlyDone, onlyArchived, everything });
+      !onlyDone.includes('Alpha refactor') && everything.includes('Beta docs') && everything.includes('Still working') && !everything.includes('Alpha refactor'),
+      { onlyWorking, workingSaid, onlyDone, everything });
     await pickFilter('working'); await s.screenshot('filter-on');
     await pickFilter('all');
     await theme('Overseer Light'); await cdp.key('f', { meta: true, alt: true }); await s.searchFocused().catch(() => {}); await s.screenshot('search-box-light'); await cdp.key('Escape'); await theme('Overseer Dark');

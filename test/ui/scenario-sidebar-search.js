@@ -59,13 +59,15 @@ const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
       return { q, ms, labels: got.slice(0, 5), count: got.length, message: await message() };
     };
     // Each query's exact result differs from the one before, so every timing is its own update.
+    // This computer's sign-in is labelled by its account's email (never "existing login"): search by that label.
+    const accountName = (s.ctl('state').profiles || []).find(p => p.id === 'system-claude')?.name || '';
     const cases = [
       ['by title', 'History task 123', 'History task 123', ['History task 123']],
       ['by prompt', 'pw201', 'History task 201', ['History task 201']],
       ['by message text (agent output)', 'needle-237', 'History task 237', ['History task 237']],
       ['by file the agent edited', 'coordinator', 'Refresh sessions once', ['Refresh sessions once']],
       ['by repository', 'billing-service', 'Broken migration', ['Broken migration', 'Refresh sessions once']],
-      ['by account', 'existing login', 'Refresh sessions once', ['Refresh sessions once']],
+      ['by account', accountName, 'Refresh sessions once', ['Refresh sessions once']],
       ['by status', 'failed', 'Broken migration', ['Broken migration']],
     ];
     const out = [];

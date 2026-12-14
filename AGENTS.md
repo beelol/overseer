@@ -31,6 +31,7 @@ Rules for anyone changing this repository, people and coding agents alike (Claud
 ## Running Overseer while you work on it
 - Use a dev instance, never the installed app: `just dev` opens the checkout's own "Overseer Dev" with its own daemon, and `scripts/dev up --name NAME --repo PATH` starts a daemon without the app. Each is isolated from the installed Overseer and from the others. `scripts/dev --help` lists every command; the design is in [docs/rfcs/dev-instance.md](docs/rfcs/dev-instance.md).
 - Never touch the installed Overseer's data, logins or running agents, and never sign anything out.
+- Never run `scripts/deploy` unless the owner asked for it in that conversation: it replaces the installed Overseer with a build of main.
 - Some checks need a person's eyes or ears. When the owner asks for an owner check, run it with `scripts/dev test <check>` (`scripts/dev test --list` names them): it starts a dev instance, gives one step at a time and records what they say.
 - Clean up: `scripts/dev clean --name NAME` (or `--all`). Leave no test windows, daemons or runs going.
 

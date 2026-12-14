@@ -7,7 +7,7 @@ const {Session,makeRepo,latestVsix,delay,until}=require('./harness');
  // The standalone app has no tab strip (STANDALONE-AC-03): its editors, in every window, and the focused
  // one come from the host probe.
  const inventory=async()=>{const tabs=await s.hostProbe.tabs();return{tabs:tabs.map(t=>t.label),groups:new Set(tabs.map(t=>t.column)).size,empty:await cdp.evalWorkbench(`[...document.querySelectorAll('.part.editor .editor-group-container')].filter(g=>g.offsetParent&&g.classList.contains('empty')).length`)}};
- const active=async title=>{if(await until(()=>s.focusedEditor(),l=>l===title,15000,200)!==title)throw Error('Timed out waiting for focused '+title)};
+ const active=title=>s.waitFocusedEditor(title);
  const command=async name=>home.eval(`window.overseerApi.postMessage({type:'command',command:${JSON.stringify(name)}})`);
  let home;
  const closed=()=>cdp.waitFor(`!document.querySelector('.quick-input-widget')?.getClientRects().length`,5000,'previous picker closed');

@@ -410,6 +410,10 @@ class Review {
     if (why) throw new Error(why);
     const column = viewColumn || this.reviewColumn?.();
 
+    // A saved Agent view restored lazily after a reload is this agent's view: hydrate it before
+    // deciding a new one is needed (shell() would otherwise restore it and still open another).
+    // One that cannot be restored is closed, as shell() does.
+    if (!panel && !this.manager.panelFor(runId)) await this.manager.restoreNativeTab().catch(() => this.manager.closeUnrestoredTabs());
     const shown = panel ? undefined : this.manager.panelFor(runId)?.panel;
     if (shown) shown.reveal(column, preserveFocus);
     const opening = panel || shown ? undefined : await this.manager.shell(runId, run.title, { viewColumn: column, preserveFocus });

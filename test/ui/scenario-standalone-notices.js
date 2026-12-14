@@ -119,7 +119,7 @@ const { Session, makeRepo, latestVsix, until, repoRoot } = require('./harness');
     fs.writeFileSync(modeFile, 'echo');
     const out = await until(bubbles, l => l && l.some(n => n.kind === 'out_of_usage' && n.from === 'From Parser docs'), 20000, 250);
     const usage = (out || []).find(n => n.kind === 'out_of_usage' && n.from === 'From Parser docs');
-    check('running out of usage with no account available bubbles, once, with Open', usage && usage.title === 'Parser docs reached its usage limit, and no other account can take it right now' && usage.buttons.includes('Open Parser docs') && !(out || []).some(n => n.from === 'From Parser docs' && n.kind === 'failed'), out);
+    check('running out of usage with no account available bubbles, once, with Open', usage && usage.title === 'Parser docs reached its usage limit' && usage.text.includes('No other account can take this agent right now') && usage.buttons.includes('Open Parser docs') && !(out || []).some(n => n.from === 'From Parser docs' && n.kind === 'failed'), out);
     if (usage) await crop(home, `.home-notice[data-notice-id="${usage.id}"]`, 'bubbled-out-of-usage-in-overseer-chat');
     // ---------- 4. Route picks: one Notice card each in the agent's chat, never in Overseer's.
     await s.selectRun(mine);

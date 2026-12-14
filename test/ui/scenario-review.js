@@ -6,7 +6,7 @@
 const fs = require('fs');
 const path = require('path');
 const cp = require('child_process');
-const { Session, makeRepo, startMock, openCodeConfig, latestVsix, delay, until, git } = require('./harness');
+const { Session, makeRepo, startMock, writeOpenCodeConfig, latestVsix, delay, until, git } = require('./harness');
 // The standalone fixture daemon disables OpenCode unless a scenario names it; this one runs a mock OpenCode profile.
 const openCodeForStandalone = s => { if (!s.standalone) return {}; try { return { OVERSEER_OPENCODE_PATH: require('child_process').execFileSync('/usr/bin/which', ['opencode'], { encoding: 'utf8' }).trim() }; } catch { return {}; } };
 
@@ -29,7 +29,7 @@ const openCodeForStandalone = s => { if (!s.standalone) return {}; try { return 
     await cdp.waitFor(`[...document.querySelectorAll('.statusbar-item')].some(e => /Overseer (?:dev-standalone-shell12 )?\\d+ active/.test(e.textContent))`, 60000, 'status bar');
     const profile = s.ctl('profile.create', { name: 'OpenCode mock', harness: 'opencode' });
     fs.mkdirSync(path.join(profile.home, 'config/opencode'), { recursive: true });
-    fs.writeFileSync(path.join(profile.home, 'config/opencode/opencode.json'), openCodeConfig(await mock.port()));
+    writeOpenCodeConfig(path.join(profile.home, 'config/opencode'), await mock.port());
     const taskA = s.ctl('task.create', { repo: repoA, harness: 'opencode', profile_id: profile.id, model: 'mock/mock-coder', prompt: 'sequence 10', title: 'A seq' });
     fixtureRuns.add(taskA.run.id);
     const wsA = taskA.workspace.path;
@@ -165,7 +165,7 @@ const openCodeForStandalone = s => { if (!s.standalone) return {}; try { return 
       await s.screenshot('edit-' + file.replace(/\W/g, ''));
     };
     await editLine(reviewB, 'a.txt', ' EDIT-IN-B', '/agent.edit/');
-    const saveB = await s.webviewPoint(reviewB, '#save-target');
+    const saveB = await s.webviewPoint(reviewB, '#save-target', { hit: 5000 }); // the button shows once the edit registers
     await cdp.click(saveB.x, saveB.y);
     await until(() => fs.readFileSync(path.join(wsB, 'a.txt'), 'utf8').includes('EDIT-IN-B'), Boolean, 20000);
     check('review edit wrote only B worktree', fs.readFileSync(path.join(wsB, 'a.txt'), 'utf8').includes('EDIT-IN-B') && fs.readFileSync(path.join(wsA, 'a.txt'), 'utf8') === aBefore && !fs.readFileSync(path.join(repoB, 'a.txt'), 'utf8').includes('EDIT-IN-B'), 'A unchanged, source repoB unchanged');
@@ -270,7 +270,7 @@ const openCodeForStandalone = s => { if (!s.standalone) return {}; try { return 
     await toView(reviewC, 'diffs');
     await reviewC.waitFor(`[...document.querySelectorAll('.diff-file')].some(e => e.querySelector('.file-path')?.textContent === 'a.txt' && e.dataset.loadState === 'rendered')`, 20000);
     await editLine(reviewC, 'a.txt', ' SAVED-FROM-REVIEW', '/user.change/');
-    const saveC = await s.webviewPoint(reviewC, '#save-target');
+    const saveC = await s.webviewPoint(reviewC, '#save-target', { hit: 5000 });
     await cdp.click(saveC.x, saveC.y);
     await until(() => fs.readFileSync(path.join(repoA, 'a.txt'), 'utf8').includes('SAVED-FROM-REVIEW'), Boolean, 20000);
     check('current-checkout review edit saved to the checkout path', fs.readFileSync(path.join(repoA, 'a.txt'), 'utf8').includes('SAVED-FROM-REVIEW'));

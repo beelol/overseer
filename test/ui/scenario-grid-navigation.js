@@ -77,6 +77,9 @@ function firstReadableLine(doc){
   for(const id of [A.run.id,B.run.id,workers[0]]){
    await grid.eval(`document.querySelector('[data-run="${id}"] .agent-grid-tile-head button').click()`);
    const full=await cdp.webview(`document.body.dataset.embedded!=='true'&&!!document.querySelector('#view-mode')&&document.body.dataset.runId===${JSON.stringify(id)}`,30000);fulls.push(id);
+   // A full Agent view opens in Chat (overseer.agent.openIn); its own Audit is one click away.
+   await full.waitFor(`document.body.dataset.view==='chat'`,30000);
+   await full.eval(`document.querySelector('[data-view="audit"]').click()`);
    await full.waitFor(`document.body.dataset.view==='audit'&&document.querySelectorAll('#audit-list li').length>0`,30000);
    check('full Agent opens its own Audit: '+id,await full.eval(`document.body.dataset.runId===${JSON.stringify(id)}`));
    const binding=id===A.run.id?['a.txt',marker]:id===B.run.id?['b.txt','BETA-ONLY']:['c.txt','SWARM-first-ONLY'];
@@ -126,7 +129,9 @@ function firstReadableLine(doc){
   for(const id of [A.run.id,B.run.id,workers[0]]){
    await grid.eval(`document.querySelector('[data-run="${id}"] .agent-grid-tile-head button').click()`);
    const full=await cdp.webview(`document.body.dataset.embedded!=='true'&&!!document.querySelector('#view-mode')&&document.body.dataset.runId===${JSON.stringify(id)}`,30000);
-   await full.waitFor(`document.body.dataset.rendererState==='ready'&&document.body.dataset.view==='audit'&&document.querySelectorAll('#audit-list li').length>0`,30000);
+   await full.waitFor(`document.body.dataset.rendererState==='ready'`,30000);
+   await full.eval(`document.querySelector('[data-view="audit"]').click()`);
+   await full.waitFor(`document.body.dataset.view==='audit'&&document.querySelectorAll('#audit-list li').length>0`,30000);
    await full.eval(`document.querySelector('[data-view="chat"]').click()`);
    await full.waitFor(`document.body.dataset.view==='chat'&&document.querySelector('#prompt')?.value===${JSON.stringify('Full '+id)}`,30000);
    check('reload retains that full Agent own Chat draft: '+id,true);

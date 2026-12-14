@@ -11,7 +11,7 @@
 //    Overseer Light.
 // 2. A second agent, in a new worktree of the same repository: no question and no card.
 // 3. A folder opened by hand, unrelated to any agent: the editor opens it in Restricted Mode (its
-//    mark in the status bar, its banner offering to trust the folder), as it always has. Nothing
+//    status entry, which the main window's status bar hides, and its banner offering to trust the folder). Nothing
 //    Overseer did trusted it.
 const fs = require('fs'), path = require('path');
 const { Session, makeRepo, latestVsix, until, repoRoot } = require('./harness');
@@ -123,9 +123,9 @@ const { Session, makeRepo, latestVsix, until, repoRoot } = require('./harness');
     // ---------- 3. A folder opened by hand: the editor's own trust question and Restricted Mode, as before.
     await s.quit();
     s.launch(byHand, env); cdp = await s.connect();
-    // What the editor does with a folder it was never told to trust: Restricted Mode, with its mark in
-    // the status bar and its banner offering to trust the folder.
-    const restricted = () => cdp.evalWorkbench(`(() => { const shown = e => !!e && e.getClientRects().length > 0; return { mark: shown(document.querySelector('[id="status.workspaceTrust"]')), banner: shown(document.querySelector('.part.banner')), folder: document.title }; })()`);
+    // What the editor does with a folder it was never told to trust: Restricted Mode, with its status
+    // entry (present only in Restricted Mode; the main window hides non-Overseer status items) and its banner.
+    const restricted = () => cdp.evalWorkbench(`(() => { const shown = e => !!e && e.getClientRects().length > 0; return { mark: !!document.querySelector('[id="status.workspaceTrust"]'), banner: shown(document.querySelector('.part.banner')), folder: document.title }; })()`);
     const hand = await until(restricted, x => !!x && x.mark && x.banner, 60000, 250);
     check('a folder opened by hand opens in Restricted Mode, with the editor\'s own mark and its banner offering to trust it: nothing Overseer did trusted it', hand && hand.mark && hand.banner, hand);
     await s.screenshot('folder-opened-by-hand-restricted');

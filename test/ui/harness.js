@@ -971,6 +971,17 @@ function openCodeConfig(port) {
   }, null, 2);
 }
 
+/**
+ * Writes the mock's OpenCode config into a profile's config folder. OpenCode installs
+ * `@opencode-ai/plugin` there from npm in the background, and on a loaded Mac that install froze
+ * the session mid-run; the fixture has no plugins, so the folder is marked installed.
+ */
+function writeOpenCodeConfig(dir, port) {
+  fs.mkdirSync(path.join(dir, 'node_modules'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'package-lock.json'), JSON.stringify({ packages: { '': { dependencies: { '@opencode-ai/plugin': '*' } } } }));
+  fs.writeFileSync(path.join(dir, 'opencode.json'), openCodeConfig(port));
+}
+
 function latestVsix() {
   const supplied = process.env.OVERSEER_TEST_UI_VSIX;
   if (supplied) {
@@ -993,4 +1004,4 @@ function testBuild(vsix) {
 
 /** The one accounts tree's rows in a frame, as plain records (any page that draws account-tree.js). */
 const ACCOUNT_ROWS = `[...document.querySelectorAll('#accounts .atree-row')].filter(r => r.offsetParent).map(r => ({ level: Number(r.getAttribute('aria-level')), id: r.dataset.row, label: (r.querySelector('.atree-label')?.textContent || '').trim(), description: (r.querySelector('.atree-desc')?.textContent || '').trim(), checked: r.querySelector('.atree-check') ? r.querySelector('.atree-check').getAttribute('aria-checked') === 'true' : null, dim: r.classList.contains('dim'), expanded: r.getAttribute('aria-expanded') }))`;
-module.exports = { installVsix, Session, makeRepo, snapshotTree, startMock, openCodeConfig, latestVsix, git, delay, until, repoRoot, uiEvidenceRoot, newAgentEnabled, ACCOUNT_ROWS };
+module.exports = { installVsix, Session, makeRepo, snapshotTree, startMock, openCodeConfig, writeOpenCodeConfig, latestVsix, git, delay, until, repoRoot, uiEvidenceRoot, newAgentEnabled, ACCOUNT_ROWS };

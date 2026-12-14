@@ -59,7 +59,7 @@ const {Session,makeRepo,latestVsix,delay}=require('./harness');
   check('twelve recent agents include completed work with only nine visible Agent frames',await grid.eval(`document.querySelectorAll('iframe.agent-surface').length===9&&/12 agents/.test(document.querySelector('#grid-page').textContent)`));
   // Same real component, not a separate transcript renderer.
   await grid.waitFor(`[...document.querySelectorAll('.agent-surface')].every(f=>f.contentDocument?.querySelector('#view-mode [data-view="audit"]')&&f.contentDocument.body.dataset.view==='audit'&&f.contentDocument.querySelectorAll('#audit-list li[data-kind="turn"]').length)`,30000);
-  check('every visible tile loads the actual Agent Audit/Follow/Diffs/Chat component and retained turn audit',await grid.eval(`[...document.querySelectorAll('.agent-surface')].every(f=>[...f.contentDocument.querySelectorAll('#view-mode .seg')].map(e=>e.dataset.view).join(',')==='audit,follow,diffs,chat')`));
+  check('every visible tile loads the actual Agent Chat/Code/Diffs/Audit component and retained turn audit',await grid.eval(`[...document.querySelectorAll('.agent-surface')].every(f=>[...f.contentDocument.querySelectorAll('#view-mode .seg')].map(e=>e.dataset.view).join(',')==='chat,follow,diffs,audit')`));
   // The standalone app's fixed slots cannot be maximized (STANDALONE-AC-03): the captures show the grid at its slot width.
   for(const theme of ['Overseer Dark','Overseer Light','Overseer']){grid=await setTheme(theme);await s.screenshot('nine-'+theme.toLowerCase().replace(/ /g,'-'));}
   grid=await setTheme('Overseer Dark');

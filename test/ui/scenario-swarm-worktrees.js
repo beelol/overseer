@@ -4,7 +4,6 @@
 const fs = require('fs');
 const path = require('path');
 const { Session, makeRepo, snapshotTree, latestVsix, git, delay } = require('./harness');
-const L = require('./overseer-window-helpers');
 
 function benefitEstimate(ids) {
   const phase = elapsed_ms => ({ elapsed_ms, usage_milli: { points: 1 } });
@@ -35,18 +34,32 @@ function benefitEstimate(ids) {
     await cdp.waitFor(`[...document.querySelectorAll('.statusbar-item')].some(e => /Overseer/.test(e.textContent))`,
       60000, 'status bar');
 
-    await L.openFile(cdp, 'a.txt');
-    await cdp.command('View: Focus Active Editor Group');
+    // In the standalone app the owner's own file opens in the File window (⌘P finds files in agents'
+    // worktrees): opened there, and typed into in that window's page, which stays hidden.
+    await s.hostProbe.command('vscode.open', [{ $file: path.join(repo, 'a.txt') }]);
     // No tab strip in the standalone app (STANDALONE-AC-03): the open editors come from the host probe.
     const ownerFile = async () => (await s.hostProbe.tabs()).find(t => /a\.txt/.test(t.label));
     for (let i = 0; i < 50 && !(await ownerFile())?.active; i++) await delay(200);
     if (!(await ownerFile())?.active) throw Error('Timed out waiting for active owner file');
-    await cdp.key('End', { meta: true });
-    const draft = ' OWNER UNSAVED SWARM DRAFT';
-    await cdp.type(draft); await delay(400);
-    const editorBefore = { dirty: !!(await ownerFile())?.dirty, ...await cdp.evalWorkbench(`({
-      text: /OWNER.*UNSAVED.*SWARM.*DRAFT/.test([...document.querySelectorAll('.editor-instance .view-lines .view-line')].map(v => v.textContent).join(' '))
-    })`) };
+    const pages = new Map();
+    const inFiles = async expression => {
+      const { targetInfos } = await cdp.call('Target.getTargets');
+      for (const t of targetInfos.filter(t => t.type === 'page' && t.targetId !== cdp.attachedWorkbenchTargetId && !/^devtools|vscode-webview/.test(t.url))) {
+        if (!pages.has(t.targetId)) { const { sessionId } = await cdp.call('Target.attachToTarget', { targetId: t.targetId, flatten: true }).catch(() => ({})); if (!sessionId) continue; pages.set(t.targetId, sessionId); }
+        const session = pages.get(t.targetId);
+        const r = await cdp.call('Runtime.evaluate', { expression: `(() => { if (![...document.querySelectorAll('.editor-instance .view-lines')].length) return null; return ${expression}; })()`, returnByValue: true }, session).catch(() => null);
+        if (r?.result?.value != null) return { session, value: r.result.value };
+      }
+      return { value: null };
+    };
+    let files;
+    for (let i = 0; i < 50 && !(files = await inFiles(`(() => { const t = document.querySelector('.editor-instance .monaco-editor textarea'); t?.focus(); return document.activeElement === t; })()`)).value; i++) await delay(200);
+    if (!files.value) throw Error('The owner file has no focused editor in the File window');
+    // Typed through the editor's own commands: a hidden window gets no keyboard input.
+    await s.hostProbe.command('cursorBottom');
+    await s.hostProbe.command('type', [{ text: ' OWNER UNSAVED SWARM DRAFT' }]); await delay(400);
+    const shownDraft = async () => (await inFiles(`/OWNER.*UNSAVED.*SWARM.*DRAFT/.test([...document.querySelectorAll('.editor-instance .view-lines .view-line')].map(v => v.textContent).join(' '))`)).value === true;
+    const editorBefore = { dirty: !!(await ownerFile())?.dirty, text: await shownDraft() };
     check('the owner has an unsaved editor buffer before Swarm starts',
       editorBefore.dirty && editorBefore.text, editorBefore);
 
@@ -103,9 +116,7 @@ function benefitEstimate(ids) {
     check('staged, unstaged, untracked and committed owner files are untouched',
       JSON.stringify(snapshotTree(repo)) === JSON.stringify(before), snapshotTree(repo));
 
-    const editorAfter = { dirty: !!(await ownerFile())?.dirty, ...await cdp.evalWorkbench(`({
-      text: /OWNER.*UNSAVED.*SWARM.*DRAFT/.test([...document.querySelectorAll('.editor-instance .view-lines .view-line')].map(v => v.textContent).join(' '))
-    })`) };
+    const editorAfter = { dirty: !!(await ownerFile())?.dirty, text: await shownDraft() };
     check('the unsaved editor buffer remains visible and unchanged while both writers run',
       editorAfter.dirty && editorAfter.text, editorAfter);
     check('Swarm did not publish or merge into the owner branch',

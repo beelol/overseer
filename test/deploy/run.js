@@ -36,7 +36,9 @@ const env = (() => {
   const e = { ...process.env, HOME: home, OVERSEER_DEPLOY_CACHE: cache, CARGO_HOME: process.env.CARGO_HOME || path.join(realHome, '.cargo'), RUSTUP_HOME: process.env.RUSTUP_HOME || path.join(realHome, '.rustup'), npm_config_cache: process.env.npm_config_cache || path.join(realHome, '.npm') };
   // A and B are real release builds in the same disposable build checkout.
   // Reuse unchanged code generation when only the revision stamp changes.
-  if (!autoMode && process.env.OVERSEER_TEST_DEPLOY_INCREMENTAL === '1') e.CARGO_INCREMENTAL = '1';
+  // whisper.cpp's CMake compiles through sccache when it is installed, and sccache refuses every
+  // compile while CARGO_INCREMENTAL is set unless told to cache only the non-incremental parts.
+  if (!autoMode && process.env.OVERSEER_TEST_DEPLOY_INCREMENTAL === '1') { e.CARGO_INCREMENTAL = '1'; e.SCCACHE_ALLOW_INCREMENTAL = '1'; }
   for (const k of Object.keys(e)) if (k.startsWith('OVERSEER_') && k !== 'OVERSEER_DEPLOY_CACHE' && k !== 'OVERSEER_CODE') delete e[k];
   if (!autoMode) e.OVERSEER_TEST_DEPLOY_BUILD_CACHE = '1';
   e.OVERSEER_CODE = '/nonexistent/vscode-is-retired'; // deploy never runs VS Code (retired); a stand-in path that cannot start it

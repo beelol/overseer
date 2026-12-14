@@ -21,16 +21,20 @@ const { Session, makeRepo, latestVsix, delay, until } = require('./harness');
     const a = make('Drag me'), b = make('Open me beside'), c = make('Pin me');
     for(let i=0;i<9;i++)make('Recent '+i);
     await until(() => !s.ctl('state').runs.some(r => ['queued', 'starting', 'running'].includes(r.status)), Boolean, 60000, 300);
+    // Reviewed, so each agent is listed once (in its repository), not also under To review.
+    s.ctl('review.seen', { marks: Object.fromEntries(s.ctl('state').runs.map(r => [r.id, Date.now()])) });
     await s.openOverseerView();
     const rowPoint = title => cdp.waitFor(`(() => { const r = [...document.querySelectorAll('.monaco-list-row')].filter(r => r.offsetParent && r.querySelector('.label-name')?.textContent.trim() === ${JSON.stringify(title)}).pop(); if (!r) return null; const b = r.getBoundingClientRect(); return { x: b.left + 70, y: b.top + b.height / 2 }; })()`, 15000, title);
     const editorPoint = () => cdp.evalWorkbench(`(() => { const e = document.querySelector('.part.editor') .getBoundingClientRect(); return { x: e.left + e.width / 2, y: e.top + e.height / 2 }; })()`);
 
+    // The standalone app has fixed slots and no editor tabs (STANDALONE-AC-03): the dropped agent opens
+    // in the Agent view slot and the slots (count and order) stay as they were. The Agent view slot
+    // shows only while an agent is open (AC-66), so another agent is opened first.
+    await s.selectRun(b.run.id);
     // Drag "Drag me" into the editor area, once its row has stopped moving (the list draws its rows
     // as they arrive; two equal readings 200 ms apart).
     let lastFrom = null;
     const from = await until(async () => { const p = await rowPoint('Drag me'); const same = lastFrom && p.x === lastFrom.x && p.y === lastFrom.y; lastFrom = p; return same && p; }, Boolean, 15000, 200) || lastFrom;
-    // The standalone app has fixed slots and no editor tabs (STANDALONE-AC-03): the dropped agent opens
-    // in the Agent view slot and the slots (count and order) stay as they were.
     const slots = () => cdp.evalWorkbench(`[...document.querySelectorAll('.part.editor .editor-group-container')].filter(e => e.getBoundingClientRect().width > 0).map(e => Math.round(e.getBoundingClientRect().x)).sort((a, b) => a - b).length`);
     const slotsBefore = await slots();
     const data = await cdp.drag(from, await editorPoint());

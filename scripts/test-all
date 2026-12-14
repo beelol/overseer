@@ -166,7 +166,9 @@ function run(name, cmd, cmdArgs, opts = {}) {
  * with the command to run by hand, when it cannot be installed (no network, a lockfile out of date).
  */
 function installed(dir, name) {
-  if (fs.existsSync(path.join(root, dir, 'node_modules'))) return true;
+  // npm writes node_modules/.package-lock.json on install; a node_modules holding only a tool's
+  // cache (phone/core's tsbuildinfo) is not an install.
+  if (fs.existsSync(path.join(root, dir, 'node_modules/.package-lock.json'))) return true;
   const t0 = Date.now();
   process.stdout.write(`▶ ${name}: install ${dir}/node_modules (npm ci, first time in this checkout) … `);
   const r = cp.spawnSync('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund', '--prefix', dir], { cwd: root, env, maxBuffer: 64 * 1024 * 1024 });

@@ -36,6 +36,8 @@ const CHAT = '#agent-chat-view #conv';
 
     // A second signed-in account, and Overseer's first turn, so a limit comes back to it (AC-239).
     const work = s.ctl('profile.create', { name: 'Work', harness: 'claude' }).id;
+    // Continuity off: Overseer does not move the agent to Work by itself at the limit, so the card offers it.
+    s.ctl('settings.set', { values: { enabled: false } });
     s.ctl('agent.cadence', { cadence: 'off', by: 'owner' });
     s.ctl('overseer.send', { text: 'What is everyone doing?', surface: 'ctl', harness: 'claude' });
     await until(() => s.ctl('overseer.session'), x => x.run_id && !['queued', 'starting', 'running'].includes(x.run_status), 60000, 300);
@@ -57,7 +59,7 @@ const CHAT = '#agent-chat-view #conv';
     await delay(500);
     const read = () => chat.eval(`(() => { const cards = [...document.querySelectorAll('${CHAT} .error-block')]; return {
       cards: cards.map(c => ({ head: c.querySelector('.error-head')?.textContent.trim(), text: c.querySelector('.text')?.textContent.trim(), reset: c.querySelector('.limit-reset')?.textContent.trim() || '',
-        buttons: [...c.querySelectorAll('button')].map(b => b.textContent.trim()), scheduled: c.querySelector('.limit-scheduled')?.textContent.trim() || '', exact: c.querySelector('.limit-exact')?.textContent || null })),
+        buttons: [...c.querySelectorAll('button')].map(b => b.textContent.trim() || b.getAttribute('aria-label') || ''), scheduled: c.querySelector('.limit-scheduled')?.textContent.trim() || '', exact: c.querySelector('.limit-exact')?.textContent || null })),
       text: document.getElementById('agent-chat-view').innerText,
       attrs: [...document.getElementById('agent-chat-view').querySelectorAll('[title], [aria-label]')].map(e => (e.getAttribute('title') || '') + ' ' + (e.getAttribute('aria-label') || '')).join('\\n') }; })()`);
     const click = label => chat.eval(`(() => { const b = [...document.querySelectorAll('${CHAT} .error-block button')].find(b => b.textContent.trim() === ${JSON.stringify(label)}); if (!b) return false; b.scrollIntoView({ block: 'center' }); b.click(); return true; })()`);
@@ -68,7 +70,7 @@ const CHAT = '#agent-chat-view #conv';
     // The fixture picks the reset when the agent starts; if the clock passes a whole hour before the
     // card is read, the same reset is a minute short of two hours away.
     check('the card says when the limit resets (the next whole hour, two to three hours away)', /^Resets at .*\d.*\(in (2h \d+m|1h 5\dm)\)$/.test(card.reset || ''), card.reset);
-    check('the card offers Retry when it resets, Continue on Work and Show the exact error', JSON.stringify(card.buttons) === JSON.stringify(['Retry when it resets', 'Continue on Work', 'Show the exact error']), card.buttons);
+    check('the card offers Retry when it resets, Continue on Work (its chevron lists the other accounts) and Show the exact error', JSON.stringify(card.buttons) === JSON.stringify(['Retry when it resets', 'Continue on Work', 'Continue on another account', 'Show the exact error']), card.buttons);
     check("the harness's exact words stay folded until asked (no raw class or code in the chat)", !RAW.test(shown.text) && !RAW.test(shown.attrs) && card.exact === null, { raw: (shown.text.match(RAW) || shown.attrs.match(RAW) || [])[0] });
 
     // ---------- Show the exact error: in place, the harness's own words.
@@ -93,12 +95,16 @@ const CHAT = '#agent-chat-view #conv';
     check("a retry is not what Overseer's proposal offers, so it stays open", proposalFor(limited)?.state === 'open', proposalFor(limited)?.state);
 
     // ---------- Continue on Work: the same task and worktree; Overseer's proposal closes.
+    const seen = Math.max(0, ...events().map(e => e.seq));
     await click('Continue on Work');
     const next = await until(() => s.ctl('state').runs.find(r => r.profile_id === work && r.task_id === run(limited).task_id), Boolean, 30000, 250);
-    const nextStatus = next ? await waitStatus(next.id, /completed|failed/) : null;
+    // The same run was 'failed' (limited) before the click: read the status it ends with after it.
+    const ended = () => events().find(e => e.seq > seen && e.kind === 'status' && /^(completed|failed)$/.test(e.payload?.status || ''));
+    const nextStatus = next ? (await until(ended, Boolean, 30000, 250))?.payload.status ?? null : null;
     const before = run(limited);
-    check('Continue on Work goes on on the second account, in the same task and worktree', !!next && before.status === 'handed_off' && next.workspace_id === before.workspace_id && nextStatus === 'completed',
-      { before: before.status, next: next && { profile: next.profile_id, status: nextStatus, same_worktree: next.workspace_id === before.workspace_id } });
+    // A switch keeps the agent's thread: the same run goes on, on Work (run-actions.js).
+    check('Continue on Work goes on on the second account, in the same agent and worktree', !!next && next.id === limited && next.workspace_id === before.workspace_id && nextStatus === 'completed',
+      { same_run: next?.id === limited, next: next && { profile: next.profile_id, status: nextStatus, same_worktree: next.workspace_id === before.workspace_id } });
     // Answered proposals leave the open list: the daemon's proposal_answered event says how it closed.
     const answered = () => { const o = s.ctl('overseer.session'); return (s.ctl('events.list', { run_id: o.run_id, after: 0, limit: 5000 }).events || []).find(e => e.kind === 'proposal_answered' && e.payload.id === proposal.id); };
     const closed = (await until(answered, Boolean, 15000, 250))?.payload;

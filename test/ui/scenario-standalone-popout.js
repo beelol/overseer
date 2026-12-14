@@ -19,7 +19,7 @@ const { fitWidths } = require('../../extension/src/standalone-windows'); Module.
 (async () => {
   const s = new Session('standalone-popout'), result = { checks: [] };
   if (!process.env.OVERSEER_STANDALONE_TEST_BUILD) {
-    // These buttons belong to the standalone app; VS Code keeps its own floating review (scenario-popout).
+    // These buttons belong to the standalone app.
     result.skipped = 'standalone app only'; s.note('SKIP standalone app only');
     s.writeLog(); fs.writeFileSync(path.join(s.evidence, 'result.json'), JSON.stringify(result, null, 2));
     console.log('SCENARIO PASSED (skipped outside the standalone app)', s.root); process.exit(0);

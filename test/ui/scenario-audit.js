@@ -50,8 +50,10 @@ const HEIGHT = 860;
   })()`;
   const primaryHistoryShown = () => `(() => { const h = ${primaryHistory()}; return h.list && h.question && h.answer; })()`;
   try {
-    const web = makeRepo(path.join(s.root, 'web-app'), { dirty: false });
-    const api = makeRepo(path.join(s.root, 'api-server'), { dirty: false });
+    // Each with an origin, as an owner's repository usually has: the chat then carries no "no remote" note.
+    const withOrigin = dir => { const bare = dir + '.git'; cp.execFileSync('git', ['init', '-q', '--bare', '-b', 'main', bare]); cp.execFileSync('git', ['-C', dir, 'remote', 'add', 'origin', bare]); cp.execFileSync('git', ['-C', dir, 'push', '-q', 'origin', 'main']); return dir; };
+    const web = withOrigin(makeRepo(path.join(s.root, 'web-app'), { dirty: false }));
+    const api = withOrigin(makeRepo(path.join(s.root, 'api-server'), { dirty: false }));
     const settingsFile = path.join(s.profile, 'User/settings.json');
     s.settings({ 'workbench.colorTheme': THEMES[0], 'window.dialogStyle': 'custom' });
     s.install(process.env.AUDIT_VSIX || latestVsix());
