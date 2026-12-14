@@ -315,6 +315,7 @@ async fn connection(daemon: Arc<Daemon>, stream: UnixStream) -> Result<()> {
     drop(cleanup);
     daemon.gateway.focus.lock().unwrap().remove(&connection_id);
     daemon.windows.lock().unwrap().remove(&connection_id);
+    daemon.desktop_open.disconnect(connection_id);
     crate::client_preferences::remove_host(&daemon, connection_id);
     if ui {
         daemon.ui_disconnected();
@@ -358,6 +359,15 @@ async fn connection_loop(
         let params = msg.get("params").cloned().unwrap_or(json!({}));
         if !params.is_object() {
             let _ = tx.send(json!({"id": id, "error": {"code": "invalid_params", "message": "params must be an object"}})).await;
+            continue;
+        }
+        if method == "desktop.open.result" {
+            let result = daemon.desktop_open.complete(connection_id, params["request_id"].as_str().unwrap_or(""), &params["result"]);
+            let response = match result {
+                Ok(()) => json!({"id": id, "result": {"ok": true}}),
+                Err(error) => json!({"id": id, "error": {"code": "invalid_desktop_result", "message": error.to_string()}}),
+            };
+            let _ = tx.send(response).await;
             continue;
         }
         if method == "events.subscribe" {
@@ -410,6 +420,9 @@ async fn connection_loop(
             *ui = true;
             daemon.ui_connected();
             if params["client"] == "vscode" { crate::client_preferences::register_host(daemon, connection_id); }
+            if params["client"] == "vscode" && params["desktop_open"] == 1 {
+                daemon.desktop_open.register(connection_id, tx.clone());
+            }
         }
         let daemon = daemon.clone();
         let tx = tx.clone();
