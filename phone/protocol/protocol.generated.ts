@@ -1860,6 +1860,16 @@ export interface Methods {
   "daemon.deploy.commit": { class: 'mac_only'; params: Record<string, never>; result: unknown };
   /** Cancel the owning installer lease and reopen admissions. The Mac only: Requires the persistent local installer connection. */
   "daemon.deploy.cancel": { class: 'mac_only'; params: Record<string, never>; result: unknown };
+  /** Report the outcome of a confirmed desktop launch. The Mac only: Only the desktop connection that received the request may complete it. */
+  "desktop.open.result": { class: 'mac_only'; params: {
+    request_id: string;
+    result: {
+      status: string;
+      message: string;
+    };
+  }; result: {
+    ok: boolean;
+  } };
   /** Stop the daemon. The Mac only: A phone that stopped the daemon could not start it again. */
   "daemon.shutdown": { class: 'mac_only'; params: unknown; result: unknown };
   /** Stop every agent and the daemon. The Mac only: It stops the daemon; a phone uses runs.stop_all. */
@@ -2732,6 +2742,7 @@ export const METHOD_CLASS = {
   "daemon.deploy.prepare": 'mac_only',
   "daemon.deploy.commit": 'mac_only',
   "daemon.deploy.cancel": 'mac_only',
+  "desktop.open.result": 'mac_only',
   "daemon.shutdown": 'mac_only',
   "daemon.stop_all": 'mac_only',
   "daemon.background_notice": 'mac_only',
