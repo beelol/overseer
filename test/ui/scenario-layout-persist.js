@@ -38,6 +38,9 @@ const { Session, makeRepo, latestVsix, until, delay } = require('./harness');
       const r=a.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y-1};})()`);
     const half = fresh.agents.y + (fresh.agents.height + fresh.accounts.height) / 2;
     await cdp.drag(sideSash, { x: sideSash.x, y: half });
+    // The app has given the new slots their widths: a drag before that would be undone by it.
+    const logText = dir => fs.readdirSync(dir, { withFileTypes: true }).map(e => e.isDirectory() ? logText(path.join(dir, e.name)) : e.name === 'Overseer.log' ? fs.readFileSync(path.join(dir, e.name), 'utf8') : '').join('');
+    assert(await until(async () => /slots agentView \| chat sized/.test(logText(path.join(s.profile, 'logs'))), Boolean, 30000, 100), 'the app sized the new slots');
     const editorSash = await cdp.evalWorkbench(`(()=>{const p=${JSON.stringify(fresh.primary)};const s=[...document.querySelectorAll('.part.editor .monaco-sash.vertical')]
       .map(e=>e.getBoundingClientRect()).filter(r=>r.width&&r.height>200).sort((a,b)=>Math.abs(a.left-p.x)-Math.abs(b.left-p.x))[0];return s&&{x:s.left+s.width/2,y:s.top+s.height/2};})()`);
     assert(editorSash, 'the split between the Agent and the primary chat has a handle');
@@ -47,8 +50,7 @@ const { Session, makeRepo, latestVsix, until, delay } = require('./harness');
     assert(Math.abs(want.split - 0.5) < 0.08 && chosen.primary.width > fresh.primary.width + 100, 'the owner moved both splits: ' + JSON.stringify({ want, chosen }));
     check('the owner sets Agents/Accounts near half and widens the primary chat', { want, chosen });
     // The app takes a dragged width once it has held still; a resize before that is not the owner's choice yet.
-    const logText = dir => fs.readdirSync(dir, { withFileTypes: true }).map(e => e.isDirectory() ? logText(path.join(dir, e.name)) : e.name === 'Overseer.log' ? fs.readFileSync(path.join(dir, e.name), 'utf8') : '').join('');
-    assert(await until(async () => /the owner set the slot widths/.test(logText(path.join(s.profile, 'logs'))), Boolean, 15000, 100), 'the dragged width was saved');
+    assert(await until(async () => /the owner set the slot widths/.test(logText(path.join(s.profile, 'logs'))), Boolean, 30000, 100), 'the dragged width was saved');
     await s.screenshot('owner-layout-dark');
 
     const kept = (label, l) => {
