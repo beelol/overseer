@@ -80,6 +80,43 @@ module.exports = async function gridFilters(browser, root) {
       await open.nth(0).focus(); await page.keyboard.press('ArrowDown');
       assert(await open.nth(columns).evaluate(node => document.activeElement === node), 'keyboard follows the actual rendered row');
     }
+    await page.setViewportSize({width: 900, height: 800});
+    const count = page.getByRole('slider', {name: 'Visible agent tile count'});
+    assert.equal(await count.inputValue(), '9');
+    await count.focus();
+    await page.keyboard.press('Home');await waitForCount(1);
+    assert.equal(await page.locator('.agent-grid-count output').textContent(), '1');
+    await page.keyboard.press('ArrowRight');await waitForCount(2);
+    await page.keyboard.press('End');await waitForCount(9);
+    const bounds = await count.boundingBox();
+    await page.mouse.move(bounds.x + bounds.width - 7, bounds.y + bounds.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2, {steps: 8});
+    await page.mouse.up();
+    await waitForCount(5);
+    assert.equal(await count.inputValue(), '5');
+    assert.equal((await current()).length, 5);
+    for (const width of [900, 560, 400, 320]) {
+      await page.setViewportSize({width, height:800});
+      assert(await count.isVisible());
+      assert(await page.locator('.agent-grid-head').evaluate(node => node.scrollWidth <= node.clientWidth));
+    }
+    await count.focus();
+    await page.keyboard.press('End');
+    await waitForCount(9);
+    await page.getByRole('button', { name: 'Next' }).click();
+    await waitForCount(3);
+    await count.scrollIntoViewIfNeeded();
+    const narrow = await count.boundingBox();
+    const middle = narrow.y + narrow.height / 2;
+    await page.mouse.move(narrow.x + narrow.width - 7, middle);
+    await page.mouse.down();
+    await page.mouse.move(narrow.x + narrow.width * 0.375, middle, { steps: 12 });
+    await page.mouse.up();
+    assert.equal(await count.inputValue(), '4');
+    assert.match(await pager.textContent(), /Page 3 of 3/);
+    assert.deepEqual(await current(), ['agent-8', 'agent-9', 'agent-10', 'agent-11']);
+    console.log('Grid count: native dragging, Home/End/arrows, subscriptions and responsive header PASS');
     console.log('4 Agent Grid filter behaviors PASS');
     console.log('3 shipped-CSS Grid header widths PASS');
   } finally {
