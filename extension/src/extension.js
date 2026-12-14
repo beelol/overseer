@@ -114,7 +114,8 @@ async function activate(context) {
   if (production && (pinSocket || pinInstance)) say('ignoring overseer.daemonSocket and overseer.devInstance: this is the installed extension');
   const daemonEnv = !sharedStandalone && !appPin ? standaloneEnv(context.globalStorageUri.fsPath) : undefined;
   say(`${appPin ? `Overseer Dev (just dev)` : `standalone ${STANDALONE_INSTANCE}`}; daemon ${binary}${pin ? `; pinned to ${pin.instance} at ${pin.socket}` : ''}`);
-  client = new DaemonClient(binary, say, { production, pin, env: daemonEnv });
+  client = new DaemonClient(binary, say, { production, pin, env: daemonEnv,
+    desktopOpen: (request, expiresMs) => require('./desktop-open').openDesktop(request, { trusted: vscode.workspace.isTrusted, expiresMs }) });
   const devLabel = !sharedStandalone && !appPin ? ` ${STANDALONE_INSTANCE}` : appPin ? ` ! ${appPin.instance.replace(/^dev-/, '')}` : pin ? ` ${pin.instance || 'dev'}` : '';
   const model = new Model(client);
   const clientPreferences = new (require('./client-preferences').ClientPreferences)(client, model);
