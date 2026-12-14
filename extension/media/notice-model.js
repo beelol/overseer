@@ -401,6 +401,35 @@
       title: asks ? wants : 'Waiting for your reply', created_at: run.created_ms });
   }
 
+  /** A structured desktop proposal uses the same Notice and answer path as other requests. */
+  function desktopProposal(proposal) {
+    const actions = proposal.actions || [];
+    if (!actions.some(a => a.action === 'open_app')) return undefined;
+
+    const targets = [];
+    for (const [index, action] of actions.entries()) {
+      if (action.action !== 'open_app') {
+        targets.push(str((proposal.lines || [])[index]) || str(action.action));
+        continue;
+      }
+      const desktop = action.desktop || {};
+      targets.push(`Application: ${str(desktop.application && desktop.application.value)}`);
+      if (desktop.path) targets.push(`${desktop.open_mode === 'unity_project' ? 'Project' : 'Document'}: ${str(desktop.path)}`);
+      if (desktop.open_mode === 'unity_project') targets.push('Open as a Unity project');
+    }
+
+    const pending = ['open', 'settling', 'answering'].includes(proposal.state);
+    const succeeded = ['yes', 'done'].includes(proposal.state) && !['partly', 'not_done'].includes(proposal.outcome);
+    const title = pending ? 'Open on this Mac' : succeeded ? 'Desktop launch result' : 'Desktop launch not completed';
+    return make({ id: `desktop:${proposal.id}`, kind: pending ? 'permission' : succeeded ? 'finished' : 'failed',
+      title, body: targets.join('\n'), created_at: proposal.ts, started_by: 'overseer', resolved: pending ? false : 'done',
+      data: { code: true, desktop: true },
+      actions: proposal.state === 'open' ? [
+        { id: 'run', label: 'Run', primary: true, tip: 'Confirm all actions shown in this proposal', message: { type: 'overseerAnswer', id: proposal.id, yes: true } },
+        { id: 'cancel', label: 'Cancel', message: { type: 'overseerAnswer', id: proposal.id, yes: false } },
+      ] : [] });
+  }
+
   /** A waiting Notice as the side bar's Needs you row (media/rollup.js). */
   function needsYouItem(notice) {
     return { run_id: notice.run_id, rank: 0, label: notice.kind === 'permission' ? 'Approve' : 'Reply', detail: notice.title, notice };
@@ -430,5 +459,5 @@
     waiting() { return this.all().filter(n => !n.resolved && WAITS.has(n.kind)); }
   }
 
-  return { KINDS, LABELS, WAITS, BUBBLES, ROUTE_WORDS, FROM_OVERSEER, make, routed, accountName, endedWords, permissionFor, requestAsks, settledWords, startedBy, fromEvent, resolution, bubbles, askedAbout, macKind, fromAttention, needsYouItem, NoticeList };
+  return { KINDS, LABELS, WAITS, BUBBLES, ROUTE_WORDS, FROM_OVERSEER, make, routed, accountName, endedWords, permissionFor, requestAsks, settledWords, startedBy, fromEvent, resolution, bubbles, askedAbout, macKind, fromAttention, desktopProposal, needsYouItem, NoticeList };
 });

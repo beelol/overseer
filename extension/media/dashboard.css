@@ -321,6 +321,10 @@ body:not([data-conversation="1"]) .home-foot-tools { display: none; }
 .agent-grid-head { height: auto; min-height: 44px; flex-wrap: wrap; gap: var(--ov-space-2); padding: var(--ov-space-2) var(--ov-space-3); }
 .agent-grid-search { flex: 1; min-width: 120px; }
 .agent-grid-head select { max-width: 160px; }
+.agent-grid-count { display: flex; align-items: center; gap: var(--ov-space-2); white-space: nowrap; }
+.agent-grid-count input { width: calc(var(--ov-space-10) * 2); height: var(--ov-space-6); margin: 0; padding: 0; accent-color: var(--ov-accent); cursor: pointer; }
+.agent-grid-count input:focus-visible { outline: 1px solid var(--ov-focus); outline-offset: 1px; }
+.agent-grid-count output { min-width: 1ch; font-variant-numeric: tabular-nums; }
 /* Each tile keeps room for its unchanged Agent controls and readable code.
    Narrow pages scroll vertically rather than clipping Follow below its headers. */
 .agent-grid-board { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(var(--agent-grid-columns, 3), minmax(0, 1fr)); grid-auto-rows: minmax(calc(var(--ov-space-10) * 8), 1fr); gap: var(--ov-space-2); padding: var(--ov-space-2); overflow: auto; }

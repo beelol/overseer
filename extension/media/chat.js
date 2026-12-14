@@ -158,6 +158,7 @@
       this.logEl.replaceChildren(); this.rawEl.hidden = true; this.details.hidden = true;
       this.prompt.value = this.drafts.get(runId) || ''; this.grow();
       this.permBar.hidden = true; this.noticeEl.textContent = '';
+      this.renderQueued();
       this.show('conv');
     }
 
@@ -510,7 +511,28 @@
         if (m.why && !q?.paused) { state.title = `Will be sent after this turn: ${m.why}`; row.dataset.why = m.why; }
         row.append(state, text, button('Remove', 'cancel', m.id)); return row;
       });
-      target.replaceChildren(head, ...rows);
+      const list = el('div', 'queued-items');
+      list.tabIndex = 0;
+      list.setAttribute('role', 'region');
+      list.setAttribute('aria-label', 'Queued messages');
+      list.append(...rows);
+      Chat.replaceQueue(target, head, list);
+    }
+
+    static replaceQueue(target, head, list) {
+      const top = target.querySelector('.queued-items')?.scrollTop || 0;
+      const active = target.ownerDocument.activeElement;
+      const focused = target.contains(active);
+
+      target.replaceChildren(head, list);
+      if (top) list.scrollTop = top;
+      if (!focused) return;
+
+      // Follow the same action by message ID, never the next Remove at that position.
+      const { queueAction, queueId } = active.dataset;
+      const buttons = target.querySelectorAll('button[data-queue-action]');
+      const match = [...buttons].find(button => button.dataset.queueAction === queueAction && button.dataset.queueId === queueId);
+      (match || list).focus();
     }
     mentionFiles(m) { this.tools.files(m); }
     slashCommands(m) { if (!m.runId || m.runId === this.runId) this.slash.setDescribed(m); }

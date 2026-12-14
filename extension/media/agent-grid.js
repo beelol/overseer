@@ -12,7 +12,22 @@
   for(const [value,label] of [['all','All statuses'],['running','Working'],['waiting_for_user','Needs you'],['completed','Completed'],['failed','Failed'],['interrupted','Stopped'],['queued','Queued'],['starting','Starting'],['waiting_for_connection','Reconnecting'],['waiting_for_memory','Waiting for memory']]){const option=el('option',null,label);option.value=value;status.append(option);}status.value=query.status;
   const sort=el('select');sort.setAttribute('aria-label','Sort agents');
   for(const [value,label] of [['recent','Recent activity'],['oldest','Oldest first'],['name','Name']]){const option=el('option',null,label);option.value=value;sort.append(option);}sort.value=query.sort;
-  head.append(ui.icon('layout','sm'),title,search,status,sort);
+  const count=el('label','agent-grid-count');
+  const countLabel=el('span',null,'Tiles');
+  const countValue=el('output');
+  const capacity=el('input');
+  capacity.type='range';
+  capacity.min='1';
+  capacity.max=String(window.OverseerAgentGridState.SIZE);
+  capacity.step='1';
+  capacity.id='grid-tile-count';
+  capacity.setAttribute('aria-label','Visible agent tile count');
+  query.size=window.OverseerAgentGridState.query({},query).size;
+  capacity.value=String(query.size);
+  countValue.value=capacity.value;
+  countValue.setAttribute('for',capacity.id);
+  count.append(countLabel,capacity,countValue);
+  head.append(ui.icon('layout','sm'),title,search,status,sort,count);
   const board=el('div','agent-grid-board');board.setAttribute('aria-label','Agent views');
   const empty=el('section','empty-state');empty.hidden=true;
   const emptyText=el('p');const start=el('button','btn primary sm','New agent');start.dataset.action='new-agent-grid';start.addEventListener('click',()=>post({type:'focusComposer'}));
@@ -24,6 +39,19 @@
   let filterTimer;
   search.addEventListener('input',()=>{clearTimeout(filterTimer);filterTimer=setTimeout(()=>{query.search=search.value;query.page=0;render();},120);});
   for(const control of [status,sort])control.addEventListener('change',()=>{query.status=status.value;query.sort=sort.value;query.page=0;render();});
+  // A drag emits several sizes. Anchor them all to the same first visible agent.
+  let dragOffset;
+  capacity.addEventListener('pointerdown',()=>{dragOffset=query.page*query.size;});
+  for(const event of ['change','pointerup','pointercancel','blur']){
+   capacity.addEventListener(event,()=>{dragOffset=undefined;});
+  }
+  capacity.addEventListener('input',()=>{
+   const offset=dragOffset ?? query.page*query.size;
+   query.size=Number(capacity.value);
+   query.page=Math.floor(offset/query.size);
+   countValue.value=capacity.value;
+   render();
+  });
   function retain(id,tile) {
    try { tile.frame.contentWindow.dispatchEvent(new Event('pagehide')); const state=tile.frame.contentWindow.__overseerSurfaceState?.(); if(state)states={...states,[id]:state}; } catch {}
    saveStates(states);
@@ -91,7 +119,7 @@
   });
   window.addEventListener('pagehide',()=>{for(const [id,tile] of tiles)retain(id,tile);});
   return {open(){visible=true;render();},close(){visible=false;for(const [id,tile] of tiles){retain(id,tile);tile.tile.remove();}tiles.clear();subscribe();},onState(){render();},surface,
-   resources:()=>resources,resource:value=>{resources=value;},tracked:()=>undefined,reset(){query={sort:'recent',status:'all',search:'',page:0};search.value='';status.value='all';sort.value='recent';render();},place(){},setTracked(){},run(){},history(){},events(){},nativeStatus(){},voiceTargets(ids){voiceTargets=new Set(ids);for(const [id,tile] of tiles)tile.voice.hidden=!voiceTargets.has(id);}};
+   resources:()=>resources,resource:value=>{resources=value;},tracked:()=>undefined,reset(){query={sort:'recent',status:'all',search:'',page:0,size:window.OverseerAgentGridState.SIZE};capacity.value=capacity.max;countValue.value=capacity.value;search.value='';status.value='all';sort.value='recent';render();},place(){},setTracked(){},run(){},history(){},events(){},nativeStatus(){},voiceTargets(ids){voiceTargets=new Set(ids);for(const [id,tile] of tiles)tile.voice.hidden=!voiceTargets.has(id);}};
  }
  window.OverseerAgentGrid={create};
 })();
