@@ -96,7 +96,7 @@ class ModsPanel {
   async openEvals(m) {
     if (!this.skillGroup?.results || this.skillGroup.skill !== m.skill) throw new Error('That skill is no longer open. Refresh Mods.');
     const uri = vscode.Uri.file(this.skillGroup.results);
-    try { await vscode.workspace.fs.stat(uri); } catch { vscode.window.showInformationMessage('No results yet. The folder appears when an agent first uses the skill.'); return; }
+    try { await vscode.workspace.fs.stat(uri); } catch { this.error = 'No results yet. The folder appears when an agent first uses the skill.'; this.push(); return; }
     await vscode.commands.executeCommand('revealFileInOS', uri);
   }
   /** Versions chosen as .md files: each file's text is one version. */
