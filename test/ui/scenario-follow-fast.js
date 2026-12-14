@@ -29,7 +29,8 @@ const { Session, makeRepo, latestVsix, until, delay, repoRoot } = require('./har
     await until(() => s.ctl('state').runs.find(r => r.id === runId)?.status, st => /running/.test(st || ''), 20000, 150);
     await s.selectRun(runId);
     const frame = await s.agentView(runId, { view: 'follow' });
-    await until(() => frame.eval(`document.body.dataset.followPath || ''`), Boolean, 15000, 100);
+    // The first file is on screen (its path shows earlier, while the editor still loads).
+    await until(() => frame.eval(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(document.body.dataset.followShown || ''))))`), Boolean, 15000, 100);
     await frame.eval(`window.__followTrail = []`);
     // The burst: each step released about 120 ms after the one before (the fixture polls every 50 ms).
     const started = Date.now();
