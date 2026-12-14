@@ -2195,6 +2195,22 @@
       "params": {},
       "result": "json"
     },
+    "desktop.open.result": {
+      "class": "mac_only",
+      "summary": "Report the outcome of a confirmed desktop launch",
+      "phone": "mac_only",
+      "reason": "Only the desktop connection that received the request may complete it",
+      "params": {
+        "request_id": "string",
+        "result": {
+          "status": "string",
+          "message": "string"
+        }
+      },
+      "result": {
+        "ok": "boolean"
+      }
+    },
     "daemon.shutdown": {
       "class": "mac_only",
       "summary": "Stop the daemon",

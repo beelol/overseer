@@ -15,6 +15,7 @@ path = "src/main.rs"
 test-hooks = []
 
 [dependencies]
+desktop-open = { path = "../crates/desktop-open" }
 overseer-shared = { path = "../crates/overseer-shared" }
 agent-link-core = { git = "https://github.com/beelol/agent-engine", rev = "b672fd9525924b05f0e19c96515fa382ac6855fb", default-features = false }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "io-std", "process", "sync", "time", "signal", "fs"] }

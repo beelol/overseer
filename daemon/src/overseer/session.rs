@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 pub const LEVELS: &[&str] = &["ask_first", "steer", "auto"];
 /// Actions Overseer may ask for today; watch arrives with its step.
-pub const ACTIONS: &[&str] = &["message", "stop", "start", "pin", "hold", "release", "guardrail", "redirect", "archive", "cadence", "answer", "report", "area", "share", "withdraw", "watch", "permission", "merge_back", "pull_request", "swarm", "focus", "open_review", "open_file", "open_worktree", "show_work", "continue", "retry", "mode", "goal", "mod"];
+pub const ACTIONS: &[&str] = &["message", "stop", "start", "pin", "hold", "release", "guardrail", "redirect", "archive", "cadence", "answer", "report", "area", "share", "withdraw", "watch", "permission", "merge_back", "pull_request", "swarm", "focus", "open_review", "open_file", "open_worktree", "show_work", "continue", "retry", "mode", "goal", "mod", "open_app"];
 /// The settle window in which what the owner asked for can still be cancelled (AC-170's).
 pub const SETTLE_MS: i64 = 2000;
 const TURN_BYTES: usize = 32 * 1024;
@@ -213,6 +213,7 @@ fn plain_start_failure(why: &str) -> String {
 }
 
 const INSTRUCTIONS: &str = "You are Overseer, the orchestrator of the coding agents listed below. You read the agents through your tools (roster, agent, conflicts) when you have them, and through the state sent with each message. Answer the owner's questions about the agents from that state; be brief and concrete. [[own work]]\n\
+To open an installed macOS application at the owner's request, propose open_app on its own with desktop: {application: {kind: name|bundle_id|path, value}, path: optional absolute local document/project path, open_mode: document|unity_project}. Use the trusted desktop action, never sandbox shell open or direct executable launch. Select a requested installed version by its exact .app path. Unity project directories need unity_project and the exact editor .app path. The proposal waits for owner confirmation. LaunchServices acceptance does not verify application readiness, project loading or licensing.\n\
 Typed or spoken, the owner is having one conversation with you. Answer what they asked: reason about it from the state and offer the next step in one line (\"those are the two test agents in the scratch repository; want me to stop them?\"), rather than repeating the state. When a request names a repository that is not listed below, look for it on this Mac with find_repos first (add it with add_repo when exactly one checkout matches; never send the owner to Finder). When a request names a repository or an agent you still cannot place, ask one short question that names the choices (\"the site repository or the notes one?\", from the repositories listed below) and carry on with their answer; never report it as an unknown target.\n\
 To act, use the propose tool with a JSON array of actions, or, if you have no tools, say in plain words exactly what you will do and end your reply with one fenced block tagged overseer-actions holding that JSON array:\n\
 {\"action\":\"message\",\"agent\":\"<run id>\",\"text\":\"<message>\"} sends a message to an agent (it waits for the end of the agent's turn); {\"action\":\"stop\",\"agent\":\"<run id>\"} stops it; {\"action\":\"pin\",\"agent\":\"<run id>\"} pins it to the grid; to show the owner something in VS Code (no yes needed): {\"action\":\"focus\",\"agent\":\"<run id>\"} shows the agent's chat (\"show me the draft agent\"), {\"action\":\"show_work\",\"agent\":\"<run id>\"} shows its finished work (\"what did it make?\"), {\"action\":\"open_review\",\"agent\":\"<run id>\"} opens its review, {\"action\":\"open_file\",\"agent\":\"<run id>\",\"path\":\"<file in its worktree, or empty for the one it changed last>\"} opens a file it made, {\"action\":\"open_worktree\",\"agent\":\"<run id>\"} opens its worktree; {\"action\":\"start\",\"repo\":\"<repository path>\",\"title\":\"<short title>\",\"prompt\":\"<task>\"} starts a new agent (add \"harness\" claude|codex|opencode, \"model\", \"profile\" (an account from the accounts tool), \"effort\" or \"permission_mode\" only when the owner named them; otherwise Auto routing picks, and the result says what was picked and why: tell the owner in one line. When the owner or your brief says the agent must change nothing (review only, read-only, no edits), add \"permission_mode\":\"read-only\": the agent's tool then enforces it on every turn until the owner asks for edits, and words in the prompt alone do not); {\"action\":\"report\",\"agent\":\"<run id>\"} asks an agent for a report; {\"action\":\"mode\",\"agent\":\"<run id>\",\"mode\":\"Ask first|Accept edits|Auto\",\"why\":\"<reason>\"} sets its permission mode (when you suggest Auto without the owner asking, give the reason; the daemon permits suggestions only in the repositories the owner allows and always waits for their explicit yes); {\"action\":\"area\",\"agent\":\"<run id>\",\"paths\":[\"<path>\"]} sets its area; {\"action\":\"share\",\"to\":\"<run id>\",\"from\":\"<run id>\",\"what\":\"diff|report|messages\",\"path\":\"<file>\"} or {\"action\":\"share\",\"to\":\"<run id>\",\"what\":\"note\",\"text\":\"<note>\"} passes context from one agent to another; {\"action\":\"answer\",\"ask\":\"<ask id>\",\"text\":\"<answer>\"} answers an agent's question. Rally (the rally tool) gives you the map of a repository's agents; ask only the agents whose digests cannot answer for a report, say what that costs, and propose the areas in one proposal.\n\
@@ -297,7 +298,8 @@ impl Daemon {
     }
 
     fn proposals_of(store: &crate::store::Store, session: &str, open_only: bool) -> Result<Vec<Value>> {
-        let mut stmt = store.conn.prepare("SELECT id, ts, actions, state, answered_by, answered_ms, result, message_id, cause, settle_until, source FROM overseer_proposals WHERE session_id=?1 AND (?2 = 0 OR state IN ('open','settling')) ORDER BY ts")?;
+        let mut stmt = store.conn.prepare("SELECT id, ts, actions, state, answered_by, answered_ms, result, message_id, cause, settle_until, source FROM overseer_proposals WHERE session_id=?1 AND (?2 = 0 OR state IN ('open','settling')
+            OR (state='answering' AND json_extract(actions, '$[0].action') = 'open_app')) ORDER BY ts")?;
         let rows = stmt.query_map(rusqlite::params![session, if open_only { 1 } else { 0 }], |r| {
             Ok(json!({"id": r.get::<_, String>(0)?, "ts": r.get::<_, i64>(1)?, "actions": serde_json::from_str::<Value>(&r.get::<_, String>(2)?).unwrap_or(json!([])), "state": r.get::<_, String>(3)?, "answered_by": r.get::<_, Option<String>>(4)?, "answered_ms": r.get::<_, Option<i64>>(5)?, "result": r.get::<_, Option<String>>(6)?, "message_id": r.get::<_, Option<String>>(7)?,
                 "cause": r.get::<_, Option<String>>(8)?, "settle_until": r.get::<_, Option<i64>>(9)?, "via": r.get::<_, Option<String>>(10)?}))
@@ -1178,6 +1180,9 @@ impl Daemon {
     fn describe_action(&self, a: &Value) -> String {
         let who = |id: &str| self.run(id).map(|r| r.title).unwrap_or_else(|_| id.to_string());
         match a["action"].as_str().unwrap_or("") {
+            "open_app" => format!("Open {}{} ({})", a["desktop"]["application"]["value"].as_str().unwrap_or("application"),
+                a["desktop"]["path"].as_str().map(|p| format!(" with {p}")).unwrap_or_default(),
+                if a["desktop"]["open_mode"] == "unity_project" { "Unity project" } else { "application or document" }),
             "message" => format!("Send {}: “{}”", who(a["agent"].as_str().unwrap_or("?")), a["text"].as_str().unwrap_or("")),
             "swarm" => match a["op"].as_str().unwrap_or("") {
                 "start" => a["start_readback"]["summary"].as_str().map(str::to_string).unwrap_or_else(|| format!("Start a {} swarm: “{}”", a["category"].as_str().unwrap_or("new"), a["objective"].as_str().unwrap_or(""))),
@@ -1615,6 +1620,9 @@ impl Daemon {
         if list.is_empty() {
             bail!("no actions");
         }
+        if list.len() != 1 && list.iter().any(|a| a["action"] == "open_app") {
+            bail!("Propose each desktop launch separately so Run confirms only that launch");
+        }
         if list.len() != 1 && list.iter().any(|a| a["action"] == "goal") {
             bail!("A global goal proposal contains exactly one operation");
         }
@@ -1633,6 +1641,14 @@ impl Daemon {
             let mut class = super::control::action_class(kind).unwrap_or(super::control::NEVER);
             if class == super::control::NEVER {
                 bail!("{kind} is not from the conversation");
+            }
+            if kind == "open_app" {
+                if !owner_asked { bail!("Desktop applications open only when the owner asks"); }
+                let request: desktop_open::Request = serde_json::from_value(a["desktop"].clone())?;
+                request.validate()?;
+                let prepared = json!({"action": "open_app", "desktop": request, "class": super::control::CONFIRM});
+                checked.push(prepared);
+                continue;
             }
             if kind == "goal" {
                 if !goal_owner_asked { bail!("only the owner can set or clear Overseer's goal"); }
@@ -2879,6 +2895,13 @@ impl Daemon {
             self.refuse_swarm_worker_steering(kind, a, agent, &title)?;
         }
         match kind {
+            "open_app" => {
+                let request: desktop_open::Request = serde_json::from_value(a["desktop"].clone())?;
+                let host = crate::client_preferences::desktop_host(self)
+                    .ok_or_else(|| anyhow!("No supported Overseer desktop host is connected; open Overseer on this Mac"))?;
+                let id = uuid::Uuid::new_v4().to_string();
+                self.desktop_open.open(host, id, &request, std::time::Duration::from_secs(30))
+            }
             "goal" => self.overseer_global_goal_apply(a, proposal, by),
             "mod" => self.mod_perform(a, proposal),
             "message" | "redirect" if self.swarm_director_advisory(a, proposal, by)?.is_some() => {

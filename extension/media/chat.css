@@ -334,9 +334,13 @@ pre.code.error { color: var(--ov-failed); }
 
 /* The shared queue in a chat or grid tile (AC-265). */
 .queued-head, .queued-row { display: flex; align-items: center; gap: var(--ov-space-2); min-height: 28px; }
+.queued-head { flex: none; }
+.queued-items { --queued-row-height: calc(var(--ov-space-6) + var(--ov-space-1)); display: grid; grid-auto-rows: var(--queued-row-height); gap: var(--ov-space-1); max-height: calc(3 * var(--queued-row-height) + 2 * var(--ov-space-1)); min-height: 0; overflow-y: auto; overflow-x: hidden; scroll-snap-type: y mandatory; }
+.queued-row { min-width: 0; scroll-snap-align: start; }
+.queued-row > .muted { max-width: 50%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .queued[data-paused="true"] { border-color: var(--ov-waiting); }
 .queued-row .link { flex: none; }
-.tile-queue { flex: none; margin: var(--ov-space-1); max-height: 30%; overflow: auto; }
+.tile-queue { flex: none; margin: var(--ov-space-1); }
 .tile-queue .queued-row { font-size: var(--ov-font-sm); }
 
 /* Native requests share the existing permission-card tokens; fields never become composer drafts. */
@@ -401,6 +405,7 @@ pre.code.error { color: var(--ov-failed); }
 .notice-card .notice-head > .codicon, .notice-card .perm-head > .codicon, .notice-card .error-head > .codicon { flex: none; color: var(--ov-icon); }
 .notice-card .notice-title { font-weight: var(--ov-weight-semibold); overflow-wrap: anywhere; }
 .notice-card .notice-line { color: var(--ov-muted); overflow-wrap: anywhere; }
+.desktop-launch .notice-line { white-space: pre-wrap; }
 .notice-card .notice-line > code { font-family: var(--ov-mono); font-size: var(--ov-font-sm); background: none; padding: 0; color: inherit; overflow-wrap: anywhere; word-break: break-all; }
 .notice-card .notice-from { font-size: var(--ov-font-sm); color: var(--ov-muted); }
 .notice-card .notice-actions { display: flex; flex-wrap: wrap; gap: var(--ov-space-2); margin-top: var(--ov-space-1); }

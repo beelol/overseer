@@ -45,6 +45,7 @@ pub const ACTION_CLASSES: &[(&str, &str)] = &[
     ("mode", STEER),
     ("goal", STEER),
     ("mod", STEER),
+    ("open_app", CONFIRM),
     ("archive", CONFIRM),
     ("permission", CONFIRM),
     ("merge_back", CONFIRM),
@@ -62,6 +63,7 @@ pub const QUIET: &[&str] = &["message", "share", "report", "area", "hold", "rele
 pub const METHOD_CLASSES: &[(&str, &str)] = &[
     ("daemon.deploy.prepare", NEVER), ("daemon.deploy.commit", NEVER), ("daemon.deploy.cancel", NEVER), ("daemon.deploy.after_turn", NEVER),
     // Local editor presentation choices never become model-callable tools.
+    ("desktop.open.result", NEVER),
     ("client.preferences.get", NEVER), ("client.preferences.set", NEVER),
     // The owner's local limit log is read on the Mac (`overseerd ctl limits.log`), not by a model.
     ("limits.log", NEVER),

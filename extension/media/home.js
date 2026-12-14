@@ -353,7 +353,32 @@
       if (open) r.append(el('div', 'muted small question-hint', 'Or answer in your own words below.'));
     }
 
+    function desktopProposal(p) {
+      const notice = window.OverseerNoticeModel?.desktopProposal(p);
+      if (!notice) return undefined;
+
+      const card = window.OverseerNoticeCard.render(notice, { onAction: (n, action) => {
+        status.textContent = action.id === 'run' ? 'Opening…' : 'Cancelling…';
+        post(action.message);
+      } });
+      card.classList.add('proposal', 'desktop-launch');
+      card.dataset.id = p.id; card.dataset.ts = p.ts;
+      const status = el('div', 'proposal-status notice-status'); status.setAttribute('role', 'status');
+      status.textContent = p.state === 'answering' ? 'Opening…' : p.state === 'settling' ? 'Going out in a moment unless you cancel it' : p.result || '';
+      card.append(status);
+      if (notice.resolved) { card.classList.add('answered'); card.dataset.state = p.state; card.dataset.sig = proposalSignature(p); }
+      return card;
+    }
+
+    function proposalSignature(p) {
+      const states = [p.state, (p.rows || []).map(r => r.state)];
+      if ((p.actions || []).some(a => a.action === 'open_app')) states.push(p.result, p.outcome, p.actions);
+      return JSON.stringify(states);
+    }
+
     function proposal(p) {
+      const desktop = desktopProposal(p);
+      if (desktop) return desktop;
       const card = el('div', 'proposal'); card.setAttribute('role', 'group'); card.setAttribute('aria-label', 'Overseer proposes'); card.dataset.id = p.id; card.dataset.ts = p.ts;
       const head = el('div', 'proposal-head'); head.append(ui.mark('sm'), el('span', null, 'Overseer will'));
       if (p.cause === 'voice') { const mic = ui.icon('mic', 'xs'); mic.removeAttribute('aria-hidden'); mic.setAttribute('role', 'img'); mic.setAttribute('aria-label', 'From a spoken request'); mic.title = 'From a spoken request'; head.append(mic); card.classList.add('spoken'); }
@@ -383,6 +408,8 @@
     const DELIVERY = { add: 'added to its work', advisory: 'for its information', start: 'a new agent', stop: 'stop', allow: 'allowed', deny: 'denied', guardrail: 'a guardrail', auto: 'as it fits' };
     const ROW = { held: 'held', sent: 'sent', delivered: 'delivered', picked_up: 'picked up', answered: 'answered', failed: 'failed', cancelled: 'cancelled', not_sent: 'not sent' };
     function answered(c) {
+      const desktop = desktopProposal(c);
+      if (desktop) return desktop;
       const card = el('div', 'proposal answered done-card'); card.setAttribute('role', 'group'); card.setAttribute('aria-label', 'What Overseer did'); card.dataset.id = c.id; card.dataset.state = c.state; card.dataset.ts = c.ts;
       const waiting = ['yes', 'done'].includes(c.state) && (c.rows || []).some(row => row.state === 'held');
       // Closed by the daemon because it was done another way (B3): quiet, not "Not done".
@@ -591,6 +618,7 @@
       const c = byProposal || group.cards[group.cards.length - 1];
       if (c) return cardStage(c);
       const p = (vr && vr.proposal && ((session && session.proposals) || []).find(x => x.id === vr.proposal)) || group.proposals[group.proposals.length - 1];
+      if (p?.state === 'answering') return { stage: 'sending', text: 'Opening…' };
       if (p) return p.state === 'settling' ? { stage: 'sending', text: 'Going out in a moment unless you cancel it' } : { stage: 'waiting', text: 'Waits for your yes' };
       // Answered a moment ago and being carried out: not a card yet.
       if (proposed.has(owner.id)) return { stage: 'sending', text: 'Going ahead' };
@@ -891,7 +919,7 @@
         // Once the owner has said something, it shows, with its answer, even when Overseer never ran:
         // a first message refused because Overseer's account is off said why nowhere (review, AC-323).
         const before = !!s && !s.run_id && !voiceOn && !messages.some(m => m.source === 'owner');
-        const open = ((s && s.proposals) || []).filter(p => p.state === 'open' || p.state === 'settling');
+        const open = ((s && s.proposals) || []).filter(p => p.state === 'open' || p.state === 'settling' || (p.state === 'answering' && (p.actions || []).some(a => a.action === 'open_app')));
         levelLabel.textContent = s && s.level ? { ask_first: 'Ask first', steer: 'Steer', auto: 'Auto' }[s.level] || s.level : '';
         const keep = new Set();
         const added = []; // Overseer's replies new in this redraw
@@ -917,7 +945,7 @@
         for (const c of (s && s.cards) || []) {
           const id = 'c:' + c.id; keep.add(id);
           const e = shown.get(id), was = shown.get('p:' + c.id);
-          const sig = JSON.stringify([c.state, (c.rows || []).map(r => r.state)]);
+          const sig = proposalSignature(c);
           if (e && e.dataset.sig === sig) continue;
           const n = answered(c);
           if (e) e.replaceWith(n); else if (was) { was.replaceWith(n); shown.delete('p:' + c.id); } else place(n);
@@ -939,7 +967,12 @@
       /** Overseer's reply while it is written: {run_id, block, state: streaming|final|cleared, text}. */
       partial,
       /** A message came back for a proposal card (an error, a state). */
-      proposalStatus(id, text) { const e = shown.get('p:' + id); if (e) e.querySelector('.proposal-status').textContent = plain(text); },
+      proposalStatus(id, text) {
+        const e = shown.get('p:' + id);
+        if (!e) return;
+        e.querySelector('.proposal-status').textContent = plain(text);
+        if (e.classList.contains('desktop-launch')) for (const button of e.querySelectorAll('[data-notice-action]')) button.disabled = false;
+      },
       get current() { return session; },
       /** Voice Mode's summary: on, the strip's state, the words as they are heard. */
       voice(v) {

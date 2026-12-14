@@ -528,6 +528,7 @@ pub struct Daemon {
     /// Whether each VS Code window (by connection) has the OS focus (`ui.window`): an agent's
     /// moments become Mac notifications only while none has it (AC-240).
     pub windows: Mutex<HashMap<u64, bool>>,
+    pub desktop_open: desktop_open::Broker,
     pub ui_hosts: Mutex<HashMap<u64, crate::client_preferences::UiHost>>,
     /// The phone gateway (Gate N). Off until the owner turns phone access on.
     pub gateway: crate::gateway::Gateway,
@@ -610,7 +611,7 @@ impl Daemon {
             learning_usage_paused: std::sync::atomic::AtomicBool::new(false), learning_work_paused: std::sync::atomic::AtomicBool::new(false),
             learning_thread_paused: std::sync::atomic::AtomicBool::new(false), learning_account_paused: std::sync::atomic::AtomicBool::new(false),
             learning_maintenance_paused: std::sync::atomic::AtomicBool::new(false),
-            ui_clients: std::sync::atomic::AtomicUsize::new(0), ui_epoch: std::sync::atomic::AtomicU64::new(0), ui_session: Mutex::new((None, None)), windows: Mutex::new(HashMap::new()), ui_hosts: Mutex::new(HashMap::new()), gateway: crate::gateway::Gateway::new(),
+            ui_clients: std::sync::atomic::AtomicUsize::new(0), ui_epoch: std::sync::atomic::AtomicU64::new(0), ui_session: Mutex::new((None, None)), windows: Mutex::new(HashMap::new()), ui_hosts: Mutex::new(HashMap::new()), desktop_open: desktop_open::Broker::default(), gateway: crate::gateway::Gateway::new(),
             coord: crate::overseer::conflicts::Coordination::default() });
         daemon.ensure_system_profiles()?;
         {

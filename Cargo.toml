@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/overseer-shared", "daemon", "tui", "voice"]
+members = ["crates/overseer-shared", "crates/desktop-open", "daemon", "tui", "voice"]
 resolver = "2"
 
 # Voice Mode: audio analysis and speech recognition are far too slow unoptimized, also in tests.
@@ -16,3 +16,13 @@ opt-level = 2
 debug-assertions = true
 overflow-checks = true
 
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["sync"] }

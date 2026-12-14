@@ -1,0 +1,66 @@
+// Structured desktop launch Notices in the standalone app, with synthetic proposals and results.
+// EXCLUSIVE: Uses native keyboard events to activate Run and Cancel in the webview.
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const { Session, makeRepo, latestVsix } = require('./harness');
+
+(async () => {
+  if (!process.env.OVERSEER_STANDALONE_TEST_BUILD) throw new Error('This scenario requires the standalone test app.');
+  const s = new Session('standalone-desktop-launch');
+  try {
+    const repo = makeRepo(path.join(s.root, 'repo'), { dirty: false });
+    s.install(latestVsix());
+    s.launch(repo, { OVERSEER_UI_REQUIRE_HIDDEN: '1', OVERSEER_TEST_SYSTEM_HOME: path.join(s.root, 'system') });
+    const cdp = await s.connect();
+    const view = await s.editorView(`document.body.dataset.gridOnly === ''`, 60000);
+    await view.waitFor('window.__overseer.state().loaded === true', 30000);
+    // Exercise the real Home and Notice renderers without opening an application or spending a turn.
+    await view.eval(`(() => {
+      const host = document.createElement('main');
+      document.body.replaceChildren(host);
+      window.desktopMessages = [];
+      window.desktopHome = OverseerHome.create(host, { post: m => desktopMessages.push(m), getState: () => ({ runs: [], attention: [] }) });
+      window.desktopProposal = { id: 'example-launch', ts: 2, state: 'open', actions: [{ action: 'open_app', desktop: {
+        application: { kind: 'path', value: '/Applications/Editors/6000.3/Unity.app' }, path: '/Users/example/Projects/Example Game', open_mode: 'unity_project'
+      } }] };
+      window.desktopShow = (state, result, outcome) => {
+        const p = { ...desktopProposal, state, result, outcome };
+        desktopHome.session({ id: 'example-session', run_id: 'example-overseer', messages: [{ id: 'owner', source: 'owner', ts: 1, text: 'Open the example game in this editor' }],
+          proposals: ['open', 'answering'].includes(state) ? [p] : [], cards: ['open', 'answering'].includes(state) ? [] : [p] });
+      };
+      desktopShow('open');
+    })()`);
+    const key = async (selector, key, code, virtual) => {
+      await view.eval(`document.querySelector(${JSON.stringify(selector)}).focus()`);
+      await cdp.call('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode: virtual }, cdp.workbench);
+      await cdp.call('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: virtual }, cdp.workbench);
+    };
+    for (const theme of ['Overseer Dark', 'Overseer Light']) {
+      await s.colorTheme(cdp, theme, theme.endsWith('Light') ? `document.querySelector('.monaco-workbench').classList.contains('vs')` : `document.querySelector('.monaco-workbench').classList.contains('vs-dark')`);
+      await view.eval(`desktopShow('open')`);
+      const target = await view.eval(`document.querySelector('.desktop-launch .notice-line').textContent`);
+      assert.equal(target, 'Application: /Applications/Editors/6000.3/Unity.app\nProject: /Users/example/Projects/Example Game\nOpen as a Unity project');
+      await s.screenshot(`desktop-launch-${theme.endsWith('Light') ? 'light' : 'dark'}`);
+    }
+    await key('[data-notice-action="run"]', 'Enter', 'Enter', 13);
+    await view.waitFor(`desktopMessages.some(m => m.type === 'overseerAnswer' && m.id === 'example-launch' && m.yes === true)`);
+    assert.equal(await view.eval(`document.querySelector('.desktop-launch [role="status"]').textContent`), 'Opening…');
+    assert(await view.eval(`[...document.querySelectorAll('.desktop-launch button')].every(b => b.disabled)`));
+    await view.eval(`desktopShow('answering')`);
+    assert.equal(await view.eval(`document.querySelector('.desktop-launch [role="status"]').textContent`), 'Opening…');
+    await view.eval(`desktopShow('yes', 'LaunchServices accepted opening the editor. Application readiness, project loading and licensing have not been verified')`);
+    assert.equal(await view.eval(`document.querySelectorAll('.desktop-launch button').length`), 0);
+    await s.screenshot('desktop-launch-result');
+    await view.eval(`desktopShow('open')`);
+    await key('[data-notice-action="cancel"]', ' ', 'Space', 32);
+    await view.waitFor(`desktopMessages.some(m => m.type === 'overseerAnswer' && m.yes === false)`);
+    await view.eval(`desktopShow('yes', 'No supported desktop host is connected. Open Overseer on this Mac.', 'not_done')`);
+    assert.equal(await view.eval(`document.querySelector('.desktop-launch .notice-title').textContent`), 'Desktop launch not completed');
+    await s.screenshot('desktop-launch-failure');
+    console.log('SCENARIO PASSED', s.root);
+  } finally {
+    try { await s.quit(); } catch {}
+    try { await s.stopDaemonAndWait(); } catch {}
+    s.writeLog();
+  }
+})().catch(error => { console.error(error); process.exitCode = 1; });

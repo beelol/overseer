@@ -11,6 +11,7 @@ every file, to `target/licenses/COVERAGE.md`, and CI keeps that report as the `l
 
 | Source | Expected | Covered | Missing | Without a licence text | Not allowed | Gate | Result |
 | --- | ---: | ---: | ---: | ---: | ---: | --- | --- |
+| Rust: desktop-open | 14 | 14 | 0 | 0 | 0 | cargo-deny ok | ok |
 | Rust: overseer-listener | 47 | 47 | 0 | 0 | 0 | cargo-deny ok | ok |
 | Rust: overseer-shared | 0 | 0 | 0 | 0 | 0 | cargo-deny ok | ok |
 | Rust: overseer-tui | 78 | 78 | 0 | 0 | 0 | cargo-deny ok | ok |
@@ -40,7 +41,7 @@ it counts licences that are not valid or are deprecated SPDX ids.
 | Rust | agent-link-core | 0.1.0 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-agent-link-core-0.1.0) | [git](https://github.com/beelol/agent-engine) | overseerd | ok |
 | Rust | aho-corasick | 1.1.5 | Unlicense OR MIT → MIT | [text](../../THIRD_PARTY_NOTICES.md#rust-aho-corasick-1.1.5) | [crates.io](https://crates.io/crates/aho-corasick/1.1.5) | overseerd | ok |
 | Rust | allocator-api2 | 0.2.21 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-allocator-api2-0.2.21) | [crates.io](https://crates.io/crates/allocator-api2/0.2.21) | overseer-tui | ok |
-| Rust | anyhow | 1.0.104 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-anyhow-1.0.104) | [crates.io](https://crates.io/crates/anyhow/1.0.104) | overseer-listener, overseer-tui, overseerd | ok |
+| Rust | anyhow | 1.0.104 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-anyhow-1.0.104) | [crates.io](https://crates.io/crates/anyhow/1.0.104) | desktop-open, overseer-listener, overseer-tui, overseerd | ok |
 | Rust | arrayvec | 0.7.8 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-arrayvec-0.7.8) | [crates.io](https://crates.io/crates/arrayvec/0.7.8) | overseerd | ok |
 | Rust | base64 | 0.22.1 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-base64-0.22.1) | [crates.io](https://crates.io/crates/base64/0.22.1) | overseer-listener, overseerd | ok |
 | Rust | bindgen | 0.72.1 | BSD-3-Clause → BSD-3-Clause | [text](../../THIRD_PARTY_NOTICES.md#rust-bindgen-0.72.1) | [crates.io](https://crates.io/crates/bindgen/0.72.1) | overseer-listener | ok |
@@ -135,7 +136,7 @@ it counts licences that are not valid or are deprecated SPDX ids.
 | Rust | instability | 0.3.14 | MIT → MIT | [text](../../THIRD_PARTY_NOTICES.md#rust-instability-0.3.14) | [crates.io](https://crates.io/crates/instability/0.3.14) | overseer-tui | ok |
 | Rust | itertools | 0.13.0 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-itertools-0.13.0) | [crates.io](https://crates.io/crates/itertools/0.13.0) | overseer-listener | ok |
 | Rust | itertools | 0.14.0 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-itertools-0.14.0) | [crates.io](https://crates.io/crates/itertools/0.14.0) | overseer-tui | ok |
-| Rust | itoa | 1.0.18 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-itoa-1.0.18) | [crates.io](https://crates.io/crates/itoa/1.0.18) | overseer-listener, overseer-tui, overseerd | ok |
+| Rust | itoa | 1.0.18 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-itoa-1.0.18) | [crates.io](https://crates.io/crates/itoa/1.0.18) | desktop-open, overseer-listener, overseer-tui, overseerd | ok |
 | Rust | kasuari | 0.4.12 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-kasuari-0.4.12) | [crates.io](https://crates.io/crates/kasuari/0.4.12) | overseer-tui | ok |
 | Rust | libc | 0.2.189 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-libc-0.2.189) | [crates.io](https://crates.io/crates/libc/0.2.189) | overseer-listener, overseer-tui, overseerd | ok |
 | Rust | libloading | 0.8.9 | ISC → ISC | [text](../../THIRD_PARTY_NOTICES.md#rust-libloading-0.8.9) | [crates.io](https://crates.io/crates/libloading/0.8.9) | overseer-listener | ok |
@@ -146,7 +147,7 @@ it counts licences that are not valid or are deprecated SPDX ids.
 | Rust | lock_api | 0.4.14 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-lock_api-0.4.14) | [crates.io](https://crates.io/crates/lock_api/0.4.14) | overseer-tui | ok |
 | Rust | log | 0.4.34 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-log-0.4.34) | [crates.io](https://crates.io/crates/log/0.4.34) | overseer-listener, overseer-tui, overseerd | ok |
 | Rust | lru | 0.18.5 | MIT → MIT | [text](../../THIRD_PARTY_NOTICES.md#rust-lru-0.18.5) | [crates.io](https://crates.io/crates/lru/0.18.5) | overseer-tui | ok |
-| Rust | memchr | 2.8.3 | Unlicense OR MIT → MIT | [text](../../THIRD_PARTY_NOTICES.md#rust-memchr-2.8.3) | [crates.io](https://crates.io/crates/memchr/2.8.3) | overseer-listener, overseer-tui, overseerd | ok |
+| Rust | memchr | 2.8.3 | Unlicense OR MIT → MIT | [text](../../THIRD_PARTY_NOTICES.md#rust-memchr-2.8.3) | [crates.io](https://crates.io/crates/memchr/2.8.3) | desktop-open, overseer-listener, overseer-tui, overseerd | ok |
 | Rust | minimal-lexical | 0.2.1 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-minimal-lexical-0.2.1) | [crates.io](https://crates.io/crates/minimal-lexical/0.2.1) | overseer-listener | ok |
 | Rust | miniz_oxide | 0.9.1 | MIT OR Zlib OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-miniz_oxide-0.9.1) | [crates.io](https://crates.io/crates/miniz_oxide/0.9.1) | overseerd | ok |
 | Rust | mio | 1.2.3 | MIT → MIT | [text](../../THIRD_PARTY_NOTICES.md#rust-mio-1.2.3) | [crates.io](https://crates.io/crates/mio/1.2.3) | overseer-tui, overseerd | ok |
@@ -157,15 +158,15 @@ it counts licences that are not valid or are deprecated SPDX ids.
 | Rust | parking_lot | 0.12.5 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-parking_lot-0.12.5) | [crates.io](https://crates.io/crates/parking_lot/0.12.5) | overseer-tui | ok |
 | Rust | parking_lot_core | 0.9.12 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-parking_lot_core-0.9.12) | [crates.io](https://crates.io/crates/parking_lot_core/0.9.12) | overseer-tui | ok |
 | Rust | percent-encoding | 2.3.2 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-percent-encoding-2.3.2) | [crates.io](https://crates.io/crates/percent-encoding/2.3.2) | overseerd | ok |
-| Rust | pin-project-lite | 0.2.19 | Apache-2.0 OR MIT → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-pin-project-lite-0.2.19) | [crates.io](https://crates.io/crates/pin-project-lite/0.2.19) | overseerd | ok |
+| Rust | pin-project-lite | 0.2.19 | Apache-2.0 OR MIT → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-pin-project-lite-0.2.19) | [crates.io](https://crates.io/crates/pin-project-lite/0.2.19) | desktop-open, overseerd | ok |
 | Rust | pkg-config | 0.3.34 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-pkg-config-0.3.34) | [crates.io](https://crates.io/crates/pkg-config/0.3.34) | overseerd | ok |
 | Rust | poly1305 | 0.9.1 | Apache-2.0 OR MIT → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-poly1305-0.9.1) | [crates.io](https://crates.io/crates/poly1305/0.9.1) | overseerd | ok |
 | Rust | polyval | 0.7.3 | Apache-2.0 OR MIT → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-polyval-0.7.3) | [crates.io](https://crates.io/crates/polyval/0.7.3) | overseerd | ok |
 | Rust | potential_utf | 0.1.6 | Unicode-3.0 → Unicode-3.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-potential_utf-0.1.6) | [crates.io](https://crates.io/crates/potential_utf/0.1.6) | overseerd | ok |
 | Rust | powerfmt | 0.2.0 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-powerfmt-0.2.0) | [crates.io](https://crates.io/crates/powerfmt/0.2.0) | overseer-tui | ok |
 | Rust | prettyplease | 0.2.37 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-prettyplease-0.2.37) | [crates.io](https://crates.io/crates/prettyplease/0.2.37) | overseer-listener | ok |
-| Rust | proc-macro2 | 1.0.107 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-proc-macro2-1.0.107) | [crates.io](https://crates.io/crates/proc-macro2/1.0.107) | overseer-listener, overseer-tui, overseerd | ok |
-| Rust | quote | 1.0.47 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-quote-1.0.47) | [crates.io](https://crates.io/crates/quote/1.0.47) | overseer-listener, overseer-tui, overseerd | ok |
+| Rust | proc-macro2 | 1.0.107 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-proc-macro2-1.0.107) | [crates.io](https://crates.io/crates/proc-macro2/1.0.107) | desktop-open, overseer-listener, overseer-tui, overseerd | ok |
+| Rust | quote | 1.0.47 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-quote-1.0.47) | [crates.io](https://crates.io/crates/quote/1.0.47) | desktop-open, overseer-listener, overseer-tui, overseerd | ok |
 | Rust | rand | 0.10.3 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-rand-0.10.3) | [crates.io](https://crates.io/crates/rand/0.10.3) | overseerd | ok |
 | Rust | rand_core | 0.10.1 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-rand_core-0.10.1) | [crates.io](https://crates.io/crates/rand_core/0.10.1) | overseerd | ok |
 | Rust | ratatui-core | 0.1.2 | MIT → MIT | [text](../../THIRD_PARTY_NOTICES.md#rust-ratatui-core-0.1.2) | [crates.io](https://crates.io/crates/ratatui-core/0.1.2) | overseer-tui | ok |
@@ -188,10 +189,10 @@ it counts licences that are not valid or are deprecated SPDX ids.
 | Rust | ryu | 1.0.23 | Apache-2.0 OR BSL-1.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-ryu-1.0.23) | [crates.io](https://crates.io/crates/ryu/1.0.23) | overseer-tui | ok |
 | Rust | scopeguard | 1.2.0 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-scopeguard-1.2.0) | [crates.io](https://crates.io/crates/scopeguard/1.2.0) | overseer-tui | ok |
 | Rust | semver | 1.0.28 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-semver-1.0.28) | [crates.io](https://crates.io/crates/semver/1.0.28) | overseer-listener, overseer-tui, overseerd | ok |
-| Rust | serde | 1.0.230 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-serde-1.0.230) | [crates.io](https://crates.io/crates/serde/1.0.230) | overseer-listener, overseer-tui, overseerd | ok |
-| Rust | serde_core | 1.0.230 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-serde_core-1.0.230) | [crates.io](https://crates.io/crates/serde_core/1.0.230) | overseer-listener, overseer-tui, overseerd | ok |
-| Rust | serde_derive | 1.0.230 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-serde_derive-1.0.230) | [crates.io](https://crates.io/crates/serde_derive/1.0.230) | overseer-listener, overseer-tui, overseerd | ok |
-| Rust | serde_json | 1.0.157 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-serde_json-1.0.157) | [crates.io](https://crates.io/crates/serde_json/1.0.157) | overseer-listener, overseer-tui, overseerd | ok |
+| Rust | serde | 1.0.230 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-serde-1.0.230) | [crates.io](https://crates.io/crates/serde/1.0.230) | desktop-open, overseer-listener, overseer-tui, overseerd | ok |
+| Rust | serde_core | 1.0.230 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-serde_core-1.0.230) | [crates.io](https://crates.io/crates/serde_core/1.0.230) | desktop-open, overseer-listener, overseer-tui, overseerd | ok |
+| Rust | serde_derive | 1.0.230 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-serde_derive-1.0.230) | [crates.io](https://crates.io/crates/serde_derive/1.0.230) | desktop-open, overseer-listener, overseer-tui, overseerd | ok |
+| Rust | serde_json | 1.0.157 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-serde_json-1.0.157) | [crates.io](https://crates.io/crates/serde_json/1.0.157) | desktop-open, overseer-listener, overseer-tui, overseerd | ok |
 | Rust | serde_spanned | 0.6.9 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-serde_spanned-0.6.9) | [crates.io](https://crates.io/crates/serde_spanned/0.6.9) | overseerd | ok |
 | Rust | sha1 | 0.11.0 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-sha1-0.11.0) | [crates.io](https://crates.io/crates/sha1/0.11.0) | overseerd | ok |
 | Rust | sha2 | 0.10.9 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-sha2-0.10.9) | [crates.io](https://crates.io/crates/sha2/0.10.9) | overseerd | ok |
@@ -213,7 +214,7 @@ it counts licences that are not valid or are deprecated SPDX ids.
 | Rust | strum_macros | 0.28.0 | MIT → MIT | [text](../../THIRD_PARTY_NOTICES.md#rust-strum_macros-0.28.0) | [crates.io](https://crates.io/crates/strum_macros/0.28.0) | overseer-tui | ok |
 | Rust | subtle | 2.6.1 | BSD-3-Clause → BSD-3-Clause | [text](../../THIRD_PARTY_NOTICES.md#rust-subtle-2.6.1) | [crates.io](https://crates.io/crates/subtle/2.6.1) | overseerd | ok |
 | Rust | syn | 2.0.119 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-syn-2.0.119) | [crates.io](https://crates.io/crates/syn/2.0.119) | overseer-listener, overseer-tui, overseerd | ok |
-| Rust | syn | 3.0.6 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-syn-3.0.6) | [crates.io](https://crates.io/crates/syn/3.0.6) | overseer-listener, overseer-tui, overseerd | ok |
+| Rust | syn | 3.0.6 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-syn-3.0.6) | [crates.io](https://crates.io/crates/syn/3.0.6) | desktop-open, overseer-listener, overseer-tui, overseerd | ok |
 | Rust | synstructure | 0.14.0 | MIT → MIT | [text](../../THIRD_PARTY_NOTICES.md#rust-synstructure-0.14.0) | [crates.io](https://crates.io/crates/synstructure/0.14.0) | overseerd | ok |
 | Rust | tar | 0.4.46 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-tar-0.4.46) | [crates.io](https://crates.io/crates/tar/0.4.46) | overseerd | ok |
 | Rust | tempfile | 3.27.0 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-tempfile-3.27.0) | [crates.io](https://crates.io/crates/tempfile/3.27.0) | overseer-listener, overseerd | ok |
@@ -224,14 +225,14 @@ it counts licences that are not valid or are deprecated SPDX ids.
 | Rust | tinystr | 0.8.4 | Unicode-3.0 → Unicode-3.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-tinystr-0.8.4) | [crates.io](https://crates.io/crates/tinystr/0.8.4) | overseerd | ok |
 | Rust | tokio-macros | 2.7.2 | MIT → MIT | [text](../../THIRD_PARTY_NOTICES.md#rust-tokio-macros-2.7.2) | [crates.io](https://crates.io/crates/tokio-macros/2.7.2) | overseerd | ok |
 | Rust | tokio-tungstenite | 0.30.0 | MIT → MIT | [text](../../THIRD_PARTY_NOTICES.md#rust-tokio-tungstenite-0.30.0) | [crates.io](https://crates.io/crates/tokio-tungstenite/0.30.0) | overseerd | ok |
-| Rust | tokio | 1.54.1 | MIT → MIT | [text](../../THIRD_PARTY_NOTICES.md#rust-tokio-1.54.1) | [crates.io](https://crates.io/crates/tokio/1.54.1) | overseerd | ok |
+| Rust | tokio | 1.54.1 | MIT → MIT | [text](../../THIRD_PARTY_NOTICES.md#rust-tokio-1.54.1) | [crates.io](https://crates.io/crates/tokio/1.54.1) | desktop-open, overseerd | ok |
 | Rust | toml | 0.8.23 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-toml-0.8.23) | [crates.io](https://crates.io/crates/toml/0.8.23) | overseerd | ok |
 | Rust | toml_datetime | 0.6.11 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-toml_datetime-0.6.11) | [crates.io](https://crates.io/crates/toml_datetime/0.6.11) | overseerd | ok |
 | Rust | toml_edit | 0.22.27 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-toml_edit-0.22.27) | [crates.io](https://crates.io/crates/toml_edit/0.22.27) | overseerd | ok |
 | Rust | toml_write | 0.1.2 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-toml_write-0.1.2) | [crates.io](https://crates.io/crates/toml_write/0.1.2) | overseerd | ok |
 | Rust | tungstenite | 0.30.0 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-tungstenite-0.30.0) | [crates.io](https://crates.io/crates/tungstenite/0.30.0) | overseerd | ok |
 | Rust | typenum | 1.20.1 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-typenum-1.20.1) | [crates.io](https://crates.io/crates/typenum/1.20.1) | overseerd | ok |
-| Rust | unicode-ident | 1.0.26 | (MIT OR Apache-2.0) AND Unicode-3.0 → Apache-2.0 AND Unicode-3.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-unicode-ident-1.0.26) [+](../../THIRD_PARTY_NOTICES.md#rust-text-81) | [crates.io](https://crates.io/crates/unicode-ident/1.0.26) | overseer-listener, overseer-tui, overseerd | ok |
+| Rust | unicode-ident | 1.0.26 | (MIT OR Apache-2.0) AND Unicode-3.0 → Apache-2.0 AND Unicode-3.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-unicode-ident-1.0.26) [+](../../THIRD_PARTY_NOTICES.md#rust-text-81) | [crates.io](https://crates.io/crates/unicode-ident/1.0.26) | desktop-open, overseer-listener, overseer-tui, overseerd | ok |
 | Rust | unicode-segmentation | 1.13.3 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-unicode-segmentation-1.13.3) | [crates.io](https://crates.io/crates/unicode-segmentation/1.13.3) | overseer-tui | ok |
 | Rust | unicode-truncate | 2.0.1 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-unicode-truncate-2.0.1) | [crates.io](https://crates.io/crates/unicode-truncate/2.0.1) | overseer-tui | ok |
 | Rust | unicode-width | 0.2.2 | MIT OR Apache-2.0 → Apache-2.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-unicode-width-0.2.2) | [crates.io](https://crates.io/crates/unicode-width/0.2.2) | overseer-tui | ok |
@@ -257,7 +258,7 @@ it counts licences that are not valid or are deprecated SPDX ids.
 | Rust | zerotrie | 0.2.5 | Unicode-3.0 → Unicode-3.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-zerotrie-0.2.5) | [crates.io](https://crates.io/crates/zerotrie/0.2.5) | overseerd | ok |
 | Rust | zerovec-derive | 0.11.6 | Unicode-3.0 → Unicode-3.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-zerovec-derive-0.11.6) | [crates.io](https://crates.io/crates/zerovec-derive/0.11.6) | overseerd | ok |
 | Rust | zerovec | 0.11.8 | Unicode-3.0 → Unicode-3.0 | [text](../../THIRD_PARTY_NOTICES.md#rust-zerovec-0.11.8) | [crates.io](https://crates.io/crates/zerovec/0.11.8) | overseerd | ok |
-| Rust | zmij | 1.0.23 | MIT → MIT | [text](../../THIRD_PARTY_NOTICES.md#rust-zmij-1.0.23) | [crates.io](https://crates.io/crates/zmij/1.0.23) | overseer-listener, overseer-tui, overseerd | ok |
+| Rust | zmij | 1.0.23 | MIT → MIT | [text](../../THIRD_PARTY_NOTICES.md#rust-zmij-1.0.23) | [crates.io](https://crates.io/crates/zmij/1.0.23) | desktop-open, overseer-listener, overseer-tui, overseerd | ok |
 <!-- /licenses:rust -->
 
 <!-- licenses:npm-1 -->

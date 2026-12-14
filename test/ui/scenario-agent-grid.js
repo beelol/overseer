@@ -124,10 +124,15 @@ const {Session,makeRepo,latestVsix,delay}=require('./harness');
   check('daemon reconnect retains page and sort without extra Agent mounts',await grid.eval(`document.querySelector('[aria-label="Sort agents"]').value==='name'`));
   await grid.eval(`document.querySelector('#grid-previous').focus()`);await cdp.key('Enter');
 
+  await grid.eval(`(()=>{const count=document.querySelector('#grid-tile-count');count.value='4';count.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+  await grid.waitFor(`document.querySelectorAll('.agent-surface').length===4&&window.__overseer.gridResources().sessions===4`,15000);
+  check('reducing the tile count preserves agents and pagination',await grid.eval(`/Page 1 of 3.*12 agents/.test(document.querySelector('#grid-page').textContent)&&document.querySelector('.agent-grid-count output').value==='4'`));
   await cdp.command('Developer: Reload Window');await delay(2000);cdp=await s.connect();
   grid=await s.editorView(`document.body.dataset.gridOnly==='1'&&!!document.querySelector('.agent-grid-board')`);
   await grid.waitFor(`document.querySelector('[data-run="${id}"] iframe')?.contentDocument?.querySelector('#agent-chat-view #prompt')?.value==='Tile zero draft'`,20000);
-  check('real window reload restores grid controls and bound tile draft',true);
+  check('real window reload restores grid controls and bound tile draft',await grid.eval(`document.querySelector('#grid-tile-count').value==='4'&&document.querySelectorAll('.agent-surface').length===4`));
+  await grid.eval(`(()=>{const count=document.querySelector('#grid-tile-count');count.value='9';count.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+  await grid.waitFor(`document.querySelectorAll('.agent-surface').length===9`,15000);
   await cdp.command('Overseer: Talk to Overseer');home=await s.editorView(`document.body.dataset.gridOnly!=='1'&&!!document.querySelector('#home-agent-grid')`);
   check('primary Overseer draft stays separate through shared tiles and reload',await home.eval(`document.querySelector('#task').value==='Keep primary grid draft'`));
   await s.showGridFrom(home);grid=await s.editorView(`document.body.dataset.gridOnly==='1'&&!!document.querySelector('.agent-grid-board')`);
