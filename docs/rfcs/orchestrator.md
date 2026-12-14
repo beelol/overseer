@@ -416,7 +416,7 @@ The daemon finds them. No model is involved in finding one.
 | Kind | How it is found | Weight |
 | --- | --- | --- |
 | Same lines | A trial merge of the two agents' snapshots conflicts | needs a decision |
-| Area crossed | A write inside another agent's area | needs a decision |
+| Area crossed | A write inside another agent's area | advisory in Auto, otherwise needs a decision |
 | Same file | Both changed it; the trial merge is clean | advisory |
 | Target moved | The agent's work no longer merges into its target branch | advisory |
 | Same workspace | A second writer in one workspace | refused already (AC-23) |
@@ -429,10 +429,14 @@ The daemon finds them. No model is involved in finding one.
 - **When.** Within 10 s of the edits settling. A conflict goes away by itself when the overlap does.
 - **The card** offers, with no model turn: *assign* (one agent keeps the path, the other gets a
   guardrail), *sequence* (hold one until the other finishes, then tell it to bring in that
-  branch), *share* and *dismiss*. Overseer may propose one of them with its reason, and at Auto
-  it settles the conflict itself and says how.
-- **Where it shows.** A card in the conversation and a badge on both agents. Only the kinds that
-  need a decision wait in Needs you.
+  branch), *share* and *dismiss*. Overseer may propose one of them with its reason.
+- **Auto** sequences only when a trial merge conflicts and both agents are working. Both current
+  turns can finish. Auto can steer the second agent once during its turn and holds its next turn
+  until the first agent finishes. It never queues a follow-up for this. Shared files and area
+  crossings stay visible on the agents without adding a conversation card.
+- **Rescans** respect a decision until the overlap clears or a new path conflicts. Shifting line
+  numbers and scans from the other worktree do not repeat the decision.
+- **Where it shows.** Both agents get a badge. Only the kinds that need a decision wait in Needs you.
 
 ## Watches
 

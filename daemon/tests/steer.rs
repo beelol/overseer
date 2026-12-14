@@ -233,6 +233,47 @@ fn codex_app_that_turns_a_steer_down_gets_it_after_the_turn() {
     assert!(queued(&c.d, &run).is_empty());
 }
 
+/// Auto may steer once in this turn. Even an explicit refusal must leave no queued work.
+#[test]
+fn ac192_codex_conflict_hint_is_live_only_even_when_refused() {
+    let _one = one();
+    for (mode, reply) in [("steer", "steered:"), ("steer-unsupported", "steer_refused:")] {
+        let c = CodexApp::start(mode);
+        c.d.call("agent.cadence", json!({"cadence": "off"}));
+        c.d.call("overseer.level", json!({"level": "auto"}));
+        let a = c.task("first");
+        let b = c.task("second");
+        let state = c.d.call("state", json!({}));
+        let workspaces = state["workspaces"].as_array().unwrap();
+        for run in [&a, &b] {
+            let id = c.d.run(run)["workspace_id"].clone();
+            let ws = workspaces.iter().find(|item| item["id"] == id).unwrap();
+            let path = Path::new(ws["path"].as_str().unwrap()).join("a.txt");
+            std::fs::write(path, run).unwrap();
+        }
+
+        c.d.call("overseer.scan", json!({"run_id": a}));
+        let prefix = format!("{reply}From Overseer: Git found conflicting edits");
+        until("the harness answers the hint", 20, || {
+            lines(&c.trace).iter().any(|l| l.starts_with(&prefix))
+        });
+        for run in [&b, &a, &b] {
+            c.d.call("overseer.scan", json!({"run_id": run}));
+        }
+
+        c.release();
+        for run in [&a, &b] {
+            assert_eq!(c.d.wait_done(run, 30)["status"], "completed");
+            assert_eq!(turns(&c.d, run).len(), 1);
+            assert!(queued(&c.d, run).is_empty());
+            assert!(kinds(&c.d, run, "queued").is_empty());
+        }
+        let attempts = lines(&c.trace).into_iter().filter(|l| l.starts_with(&prefix)).count();
+        assert_eq!(attempts, 1);
+        assert_eq!(kinds(&c.d, &a, "steered").len() + kinds(&c.d, &b, "steered").len(), 1);
+    }
+}
+
 #[test]
 fn codex_app_queue_delivers_after_the_turn() { codex_app_queue("steer", None) }
 

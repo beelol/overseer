@@ -5296,6 +5296,7 @@ impl Daemon {
         self.store.lock().unwrap().release_stale_unstarted_auto_pool_claims()?;
         let mut report = self.store.lock().unwrap().reconcile_shared_launches_on_start()?;
         self.reconcile_overseer()?;
+        self.retire_obsolete_sequences()?;
         self.resume_jobs()?;
         self.overseer_global_goal_reconcile_permission_answers()?;
         let runs = self.store.lock().unwrap().runs()?;
@@ -5640,13 +5641,17 @@ impl Daemon {
         // own summary (the level, what waits for the owner), so every surface shows the same thing
         // from one state (AC-199).
         let mut oversight = serde_json::Map::new();
+        let decisions;
         {
+            let auto = store.overseer_level_auto();
+            let needs_decision = |kind: &str| crate::overseer::conflicts::needs_decision(kind, auto);
             let mut holds = store.conn.prepare("SELECT run_id, reason FROM holds")?;
             let held: std::collections::HashMap<String, String> = holds.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?.flatten().collect();
             let mut watches = store.conn.prepare("SELECT subject, watcher, mode FROM watches WHERE ended_ms IS NULL")?;
             let watching: Vec<(String, String, String)> = watches.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?.flatten().collect();
             let mut conflicts = store.conn.prepare("SELECT run_a, run_b, kind FROM conflicts WHERE state='open'")?;
             let open: Vec<(String, Option<String>, String)> = conflicts.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, String>(2)?)))?.flatten().collect();
+            decisions = open.iter().filter(|c| needs_decision(&c.2)).count();
             let mut areas = store.conn.prepare("SELECT run_id, path FROM areas ORDER BY path")?;
             let mut area_of: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
             for (run, path) in areas.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?.flatten() {
@@ -5665,7 +5670,7 @@ impl Daemon {
                 oversight.insert(r.id.clone(), json!({
                     "held": held_reason.is_some(), "hold_reason": held_reason,
                     "watched": !watched_by.is_empty(), "watchers": watched_by, "watching": watching_whom,
-                    "conflicts": mine.len(), "needs_decision": mine.iter().any(|c| c.2 == "same_lines" || c.2 == "area_crossed"),
+                    "conflicts": mine.len(), "needs_decision": mine.iter().any(|c| needs_decision(&c.2)),
                     "area": area_of.get(&r.id).cloned().unwrap_or_default(), "role": role_of.get(&r.id).cloned().unwrap_or_else(|| "agent".into()),
                 }));
             }
@@ -5681,7 +5686,6 @@ impl Daemon {
                     // A waiting permission put to the owner as a yes/no (AC-230) counts once, as
                     // its agent's own Needs you item.
                     let open: i64 = store.conn.query_row("SELECT COUNT(*) FROM overseer_proposals WHERE session_id=?1 AND state='open' AND COALESCE(cause, '') <> 'needs'", [&id], |r| r.get(0))?;
-                    let decisions: i64 = store.conn.query_row("SELECT COUNT(*) FROM conflicts WHERE state='open' AND kind IN ('same_lines', 'area_crossed')", [], |r| r.get(0))?;
                     let last: Option<i64> = store.conn.query_row("SELECT MAX(ts) FROM overseer_messages WHERE session_id=?1", [&id], |r| r.get::<_, Option<i64>>(0)).ok().flatten();
                     json!({"session": id, "level": level, "run_id": run_id, "open_proposals": open, "conflicts_needing_decision": decisions, "last_message_ms": last, "goal": global_goal})
                 }
