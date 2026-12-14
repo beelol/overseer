@@ -1803,6 +1803,8 @@ async function applyFollowFile(value) {
   // The agent's edit: its lines in the middle of the view, lit for a
   // moment. A change taller than most of the view shows its start near the top, never its end.
   const agentReveal = !!value.reveal && !!value.line && followSource === 'agent' && !followPaused;
+  // The host may have just been shown or resized: centre in its size now, not the last one measured.
+  followEditor.layout();
   if (value.reveal || !same) {
     if (!value.line) followEditor.setScrollTop(0);
     else {

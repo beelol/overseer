@@ -38,6 +38,9 @@ const { Session, makeRepo, latestVsix, until, delay } = require('./harness');
       const r=a.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y-1};})()`);
     const half = fresh.agents.y + (fresh.agents.height + fresh.accounts.height) / 2;
     await cdp.drag(sideSash, { x: sideSash.x, y: half });
+    // The app has given the new slots their widths: a drag before that would be undone by it.
+    const logText = dir => fs.readdirSync(dir, { withFileTypes: true }).map(e => e.isDirectory() ? logText(path.join(dir, e.name)) : e.name === 'Overseer.log' ? fs.readFileSync(path.join(dir, e.name), 'utf8') : '').join('');
+    assert(await until(async () => /slots agentView \| chat sized/.test(logText(path.join(s.profile, 'logs'))), Boolean, 30000, 100), 'the app sized the new slots');
     const editorSash = await cdp.evalWorkbench(`(()=>{const p=${JSON.stringify(fresh.primary)};const s=[...document.querySelectorAll('.part.editor .monaco-sash.vertical')]
       .map(e=>e.getBoundingClientRect()).filter(r=>r.width&&r.height>200).sort((a,b)=>Math.abs(a.left-p.x)-Math.abs(b.left-p.x))[0];return s&&{x:s.left+s.width/2,y:s.top+s.height/2};})()`);
     assert(editorSash, 'the split between the Agent and the primary chat has a handle');
@@ -46,6 +49,8 @@ const { Session, makeRepo, latestVsix, until, delay } = require('./harness');
     const want = shape(chosen);
     assert(Math.abs(want.split - 0.5) < 0.08 && chosen.primary.width > fresh.primary.width + 100, 'the owner moved both splits: ' + JSON.stringify({ want, chosen }));
     check('the owner sets Agents/Accounts near half and widens the primary chat', { want, chosen });
+    // The app takes a dragged width once it has held still; a resize before that is not the owner's choice yet.
+    assert(await until(async () => /the owner set the slot widths/.test(logText(path.join(s.profile, 'logs'))), Boolean, 30000, 100), 'the dragged width was saved');
     await s.screenshot('owner-layout-dark');
 
     const kept = (label, l) => {
@@ -99,6 +104,17 @@ const { Session, makeRepo, latestVsix, until, delay } = require('./harness');
       await s.screenshot('after-reconnect-' + theme.toLowerCase().replace(/ /g, '-'));
     }
     check('theme changes keep the owner\'s splits', kept('after themes', await layout()));
+
+    // New Agent opens its own empty view beside Overseer chat, at the owner's widths.
+    const slots = () => cdp.evalWorkbench(`[...document.querySelectorAll('.part.editor iframe.webview')].concat([...document.querySelectorAll('iframe.webview')]).filter((e,i,all)=>all.indexOf(e)===i&&e.checkVisibility({visibilityProperty:true})).map(e=>e.getBoundingClientRect()).filter(r=>r.x>=${Math.round(chosen.sidebar.right)}-2&&r.width>100).map(r=>({x:Math.round(r.x),width:Math.round(r.width)})).sort((a,b)=>a.x-b.x)`);
+    await cdp.command('Overseer: New Agent');
+    const share = list => list.length === 2 ? list[1].width / (list[0].width + list[1].width) : 0;
+    await until(slots, list => Math.abs(share(list) - want.primaryShare) < 0.05, 5000);
+    await delay(2000); // past the app's next look at the widths
+    const opened = await slots();
+    check('New Agent opens beside Overseer chat at the owner\'s widths', opened);
+    assert(Math.abs(share(opened) - want.primaryShare) < 0.05, 'New Agent kept the owner\'s widths: ' + JSON.stringify({ opened, want: want.primaryShare }));
+    await s.screenshot('new-agent');
   } catch (e) { error = e; result.error = e.stack || e.message; s.note('ERROR ' + result.error); try { await s.screenshot('error'); } catch {} }
   finally {
     try { await s.quit(); s.stopDaemon(); } catch (e) { error ||= e; result.cleanupError = e.message; }

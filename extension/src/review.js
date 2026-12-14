@@ -743,12 +743,16 @@ class Review {
         if (text === undefined) continue;
         // No difference: a read made for an earlier edit of this file, still retrying, already saw this
         // one and showed it. The lines it found stand (never the end of the file).
-        let range = this.changedRange(before, text), repeat = false;
+        // Compared with the newest text seen, not the one from before this read waited.
+        let range = this.changedRange(this.observed.get(abs) ?? before, text), repeat = false;
         if (range) (this.observedRanges ||= new Map()).set(abs, range);
         else { range = this.observedRanges?.get(abs) || { start: 1, end: 1 }; repeat = true; }
         while (this.observedRanges?.size > 300) this.observedRanges.delete(this.observedRanges.keys().next().value);
         const line = range.start;
         this.remember(abs, text);
+        // Already followed, and the agent is in another file since: a late read does not go back.
+        const last = this.lastFile?.get(root.id);
+        if (repeat && last && last.path !== rel) continue;
         const message = { path: rel, line, attribution: run.id === root.id ? attribution : `${attribution}, native child ${run.title}` };
         for (const target of [root.id, run.id]) {
           this.lastReveal.set(target, message);
@@ -831,7 +835,7 @@ class Review {
       if (!repeat && tail.placeholder) Object.assign(tail, { line: value.line, end: value.end, placeholder: false });
       else if (!repeat) { tail.line = Math.min(tail.line || value.line, value.line || tail.line); tail.end = Math.max(tail.end || tail.line, value.end || value.line); tail.edits++; }
       tail.attribution = value.attribution; tail.at = value.at;
-    } else if (!(repeat && !tail && q.current?.path === value.path && q.nextAt > Date.now())) q.items.push({ ...value, edits: 1, placeholder: !!repeat });
+    } else if (!(repeat && (q.items.some(item => item.path === value.path) || (q.current?.path === value.path && q.nextAt > Date.now())))) q.items.push({ ...value, edits: 1, placeholder: !!repeat });
     this.followPump(runId);
     this.followTrail(runId);
   }

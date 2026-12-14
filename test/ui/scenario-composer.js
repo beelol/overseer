@@ -44,6 +44,12 @@ const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
     const key = async (k, o) => { await cdp.key(k, o); await delay(150); };
     const chip = sel => dash.eval(`document.querySelector('.view-composer:not([hidden]) [data-chip="${sel === "agent" ? "target" : sel}"]').getAttribute('aria-label')`);
     const note = () => dash.eval(`document.querySelector('.view-composer:not([hidden]) .composer-note').textContent`);
+    // New Agent, then a click in its box: the hidden window's emulated focus, given by a command, is lost at the first key.
+    const newAgent = async () => {
+      await cdp.command('Overseer: New Agent'); await delay(800);
+      await dash.waitFor(`document.body.dataset.mode === 'composer'`, 5000);
+      const box = await s.webviewPoint(dash, '.view-composer:not([hidden]) #task'); await cdp.click(box.x, box.y); await delay(250);
+    };
     // Keyboard: focus the task, Shift+Tab to reach chips, open the agent menu, pick an entry by label.
     // label: the item's text; under (optional): a pattern its menu heading must match (both sign-ins are named by their shortened email, "des…@example.invalid").
     const pickAgent = async (label, under) => {
@@ -91,21 +97,18 @@ const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
     const groupsAfterStart = (await s.editorSlots()).map(slot => slot.map(l => l.replace(/^\*/, '').split(/[,:]/)[0]));
     check('after starting an agent from the composer: Agent inspection in the center, the Overseer conversation on the right', groupsAfterStart.length === 2 && groupsAfterStart[0].includes('Agent') && groupsAfterStart[1].includes('Overseer') && !groupsAfterStart[1].includes('Agent'), groupsAfterStart);
     // Codex.
-    await cdp.command('Overseer: New Agent'); await delay(800);
-    await dash.waitFor(`document.body.dataset.mode === 'composer'`, 5000);
+    await newAgent();
     await pickAgent(SIGN_IN, /Codex/);
     const x = await start('Say hello from Codex', 'codex');
     check('Codex agent started keyboard-only', x.run && x.shown, { run: x.run?.id, shown: x.shown, note: x.note, chip: x.chip });
     // One-shot programs remain in the full form, outside the compact harness picker.
-    await cdp.command('Overseer: New Agent'); await delay(800);
-    await dash.waitFor(`document.body.dataset.mode === 'composer'`, 5000);
+    await newAgent();
     await dash.eval(`document.querySelector('.view-composer:not([hidden]) [data-chip="target"]').click()`);
     check('the compact harness picker excludes one-shot programs', await dash.eval(`![...document.querySelectorAll('.menu .menu-label')].some(b => b.textContent === 'Run a program')`));
     await key('Escape');
 
     // Auto is an explicit route choice; selecting it must not require a manual account or model.
-    await cdp.command('Overseer: New Agent'); await delay(800);
-    await dash.waitFor(`document.body.dataset.mode === 'composer'`, 5000);
+    await newAgent();
     await dash.eval(`document.querySelector('.view-composer:not([hidden]) [data-chip="auto"]').click()`);
     await dash.eval(`[...document.querySelectorAll('.view-composer:not([hidden]) #auto-routing-settings button')].find(b => b.textContent === 'Turn Auto routing on').click()`);
     await dash.waitFor(`document.querySelector('.view-composer:not([hidden]) [data-chip="auto"]')?.textContent.includes('Auto routing on')`, 10000);
@@ -117,8 +120,7 @@ const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
     await pickAgent(SIGN_IN, /Codex/);
 
     // Problems inline with their fix.
-    await cdp.command('Overseer: New Agent'); await delay(800);
-    await dash.waitFor(`document.body.dataset.mode === 'composer'`, 5000);
+    await newAgent();
     await pickAgent('ChatGPT Signed Out');
     const signedOut = { note: await note(), fix: await dash.eval(`document.querySelector('.view-composer:not([hidden]) .composer-note .fix')?.textContent`), disabled: await dash.eval(`document.querySelector('.view-composer:not([hidden]) #start').disabled`) };
     await pickAgent('Add account…'); // OpenCode has no account; its heading says it is not installed

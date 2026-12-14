@@ -263,10 +263,20 @@ class Arrangement {
     if (this.detachedAgentView?.()) return false;
     await this.closeReviews();
     this.runId = undefined;
+    await this.reviewSlotGone();
     const column = this.agentViewColumn ? await this.agentViewColumn(this.center.panel?.viewColumn || conversation) : conversation - 1;
     await this.empty.openNew(column);
+    // The new slot starts at an even split: give the slots their remembered widths.
+    await this.fitSlots?.();
     this.current = 'split'; this.persist();
     return true;
+  }
+
+  /** Waits (1 s at most) for a closed review's tab and slot to go, so its old column is never reused for another view. */
+  async reviewSlotGone() {
+    const shown = () => this.mainGroups().some(group => group.tabs.some(tab => /overseer\.review$/.test(tab.input?.viewType || '')));
+    for (let i = 0; i < 40 && shown(); i++) await new Promise(resolve => setTimeout(resolve, 25));
+    await this.closeEmptyGroups?.();
   }
 
   /** Standalone: closes the main window's Agent view; Overseer chat takes its width. */

@@ -108,7 +108,8 @@ const { initialSettings, runSettings } = require('./settings-qualification');
     check('choosing Overseer again is remembered too', userSettings()['overseer.home.sendTo'] === 'overseer', { sendTo: userSettings()['overseer.home.sendTo'] });
     await cdp.command('Overseer: New Agent'); await delay(1500);
     const viaNew = await view.eval(`document.querySelector('#target')?.dataset.target`);
-    await focusTask();
+    // A click, always: the hidden window's emulated focus, given by a command, is lost at the first key.
+    const box = await s.webviewPoint(view, '#task'); await cdp.click(box.x, box.y); await delay(250);
     await cdp.type('write the changelog'); await delay(200); await cdp.key('Enter');
     let second;
     for (let i = 0; i < 80 && !(second = agents().find(r => /write the changelog/.test(r.title))); i++) await delay(250);
