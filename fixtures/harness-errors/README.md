@@ -15,6 +15,10 @@ the `TurnError` with `TurnError::from(ErrorEvent)`, the same fields the 0.165 ha
 adds is new `CodexErrorInfo` values; the API spend limits among them are a new form of
 `codex-app-server/spend_cap_or_credits.jsonl` (lines 10 to 15, cited there). Every other Codex line is what
 0.174 builds too, so its 0.165 references stand.
+The pin is now 0.177.4 (openai/codex `rust-v0.177.4`, commit `50c90d2e9294930c2a5ee77eb106498f1e2a096e`; npm
+`@openai/codex@0.177.4-darwin-arm64`, integrity `sha512-3oTLmYi96o82dAFaxdxj0k1csY1Jw4if54aIrYUB1rE5UWNPv/mLzCQW9R4HjsVkuAOn4PUltYc41IJMDBh/9Q==`).
+Its schema has the same `CodexErrorInfo`, `TurnError` and `ErrorNotification` as 0.174.0, and the limit
+texts are unchanged in its source (three more workspace plans join the Team wording), so every line stands.
 
 `cases.json` names each file and what every line is: `error:<class>` (the class Overseer reads from
 the line's typed fields), `retry:<HTTP status|null>` (the harness's own retry notice; the turn goes
