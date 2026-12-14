@@ -1,0 +1,61 @@
+'use strict';
+const assert = require('assert/strict');
+const { DaemonClient } = require('../../extension/src/daemon-client');
+const flush = () => new Promise(resolve => setImmediate(resolve));
+(async () => {
+  let launches = 0, fail = false;
+  const calls = [];
+  const client = new DaemonClient('/nonexistent/overseerd', () => {}, { desktopOpen: async request => {
+    launches++;
+    assert.equal(request.application.value, 'TextEdit');
+    if (fail) throw new Error('LaunchServices error -10827');
+    return 'LaunchServices accepted opening TextEdit. Readiness unverified';
+  } });
+  client.socket = {};
+  client.connected = true;
+  client.request = async (method, params) => { calls.push({ method, params }); return {}; };
+  const message = (id, expires = Date.now() + 30000) => JSON.stringify({ method: 'desktop_open', params: { id, expires_ms: expires, request: { application: { kind: 'name', value: 'TextEdit' } } } }) + '\n';
+  client.onData(message('one'));
+  await flush();
+  assert.equal(launches, 1);
+  assert.equal(calls[0].method, 'desktop.open.result');
+  assert.equal(calls[0].params.request_id, 'one');
+  assert.equal(calls[0].params.result.status, 'accepted');
+  fail = true;
+  client.onData(message('failure'));
+  await flush();
+  assert.match(calls[1].params.result.message, /-10827/);
+  assert.equal(calls[1].params.result.status, 'failed');
+  client.onData(message('expired', Date.now() - 1));
+  await flush();
+  assert.equal(launches, 2);
+  assert.match(calls[2].params.result.message, /expired/);
+  client.onData(JSON.stringify({ method: 'event', params: { seq: 1, kind: 'desktop_open', payload: {} } }) + '\n');
+  await flush();
+  assert.equal(launches, 2, 'replayed events cannot launch apps');
+  client.connected = false;
+  client.onData(message('not-ready'));
+  await flush();
+  assert.equal(launches, 2, 'unverified daemon connections cannot launch apps');
+  assert.equal(calls[3].params.result.status, 'failed');
+  client.connected = true;
+  client.onData(message('old-connection'));
+  client.socket = {};
+  await flush();
+  assert.equal(launches, 2);
+  assert.equal(calls.length, 4, 'old completion cannot acknowledge over a replacement connection');
+  const detail = '文🌐'.repeat(1400);
+  for (const status of ['accepted', 'failed']) {
+    client.desktopOpen = async () => {
+      if (status === 'failed') throw new Error(detail);
+      return detail;
+    };
+    client.onData(message(status));
+    await flush();
+    const result = calls.at(-1).params.result;
+    assert.equal(result.status, status);
+    assert(Buffer.byteLength(result.message) <= 8192);
+    assert(result.message.endsWith('…') && !result.message.includes('�'));
+  }
+  console.log('Desktop channel: host results, failures, deadline, daemon identity and no event replay PASS');
+})().catch(error => { console.error(error); process.exitCode = 1; });

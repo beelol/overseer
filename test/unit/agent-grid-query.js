@@ -33,4 +33,12 @@ assert.equal(query({...state,pinned:runs.map(r=>r.id)},{}).runs.length,9,'pins n
   const css = require('fs').readFileSync(require('path').join(__dirname, '../../extension/media/agent-grid.js'), 'utf8');
   assert.match(css, /ids\.size<=1\?1:ids\.size<=4\?2:3/, 'the board never has more than three columns');
 }
-console.log('Agent grid recent/completed, Swarm identity, filters, deterministic ordering and nine-per-page clamps PASS');
+
+for (let size = 1; size <= 9; size++) {
+ const pages = Array.from({length: Math.ceil(runs.length / size)}, (_, page) => query(state, {size, page}));
+ assert(pages.every(page => page.size === size && page.runs.length <= size));
+ assert.deepEqual(pages.flatMap(page => page.runs), query(state, {}).runs.concat(query(state, {page:1}).runs), 'every agent remains reachable at each count');
+}
+for (const [size, expected] of [[0,1],[-1,1],[10,9],[1.5,9],['4',9],[null,9]]) assert.equal(query(state,{size}).size,expected);
+assert.equal(query(state,{size:4,page:99}).page,2);
+console.log('Agent grid filters, ordering, 1–9 page sizes, complete reachability and bounds PASS');

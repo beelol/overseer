@@ -228,6 +228,7 @@ const root = process.env.OVERSEER_ROOT || path.resolve(__dirname, '../..');
     await require('../browser/home-layout')(browser, root);
     await require('../browser/home-quiet')(browser, root);
     await require('../browser/grid')(browser, root);
+    await require('../browser/queue-scroll')(browser, root);
     await require('../browser/site-guide')(browser, root);
     await require('./composer-footer-browser')(browser, root);
     await require('./continuity-actions-browser')(browser, root);

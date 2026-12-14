@@ -27,6 +27,15 @@ function productionEnv(env = process.env) {
   return out;
 }
 
+// Match the broker's UTF-8 limit, including the ellipsis when truncating.
+function desktopResult(status, message) {
+  const bytes = Buffer.from(String(message));
+  if (bytes.length <= 8192) return { status, message: bytes.toString() };
+  let end = 8189;
+  while ((bytes[end] & 0xc0) === 0x80) end--;
+  return { status, message: bytes.toString('utf8', 0, end) + '…' };
+}
+
 class DaemonClient extends EventEmitter {
   /** opts.production: the shared standalone app (its connection says so); opts.env: the base environment;
    *  opts.pin: { socket, instance } from a dev profile's settings (never honoured in production, AC-209). */
@@ -36,6 +45,7 @@ class DaemonClient extends EventEmitter {
     this.setMaxListeners(64);
     this.binary = binary;
     this.log = log;
+    this.desktopOpen = opts.desktopOpen;
     this.production = !!opts.production;
     this.env = this.production ? productionEnv(opts.env || process.env) : (opts.env || process.env);
     this.refusal = null;
@@ -115,7 +125,7 @@ class DaemonClient extends EventEmitter {
         this.live = false;
         // Identify as a VS Code window: the daemon notifies when the last one closes while agents run.
         // Its answer says which daemon this is: production refuses a dev daemon (AC-212).
-        this.request('hello', { client: 'vscode' }).then(hello => {
+        this.request('hello', { client: 'vscode', ...(this.desktopOpen ? { desktop_open: 1 } : {}) }).then(hello => {
           const refusal = this.refuse(hello || {});
           if (refusal) {
             this.refusal = refusal; this.log(refusal);
@@ -221,6 +231,19 @@ class DaemonClient extends EventEmitter {
         this.cursor = event.seq;
         if (event.kind === 'daemon_stopping') this.stopped = true;
         this.emit('event', event);
+      } else if (msg.method === 'desktop_open' && this.desktopOpen) {
+        const socket = this.socket;
+        Promise.resolve().then(() => {
+          if (socket !== this.socket || !this.connected || this.refusal) throw new Error('Desktop host is not connected to the requested daemon; no launch was attempted.');
+          if (!Number.isSafeInteger(msg.params.expires_ms) || Date.now() >= msg.params.expires_ms) throw new Error('Desktop launch request expired before delivery; no launch was attempted.');
+          return this.desktopOpen(msg.params.request, msg.params.expires_ms);
+        }).then(
+          result => desktopResult('accepted', result),
+          error => desktopResult('failed', error.message || error)
+        ).then(result => {
+          if (socket !== this.socket) return;
+          return this.request('desktop.open.result', { request_id: msg.params.id, result });
+        }).catch(error => this.log('desktop open result: ' + error.message));
       } else if (msg.method === 'resync') {
         this.log('event stream lagged; resubscribing from cursor ' + this.cursor);
         this.request('events.subscribe', { after: this.cursor }).catch(() => {});

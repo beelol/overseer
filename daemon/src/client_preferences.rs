@@ -64,6 +64,11 @@ pub struct UiHost { scheme: String, focused: bool, focus_order: u64, connected_o
 pub fn register_host(d: &Daemon, id: u64) {
     d.ui_hosts.lock().unwrap().entry(id).or_insert(UiHost { scheme: APP_SCHEME.into(), focused: false, focus_order: 0, connected_order: host_order() });
 }
+pub fn desktop_host(d: &Daemon) -> Option<u64> {
+    let hosts = d.ui_hosts.lock().unwrap();
+    let supported = hosts.iter().filter(|(id, _)| d.desktop_open.supports(**id));
+    supported.max_by_key(|(id, h)| (h.focused, h.focus_order, h.connected_order, **id)).map(|(id, _)| *id)
+}
 fn live_scheme(d: &Daemon) -> Option<String> {
     d.ui_hosts.lock().unwrap().iter().max_by_key(|(id, h)| (h.focused, h.focus_order, h.connected_order, **id)).map(|(_, h)| h.scheme.clone())
 }
