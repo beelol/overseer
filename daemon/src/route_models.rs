@@ -152,11 +152,11 @@ mod tests {
     fn rates_compare_within_one_provider_only() {
         let codex = &get().codex;
         let luna = codex.expected_cost("gpt-6-luna").unwrap();
-        let sol = codex.expected_cost("gpt-6.1-sol").unwrap();
+        let sol = codex.expected_cost("gpt-6.2-sol").unwrap();
         let old_sol = codex.expected_cost("gpt-6-sol").unwrap();
         assert!(luna.cheaper_than(&sol) && !sol.cheaper_than(&luna));
         assert!(sol.cheaper_than(&old_sol), "the same output and input rate, cheaper cached input");
-        assert!(!sol.cheaper_than(&codex.expected_cost("gpt-6.2-sol").unwrap()), "equal rates are not cheaper");
+        assert!(!codex.expected_cost("gpt-6.3-astra").unwrap().cheaper_than(&codex.expected_cost("gpt-6.2-astra").unwrap()), "equal rates are not cheaper");
         let haiku = get().claude.expected_cost("haiku").unwrap();
         assert!(!haiku.cheaper_than(&luna) && !luna.cheaper_than(&haiku), "credits and dollars never compare");
         assert!(codex.expected_cost("new-model").is_none());

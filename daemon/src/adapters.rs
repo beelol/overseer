@@ -425,6 +425,7 @@ pub fn capabilities_for(harness: &str, version: Option<&str>) -> Value {
                 Some("codex-cli 0.164.0-alpha.11.1") => Some("codex-0.164.0-alpha.11.1"),
                 Some("codex-cli 0.165.0-alpha.1.2") => Some("codex-0.165.0-alpha.1.2"),
                 Some("codex-cli 0.174.0") => Some("codex-0.174.0"),
+                Some("codex-cli 0.177.4") => Some("codex-0.177.4"),
                 _ => None,
             };
             capabilities["native_pending_requests"] = json!(protocol.map_or_else(
@@ -440,7 +441,7 @@ pub fn capabilities_for(harness: &str, version: Option<&str>) -> Value {
             if matches!(version, Some("codex-cli 0.164.0-alpha.11.1" | "codex-cli 0.165.0-alpha.1.2")) {
                 capabilities["verification"] = json!("schema-qualified against the exact ChatGPT-bundled Codex; native provider/browser outcome remains unverified");
             }
-            if version == Some("codex-cli 0.174.0") {
+            if matches!(version, Some("codex-cli 0.174.0" | "codex-cli 0.177.4")) {
                 capabilities["verification"] = json!("schema-qualified against the pinned npm Codex's generated app-server schema; native provider/browser outcome remains unverified");
             }
         }
@@ -1437,9 +1438,9 @@ pub fn parse_codex_app(v: &Value) -> Vec<Norm> {
     }
 }
 
-/// Every server notification of the pinned Codex app server (rust-v0.174.0,
+/// Every server notification of the pinned Codex app server (rust-v0.177.4,
 /// app-server-protocol/src/protocol/common.rs `server_notification_definitions!`).
-const CODEX_NOTIFICATIONS: [&str; 88] = ["error","thread/started","thread/status/changed","thread/readState/changed","thread/archived","thread/deleted","thread/unarchived","thread/closed","thread/reverted","skills/changed","thread/name/updated","thread/section/changed","thread/attachment/updated","thread/goal/updated","thread/prediction/updated","thread/goal/cleared","thread/queue/changed","project/changed","thread/project/updated","thread/environment/connected","thread/environment/disconnected","thread/settings/updated","thread/tokenUsage/updated","turn/started","hook/started","turn/completed","hook/completed","turn/diff/updated","turn/plan/updated","item/started","item/autoApprovalReview/started","item/autoApprovalReview/completed","autoApprovalReview/strictReviewRequired","item/completed","rawResponseItem/completed","rawResponse/completed","item/agentMessage/delta","item/plan/delta","command/exec/outputDelta","process/outputDelta","thread/search/partial","process/exited","item/commandExecution/outputDelta","item/commandExecution/terminalInteraction","item/fileChange/outputDelta","item/fileChange/patchUpdated","serverRequest/resolved","item/mcpToolCall/progress","mcpServer/oauthLogin/completed","mcpServer/startupStatus/updated","mcpServer/event/stream/notification","account/updated","account/gatewayOAuth/changed","account/rateLimits/updated","app/list/updated","remoteControl/status/changed","externalAgentConfig/import/progress","externalAgentConfig/import/completed","fs/changed","item/reasoning/summaryTextDelta","item/reasoning/summaryPartAdded","item/reasoning/textDelta","thread/compacted","model/rerouted","model/verification","modelProvider/authRecoveryStarted","modelProvider/authRecoveryCompleted","turn/moderationMetadata","model/safetyBuffering/updated","warning","guardianWarning","deprecationNotice","configWarning","fuzzyFileSearch/sessionUpdated","fuzzyFileSearch/sessionCompleted","thread/realtime/started","thread/realtime/itemAdded","thread/realtime/item/started","thread/realtime/item/transcript/delta","thread/realtime/item/completed","thread/realtime/transcript/delta","thread/realtime/transcript/done","thread/realtime/outputAudio/delta","thread/realtime/sdp","thread/realtime/error","thread/realtime/closed","windows/worldWritableWarning","windowsSandbox/setupCompleted"];
+const CODEX_NOTIFICATIONS: [&str; 89] = ["error","thread/started","thread/status/changed","thread/readState/changed","thread/archived","thread/deleted","thread/unarchived","thread/closed","thread/reverted","skills/changed","thread/name/updated","thread/section/changed","thread/attachment/updated","thread/goal/updated","thread/prediction/updated","thread/goal/cleared","thread/queue/changed","project/changed","thread/project/updated","thread/environment/connected","thread/environment/disconnected","thread/settings/updated","thread/tokenUsage/updated","turn/started","hook/started","turn/completed","hook/completed","turn/diff/updated","turn/plan/updated","item/started","item/autoApprovalReview/started","item/autoApprovalReview/completed","autoApprovalReview/strictReviewRequired","item/completed","rawResponseItem/completed","rawResponse/completed","item/agentMessage/delta","item/plan/delta","command/exec/outputDelta","process/outputDelta","thread/search/partial","process/exited","item/commandExecution/outputDelta","item/commandExecution/terminalInteraction","item/fileChange/outputDelta","item/fileChange/patchUpdated","serverRequest/resolved","item/mcpToolCall/progress","mcpServer/oauthLogin/completed","mcpServer/startupStatus/updated","mcpServer/event/stream/notification","account/updated","account/gatewayOAuth/changed","account/rateLimits/updated","app/list/updated","remoteControl/status/changed","externalAgentConfig/import/progress","externalAgentConfig/import/completed","fs/changed","item/reasoning/summaryTextDelta","item/reasoning/summaryPartAdded","item/reasoning/textDelta","thread/compacted","thread/sample/textDelta","model/rerouted","model/verification","modelProvider/authRecoveryStarted","modelProvider/authRecoveryCompleted","turn/moderationMetadata","model/safetyBuffering/updated","warning","guardianWarning","deprecationNotice","configWarning","fuzzyFileSearch/sessionUpdated","fuzzyFileSearch/sessionCompleted","thread/realtime/started","thread/realtime/itemAdded","thread/realtime/item/started","thread/realtime/item/transcript/delta","thread/realtime/item/completed","thread/realtime/transcript/delta","thread/realtime/transcript/done","thread/realtime/outputAudio/delta","thread/realtime/sdp","thread/realtime/error","thread/realtime/closed","windows/worldWritableWarning","windowsSandbox/setupCompleted"];
 
 /// Re-scope app-server norms that belong to a child thread (`params.threadId` differs from
 /// the root thread): their text/tools become that child's output, their turn completion
@@ -2561,6 +2562,12 @@ mod tests {
         }
     }
 
+    /// 0.177 adds `thread/sample/textDelta`, the partial answer to a request Overseer never sends.
+    #[test]
+    fn codex_0177_notifications_are_known() {
+        assert_eq!(parse_codex_app(&json!({"method":"thread/sample/textDelta","params":{"requestId":"r","delta":"x"}})), vec![Norm::Ignored]);
+    }
+
     #[test]
     fn notifications_the_pinned_server_lacks_are_kept_raw() {
         assert_eq!(parse_codex_app(&json!({"method":"thread/status/changed","params":{"threadId":"t"}})), vec![Norm::Ignored]);
@@ -3174,6 +3181,7 @@ mod ac274_native_vectors {
         for (harness, version, protocol) in [
             ("codex-app", "codex-cli 0.165.0-alpha.1.2", "codex-0.165.0-alpha.1.2"),
             ("codex-app", "codex-cli 0.174.0", "codex-0.174.0"),
+            ("codex-app", "codex-cli 0.177.4", "codex-0.177.4"),
             ("claude", "2.1.311 (Claude Code)", "claude-2.1.311"),
             ("claude", "2.1.332 (Claude Code)", "claude-2.1.332"),
         ] {
@@ -3187,6 +3195,7 @@ mod ac274_native_vectors {
             ("codex-app", "codex-cli 0.165.0-alpha.1.3"),
             ("codex-app", "codex-cli 0.174.0-alpha.9"),
             ("codex-app", "codex-cli 0.174.1"),
+            ("codex-app", "codex-cli 0.177.3"),
             ("claude", "2.1.312 (Claude Code)"),
             ("claude", "2.1.337 (Claude Code)"),
         ] {
@@ -3236,7 +3245,7 @@ mod ac274_native_vectors {
             let versions = if case["harness"] == "claude" {
                 vec![Protocol::Claude21306, Protocol::Claude21311, Protocol::Claude21332]
             } else {
-                vec![Protocol::Codex0164, Protocol::Codex0165, Protocol::Codex0174]
+                vec![Protocol::Codex0164, Protocol::Codex0165, Protocol::Codex0174, Protocol::Codex0177]
             };
             for current in versions {
                 assert_eq!(
@@ -3248,7 +3257,7 @@ mod ac274_native_vectors {
                 compared += 1;
             }
         }
-        assert_eq!(compared, 315);
+        assert_eq!(compared, 399);
     }
 
     #[test]

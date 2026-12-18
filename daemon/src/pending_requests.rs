@@ -137,6 +137,9 @@ pub fn launch_qualification(
         ("codex-app", "codex-cli 0.174.0") => {
             json!({"qualification":"codec","protocol":"codex-0.174.0"})
         }
+        ("codex-app", "codex-cli 0.177.4") => {
+            json!({"qualification":"codec","protocol":"codex-0.177.4"})
+        }
         ("claude", "2.1.311 (Claude Code)") => {
             json!({"qualification":"codec","protocol":"claude-2.1.311"})
         }

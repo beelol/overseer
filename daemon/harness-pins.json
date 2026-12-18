@@ -4,13 +4,13 @@
   "tools": {
     "codex": {
       "name": "Codex",
-      "version": "0.174.0",
-      "reports": "codex-cli 0.174.0",
+      "version": "0.177.4",
+      "reports": "codex-cli 0.177.4",
       "platforms": {
         "darwin-arm64": {
           "package": "@openai/codex",
-          "package_version": "0.174.0-darwin-arm64",
-          "integrity": "sha512-ie0JZzv1LN9jfbD8qNHYFSFNKdcaupfzHyxlXEyIpmyImAOq3Hf5Gj0FvQybgPIj7whAbypDM7Ym8ykf2AVANA==",
+          "package_version": "0.177.4-darwin-arm64",
+          "integrity": "sha512-3oTLmYi96o82dAFaxdxj0k1csY1Jw4if54aIrYUB1rE5UWNPv/mLzCQW9R4HjsVkuAOn4PUltYc41IJMDBh/9Q==",
           "binary": "vendor/aarch64-apple-darwin/bin/codex",
           "os": "darwin",
           "cpu": "arm64",
@@ -18,8 +18,8 @@
         },
         "darwin-x64": {
           "package": "@openai/codex",
-          "package_version": "0.174.0-darwin-x64",
-          "integrity": "sha512-1LyS4j3cZMJ3Hcad2z9nYWw+c/NXBQTlTfbKJJEXtK4scp3ukqBmo8Zy34GGNgm6k83HF9LYBmSxgt+nom6O5g==",
+          "package_version": "0.177.4-darwin-x64",
+          "integrity": "sha512-bOV0V5q7fUYrZngA2WTbhifGigA1OR4ihub5oBkiokG8uBtoeBoZm7cg4icYQPhqpcB/tuR2doKMa9xZKSFpuQ==",
           "binary": "vendor/x86_64-apple-darwin/bin/codex",
           "os": "darwin",
           "cpu": "x64",

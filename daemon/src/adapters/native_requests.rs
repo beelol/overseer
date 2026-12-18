@@ -12,6 +12,7 @@ pub enum Protocol {
     Codex0164,
     Codex0165,
     Codex0174,
+    Codex0177,
     Claude21288,
     Claude21306,
     Claude21311,
@@ -19,7 +20,7 @@ pub enum Protocol {
 }
 impl Protocol {
     pub(crate) fn is_codex(self) -> bool {
-        matches!(self, Self::Codex0158 | Self::Codex0164 | Self::Codex0165 | Self::Codex0174)
+        matches!(self, Self::Codex0158 | Self::Codex0164 | Self::Codex0165 | Self::Codex0174 | Self::Codex0177)
     }
     pub(crate) fn is_claude(self) -> bool {
         matches!(self, Self::Claude21288 | Self::Claude21306 | Self::Claude21311 | Self::Claude21332)
@@ -30,6 +31,7 @@ impl Protocol {
             Self::Codex0164 => "codex-0.164.0-alpha.11.1",
             Self::Codex0165 => "codex-0.165.0-alpha.1.2",
             Self::Codex0174 => "codex-0.174.0",
+            Self::Codex0177 => "codex-0.177.4",
             Self::Claude21288 => "claude-2.1.288",
             Self::Claude21306 => "claude-2.1.306",
             Self::Claude21311 => "claude-2.1.311",
@@ -42,6 +44,7 @@ impl Protocol {
             "codex-0.164.0-alpha.11.1" => Some(Self::Codex0164),
             "codex-0.165.0-alpha.1.2" => Some(Self::Codex0165),
             "codex-0.174.0" => Some(Self::Codex0174),
+            "codex-0.177.4" => Some(Self::Codex0177),
             "claude-2.1.288" => Some(Self::Claude21288),
             "claude-2.1.306" => Some(Self::Claude21306),
             "claude-2.1.311" => Some(Self::Claude21311),
@@ -279,7 +282,7 @@ pub fn decode(protocol: Protocol, envelope: &Value) -> Result<NativeMessage, Cod
         return Err(CodecError::Malformed);
     }
     let (id, method, params, family) = match protocol {
-        Protocol::Codex0158 | Protocol::Codex0164 | Protocol::Codex0165 | Protocol::Codex0174 => {
+        Protocol::Codex0158 | Protocol::Codex0164 | Protocol::Codex0165 | Protocol::Codex0174 | Protocol::Codex0177 => {
             let method = envelope["method"].as_str().ok_or(CodecError::Malformed)?;
             let p = &envelope["params"];
             if method == "serverRequest/resolved" {
@@ -573,7 +576,7 @@ pub fn encode(
         _ => return Err(CodecError::WrongAnswer),
     };
     match request.protocol {
-        Protocol::Codex0158 | Protocol::Codex0164 | Protocol::Codex0165 | Protocol::Codex0174 => {
+        Protocol::Codex0158 | Protocol::Codex0164 | Protocol::Codex0165 | Protocol::Codex0174 | Protocol::Codex0177 => {
             let schema = match request.family {
                 Family::LegacyCommand => "ExecCommandApprovalResponse",
                 Family::LegacyFile => "ApplyPatchApprovalResponse",
