@@ -13,9 +13,16 @@ async function composer(entry, text) {
     for (const name of ['ui.js', 'logos.js', 'automatic-accounts.js', 'workspace-choice.js', 'prompt-tools.js', 'composer.js']) {
       w.eval(fs.readFileSync(path.join(__dirname, '../../extension/media', name), 'utf8'));
     }
-    w.OverseerComposer.create(w.document.querySelector('#host'), { post: m => posts.push(m) });
+    const view = w.OverseerComposer.create(w.document.querySelector('#host'), { post: m => posts.push(m) });
     const task = w.document.querySelector('#task');
+    view.notice({ kind: 'error', message: 'Test allowance is exhausted' });
+    view.onState({ overseerAccount: { harness: 'codex' } });
+    await Promise.resolve();
+    assert(w.document.querySelector('.composer-note').textContent.includes('allowance is exhausted'),
+      'refreshing attachment controls preserves the last delivery error');
     task.value = text;
+    task.dispatchEvent(new w.Event('input', { bubbles: true }));
+    assert(!w.document.querySelector('.composer-note').textContent.includes('allowance is exhausted'));
     const withImage = entry !== 'text';
     if (withImage) {
       const file = new w.File([Buffer.from(png, 'base64')], 'synthetic.png', { type: 'image/png' });
