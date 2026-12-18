@@ -185,3 +185,36 @@ fn claude_is_asked_for_its_sign_in_once_until_its_files_change() {
     assert_eq!(d.call("profile.status", json!({"id": "system-claude"}))["logged_in"], false);
     assert_eq!(reads() - before, 2);
 }
+
+/// A concurrent expiry can occur after the CLI captured its answer but before it exits.
+/// The next check must not reuse that old answer for the new sign-in files.
+#[test]
+fn claude_expiring_during_a_read_is_checked_again() {
+    use std::os::unix::fs::PermissionsExt;
+    let t = tmp();
+    let sys = t.path().join("desktop-home");
+    std::fs::create_dir_all(sys.join(".claude")).unwrap();
+    let wrapper = t.path().join("expire-after-read");
+    std::fs::write(&wrapper, r#"#!/bin/sh
+"$STATUS_FIXTURE" "$@"
+result=$?
+if [ "$1" = auth ] && [ "$2" = status ]; then
+    [ "$CLAUDE_CONFIG_DIR" = "$EXPECTED_FIXTURE_DIR" ] || exit 2
+    touch "$CLAUDE_CONFIG_DIR/signed-out"
+fi
+exit "$result"
+"#).unwrap();
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let cli = fixture("fake-harness/claude-fixture.js");
+    let d = Daemon::start(&[
+        ("OVERSEER_CLAUDE_PATH", wrapper.to_str().unwrap()),
+        ("OVERSEER_TEST_SYSTEM_HOME", sys.to_str().unwrap()),
+        ("EXPECTED_FIXTURE_DIR", sys.join(".claude").to_str().unwrap()),
+        ("OVERSEER_HARNESS_ENV_PASSTHROUGH", "STATUS_FIXTURE,EXPECTED_FIXTURE_DIR"),
+        ("STATUS_FIXTURE", &cli),
+    ]);
+    let status = || d.call("profile.status", json!({"id": "system-claude"}));
+    assert_eq!(status()["logged_in"], true);
+    assert!(sys.join(".claude/signed-out").exists());
+    assert_eq!(status()["logged_in"], false);
+}
