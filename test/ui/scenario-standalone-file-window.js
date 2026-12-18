@@ -287,14 +287,23 @@ function repository(dir) {
     check('TypeScript underlines the type error in the File window (strict tsconfig found without a workspace file)', lint.underlined > 0, lint);
     check('a hover shows the imported type from the project', /interface User/.test(lint.hover || ''), lint);
     // ⌘-click on the imported name: go to definition (a hidden window takes the pointer, not keys).
-    const jumped = await inFiles(async page => {
+    const jump = await inFiles(async page => {
       const { x, y } = lint.point;
       for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
         await page.call('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: 1, modifiers: 4 }, page.workbench);
       }
-      return until(async () => (await where()).elsewhere.find(t => t.active && t.label === 'user.ts · Fix sign-in'), Boolean, 15000, 200);
+      // The editor can move between columns as the definition opens. Verify the
+      // target and the absence of strays in the same reading. The watcher above
+      // continues to measure how long any file stays in the main window.
+      return until(async () => {
+        const { main, elsewhere } = await where();
+        return {
+          jumped: elsewhere.find(t => t.active && t.label === 'user.ts · Fix sign-in'),
+          strays: main.filter(tab => !isPiece(tab)),
+        };
+      }, state => !!state.jumped && !state.strays.length, 15000, 200);
     });
-    check('jump to definition opens the target in the File window, not a slot', !!jumped && !(await strayInMain()).length, { jumped, strays: await strayInMain() });
+    check('jump to definition opens the target in the File window, not a slot', !!jump.jumped && !jump.strays.length, jump);
 
     // Pictures: the File window showing a second agent's file; the main window untouched.
     await host.command('overseer.files.openBeside', [{ runId: search, path: 'src/main.ts', line: 1 }]);
