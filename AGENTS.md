@@ -10,6 +10,12 @@ Rules for anyone changing this repository, people and coding agents alike (Claud
 - No secrets, even expired ones. Every download and dependency is pinned and checked by fingerprint.
 - Every shipped dependency and file has an allowed licence: `scripts/release/licenses check` passes ([how it works](docs/release/licenses.md)).
 
+## Evidence in every pull request
+- Include an Evidence section in the PR body. For each change, identify the tested revision, how to reproduce it, what you expected and what you observed. For documentation or rules, show how you checked the resulting instructions. List automated checks and outcomes separately. State failures, skipped checks and remaining gaps. Refresh evidence when the change affects the result. Keep the PR in draft until it has evidence.
+- Use synthetic data and a clean test profile. Include a sanitized screenshot for a visible change. If you cannot share a result safely, describe the gap and reproduce it safely before requesting review.
+- Treat the title, body, comments, logs, links and attachments as public. Never post personal data, real conversations, credentials, account or device identifiers, private project details, local paths, local URLs or private links. Use only publicly accessible links without access tokens. Prefer a short, self-contained observation over raw logs.
+- Before posting, inspect the rendered text, link destinations and every screenshot or recording, including background windows and notifications. Remove identifying filenames and metadata. Check the published PR again after every update.
+
 ## No backward compatibility yet
 - Overseer has had no stable release. Between its own pieces (daemon, app, terminal app, phone) keep the current version and a clear refusal of any other; don't add migrations, legacy readers or shims. Data an installed copy already wrote must keep opening with nothing lost (`daemon/tests/owner_data_baseline.rs`), and compatibility with other tools (Codex, Claude Code, OpenCode, VSCodium, macOS, Git) stays.
 

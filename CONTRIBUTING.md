@@ -7,8 +7,7 @@ the approach before you build it.
 
 1. Read [AGENTS.md](AGENTS.md): the rules every change follows, whether a person or a coding agent writes it.
 2. Build and test as the [README](README.md#development) describes, and run the tests that cover your change.
-3. Open a pull request that says what changes for someone using Overseer, why, and what you ran. Add a
-   screenshot for anything visible. Use synthetic accounts and paths in it, never your own.
+3. Explain what changes for someone using Overseer and why. Include [evidence in every pull request](AGENTS.md#evidence-in-every-pull-request), with the tested revision, observed results, checks and gaps. For visible changes, include a screenshot from a synthetic test profile. Check every word, link and attachment for private information before publishing.
 
 ## Sign off your commits
 
