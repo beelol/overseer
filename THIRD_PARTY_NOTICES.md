@@ -19187,6 +19187,15 @@ Files: `phone/model/src/marked-lexer.ts`.
 
 Licence: [MIT](#licence-MIT).
 
+<a id="file-extension/media/vendor/genui-validate.js"></a>
+<a id="file-extension/media/vendor/licenses/ajv-LICENSE"></a>
+
+### MIT: 2015-2021 Evgeny Poberezkin; Station 42 Interactive LLC
+
+Files: `extension/media/vendor/genui-validate.js`, `extension/media/vendor/licenses/ajv-LICENSE`.
+
+Licence: [MIT](#licence-MIT).
+
 <a id="file-extension/branch-diff/review/browser.css"></a>
 <a id="file-extension/branch-diff/review/browser.js"></a>
 <a id="file-extension/branch-diff/review/comparison.js"></a>
