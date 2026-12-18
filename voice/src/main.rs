@@ -3,7 +3,7 @@
 //!     overseer-listener [--input mic|mic-plain|file:<wav>|stdin|feed|sim] [--fast]
 //!                       [--model <ggml.bin> | --script <words.json> | --script-live | --no-words]
 //!                       [--hint <words>] [--voice <name>] [--rate <wpm>]
-//!                       [--no-noise-filter] [--lower-others]
+//!                       [--no-noise-filter] [--lower-others] [--vad <ggml-silero.bin>]
 //!                       [--commands <timed.jsonl>] [--echo <gain>] [--no-control]
 //!     overseer-listener --voices
 //!     overseer-listener --preview <text> [--voice <name>] [--rate <wpm>]
@@ -61,6 +61,8 @@ fn run() -> Result<()> {
             "--no-noise-filter" => opts.gate = overseer_listener::gate::GateConfig::with_filter(false),
             // "Lower other audio while Overseer speaks" on (AC-223).
             "--lower-others" => opts.lower_others = true,
+            // The trained speech detector's model (Silero VAD), for "Filter out noise" (AC-222).
+            "--vad" => opts.vad = Some(PathBuf::from(value()?)),
             "--voices" => {
                 let voices = overseer_listener::voices::installed()?;
                 let locale = overseer_listener::voices::locale();

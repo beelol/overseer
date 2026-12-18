@@ -65,6 +65,8 @@ pub struct Options {
     pub script: Option<std::sync::Arc<std::sync::Mutex<Vec<crate::recognize::ScriptLine>>>>,
     /// "Lower other audio while Overseer speaks" (AC-223, off by default).
     pub lower_others: bool,
+    /// The trained speech detector's model (Silero VAD, AC-222), when it is downloaded.
+    pub vad: Option<PathBuf>,
 }
 
 impl Default for Options {
@@ -84,6 +86,7 @@ impl Default for Options {
             synth: None,
             script: None,
             lower_others: false,
+            vad: None,
         }
     }
 }
@@ -777,6 +780,20 @@ pub fn run<W: Write + Send + 'static>(
         lower_others: opts.lower_others,
         ducking: None,
     };
+    // "Filter out noise" with the trained speech detector when its model is there (AC-222); the
+    // sound checks decide without it.
+    if let Some(path) = &opts.vad {
+        match crate::vad::Silero::load(path) {
+            Ok(d) => st.gate.set_detector(Some(Box::new(d))),
+            Err(e) => {
+                eprintln!("overseer-listener: {e:#}");
+                st.out.send(&Event::Error {
+                    message: "The speech detector did not load, so noise is filtered by the sound checks alone.".into(),
+                    t_ms: 0,
+                });
+            }
+        }
+    }
     // Recognition: inline for a deterministic fast run, otherwise on its own thread.
     if let Some(r) = recognizer {
         if inline {

@@ -350,6 +350,11 @@ impl Voice {
         if !s.filter_noise {
             args.push("--no-noise-filter".into());
         }
+        // The speech detector "Filter out noise" uses, once it is downloaded (AC-222).
+        let detector = model::detector_path();
+        if detector.exists() {
+            args.extend(["--vad".into(), detector.display().to_string()]);
+        }
         if s.lower_others {
             args.push("--lower-others".into());
         }
@@ -649,7 +654,7 @@ pub fn get(d: &Arc<Daemon>) -> Result<Value> {
     // Also before it: the hint reads the store and the roster (AC-229).
     let hint = v.recognizer_hint();
     let st = v.st.lock().unwrap();
-    let model_path = model::path(&s.model);
+    let missing = model::missing(&s.model);
     Ok(json!({
         "enabled": s.enabled,
         "muted": s.muted,
@@ -666,7 +671,10 @@ pub fn get(d: &Arc<Daemon>) -> Result<Value> {
             "filter_noise": s.filter_noise, "lower_others": s.lower_others, "followup_seconds": s.followup_seconds,
             "start_defaults": meta(d, "voice.start_defaults").ok().flatten().and_then(|j| serde_json::from_str::<Value>(&j).ok()),
         },
-        "model": {"name": s.model, "downloaded": model_path.exists() || simulated(), "bytes": model::size(&s.model), "download": st.download},
+        // The speech model and the speech detector are downloaded together, once, after a yes
+        // (AC-162, AC-222): `bytes` is what is still to fetch, `files` each file and whether it is there.
+        "model": {"name": s.model, "downloaded": missing.is_empty() || simulated(),
+            "bytes": missing.iter().map(|f| f.bytes).sum::<u64>(), "files": model::describe(&s.model), "download": st.download},
         "targeted": targeted,
         // What the recognizer is told to expect besides its vocabulary (AC-229).
         "hint": hint,

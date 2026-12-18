@@ -3888,6 +3888,52 @@ fn ac222_filter_out_noise_is_the_owner_s_choice() {
     assert_eq!(env.d.call("voice.get", json!({}))["settings"]["filter_noise"], true);
 }
 
+/// AC-222: once the speech detector is downloaded the daemon starts the listener with it, and
+/// voice.get lists it beside the speech model. A detector file that does not load leaves the sound
+/// checks deciding: the voice view is told in plain words and a spoken request still goes through.
+/// Given the real model (`OVERSEER_LISTENER_TEST_VAD`), it loads and speech made by `say` passes it.
+#[test]
+fn ac222_the_speech_detector_is_used_once_it_is_downloaded() {
+    let d = tmp();
+    let detector = d.path().join("ggml-silero-v6.2.0.bin");
+    let real = std::env::var_os("OVERSEER_LISTENER_TEST_VAD");
+    match &real {
+        Some(m) => {
+            std::fs::copy(m, &detector).unwrap();
+        }
+        None => std::fs::write(&detector, b"a stand-in that is not a model").unwrap(),
+    }
+    let path = detector.display().to_string();
+    let env = voice_daemon(&[("OVERSEER_VOICE_DETECTOR", &path)]);
+    let model = env.d.call("voice.get", json!({}))["model"].clone();
+    let files: Vec<(Value, Value, Value)> = model["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| (f["kind"].clone(), f["bytes"].clone(), f["downloaded"].clone()))
+        .collect();
+    assert_eq!(files[0].0, "speech", "{model}");
+    assert_eq!(files[1], (json!("detector"), json!(885_098), json!(true)), "{model}");
+    let r = tmp();
+    let repo = repo(&r.path().join("repo"));
+    agent(&env.d, &repo, "Phone");
+    let live = listening(&env);
+    if real.is_none() {
+        let e = live.wait("the detector's failure, in plain words", 20, |v| v["kind"] == "listener" && v["event"] == "error");
+        assert_eq!(e["message"], "The speech detector did not load, so noise is filtered by the sound checks alone.");
+    }
+    env.d.call("voice.simulate", json!({"speech": "Tell Phone to add tests."}));
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while env.d.call("voice.requests", json!({}))["requests"].as_array().unwrap().is_empty() {
+        assert!(Instant::now() < deadline, "no request from the spoken sentence");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    if real.is_some() {
+        let errors: Vec<Value> = live.kind("listener").into_iter().filter(|v| v["event"] == "error").collect();
+        assert!(errors.is_empty(), "the detector loaded: {errors:?}");
+    }
+}
+
 // ---------------------------------------------------------------------- AC-223
 
 /// AC-223: listening never lowers other apps' audio: the listener sets macOS's voice-processing

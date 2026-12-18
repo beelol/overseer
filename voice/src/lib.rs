@@ -14,5 +14,6 @@ pub mod protocol;
 pub mod recognize;
 pub mod speak;
 pub mod synth;
+pub mod vad;
 pub mod voices;
 pub mod words;
