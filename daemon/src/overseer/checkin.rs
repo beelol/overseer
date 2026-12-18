@@ -321,8 +321,7 @@ impl Daemon {
     /// What Overseer reads for a check-in: each agent's digest and why it is looked at.
     pub(crate) fn compose_check_in(&self, per: &[(String, Vec<String>)]) -> Result<String> {
         use rusqlite::OptionalExtension;
-        let session = self.overseer_session()?;
-        let level = session["level"].as_str().unwrap_or("ask_first").to_string();
+        let level = self.overseer_session()?["level"].as_str().unwrap_or("ask_first").to_string();
         let mut items = Vec::new();
         let mut questions = Vec::new();
         let mut reports = Vec::new();
@@ -377,8 +376,9 @@ impl Daemon {
             }
             texts.push(self.digest_text(run)?);
         }
+        // Pending proposals can quote earlier findings. Keep them on their cards so this
+        // prompt contains only the current batch and leaves room for its new items.
         let mut out = format!("{}\nDecision announcements: existing pending cards remain available to the owner. Do not remind the owner about unchanged decisions, repeat their count, or propose the same pending action again. Announce only newly actionable or materially changed decisions, together in ONE short update. A queued answer is already handled; do not send it again.\n", super::session::OPEN);
-        out.push_str(&format!("Already surfaced pending decisions (JSON, context only, do not announce again):\n{}\n\n", serde_json::to_string(&session["proposals"])?));
         if !items.is_empty() {
             out.push_str(&format!("Check-in. For each agent below, decide whether it is doing what was asked (its task, the owner's later messages, your directions, its guardrails and its area) and answer with the check_in tool once per agent: result on_task, drifting or done, with a reason; for done, also what was left out, if anything. An agent that is on task hears nothing from you. For one that is drifting, use propose: at the Steer level a message or a hold, at the Auto level a redirect; at Ask first the owner decides. Judge what the agent is doing, not how. An agent with `finished` has stopped: read its final message, its diff and its test output, and say in one or two sentences, citing the test output, whether it did what was asked (check_in with did_it). Then propose the next step: merge_back (or pull_request) when it did it and its tests pass, else a message to the agent with the fix; the owner says yes to either. The level is {level}.\n\nCheck-in (JSON):\n{}\n\n", serde_json::to_string_pretty(&items)?));
         }
