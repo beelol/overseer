@@ -286,6 +286,11 @@ print(json.loads((pathlib.Path(run_dir) / 'launch.json').read_text())['env']['OV
       paused.active_worker_processes === 32,
       { status: paused.status, active_worker_processes: paused.active_worker_processes,
         pause_ms: Date.now() - controlStarted });
+    // A context menu reflects the sidebar snapshot from the instant it opened.
+    // Wait for the paused row before opening it, after measuring the daemon acknowledgement.
+    const pausedRow = rows => rows?.some(row => row.label === 'Large backend audit' && row.aria?.includes(', paused,'));
+    const pausedRows = await until(() => s.agentRows(), pausedRow, 10000);
+    check('the sidebar reflects the pause before Resume', pausedRow(pausedRows), pausedRows.slice(0, 1));
     await chooseControl('Resume Swarm');
     const resumed = await waitStatus(['running']);
     check('Resume preserves the same 32 supervised workers',
