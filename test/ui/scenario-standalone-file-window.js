@@ -260,12 +260,27 @@ function repository(dir) {
     await host.command('overseer.files.openBeside', [{ runId: signIn, path: 'src/main.ts', line: 1 }]);
     const lint = await inFiles(async page => {
       const underlined = await until(() => page.evalWorkbench(`document.querySelectorAll('.monaco-editor .squiggly-error').length`), n => n > 0, 60000, 500);
-      const point = await page.evalWorkbench(`(() => { const spans = [...document.querySelectorAll('.monaco-editor .view-line span')]; const s = spans.find(e => e.textContent.trim() === 'User'); const r = s?.getBoundingClientRect(); return r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null; })()`);
-      let hover;
-      if (point) {
-        await page.move(point.x, point.y);
-        hover = await until(() => page.evalWorkbench(`[...document.querySelectorAll('.monaco-hover-content, .monaco-hover .hover-contents')].map(e => e.textContent).join(' ')`), text => /interface User/.test(text || ''), 15000, 300);
-      }
+      // A restored editor may still be under the window overlay when diagnostics arrive.
+      // Hover a visible token in the active editor and follow it if the layout moves.
+      const token = `(() => {
+        const spans = document.querySelectorAll('.monaco-editor .view-line span');
+        for (const span of spans) {
+          if (span.textContent.trim() !== 'User') continue;
+          const rect = span.getBoundingClientRect();
+          const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+          if (rect.width && span.contains(document.elementFromPoint(x, y))) return { x, y };
+        }
+      })()`;
+      let point;
+      await page.move(1, 1);
+      const hover = await until(async () => {
+        const next = await page.evalWorkbench(token);
+        if (next && (point?.x !== next.x || point?.y !== next.y)) {
+          point = next;
+          await page.move(point.x, point.y);
+        }
+        return page.evalWorkbench(`[...document.querySelectorAll('.monaco-hover-content, .monaco-hover .hover-contents')].map(e => e.textContent).join(' ')`);
+      }, text => /interface User/.test(text || ''), 15000, 300);
       const shot = await page.screenshot(path.join(s.evidence, 'file-window-typescript.png'));
       return { underlined, hover, shot, point };
     });
