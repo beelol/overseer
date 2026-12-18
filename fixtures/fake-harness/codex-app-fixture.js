@@ -499,6 +499,31 @@ function session(out) {
       pendingTurnTimer = setTimeout(tick, 25);
       return;
     }
+    if (process.env.FIXTURE_MODE === 'replay') {
+      // Events from a recorded Codex app server turn ({dir, line} per message, as
+      // fixtures/transcripts/codex-*-live.jsonl keep them): the recorded turn's own notifications,
+      // after its turn/started through its turn/completed, sent with this thread's and turn's ids.
+      // FIXTURE_REPLAY_HOLD_AT=N with FIXTURE_REPLAY_HOLD_FILE: the Nth `turn/plan/updated` (from 1)
+      // waits until that file exists, so a test looks at the plan mid-turn.
+      const recorded = fs.readFileSync(process.env.FIXTURE_REPLAY_FILE, 'utf8').split('\n').filter(Boolean)
+        .map(l => JSON.parse(l)).filter(r => r.dir === 'out').map(r => JSON.parse(r.line));
+      const start = recorded.findIndex(m => m.method === 'turn/started');
+      const end = recorded.findIndex(m => m.method === 'turn/completed');
+      const was = recorded[start].params;
+      const swap = m => JSON.parse(JSON.stringify(m).split(JSON.stringify(was.threadId)).join(JSON.stringify(thread)).split(JSON.stringify(was.turn.id)).join(JSON.stringify(turn)));
+      const lines = recorded.slice(start + 1, end + 1).map(swap);
+      const holdAt = Number(process.env.FIXTURE_REPLAY_HOLD_AT || 0), hold = process.env.FIXTURE_REPLAY_HOLD_FILE;
+      let i = 0, plans = 0;
+      const tick = () => {
+        if (i >= lines.length) { pendingTurnTimer = null; return; }
+        if (lines[i].method === 'turn/plan/updated' && plans + 1 === holdAt && hold && !fs.existsSync(hold)) { pendingTurnTimer = setTimeout(tick, 25); return; }
+        if (lines[i].method === 'turn/plan/updated') plans++;
+        out(lines[i++]);
+        pendingTurnTimer = setTimeout(tick, Number(process.env.FIXTURE_REPLAY_DELAY_MS || 20));
+      };
+      tick();
+      return;
+    }
     if (process.env.FIXTURE_MODE === 'native-pending') {
       require('./native-pending-script').play(out, marker => out({ method: 'item/completed', params: { threadId: thread, turnId: turn, item: { type: 'agentMessage', id: marker, text: marker } } }),
         { '$THREAD': thread, '$TURN': turn, '$CWD': cwd })

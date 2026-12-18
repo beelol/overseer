@@ -96,6 +96,9 @@ pub enum Norm {
     /// The harness refused a request for the owner by itself, because its transport cannot ask
     /// (`opencode run` auto-rejects permissions): what it was and what to do (AC-337).
     Declined { text: String },
+    /// A change to the agent's own plan or todo list, from the harness's typed plan channel
+    /// (plan view, `crate::plan`).
+    Plan(crate::plan::PlanOp),
 }
 
 pub struct LaunchReq<'a> {
@@ -1347,6 +1350,7 @@ pub fn parse_codex_app(v: &Value) -> Vec<Norm> {
             out
         }
         "account/rateLimits/updated" => vec![Norm::Usage(json!({"rate_limits": params["rateLimits"]}))],
+        "turn/plan/updated" => crate::plan::from_codex_app(params).map(Norm::Plan).into_iter().collect(),
         // `willRetry: true` is Codex's own retry notice: the turn goes on (notification.rs
         // ErrorNotification). Only `willRetry: false` is the failure, repeated on turn/completed.
         "error" if params["willRetry"] == true => vec![Norm::Retry {
@@ -1428,6 +1432,8 @@ pub fn parse_codex_app(v: &Value) -> Vec<Norm> {
                 // Codex compacted the thread: the item carries only its id, no trigger and no
                 // token counts (fixtures/harness-compaction/codex-app-server).
                 "contextCompaction" if done => vec![Norm::Context(compaction(None, None, None))],
+                // Plan mode's proposed plan: the completed item is authoritative (its deltas are not).
+                "plan" if done => crate::plan::from_codex_plan_item(item).map(Norm::Plan).into_iter().collect(),
                 _ => vec![Norm::Ignored],
             }
         }
@@ -1455,7 +1461,7 @@ pub fn scope_codex_app_child(thread: &str, norms: Vec<Norm>) -> Vec<Norm> {
             Norm::TurnDone { ok, .. } => Norm::Child { native_id: thread.into(), parent_native: None, title: None, status: Some(if ok { "completed" } else { "failed" }.into()), text: None, only_if_known: true, evidence: evidence.clone() },
             Norm::Child { native_id, parent_native: None, title, status, text, only_if_known, evidence } => Norm::Child { native_id, parent_native: Some(thread.into()), title, status, text, only_if_known, evidence },
             // A sub-agent's context (its window, its compaction) is not the agent's own.
-            Norm::TurnId(_) | Norm::Entry(_) | Norm::Running | Norm::Session(_) | Norm::Usage(_) | Norm::Quota(_) | Norm::Context(_) | Norm::ToolDetail { .. } | Norm::CommandResult { .. } | Norm::BackgroundLaunched(_) | Norm::BackgroundNotified(_) | Norm::MainContinues | Norm::Mode(_) | Norm::Effort(_) => Norm::Ignored,
+            Norm::TurnId(_) | Norm::Entry(_) | Norm::Running | Norm::Session(_) | Norm::Usage(_) | Norm::Quota(_) | Norm::Context(_) | Norm::ToolDetail { .. } | Norm::CommandResult { .. } | Norm::BackgroundLaunched(_) | Norm::BackgroundNotified(_) | Norm::MainContinues | Norm::Plan(_) | Norm::Mode(_) | Norm::Effort(_) => Norm::Ignored,
             other => other,
         })
         .collect()
@@ -1764,6 +1770,12 @@ pub fn parse_claude(v: &Value) -> Vec<Norm> {
                         match &parent {
                             Some(p) => out.push(Norm::Child { native_id: p.clone(), parent_native: None, title: None, status: None, text: Some(format!("[tool {name}] {summary}")), only_if_known: true, evidence: "claude parent_tool_use_id".into() }),
                             None => {
+                                // The agent's own plan (plan view): its todo list, or the plan it asks to approve.
+                                out.extend(match name.as_str() {
+                                    "TodoWrite" => crate::plan::from_claude_todos(input),
+                                    "ExitPlanMode" => crate::plan::from_claude_plan(input),
+                                    _ => None,
+                                }.map(Norm::Plan));
                                 out.push(Norm::Tool { name, id: Some(id.clone()), summary });
                                 out.push(tool_detail(id, Some(input.clone()), None, "started", false));
                             }
@@ -2001,6 +2013,10 @@ pub fn parse_opencode(v: &Value) -> Vec<Norm> {
                 if let Some(p) = input["filePath"].as_str().or(input["file_path"].as_str()) {
                     out.push(Norm::FileChange { paths: vec![p.to_string()], kind: tool.clone(), confidence: "tool-input" });
                 }
+            }
+            // The agent's own plan (plan view): the list OpenCode saved, once its tool completed.
+            if tool == "todowrite" && status == "completed" {
+                out.extend(crate::plan::from_opencode(input).map(Norm::Plan));
             }
             out.push(Norm::Tool { name: tool, id: part["callID"].as_str().map(str::to_string), summary: truncate(&format!("{} [{}]", input, status), 1000) });
             if let Some(id) = part["callID"].as_str() {

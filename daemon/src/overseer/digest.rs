@@ -41,6 +41,10 @@ pub struct Digest {
     /// The harness's own numbers, or "not reported".
     pub usage: Value,
     pub last_report: Option<Value>,
+    /// The agent's own plan as its harness last reported it (plan view): done, total, the step in
+    /// progress and the items.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plan: Option<Value>,
     /// The agent's questions to Overseer, latest first, each with its answer when it has one.
     pub asks: Vec<Value>,
     pub last_check_in: Option<Value>,
@@ -248,6 +252,7 @@ impl Daemon {
             children,
             usage: if usage.is_null() { json!("not reported") } else { usage },
             last_report,
+            plan: events.iter().rev().find(|e| e.kind == "plan").map(|e| e.payload.clone()),
             asks,
             last_check_in,
             area: self.area_of(run_id),
@@ -316,6 +321,16 @@ impl Daemon {
         }
         if let Some(r) = &d.last_report {
             lines.push(format!("report: {}{}{}", r["doing"].as_str().unwrap_or(""), r["needs"].as_str().filter(|s| !s.is_empty()).map(|n| format!(" · needs {n}")).unwrap_or_default(), r["blocked"].as_str().filter(|s| !s.is_empty()).map(|b| format!(" · blocked by {b}")).unwrap_or_default()));
+        }
+        if let Some(p) = &d.plan {
+            let items = p["items"].as_array().cloned().unwrap_or_default();
+            if !items.is_empty() {
+                let marks = items.iter().map(|i| format!("[{}] {}", match i["status"].as_str() { Some("completed") => "x", Some("in_progress") => "~", Some("cancelled") => "-", _ => " " }, i["text"].as_str().unwrap_or(""))).collect::<Vec<_>>().join("; ");
+                lines.push(format!("plan (the agent's own, as its harness reports it): {} of {} done{} — {}", p["done"], p["total"], p["current"].as_str().map(|c| format!(" · now: {c}")).unwrap_or_default(), marks));
+            }
+            if let Some(proposal) = p["proposal"].as_str() {
+                lines.push(format!("proposed plan (the agent's own words): {}", crate::adapters::truncate(&proposal.split_whitespace().collect::<Vec<_>>().join(" "), 600)));
+            }
         }
         for a in &d.asks {
             lines.push(format!("asked Overseer: {} → {}", a["question"].as_str().unwrap_or(""), a["answer"].as_str().unwrap_or("(no answer yet)")));

@@ -4102,6 +4102,20 @@ impl Daemon {
                 if role == "assistant" { state.partial.finished(&run.id); }
                 ev("output", "harness", "exact", json!({"role": role, "text": text}), None)?
             }
+            // Plan view: the agent's own plan as its harness reports it, kept per run; each change
+            // is one `plan` event carrying the whole plan, so a client needs only the latest.
+            Norm::Plan(op) => {
+                if state.plan.is_none() {
+                    let last: Option<String> = store.conn.query_row(
+                        "SELECT payload FROM events WHERE run_id=?1 AND kind='plan' ORDER BY seq DESC LIMIT 1",
+                        rusqlite::params![run.id], |r| r.get(0)).ok();
+                    state.plan = Some(last.and_then(|p| serde_json::from_str(&p).ok()).map(|p| crate::plan::Plan::from_payload(&p)).unwrap_or_default());
+                }
+                let plan = state.plan.as_mut().expect("plan loaded");
+                if plan.apply(op) {
+                    ev("plan", "harness", "exact", plan.payload(), None)?
+                }
+            }
             // The harness refused a request by itself (it cannot ask in this transport): the
             // owner hears of it in the agent's chat and in the Overseer chat (AC-337).
             Norm::Declined { text } => {
@@ -5870,11 +5884,13 @@ struct TailState {
     stall: crate::stall::Watch,
     /// Whether Codex still answers while the turn is being started.
     setup: crate::setup_deadline::Watch,
+    /// The run's current plan (plan view), loaded from its latest `plan` event.
+    plan: Option<crate::plan::Plan>,
 }
 
 impl Default for TailState {
     fn default() -> Self {
-        Self { session: None, turn_done: None, last_error: None, last_display_error: None, limit_resets_ms: None, since_prune: 0, store_polled: std::time::Instant::now(), store_row: 0, store_end: 0, store_prune: Default::default(), close_stdin: false, sends: Vec::new(), background: 0, expected_turns: 1, unread_notices: 0, between_turns: false, backgrounded: Default::default(), context_used: None, partial: Default::default(), steer_queued: 0, stall: Default::default(), setup: Default::default() }
+        Self { session: None, turn_done: None, last_error: None, last_display_error: None, limit_resets_ms: None, since_prune: 0, store_polled: std::time::Instant::now(), store_row: 0, store_end: 0, store_prune: Default::default(), close_stdin: false, sends: Vec::new(), background: 0, expected_turns: 1, unread_notices: 0, between_turns: false, backgrounded: Default::default(), context_used: None, partial: Default::default(), steer_queued: 0, stall: Default::default(), plan: None, setup: Default::default() }
     }
 }
 

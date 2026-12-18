@@ -69,7 +69,9 @@
       this.slash = window.OverseerSlash.create(this.prompt, { idPrefix: this.opts.idPrefix || '', harness: () => this.msg?.run.harness, runId: () => this.runId, post: m => this.post(m) });
       this.contextEl = el('span', 'meta-item context-meter'); this.contextEl.id = this.elementId('context-meter'); this.contextEl.hidden = true;
       this.why = el('div', 'composer-note'); this.why.id = 'send-why';
-      inner.append(this.permBar, this.landBar, this.queuedEl, this.noticeEl, this.tray, composer, this.why); this.bottomInner = inner;
+      // Plan view: the agent's own live checklist sits just above the composer.
+      this.planSlot = el('div', 'plan-slot'); this.planSlot.id = this.elementId('plan');
+      inner.append(this.permBar, this.landBar, this.queuedEl, this.planSlot, this.noticeEl, this.tray, composer, this.why); this.bottomInner = inner;
       // The jump sits on top of the bottom area, whatever it holds (a permission, the land bar, a
       // queue), so it never covers their buttons.
       bottom.append(this.jump, inner);
@@ -155,6 +157,7 @@
       this.runId = runId; this.all = []; this.labels = new Map(); this.logBuilt = false; this.stick = true; this.restored = false; this.recallAt = undefined;
       this.slash.reset(); this.contextSeq = 0; this.commandsSeq = 0; window.OverseerContextMeter.render(this.contextEl, undefined);
       this.conversation = new window.OverseerConversation(this.convEl, { post: m => this.post(m), readOnly: () => !!this.deleted });
+      this.planSlot.replaceChildren(this.conversation.planEl);
       this.logEl.replaceChildren(); this.rawEl.hidden = true; this.details.hidden = true;
       this.prompt.value = this.drafts.get(runId) || ''; this.grow();
       this.permBar.hidden = true; this.noticeEl.textContent = '';

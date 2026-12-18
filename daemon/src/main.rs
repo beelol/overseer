@@ -67,6 +67,7 @@ mod antigravity;
 mod overseer;
 mod paths;
 mod pending_requests;
+mod plan;
 mod mods;
 mod pr;
 mod redact;
