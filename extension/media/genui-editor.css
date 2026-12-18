@@ -1,0 +1,19 @@
+/* The view editor (media/genui-editor.js). Tokens only (tokens.css). */
+html, body { height: 100%; }
+body { margin: 0; background: var(--ov-bg); color: var(--ov-text); }
+#genui-editor { display: flex; flex-direction: column; height: 100vh; }
+.genui-ed-head { flex: none; display: flex; align-items: center; gap: var(--ov-space-2); height: 48px; padding: 0 var(--ov-space-4); border-bottom: 1px solid var(--ov-border); }
+.genui-ed-head h1 { margin: 0; font-size: var(--ov-font-lg); font-weight: var(--ov-weight-semibold); }
+.genui-ed-sub { color: var(--ov-muted); font-size: var(--ov-font-sm); }
+.genui-ed-tools { margin-left: auto; display: flex; gap: var(--ov-space-2); }
+.genui-ed-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(280px, 2fr) 3fr; }
+@media (max-width: 760px) { .genui-ed-body { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; } }
+.genui-ed-left { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--ov-border); }
+.genui-ed-src { flex: 1; min-height: 0; resize: none; border: 0; outline: none; padding: var(--ov-space-3) var(--ov-space-4); background: var(--ov-code-bg); color: var(--ov-text); font-family: var(--vscode-editor-font-family, ui-monospace, monospace); font-size: 12px; line-height: 1.5; tab-size: 2; }
+.genui-ed-src:focus-visible { box-shadow: inset 0 0 0 1px var(--ov-focus); }
+.genui-ed-status { flex: none; display: flex; align-items: center; gap: 6px; padding: 8px var(--ov-space-4); border-top: 1px solid var(--ov-border); font-size: var(--ov-font-sm); }
+.genui-ed-status.ok { color: var(--ov-done); } .genui-ed-status.bad { color: var(--ov-failed); }
+.genui-ed-problems { flex: none; max-height: 30%; overflow-y: auto; margin: 0; padding: 0 var(--ov-space-4) var(--ov-space-2); list-style: none; font-size: var(--ov-font-sm); }
+.genui-ed-problems li { padding: 2px 0; } .genui-ed-problems code { color: var(--ov-failed); }
+.genui-ed-preview { min-width: 0; overflow: auto; padding: var(--ov-space-4) var(--ov-space-6); }
+.genui-ed-empty { color: var(--ov-muted); }

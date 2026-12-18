@@ -113,6 +113,8 @@
     const code = pre.querySelector('code');
     const lang = code && /language-([\w+-]+)/.exec(code.className || '')?.[1];
     if (lang === 'overseer-actions') { pre.remove(); return; } // the daemon turns it into a proposal card (Gate S)
+    // A view: JSON checked against the view schema, drawn natively; anything invalid stays code.
+    if (lang === 'overseer-ui' && code && window.OverseerGenUI && genUi(pre, code.textContent, post)) return;
     if (code && window.hljs) {
       try {
         if (lang && window.hljs.getLanguage(lang)) code.innerHTML = window.hljs.highlight(code.textContent, { language: lang, ignoreIllegals: true }).value;
@@ -135,6 +137,29 @@
       more.addEventListener('click', () => { block.classList.remove('collapsed'); more.remove(); });
       block.append(more);
     }
+  }
+
+  /** A ```overseer-ui block: the view it describes, with Edit (the JSON editor) and the JSON itself. */
+  function genUi(pre, json, post) {
+    const G = window.OverseerGenUI, r = G.validate(json);
+    if (!r.ok) {
+      const note = ui.el('div', 'genui-invalid', `This view could not be drawn: ${r.errors[0].path ? r.errors[0].path + ': ' : ''}${r.errors[0].message}${r.errors.length > 1 ? ` (and ${r.errors.length - 1} more)` : ''}`);
+      queueMicrotask(() => pre.closest('.codeblock')?.after(note));
+      return false;
+    }
+    const host = ui.el('div', 'genui-host');
+    const head = ui.el('div', 'genui-host-head');
+    head.append(ui.icon('symbol-structure', 'xs'), ui.el('span', null, 'View'), ui.el('span', 'spacer'));
+    const show = ui.el('button', 'link genui-json-toggle', 'JSON'); show.type = 'button';
+    const edit = ui.el('button', 'link genui-edit', 'Edit'); edit.type = 'button'; edit.title = 'Open in the view editor';
+    head.append(show, edit);
+    const view = G.render(r.spec);
+    const source = ui.el('pre', 'code genui-source'); source.textContent = JSON.stringify(r.spec, null, 2); source.hidden = true;
+    show.addEventListener('click', () => { source.hidden = !source.hidden; show.textContent = source.hidden ? 'JSON' : 'Hide JSON'; });
+    edit.addEventListener('click', () => post && post({ type: 'genuiEdit', json }));
+    host.append(head, view, source);
+    pre.replaceWith(host);
+    return true;
   }
 
   // Talk to Overseer (AC-107): a proposal from Overseer is a card; nothing happens without a Yes.

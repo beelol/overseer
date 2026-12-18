@@ -355,6 +355,7 @@ async function handleRunMessage({ client, model, steering }, runId, message, rep
     case 'archive': await client.request('task.archive', { task_id: String(message.taskId), archived: message.archived !== false }); await model.refresh(); return true;
     case 'removeAgent': await removeAgent(model, runId); return true;
     case 'copy': await vscode.env.clipboard.writeText(String(message.text || '')); return true;
+    case 'genuiEdit': await vscode.commands.executeCommand('overseer.genuiEditor', String(message.json || '')); return true;
     case 'openExternal': {
       const url = String(message.url || '');
       if (/^https?:\/\//i.test(url)) await vscode.env.openExternal(vscode.Uri.parse(url));

@@ -493,6 +493,8 @@ class CommandCenter {
       case 'command': { const { command, args } = webviewCommand(m, { trusted: !restricted() }); await vscode.commands.executeCommand(command, ...args); return; }
       case 'openExternal': { const url = String(m.url || ''); if (/^https?:\/\//i.test(url)) await vscode.env.openExternal(vscode.Uri.parse(url)); return; }
       case 'cleanupArchived': await vscode.commands.executeCommand('overseer.cleanupArchived'); return;
+      // A drawn view's Edit opens its JSON in the view editor.
+      case 'genuiEdit': await vscode.commands.executeCommand('overseer.genuiEditor', String(m.json || '')); return;
       default: {
         const runId = typeof m.runId === 'string' ? m.runId : this.chatRun;
         if (!runId) return;

@@ -1,0 +1,105 @@
+{
+  "overseer_ui": 1,
+  "title": "Shared session refresh",
+  "blocks": [
+    {
+      "type": "diagram",
+      "title": "New flow",
+      "direction": "down",
+      "nodes": [
+        {
+          "id": "expire",
+          "label": "Session expires",
+          "tone": "waiting"
+        },
+        {
+          "id": "coordinator",
+          "label": "Shared coordinator",
+          "tone": "running"
+        },
+        {
+          "id": "refresh",
+          "label": "Refresh once",
+          "tone": "running"
+        },
+        {
+          "id": "tabs",
+          "label": "All tabs wait"
+        },
+        {
+          "id": "success",
+          "label": "Updated session",
+          "tone": "done"
+        },
+        {
+          "id": "error",
+          "label": "One clear error",
+          "tone": "failed"
+        }
+      ],
+      "edges": [
+        {
+          "from": "expire",
+          "to": "coordinator"
+        },
+        {
+          "from": "coordinator",
+          "to": "refresh"
+        },
+        {
+          "from": "refresh",
+          "to": "tabs"
+        },
+        {
+          "from": "tabs",
+          "to": "success",
+          "label": "success"
+        },
+        {
+          "from": "tabs",
+          "to": "error",
+          "label": "failure"
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "title": "Before and after",
+      "columns": [
+        "Scenario",
+        "Before",
+        "After"
+      ],
+      "rows": [
+        [
+          "Three tabs expire together",
+          "3 refresh calls",
+          "1 refresh call"
+        ],
+        [
+          "Refresh fails",
+          "Stuck spinner",
+          "One clear error"
+        ]
+      ]
+    },
+    {
+      "type": "progress",
+      "title": "Progress",
+      "items": [
+        {
+          "label": "Tests",
+          "value": 18,
+          "max": 20,
+          "tone": "running"
+        },
+        {
+          "label": "Docs",
+          "value": 40,
+          "max": 100,
+          "tone": "running"
+        }
+      ]
+    }
+  ]
+}
