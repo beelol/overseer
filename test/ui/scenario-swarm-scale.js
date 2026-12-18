@@ -3,7 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const cp = require('child_process');
-const { Session, makeRepo, latestVsix, delay } = require('./harness');
+const { Session, makeRepo, latestVsix, delay, until } = require('./harness');
 
 function now() { return Date.now(); }
 
@@ -187,20 +187,13 @@ print(json.loads((pathlib.Path(run_dir) / 'launch.json').read_text())['env']['OV
 
     await cdp.command('Overseer: Refresh');
     await s.openOverseerView();
-    const rows = await cdp.waitFor(`(() => {
-      const pane = [...document.querySelectorAll('.pane')].find(p => /^(Agents|Hierarchy)/.test(p.querySelector('.pane-header')?.textContent.trim() || ''));
-      const rows = [...(pane?.querySelectorAll('.monaco-list-row') || [])].filter(r => r.offsetParent);
-      const match = rows.find(r => r.querySelector('.label-name')?.textContent.trim() === 'Large backend audit');
-      if (!match) return null;
-      return rows.map(r => ({ label: r.querySelector('.label-name')?.textContent.trim(),
-        description: r.querySelector('.label-description')?.textContent.trim() || '',
-        level: Number(r.getAttribute('aria-level')) }));
-    })()`, 20000, 'large Swarm row');
-    // The 32 reserved jobs all have a running worker: they are working, not also queued.
+    // The sidebar can show an earlier snapshot while it applies the last worker event.
+    const settled = rows => rows?.some(row => row.label === 'Large backend audit'
+      && /\b32 working/.test(row.description) && /\b0 queued/.test(row.description)
+      && /\b64 ready/.test(row.description) && /\b4 blocked/.test(row.description));
+    const rows = await until(() => s.agentRows(), settled, 20000);
     check('packaged Agents sidebar shows 32 working, 0 queued, 64 ready and four blocked',
-      rows.some(row => row.label === 'Large backend audit' && /32 working/.test(row.description) &&
-        /\b0 queued/.test(row.description) &&
-        /64 ready/.test(row.description) && /4 blocked/.test(row.description)), rows.slice(0, 4));
+      settled(rows), rows.slice(0, 4));
     check('workers are grouped under Swarm without duplicate ordinary agent rows',
       !rows.some(row => row.label === 'backend' || row.label === 'Fixture worker 0'), rows.slice(0, 4));
     await s.screenshot('32-workers-compact');
