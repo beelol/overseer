@@ -340,6 +340,7 @@ Rows marked **Standalone candidate** remain parity targets and are not commands 
 | Standalone candidate: `overseer.windows.reset` | Reset Windows to Main Screen | | Restores standalone auxiliary editor parts and native window geometry; the terminal retains its existing layout controls. |
 | Standalone candidate: `overseer.resetLayout` | Reset Overseer Layout | | Restores desktop editor regions and owned windows while retaining buffers; terminal panes use the TUI's existing layout controls. |
 | `overseer.openCenter` | Open Overseer View | | The terminal is itself the Overseer view: `overseer-tui` |
+| `overseer.genuiEditor` | View Editor | | The desktop editor previews diagrams and charts beside the JSON. The terminal displays the source text. |
 | `overseer.openWorkspace` | Open or Close the Overseer Layout | `D` | |
 | `overseer.chooseAgentToFollow` | Choose an Agent to Follow… | | VS Code's global picker opens an agent in the editor; in the TUI, select the agent and use Follow in its review (T-30) |
 | `overseer.popOutReview` | Pop Out Follow into Its Own Window | | Moving a view to another window is VS Code's window management; a second terminal is the terminal's own (T-41) |
