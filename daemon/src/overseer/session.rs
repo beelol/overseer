@@ -3503,7 +3503,7 @@ impl Daemon {
         }
         let goal = crate::overseer::goals::queue_intent(&self.store.lock().unwrap(), pending[0].0)?;
         if goal.is_some() { pending.truncate(1); }
-        let text = pending.iter().map(|(_, _, t, _)| t.clone()).collect::<Vec<_>>().join("\n\n");
+        let text = queued_turn_prompt(&pending);
         let detail: Value = serde_json::from_str(&pending[0].3).unwrap_or(json!({}));
         let mut opts = if detail["options"].is_object() { TurnOpts::from_params(&detail["options"])? } else { TurnOpts::default() };
         opts.goal = goal;
@@ -4058,6 +4058,33 @@ pub(crate) fn blocked_on_permission(run: &crate::store::Run) -> Option<String> {
     }
     let tool = a["native_tool"].as_str().filter(|_| a["tool"] == "Native tool request").or(a["tool"].as_str()).filter(|t| !t.is_empty()).map(|t| format!(" to use {t}")).unwrap_or_default();
     Some(format!("{} is blocked on your permission{tool}", run.title))
+}
+
+/// A briefing can arrive after a voice message while the agent is busy. The chat
+/// recognizes notes at the start of a prompt and displays them on their own card.
+/// Group by the daemon's source, leaving message order and queue metadata intact.
+fn queued_turn_prompt(pending: &[(i64, String, String, String)]) -> String {
+    let mut parts = Vec::with_capacity(pending.len());
+    for briefing in [true, false] {
+        for (_, source, text, _) in pending {
+            if (source == "briefing") == briefing {
+                parts.push(text.as_str());
+            }
+        }
+    }
+    parts.join("\n\n")
+}
+
+#[test]
+fn late_briefing_stays_out_of_the_voice_message() {
+    let row = |id, source: &str, text: &str| (id, source.to_owned(), text.to_owned(), String::new());
+    let voice = row(1, "overseer", "From Overseer: (by voice) Update the example.");
+    let note = row(2, "briefing", "[Briefing from Overseer: Another agent is working.]");
+    let follow = row(3, "owner", "Then check the result.");
+    let expected = format!("{}\n\n{}\n\n{}", note.2, voice.2, follow.2);
+    assert_eq!(queued_turn_prompt(&[voice.clone(), note.clone(), follow.clone()]), expected);
+    assert_eq!(queued_turn_prompt(&[note.clone(), voice, follow]), expected);
+    assert_eq!(queued_turn_prompt(std::slice::from_ref(&note)), note.2);
 }
 
 /// One durable queue snapshot, read while the caller holds the store (also used by state).
