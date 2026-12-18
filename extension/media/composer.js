@@ -117,7 +117,7 @@
       setFollowOverseerAgents(on);
       post({ type: 'followOverseerAgents', on });
     });
-    let groupsState = [], accountsState = [];
+    let groupsState = [], accountsState = [], overseerHarness = 'claude';
     const toggleUse = ({ group, account }) => {
       const on = groupsState.filter(g => g.enabled);
       let groups = on.filter(g => g.overseer_use).map(g => g.id);
@@ -171,9 +171,9 @@
     const start = ui.iconButton('arrow-up', 'Start agent', { cls: 'primary send', shortcut: 'Enter' }); start.id = 'start';
     row.append(toolsBar, el('span', 'spacer'), followOverseerAgents, more, start);
     box.append(tray, task, generic, row);
-    const tools = window.OverseerPromptTools.create(task, toolsBar, tray, { post, noModel: true, harness: () => form.routing === 'auto' ? 'auto' : form.harness,
+    const tools = window.OverseerPromptTools.create(task, toolsBar, tray, { post, noModel: true, harness: () => toOverseer() ? overseerHarness : form.routing === 'auto' ? 'auto' : form.harness,
       // The chosen account's own model list and the model picked in the agent menu, for the efforts it offers.
-      catalog: () => data && data.accounts.find(a => a.id === form.account)?.modelCatalog, model: () => form.model || '', setModel: model => { form.model = model; save(); }, target: () => form.repo ? { repo: form.repo } : null, notice: t => { note.className = 'composer-note error'; note.replaceChildren(ui.icon('warning', 'sm'), el('span', null, t)); }, onChange: () => {} });
+      catalog: () => data && data.accounts.find(a => a.id === form.account)?.modelCatalog, model: () => form.model || '', setModel: model => { form.model = model; save(); }, target: () => form.repo ? { repo: form.repo } : null, notice: t => { note.className = 'composer-note error'; note.replaceChildren(ui.icon('warning', 'sm'), el('span', null, t)); }, onChange: () => queueMicrotask(validate) });
     // G3: "/" offers the same menu as an agent's reply box, for the chosen harness: Claude Code's
     // commands (described by the harness in the chosen repository for the chosen account), or Codex's
     // and OpenCode's note. Overseer's own conversation and Auto have none.
@@ -271,7 +271,7 @@
     const account = () => data && data.accounts.find(a => a.id === form.account);
     const harness = () => data && data.harnesses.find(x => x.harness === form.harness);
 
-    const toOverseer = () => target === 'overseer' || /^@overseer\b/i.test(task.value.trim());
+    function toOverseer() { return target === 'overseer' || /^@overseer\b/i.test(task.value.trim()); }
     function renderTarget() {
       const state = `${target}:${explicit}`;
       if (targetInitialized && state !== savedTarget) { savedTarget = state; onTarget({ target, explicit }); }
@@ -429,7 +429,7 @@
       const needsRepo = !!data && !toOverseer() && !form.repo;
       repoChip.classList.toggle('danger', needsRepo);
       if (needsRepo) repoChip.setAttribute('aria-invalid', 'true'); else repoChip.removeAttribute('aria-invalid');
-      if (toOverseer()) { if (info) showInfo(); else { note.replaceChildren(); note.className = 'composer-note'; } start.disabled = !task.value.trim(); return true; }
+      if (toOverseer()) { if (info) showInfo(); else { note.replaceChildren(); note.className = 'composer-note'; } start.disabled = !task.value.trim() && !tools.state?.images?.length; return true; }
       const p = problem();
       if (sent && (!p.text || p.soft || p.warn)) { showSentNote(); start.disabled = true; start.title = 'Describe the next task'; return false; }
       note.replaceChildren(); note.className = 'composer-note' + (p.text && !p.soft && !p.warn ? ' error' : p.warn ? ' warn' : '');
@@ -673,8 +673,9 @@
       info = '';
       if (toOverseer()) {
         const text = forOverseer(task.value.trim());
-        if (!text) return;
-        post({ type: 'overseerSend', text, how: sendHow });
+        if (!text && !tools.state?.images?.length) return;
+        const { options } = tools.take();
+        post({ type: 'overseerSend', text, ...(options.images ? { images: options.images } : {}), how: sendHow });
         task.value = ''; target = remembered; explicit = false; grow(); render();
         return;
       }
@@ -784,6 +785,8 @@
         note.className = 'composer-note error'; note.replaceChildren(ui.icon('error', 'sm'), el('span', null, m.message));
       },
       onState(s) {
+        overseerHarness = s?.overseerAccount?.harness || 'claude';
+        tools.refresh();
         if (s && Array.isArray(s.accountGroups) && JSON.stringify([s.accountGroups, s.accounts]) !== JSON.stringify([groupsState, accountsState])) { groupsState = s.accountGroups; accountsState = (s.accounts || []).map(a => ({ id: a.id, name: a.name, account: a.account, usable: a.usable, unusable: a.unusable, signedIn: a.signedIn, signedInKnown: a.signedInKnown, installed: a.installed })); renderUse(); refreshUseMenu(); }
         if (data && s.accounts) {
         data.accounts = s.accounts;

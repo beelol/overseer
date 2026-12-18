@@ -10,8 +10,10 @@ use serde_json::{json, Value};
 pub const KEY: &str = "overseer.chat_tools";
 pub const FULL: &str = "full";
 pub const RESTRICTED: &str = "restricted";
-/// Which mode's instructions the chat's model last got, as `<session>:<mode>`.
+/// Which instructions the chat's model last got, as `<session>:<mode>:<revision>`.
 const TOLD_KEY: &str = "overseer.chat_tools_told";
+// Bump when shared chat instructions change so resumed chats receive them.
+const INSTRUCTION_REVISION: i64 = 1;
 
 /// Each mode with the owner's words for it and what it means.
 pub const MODES: &[(&str, &str, &str)] = &[
@@ -75,10 +77,10 @@ impl Daemon {
         projects.iter().filter_map(|p| p["folder"].as_str().map(str::to_string)).collect()
     }
 
-    /// True when this session's model last got another mode's instructions.
+    /// True when this session's instructions have another mode or revision.
     pub(crate) fn chat_mode_changed(&self, session: &str, first: bool) -> Result<bool> {
         let store = self.store.lock().unwrap();
-        let now = format!("{session}:{}", mode(&store.conn));
+        let now = format!("{session}:{}:{INSTRUCTION_REVISION}", mode(&store.conn));
         // A session told nothing yet started restricted, before there were two modes.
         let was = store.meta_get(TOLD_KEY)?.filter(|t| t.starts_with(&format!("{session}:"))).unwrap_or_else(|| format!("{session}:{RESTRICTED}"));
         Ok(!first && was != now)
@@ -87,7 +89,7 @@ impl Daemon {
     /// Records the mode this session's model has the instructions of: only once a turn carrying them started.
     pub(crate) fn chat_mode_told(&self, session: &str) -> Result<()> {
         let store = self.store.lock().unwrap();
-        store.meta_set(TOLD_KEY, &format!("{session}:{}", mode(&store.conn)))
+        store.meta_set(TOLD_KEY, &format!("{session}:{}:{INSTRUCTION_REVISION}", mode(&store.conn)))
     }
 }
 

@@ -17,6 +17,9 @@ class NoticeCenter extends EventEmitter {
     this.setMaxListeners(0);
     this.list = new Model.NoticeList();
     this.local = new Set(); // ids of the notices this window made (they have no daemon event)
+    this.answers = new Map(); // notice id -> submitted action, until the daemon settles it
+    this.noticeSequences = new Map(); // notice id -> latest offer or resolution
+    this.sequences = new Map(); // run id -> last applied event, including reconnect replay
     this.turns = new Map(); // run id -> turns it started, as seen
     this.model = undefined; this.session = undefined; this.timer = undefined;
     this.answerer = undefined; // (runId, message) => the agent card's handler (run-actions.js)
@@ -48,7 +51,18 @@ class NoticeCenter extends EventEmitter {
   onEvent(event) {
     if (!event || event.kind === 'notice' || !event.run_id || this.quiet(event.run_id)) return;
     const settled = Model.resolution(event);
-    if (settled && this.list.resolve(settled.id, settled.resolved)) this.changed();
+    const currentResolution = settled && (!Number.isSafeInteger(event.seq) || event.seq > (this.noticeSequences.get(settled.id) ?? -1));
+    if (currentResolution) {
+      if (Number.isSafeInteger(event.seq)) this.noticeSequences.set(settled.id, event.seq);
+      if (this.list.resolve(settled.id, settled.resolved)) {
+        this.answers.delete(settled.id);
+        this.changed();
+      }
+    }
+    if (Number.isSafeInteger(event.seq)) {
+      if (event.seq <= (this.sequences.get(event.run_id) ?? -1)) return;
+      this.sequences.set(event.run_id, event.seq);
+    }
     // A new turn ends the last one's limit (one limit Notice per turn).
     if (event.kind === 'turn_started') {
       const turn = this.turns.get(event.run_id) || 0;
@@ -76,7 +90,11 @@ class NoticeCenter extends EventEmitter {
     // A later reading of the same limit (the daemon's trouble event can come after the run failed)
     // never turns "out of usage" back into a passing limit.
     if (notice && notice.kind === 'limit' && this.list.get(notice.id)?.kind === 'out_of_usage') return;
-    if (notice) { this.list.add(notice); this.changed(); }
+    if (notice) {
+      if (Number.isSafeInteger(event.seq)) this.noticeSequences.set(notice.id, event.seq);
+      this.list.add(notice);
+      this.changed();
+    }
   }
 
   /** A Notice as the chat's event: its seq changes when the notice does, so the card is redrawn. */
@@ -155,7 +173,23 @@ class NoticeCenter extends EventEmitter {
     const action = (notice.actions || []).find(a => a.id === actionId && !a.todo);
     if (!action || !action.message) throw new Error('That answer is given in the agent\'s chat.');
     if (!this.answerer) throw new Error('Overseer is not connected to its agents yet.');
-    await this.answerer(notice.run_id, action.message);
+    const content = JSON.stringify([notice.title, notice.body, notice.actions], (key, value) => key === 'revision' ? undefined : value);
+    const previous = this.answers.get(noticeId);
+    if (previous && previous.content === content) {
+      if (previous.actionId !== actionId) throw new Error('An answer is already being delivered.');
+      await previous.delivery;
+      return notice;
+    }
+    const submitted = { actionId, content };
+    this.answers.set(noticeId, submitted);
+    submitted.delivery = Promise.resolve().then(() => this.answerer(notice.run_id, action.message));
+    try {
+      const result = await submitted.delivery;
+      if (['not_sent', 'not_written'].includes(result?.delivery) && this.answers.get(noticeId) === submitted) this.answers.delete(noticeId);
+    } catch (error) {
+      if (error.delivery !== 'uncertain' && this.answers.get(noticeId) === submitted) this.answers.delete(noticeId);
+      throw error;
+    }
     return notice;
   }
 

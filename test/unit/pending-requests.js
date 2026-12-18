@@ -22,12 +22,12 @@ function host(items = [item()]) {
 }
 const message = () => ({ type: 'nativeAnswer', request_key: 'opaque-a', revision: 4, answer: { kind: 'choice', choice_key: 'choice-1' } });
 test('actual host emits exact opaque key/revision on the panel run, without caller actor/run authority', async () => {
-  const h = host(); assert.equal(await handleRunMessage(h.env, 'a', message(), () => {}), true);
+  const h = host(); assert.deepEqual(await handleRunMessage(h.env, 'a', message(), () => {}), { handled: true, delivery: 'written' });
   assert.deepEqual(h.calls, [{ method: 'run.request.answer', params: { run_id: 'a', request_key: 'opaque-a', revision: 4, answer: { kind: 'choice', choice_key: 'choice-1' } } }]);
   assert.equal(h.refresh, 1);
 });
 test('delegated native item uses display ownership, never its private process run', async () => {
-  const h = host([{ ...item(), process_run_id: 'child-process' }]); assert.equal(await handleRunMessage(h.env, 'a', message(), () => {}), true);
+  const h = host([{ ...item(), process_run_id: 'child-process' }]); assert.deepEqual(await handleRunMessage(h.env, 'a', message(), () => {}), { handled: true, delivery: 'written' });
   assert.equal(h.calls[0].params.run_id, 'a'); assert.equal(h.calls[0].params.request_key, 'opaque-a'); assert.ok(!JSON.stringify(h.calls).includes('child-process'));
 });
 test('forged typed mutation in an untrusted workspace refuses before RPC', async () => {
@@ -79,13 +79,19 @@ test('uncertain RPC error never echoes arbitrary error/private text or reports n
   await assert.rejects(handleRunMessage(h.env,'a',message(),m=>replies.push(m)),/uncertain/i);
   assert.deepEqual(replies,[{type:'nativeAnswerStatus',run_id:'a',request_key:'opaque-a',revision:4,delivery:'uncertain'}]);assert.ok(!JSON.stringify(replies).includes('SYNTHETIC_PRIVATE_ERROR'));
 });
+test('the native delivery receipt reaches a bubbled action, including not-written delivery', async () => {
+  const h = host();
+  h.env.client.request = async () => ({ delivery: 'not_written', lifecycle: 'pending' });
+  const result = await handleRunMessage(h.env, 'a', message(), () => {});
+  assert.deepEqual(result, { handled: true, delivery: 'not_written' });
+});
 test('explicit refresh queries authoritative run.requests before offering a replacement descriptor', async () => {
   const h=host();const replies=[];h.env.client.request=async(method,params)=>{h.calls.push({method,params});return {requests:[item('opaque-a',5)]};};
   assert.equal(await handleRunMessage(h.env,'a',{type:'nativeRefresh',request_key:'opaque-a',revision:4},m=>replies.push(m)),true);
   assert.deepEqual(h.calls,[{method:'run.requests',params:{run_id:'a'}}]);assert.deepEqual(replies,[{type:'nativeRequestRefresh',run_id:'a',request_key:'opaque-a',revision:4,request:item('opaque-a',5)}]);
 });
 test('actual tile routing envelope reaches native answer without permitting forged other-run scope', async()=>{
- const h=host();assert.equal(await handleRunMessage(h.env,'a',{...message(),runId:'a',scope:'tile'},()=>{}),true);assert.equal(h.calls.length,1);
+ const h=host();assert.deepEqual(await handleRunMessage(h.env,'a',{...message(),runId:'a',scope:'tile'},()=>{}),{handled:true,delivery:'written'});assert.equal(h.calls.length,1);
  const other=host();await assert.rejects(handleRunMessage(other.env,'a',{...message(),runId:'b',scope:'tile'},()=>{}),/authority|invalid/i);assert.equal(other.calls.length,0);
 });
 test('external native URL opens only after exact current local request lookup and does not answer it', async()=>{

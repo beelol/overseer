@@ -533,42 +533,37 @@ impl Daemon {
         if question.is_empty() {
             bail!("ask needs a question");
         }
+        let gate = self.work_unit_gate(&format!("channel-ask:{run_id}"));
+        let _guard = gate.lock().unwrap();
         let (id, new) = self.channel_message(run_id, "ask", &json!({"question": question}))?;
         self.picked_up(run_id)?;
-        if new {
-            self.emit(
-                Some(&run.task_id),
-                Some(run_id),
-                "ask",
-                "agent",
-                "exact",
-                json!({"id": id, "question": question, "title": run.title}),
+        let undelivered: bool = self.store.lock().unwrap().conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM broker_envelopes WHERE id=?1 AND phase='queued')",
+            [crate::broker::agent_id(&id)], |r| r.get(0),
+        )?;
+        if new || undelivered {
+            let sid = self.session_id()?;
+            let shown: bool = self.store.lock().unwrap().conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM overseer_messages WHERE session_id=?1
+                 AND json_extract(card,'$.kind')='ask' AND json_extract(card,'$.id')=?2)",
+                rusqlite::params![sid, id], |r| r.get(0),
             )?;
-            let card = json!({"kind": "ask", "id": id, "agent": run_id, "title": run.title, "question": question, "answer": Value::Null});
-            self.append_session_message(
-                &self.session_id()?,
-                "agent",
-                None,
-                &format!("{} asks: {question}", run.title),
-                Some(&card),
-            )?;
-            crate::broker::mark(
-                &self.store.lock().unwrap().conn,
-                &crate::broker::agent_id(&id),
-                "delivered",
-            )?;
-            self.check_in_due_at(run_id, &format!("ask:{id}"), 0)?;
-        } else {
-            // Asked again and still unanswered: it is due again (a queued one is not doubled).
-            let open: i64 = self.store.lock().unwrap().conn.query_row(
-                "SELECT COUNT(*) FROM agent_messages WHERE id=?1 AND answer IS NULL",
-                [&id],
-                |r| r.get(0),
-            )?;
-            if open > 0 {
-                self.check_in_due_at(run_id, &format!("ask:{id}"), 0)?;
+            if !shown {
+                self.emit(
+                    Some(&run.task_id), Some(run_id), "ask", "agent", "exact",
+                    json!({"id": id, "question": question, "title": run.title}),
+                )?;
+                let card = json!({"kind": "ask", "id": id, "agent": run_id, "title": run.title, "question": question, "answer": Value::Null});
+                self.append_session_message(
+                    &sid, "agent", None, &format!("{} asks: {question}", run.title), Some(&card),
+                )?;
             }
+            self.check_in_due_at(run_id, &format!("ask:{id}"), 0)?;
+            crate::broker::mark(
+                &self.store.lock().unwrap().conn, &crate::broker::agent_id(&id), "delivered",
+            )?;
         }
+
         Ok(
             "Asked Overseer; its answer arrives as a message from Overseer. Carry on meanwhile."
                 .into(),
@@ -680,6 +675,17 @@ impl Daemon {
         if text.is_empty() {
             bail!("an answer needs text");
         }
+        let gate = self.work_unit_gate(&format!("answer-ask:{ask_id}"));
+        let _guard = gate.lock().unwrap();
+        let saved: Option<String> = self.store.lock().unwrap().conn.query_row(
+            "SELECT answer FROM agent_messages WHERE id=?1 AND kind='ask'", [ask_id], |r| r.get(0),
+        ).optional()?.flatten();
+        if let Some(saved) = saved {
+            if saved != text {
+                bail!("That question already has an answer. Send a message for a follow-up.");
+            }
+            return Ok("Already answered; no second reply was sent.".into());
+        }
         let row: Option<(String, String)> = self
             .store
             .lock()
@@ -697,16 +703,20 @@ impl Daemon {
             .and_then(|b| b["question"].as_str().map(str::to_string))
             .unwrap_or_default();
         let run = self.run(&run_id)?;
-        self.store.lock().unwrap().conn.execute(
-            "UPDATE agent_messages SET answer=?2, answered_ms=?3 WHERE id=?1",
-            rusqlite::params![ask_id, text, crate::daemon::now()],
-        )?;
         let msg = format!("Answer to your question “{question}”: {text}");
         let delivery = self.queue_message(
             &run_id,
             &msg,
             "overseer",
             json!({"proposal": proposal, "by": by, "ask": ask_id}),
+        )?;
+        self.store.lock().unwrap().conn.execute(
+            "UPDATE agent_messages SET answer=?2, answered_ms=?3 WHERE id=?1",
+            rusqlite::params![ask_id, text, crate::daemon::now()],
+        )?;
+        self.store.lock().unwrap().conn.execute(
+            "DELETE FROM check_in_queue WHERE run_id=?1 AND reason=?2",
+            rusqlite::params![run_id, format!("ask:{ask_id}")],
         )?;
         self.dispatch_record(
             proposal,

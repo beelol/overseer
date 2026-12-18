@@ -419,20 +419,24 @@ impl Daemon {
     /// The question comes up by itself in the Overseer chat, once per request: which agent, the
     /// question and its options, in plain words.
     pub fn question_prompt(self: &Arc<Self>, run_id: &str) -> Result<()> {
+        let gate = self.work_unit_gate(&format!("question-prompt:{run_id}"));
+        let _guard = gate.lock().unwrap();
         let Some(open) = self.open_question(run_id) else {
             return Ok(());
         };
         let session = self.overseer_session()?;
         let sid = session["id"].as_str().unwrap_or_default().to_string();
-        let asked = session["messages"].as_array().is_some_and(|m| {
-            m.iter().any(|x| {
-                x["card"]["need"] == "question" && x["card"]["request"] == open.key.as_str()
-            })
-        });
+        let mut card = open.card();
+        let questions = card["questions"].to_string();
+        let asked: bool = self.store.lock().unwrap().conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM overseer_messages WHERE session_id=?1
+             AND json_extract(card,'$.need')='question' AND json_extract(card,'$.agent')=?2
+             AND json_extract(card,'$.request')=?3 AND json_extract(card,'$.questions')=?4)",
+            rusqlite::params![sid, open.run, open.key, questions], |r| r.get(0),
+        )?;
         if asked {
             return Ok(());
         }
-        let mut card = open.card();
         card["by_itself"] = json!(true);
         self.append_session_message(&sid, "overseer", None, &open.relay(), Some(&card))?;
         Ok(())

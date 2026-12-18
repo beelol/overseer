@@ -321,7 +321,8 @@ impl Daemon {
     /// What Overseer reads for a check-in: each agent's digest and why it is looked at.
     pub(crate) fn compose_check_in(&self, per: &[(String, Vec<String>)]) -> Result<String> {
         use rusqlite::OptionalExtension;
-        let level = self.overseer_session()?["level"].as_str().unwrap_or("ask_first").to_string();
+        let session = self.overseer_session()?;
+        let level = session["level"].as_str().unwrap_or("ask_first").to_string();
         let mut items = Vec::new();
         let mut questions = Vec::new();
         let mut reports = Vec::new();
@@ -376,7 +377,8 @@ impl Daemon {
             }
             texts.push(self.digest_text(run)?);
         }
-        let mut out = format!("{}\n", super::session::OPEN);
+        let mut out = format!("{}\nDecision announcements: existing pending cards remain available to the owner. Do not remind the owner about unchanged decisions, repeat their count, or propose the same pending action again. Announce only newly actionable or materially changed decisions, together in ONE short update. A queued answer is already handled; do not send it again.\n", super::session::OPEN);
+        out.push_str(&format!("Already surfaced pending decisions (JSON, context only, do not announce again):\n{}\n\n", serde_json::to_string(&session["proposals"])?));
         if !items.is_empty() {
             out.push_str(&format!("Check-in. For each agent below, decide whether it is doing what was asked (its task, the owner's later messages, your directions, its guardrails and its area) and answer with the check_in tool once per agent: result on_task, drifting or done, with a reason; for done, also what was left out, if anything. An agent that is on task hears nothing from you. For one that is drifting, use propose: at the Steer level a message or a hold, at the Auto level a redirect; at Ask first the owner decides. Judge what the agent is doing, not how. An agent with `finished` has stopped: read its final message, its diff and its test output, and say in one or two sentences, citing the test output, whether it did what was asked (check_in with did_it). Then propose the next step: merge_back (or pull_request) when it did it and its tests pass, else a message to the agent with the fix; the owner says yes to either. The level is {level}.\n\nCheck-in (JSON):\n{}\n\n", serde_json::to_string_pretty(&items)?));
         }
@@ -407,6 +409,8 @@ impl Daemon {
 
     /// The check_in tool: Overseer's result for one agent, recorded on that agent.
     pub fn record_check_in(self: &Arc<Self>, agent: &str, result: &str, reason: &str, left_out: &str, did_it: Option<bool>) -> Result<Value> {
+        let gate = self.work_unit_gate(&format!("check-in:{agent}"));
+        let _guard = gate.lock().unwrap();
         if !["on_task", "drifting", "done"].contains(&result) {
             bail!("a check-in result is on_task, drifting or done");
         }
@@ -420,9 +424,18 @@ impl Daemon {
             let asked: Vec<String> = self.digest(agent)?.asked.iter().map(|a| a.text.clone()).collect();
             // The verdict on finished work (AC-238), with the daemon's own record of its last test run.
             let tests = if run.status == "completed" { self.last_test_run(agent)? } else { None };
-            let card = json!({"kind": "done", "agent": agent, "title": run.title, "asked": asked, "done": reason, "left_out": left_out, "did_it": did_it, "tests": tests});
+            let turn: Option<String> = self.store.lock().unwrap().conn.query_row(
+                "SELECT id FROM turns WHERE run_id=?1 ORDER BY n DESC LIMIT 1", [agent], |r| r.get(0),
+            ).ok();
+            let card = json!({"turn": turn, "kind": "done", "agent": agent, "title": run.title, "asked": asked, "done": reason, "left_out": left_out, "did_it": did_it, "tests": tests});
             let head = match did_it { Some(true) => "did it", Some(false) => "is not done yet", None => "is done" };
-            self.append_session_message(&sid, "card", None, &format!("{} {head}: {}{}", run.title, reason, if left_out.is_empty() { String::new() } else { format!(" Left out: {left_out}.") }), Some(&card))?;
+            let told: bool = self.store.lock().unwrap().conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM overseer_messages WHERE session_id=?1 AND card=?2)",
+                rusqlite::params![sid, card.to_string()], |r| r.get(0),
+            )?;
+            if !told {
+                self.append_session_message(&sid, "card", None, &format!("{} {head}: {}{}", run.title, reason, if left_out.is_empty() { String::new() } else { format!(" Left out: {left_out}.") }), Some(&card))?;
+            }
         }
         Ok(json!({"agent": agent, "result": result, "recorded": true}))
     }

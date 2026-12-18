@@ -545,7 +545,7 @@ fn ac08_socket_is_owner_only_and_requests_are_not_shell() {
     assert!(d.raw(b"{not json\n").contains("parse_error"));
     assert!(d.raw(b"{\"id\":1,\"method\":\"state\",\"params\":[1]}\n").contains("invalid_params"));
     assert!(d.raw(b"{\"id\":1,\"method\":7}\n").contains("invalid_request"));
-    let big = format!("{{\"id\":1,\"method\":\"state\",\"params\":{{\"x\":\"{}\"}}}}\n", "a".repeat(1_100_000));
+    let big = format!("{{\"id\":1,\"method\":\"state\",\"params\":{{\"x\":\"{}\"}}}}\n", "a".repeat(32 * 1024 * 1024));
     assert!(d.raw(big.as_bytes()).contains("request_too_large"));
     let marker = r.path().join("pwned");
     let evil = format!("{}; touch {}", repo.display(), marker.display());

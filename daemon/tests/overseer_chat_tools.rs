@@ -74,6 +74,57 @@ fn last_prompt(d: &Daemon, run: &str) -> String {
     db(d).query_row("SELECT prompt FROM turns WHERE run_id=?1 ORDER BY n DESC LIMIT 1", [run], |r| r.get(0)).unwrap()
 }
 
+/// Checks delivery of the routing policy, not the fixture's ability to choose an agent.
+#[test]
+fn both_harnesses_receive_deliverable_routing_in_both_chat_modes() {
+    for harness in ["claude", "codex"] {
+        let c = chat(harness);
+        let run = say(&c.d, harness, "Also add an export option to this project.");
+        for mode in ["full", "restricted"] {
+            if mode == "restricted" {
+                c.d.call("overseer.chat_tools", json!({"mode": mode}));
+                assert_eq!(
+                    say(
+                        &c.d,
+                        harness,
+                        "Keep the export in that agent, but change its format."
+                    ),
+                    run
+                );
+            }
+            let prompt = last_prompt(&c.d, &run);
+            for rule in [
+                "Route implementation requests by deliverable",
+                "a separate agent with its own worktree",
+                "independently reviewable",
+                "can run in parallel",
+                "A shared repository",
+                "A true follow-up or correction",
+                "explicitly asks to reuse an agent",
+                "share context",
+            ] {
+                assert!(prompt.contains(rule), "{harness} {mode} omitted {rule:?}");
+            }
+        }
+        let session = c.d.call("overseer.session", json!({}));
+        let stale = format!("{}:restricted", session["id"].as_str().unwrap());
+        db(&c.d)
+            .execute(
+                "UPDATE meta SET value=?1 WHERE key='overseer.chat_tools_told'",
+                [stale],
+            )
+            .unwrap();
+        say(
+            &c.d,
+            harness,
+            "Also add a separate feature for sharing books.",
+        );
+        assert!(last_prompt(&c.d, &run).contains("Route implementation requests by deliverable"));
+        say(&c.d, harness, "What is everyone doing?");
+        assert!(!last_prompt(&c.d, &run).contains("Route implementation requests by deliverable"));
+    }
+}
+
 fn flag(args: &[String], name: &str) -> Option<String> {
     args.iter().position(|a| a == name).map(|i| args[i + 1].clone())
 }

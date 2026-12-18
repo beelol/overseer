@@ -282,10 +282,10 @@ async function handleRunMessage({ client, model, steering }, runId, message, rep
       const result = await client.request('run.request.answer', { run_id: runId, request_key: request.key, revision: request.revision, answer });
       nativeStatus(['written', 'not_written', 'uncertain'].includes(result?.delivery) ? result.delivery : 'uncertain');
       model.scheduleRefresh();
-      return true;
+      return { handled: true, delivery: result?.delivery || 'uncertain' };
       } catch (error) {
         nativeStatus(sent ? 'uncertain' : 'not_sent');
-        if (sent) throw new Error('It is uncertain whether the answer reached the agent. Refresh the request before answering again.');
+        if (sent) throw Object.assign(new Error('It is uncertain whether the answer reached the agent. Refresh the request before answering again.'), { delivery: 'uncertain' });
         throw error;
       }
     }

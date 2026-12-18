@@ -132,6 +132,8 @@ impl Daemon {
     /// A request the agent's harness made that Overseer could not answer and declined (AC-337):
     /// said once in the Overseer chat, with what to do, so it never passes unseen.
     pub fn needs_declined(self: &Arc<Self>, run_id: &str, payload: &Value) -> Result<()> {
+        let gate = self.work_unit_gate(&format!("needs-declined:{run_id}"));
+        let _guard = gate.lock().unwrap();
         let Ok(run) = self.run(run_id) else { return Ok(()) };
         if run.parent_run_id.is_some() || self.run_role(run_id) == "overseer" {
             return Ok(());
@@ -140,9 +142,13 @@ impl Daemon {
         let sid = session["id"].as_str().unwrap_or_default().to_string();
         let request = &payload["declined_request"];
         let text = format!("{}: {}", run.title, payload["text"].as_str().unwrap_or("a request could not be answered."));
-        // Once per request, and the same words once per agent (a sign-in it needs at every start).
-        let told = session["messages"].as_array().is_some_and(|m| m.iter().any(|x| x["card"]["need"] == "declined" && x["card"]["agent"] == run_id
-            && (&x["card"]["request"] == request || x["text"] == text.as_str())));
+        // Once per request and explanation, including after a refresh.
+        let told: bool = self.store.lock().unwrap().conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM overseer_messages WHERE session_id=?1
+             AND json_extract(card,'$.need')='declined' AND json_extract(card,'$.agent')=?2
+             AND json_extract(card,'$.request')=?3 AND text=?4)",
+            rusqlite::params![sid, run_id, request.as_str(), text], |r| r.get(0),
+        )?;
         if !told {
             self.append_session_message(&sid, "overseer", None, &text, Some(&json!({"kind": "needs", "need": "declined", "state": "told", "agent": run_id, "request": request, "reason_code": payload["reason_code"], "by_itself": true})))?;
         }
@@ -300,6 +306,8 @@ impl Daemon {
     /// (the extension draws it with Allow once / Deny), so the daemon adds nothing for it. Voice
     /// Mode reads a waiting permission out. Once per request.
     pub fn needs_prompt(self: &Arc<Self>, run_id: &str) -> Result<()> {
+        let gate = self.work_unit_gate(&format!("needs-prompt:{run_id}"));
+        let _guard = gate.lock().unwrap();
         let Ok(run) = self.run(run_id) else { return Ok(()) };
         if run.parent_run_id.is_some() || self.run_role(run_id) == "overseer" || run.status != "waiting_for_user" {
             return Ok(());
@@ -321,9 +329,14 @@ impl Daemon {
                 return Ok(());
             }
             let sid = session["id"].as_str().unwrap_or_default().to_string();
-            let told = session["messages"].as_array().is_some_and(|m| m.iter().any(|x| x["card"]["need"] == "blocked" && x["card"]["request"] == att["request_id"]));
+            let text = format!("{} needs you: {}", run.title, att["message"].as_str().unwrap_or("it waits on something."));
+            let told: bool = self.store.lock().unwrap().conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM overseer_messages WHERE session_id=?1
+                 AND json_extract(card,'$.need')='blocked' AND json_extract(card,'$.agent')=?2
+                 AND json_extract(card,'$.request')=?3 AND text=?4)",
+                rusqlite::params![sid, run_id, att["request_id"].as_str(), text], |r| r.get(0),
+            )?;
             if !told {
-                let text = format!("{} needs you: {}", run.title, att["message"].as_str().unwrap_or("it waits on something."));
                 self.append_session_message(&sid, "overseer", None, &text, Some(&json!({"kind": "needs", "need": "blocked", "state": "told", "agent": run_id, "request": att["request_id"], "by_itself": true})))?;
             }
             return Ok(());

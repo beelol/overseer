@@ -201,7 +201,7 @@ const CHAT = ['ui.js', 'plain-words.js', 'markdown.js', 'context-meter.js', 'pro
   // The composer posts how: Enter steers, Ctrl+Enter / ⌘Enter queue.
   const src = media('composer.js');
   assert.match(src, /const how = e => \(e && \(e\.ctrlKey \|\| e\.metaKey\) \? 'queue' : 'steer'\);/);
-  assert.match(src, /post\(\{ type: 'overseerSend', text, how: sendHow \}\)/);
+  assert.match(src, /post\(\{ type: 'overseerSend', text, .*how: sendHow \}\)/);
   const host = fs.readFileSync(path.resolve(__dirname, '../../extension/src/command-center.js'), 'utf8');
   assert.match(host, /m\.how === 'queue' \? \{\} : \{ steer: true \}/, 'the host asks the daemon to steer unless Ctrl+Enter');
   const own = fs.readFileSync(path.resolve(__dirname, '../../extension/src/overseer-chat.js'), 'utf8');
