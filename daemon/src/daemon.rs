@@ -2499,6 +2499,12 @@ impl Daemon {
     }
 
     fn start_turn_internal(self: &Arc<Self>, run_id: &str, prompt: &str, follow_up: bool, opts: &TurnOpts, swarm_identity: Option<&SwarmLaunchIdentity<'_>>) -> Result<Turn> {
+        let mut retry_options;
+        let opts = if let Some(turn) = opts.retry_of.as_deref().filter(|_| opts.images.is_empty()) {
+            retry_options = opts.clone();
+            retry_options.images = self.overseer_retry_images(turn)?;
+            &retry_options
+        } else { opts };
         let _deploy_permit = self.deploy_admission.enter()?;
         let initial = self.run(run_id)?;
         // A pinned agent tool is checked before every launch and installed or repaired first.

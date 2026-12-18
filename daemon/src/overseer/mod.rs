@@ -15,6 +15,7 @@ pub mod finished;
 pub mod global_goal;
 pub mod goals;
 pub mod chat_tools;
+mod images;
 pub mod jobs;
 pub mod lookups;
 pub mod mcp;

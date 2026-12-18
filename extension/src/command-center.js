@@ -295,7 +295,7 @@ class CommandCenter {
       case 'asideShown': this.aside = !!m.on; return;
       // Home (AC-182): the one conversation with Overseer, from the daemon.
       case 'overseerSend': {
-        const text = String(m.text || '').trim(); if (!text) return;
+        const text = String(m.text || '').trim(); if (!text && !m.images?.length) return;
         const cfg = vscode.workspace.getConfiguration('overseer');
         const account = this.overseerAccount();
         const manual = this.model.clientPreferences?.manual;
@@ -303,7 +303,7 @@ class CommandCenter {
           if (manual === null || (manual && !account)) throw new Error('Choose an available account before sending to Overseer.');
           if (manual === undefined && account) await this.model.clientPreferences?.choose({ account: account.id, harness: cfg.get('chat.harness', 'claude'), model: cfg.get('chat.model', '') });
           // Enter while Overseer answers goes into that answer (steer); Ctrl+Enter waits for its end.
-          await this.client.request('overseer.send', { text, surface: 'vscode', harness: manual?.harness || cfg.get('chat.harness', 'claude'), ...(account ? { profile_id: account.id } : {}), ...((manual?.model ?? cfg.get('chat.model', '')) ? { model: manual?.model ?? cfg.get('chat.model', '') } : {}), ...(m.how === 'queue' ? {} : { steer: true }) });
+          await this.client.request('overseer.send', { text, ...(m.images?.length ? { images: m.images } : {}), surface: 'vscode', harness: manual?.harness || cfg.get('chat.harness', 'claude'), ...(account ? { profile_id: account.id } : {}), ...((manual?.model ?? cfg.get('chat.model', '')) ? { model: manual?.model ?? cfg.get('chat.model', '') } : {}), ...(m.how === 'queue' ? {} : { steer: true }) });
         }
         catch (error) { post({ type: 'overseerNotice', message: Plain.plain(error.message, 300) }); }
         await this.model.refresh(); await this.pushOverseer(); return;

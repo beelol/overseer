@@ -20,6 +20,8 @@ pub const PROTOCOL_VERSION: i64 = 1;
 /// The commit a packaged build was made from (`extension/scripts/package.js` sets it; AC-214).
 pub const BUILD: Option<&str> = option_env!("OVERSEER_BUILD_COMMIT");
 pub const MAX_REQUEST_BYTES: u64 = 1024 * 1024;
+// Four 5 MiB images encoded as base64, plus the message and its envelope.
+const MAX_LOCAL_REQUEST_BYTES: u64 = 32 * 1024 * 1024;
 
 /// An error with its own protocol code (and data), for refusals a client acts on.
 /// Anything else is reported as `failed` with its message.
@@ -336,12 +338,12 @@ async fn connection_loop(
 ) -> Result<()> {
     loop {
         buf.clear();
-        let n = (&mut *reader).take(MAX_REQUEST_BYTES + 1).read_until(b'\n', buf).await?;
+        let n = (&mut *reader).take(MAX_LOCAL_REQUEST_BYTES + 1).read_until(b'\n', buf).await?;
         if n == 0 {
             break;
         }
-        if buf.len() as u64 > MAX_REQUEST_BYTES {
-            let _ = tx.send(json!({"id": null, "error": {"code": "request_too_large", "message": "request exceeds 1 MiB"}})).await;
+        if buf.len() as u64 > MAX_LOCAL_REQUEST_BYTES {
+            let _ = tx.send(json!({"id": null, "error": {"code": "request_too_large", "message": "request exceeds 32 MiB"}})).await;
             break;
         }
         let msg: Value = match serde_json::from_slice(buf) {
@@ -3849,7 +3851,7 @@ fn dispatch_inner(d: &Arc<Daemon>, method: &str, p: &Value) -> Result<Value> {
         "overseer.scan" => d.scan_conflicts(s(p, "run_id")?, true)?,
         "overseer.session" => d.overseer_session()?,
         "overseer.messages" => d.overseer_messages(p["after"].as_i64().unwrap_or(0), p["limit"].as_i64().unwrap_or(100))?,
-        "overseer.send" => d.overseer_send_as(s(p, "text")?, p["surface"].as_str().unwrap_or("vscode"), p["harness"].as_str(), p["profile_id"].as_str(), p["model"].as_str(), p["steer"] == true)?,
+        "overseer.send" => d.overseer_send_as(s(p, "text")?, p["surface"].as_str().unwrap_or("vscode"), p["harness"].as_str(), p["profile_id"].as_str(), p["model"].as_str(), p["steer"] == true, p)?,
         "overseer.visit" => d.overseer_visit(p["surface"].as_str().unwrap_or("vscode"))?,
         "overseer.propose" => d.overseer_propose(&p["actions"], p["source"].as_str().unwrap_or("api"))?,
         "overseer.answer" => d.overseer_answer(s(p, "id")?, p["yes"].as_bool().unwrap_or(false), p["surface"].as_str().unwrap_or("vscode"), p["by"].as_str().unwrap_or("owner"))?,
