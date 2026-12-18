@@ -3,7 +3,7 @@
 //! Claude Code talks to a synthetic Messages API (fixtures/fake-anthropic/server.js: scripted model
 //! replies, a throwaway config folder and a fake key), so no account is read and no paid turn exists.
 //! The fixture uses a scripted Haiku response.
-//! Skipped unless the `claude` on PATH is the version used to record this fixture.
+//! Skipped unless the `claude` on PATH matches the current pin or the recording.
 mod common;
 use common::*;
 use serde_json::{json, Value};
@@ -24,7 +24,8 @@ fn real_claude() -> Option<PathBuf> {
     let empty = tempfile::tempdir().ok()?;
     let out = Command::new(&claude).arg("--version").env("HOME", empty.path()).env("CLAUDE_CONFIG_DIR", empty.path()).output().ok()?;
     let version = String::from_utf8_lossy(&out.stdout).split_whitespace().next()?.to_string();
-    (version == FIXTURE_VERSION).then_some(claude)
+    let pins: Value = serde_json::from_str(include_str!("../harness-pins.json")).ok()?;
+    (version == FIXTURE_VERSION || pins["tools"]["claude"]["version"] == version).then_some(claude)
 }
 
 struct Fake { child: Child, url: String, log: PathBuf }
@@ -120,7 +121,7 @@ fn todos(upto: usize) -> Value {
 
 #[test]
 fn a_claude_agents_todo_list_is_its_live_plan() {
-    let Some(claude) = real_claude() else { eprintln!("skipped: no Claude Code {FIXTURE_VERSION} on PATH"); return };
+    let Some(claude) = real_claude() else { eprintln!("skipped: neither the pinned Claude Code nor {FIXTURE_VERSION} is on PATH"); return };
     let t = tempfile::Builder::new().prefix("ovs-plan-claude-t-").tempdir_in("/private/tmp").unwrap();
     let fake = fake_api(t.path(), json!([
         {"tool": {"name": "TodoWrite", "input": {"todos": todos(0)}}},
@@ -152,7 +153,7 @@ fn a_claude_agents_todo_list_is_its_live_plan() {
 
 #[test]
 fn a_claude_agents_plan_mode_proposal_is_kept_with_its_checklist() {
-    let Some(claude) = real_claude() else { eprintln!("skipped: no Claude Code {FIXTURE_VERSION} on PATH"); return };
+    let Some(claude) = real_claude() else { eprintln!("skipped: neither the pinned Claude Code nor {FIXTURE_VERSION} is on PATH"); return };
     let t = tempfile::Builder::new().prefix("ovs-plan-mode-claude-t-").tempdir_in("/private/tmp").unwrap();
     let plan = "# Add a greeting\n\n1. Create `greet.txt` saying `hello`.\n2. Create `notes.txt` that mentions `greet.txt`.\n3. Read `greet.txt` back.";
     // As Claude Code 2.1.311 tells the model in a -p session: write the plan file, then ask.

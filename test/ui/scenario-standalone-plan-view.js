@@ -8,7 +8,7 @@
 const fs = require('fs'), path = require('path'), cp = require('child_process');
 const { Session, makeRepo, latestVsix, until, delay, repoRoot } = require('./harness');
 
-const FIXTURE_CLAUDE = '2.1.311';
+const FIXTURE_CLAUDE = ['2.1.311', require('../../daemon/harness-pins.json').tools.claude.version];
 const PLAN = '# Refresh sessions once\n\n1. Add a shared refresh coordinator in `src/session.js`.\n2. Route every tab through it.\n3. Add a test for two tabs expiring together.';
 const STEPS = [['Add a shared refresh coordinator', 'Adding a shared refresh coordinator'], ['Route every tab through it', 'Routing every tab through it'], ['Test two tabs expiring together', 'Testing two tabs expiring together']];
 const todos = upto => STEPS.map(([content, activeForm], i) => ({ content, activeForm, status: i < upto ? 'completed' : i === upto ? 'in_progress' : 'pending' }));
@@ -20,7 +20,7 @@ function realClaude() {
     const empty = fs.mkdtempSync('/private/tmp/ovs-plan-claude-version-');
     try {
       const v = cp.execFileSync(bin, ['--version'], { env: { PATH: process.env.PATH, HOME: empty, CLAUDE_CONFIG_DIR: empty }, encoding: 'utf8', timeout: 30000 }).split(/\s+/)[0];
-      return v === FIXTURE_CLAUDE ? bin : null;
+      if (FIXTURE_CLAUDE.includes(v)) return bin;
     } catch { return null; } finally { fs.rmSync(empty, { recursive: true, force: true }); }
   }
   return null;
@@ -35,7 +35,7 @@ function realClaude() {
     console.log('SCENARIO PASSED (skipped outside the standalone app)', s.root); process.exit(0);
   }
   const claude = realClaude();
-  if (!claude) { check(`the fixture Claude Code ${FIXTURE_CLAUDE} is on PATH`, false, 'missing fixture CLI'); }
+  if (!claude) { check(`Claude Code ${FIXTURE_CLAUDE.join(' or ')} is on PATH`, false, 'missing fixture CLI'); }
   let api, cdp;
   try {
     if (!claude) throw new Error('no fixture Claude Code');
