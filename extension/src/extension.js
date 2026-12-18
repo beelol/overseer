@@ -30,6 +30,7 @@ const { OverseerChat } = require('./overseer-chat');
 const { SwarmControls, directorFromLauncherDefaults } = require('./swarm-controls');
 const { Continuity } = require('./continuity');
 const { ModsPanel } = require('./mods');
+const { GenUiEditor } = require('./genui-editor');
 const { VoicePackPanel } = require('./voice-pack');
 const { AutoUsage } = require('./auto-usage');
 const { AccountUsage } = require('./account-usage');
@@ -340,7 +341,8 @@ async function activate(context) {
   review.slots = standaloneSlots; head.slots = standaloneSlots;
   review.files = fileWindow; head.files = fileWindow; autoUsage.files = fileWindow; mods.files = fileWindow;
   // Standalone: Mods and the other tool panels open in windows of their own, never a slot.
-  if (standaloneWindows) { mods.windows = standaloneWindows; voicePack.windows = standaloneWindows; }
+  const genui = new GenUiEditor({ context });
+  if (standaloneWindows) { mods.windows = standaloneWindows; voicePack.windows = standaloneWindows; genui.windows = standaloneWindows; }
   // In the Overseer window Overseer's views take the whole editor area (the owner's layout is their folder window's).
   let needsQueue = Promise.resolve();
   let atOverseer = false; // the last ⌥⌘J went to Overseer's open proposal: the next one moves on
@@ -1684,6 +1686,7 @@ async function activate(context) {
     vscode.commands.registerCommand('overseer.openPullRequest', guard(async arg => { const id = await pickAgent(arg, { title: 'Open a pull request for which agent?', fits: hasWorktree, none: 'No agent has a worktree to open a pull request from.' }); if (id) await pullRequests.open(id); })),
     vscode.commands.registerCommand('overseer.startDaemon', guard(async () => { client.disposed = false; await client.start(); await model.refresh(); updateStatus(); })),
     vscode.commands.registerCommand('overseer.mods', guard(() => mods.open())),
+    vscode.commands.registerCommand('overseer.genuiEditor', guard(json => genui.open(json))),
     vscode.commands.registerCommand('overseer.voicePack', guard(() => voicePack.open())),
     // Overseer's own links to its settings. Standalone: a window of its own, never a slot.
     vscode.commands.registerCommand('overseer.openSettings', guard(query => standaloneWindows.openSettingsWindow(query))),

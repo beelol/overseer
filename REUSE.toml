@@ -22,7 +22,7 @@ path = [
   "extension/menubar/**", "extension/notifier/*.js", "extension/notifier/*.plist",
   "extension/notifier/*.swift", "extension/scripts/**", "extension/themes/**",
   "extension/tooling/**", "extension/branch-diff/scripts/**", "extension/branch-diff/tooling/**",
-  "extension/media/*.js", "extension/media/*.css",
+  "extension/media/*.js", "extension/media/*.css", "extension/media/genui.schema.json",
 ]
 precedence = "override"
 SPDX-FileCopyrightText = "STATION 42 INTERACTIVE LLC"
@@ -90,6 +90,14 @@ path = ["extension/media/vendor/purify.min.js", "extension/media/vendor/licenses
 precedence = "override"
 SPDX-FileCopyrightText = ["Cure53 and other contributors", "2014-present Facebook, Inc. (regenerator-runtime)"]
 SPDX-License-Identifier = "(MPL-2.0 OR Apache-2.0) AND MIT"
+
+# ajv 8.20.0 (https://github.com/ajv-validator/ajv): the view validator is ajv's standalone code,
+# compiled from extension/media/genui.schema.json by extension/scripts/genui-schema.js.
+[[annotations]]
+path = ["extension/media/vendor/genui-validate.js", "extension/media/vendor/licenses/ajv-LICENSE"]
+precedence = "override"
+SPDX-FileCopyrightText = ["2015-2021 Evgeny Poberezkin", "Station 42 Interactive LLC"]
+SPDX-License-Identifier = "MIT"
 
 # highlight.js 11.12.0, common languages (@highlightjs/cdn-assets, https://github.com/highlightjs/highlight.js).
 [[annotations]]

@@ -198,6 +198,7 @@
       { "command": "overseer.voice.simulate", "title": "Voice Mode: Simulate the Voice (development)", "category": "Overseer", "enablement": "overseer.voiceSimulated" },
       { "command": "overseer.testNotification", "title": "Test Notification", "category": "Overseer", "icon": "$(bell)" },
       { "command": "overseer.mods", "title": "Mods", "category": "Overseer", "icon": "$(settings-gear)" },
+      { "command": "overseer.genuiEditor", "title": "View Editor", "category": "Overseer" },
       { "command": "overseer.appliedMods", "title": "Applied Mods", "category": "Overseer", "icon": "$(list-selection)" },
       { "command": "overseer.showLog", "title": "Show Daemon Log", "category": "Overseer" },
       { "command": "overseer.restartDaemonConnection", "title": "Reconnect to Daemon", "category": "Overseer" },

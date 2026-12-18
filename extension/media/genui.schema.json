@@ -1,0 +1,189 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Overseer view",
+  "description": "A small native view Overseer draws from data, in an ```overseer-ui block of a reply. Data only: no HTML, no scripts, no styles, no links. Colours come from Overseer's theme through `tone`.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["overseer_ui", "blocks"],
+  "properties": {
+    "overseer_ui": { "description": "The schema version.", "const": 1 },
+    "title": { "$ref": "#/definitions/label" },
+    "blocks": { "type": "array", "minItems": 1, "maxItems": 12, "items": { "$ref": "#/definitions/block" } }
+  },
+  "definitions": {
+    "label": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "\\S" },
+    "short": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "\\S" },
+    "tone": { "description": "A theme colour: what the thing is doing.", "enum": ["neutral", "running", "done", "waiting", "failed"] },
+    "number": { "type": "number" },
+    "block": {
+      "type": "object",
+      "required": ["type"],
+      "properties": { "type": { "enum": ["text", "table", "checklist", "progress", "chart", "diagram"] } },
+      "discriminator": { "propertyName": "type" },
+      "oneOf": [
+        { "$ref": "#/definitions/text" },
+        { "$ref": "#/definitions/table" },
+        { "$ref": "#/definitions/checklist" },
+        { "$ref": "#/definitions/progress" },
+        { "$ref": "#/definitions/chart" },
+        { "$ref": "#/definitions/diagram" }
+      ]
+    },
+    "text": {
+      "description": "A paragraph of plain text.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "text"],
+      "properties": {
+        "type": { "const": "text" },
+        "title": { "$ref": "#/definitions/label" },
+        "text": { "type": "string", "minLength": 1, "maxLength": 2000, "pattern": "\\S" }
+      }
+    },
+    "table": {
+      "description": "Rows of cells under named columns; every row has one cell per column.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "columns", "rows"],
+      "properties": {
+        "type": { "const": "table" },
+        "title": { "$ref": "#/definitions/label" },
+        "columns": { "type": "array", "minItems": 1, "maxItems": 8, "items": { "$ref": "#/definitions/label" } },
+        "rows": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "array",
+            "maxItems": 8,
+            "items": { "anyOf": [{ "type": "string", "maxLength": 200 }, { "type": "number" }, { "type": "boolean" }, { "type": "null" }] }
+          }
+        }
+      }
+    },
+    "checklist": {
+      "description": "Items, each done or not.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "items"],
+      "properties": {
+        "type": { "const": "checklist" },
+        "title": { "$ref": "#/definitions/label" },
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 50,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["text", "done"],
+            "properties": { "text": { "$ref": "#/definitions/label" }, "done": { "type": "boolean" } }
+          }
+        }
+      }
+    },
+    "progress": {
+      "description": "Bars from 0 to `max` (100 when left out).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "items"],
+      "properties": {
+        "type": { "const": "progress" },
+        "title": { "$ref": "#/definitions/label" },
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 12,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["label", "value"],
+            "properties": {
+              "label": { "$ref": "#/definitions/label" },
+              "value": { "type": "number", "minimum": 0 },
+              "max": { "type": "number", "exclusiveMinimum": 0 },
+              "tone": { "$ref": "#/definitions/tone" }
+            }
+          }
+        }
+      }
+    },
+    "chart": {
+      "description": "A bar or line chart: each series a list of [x, y] points.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "kind", "series"],
+      "properties": {
+        "type": { "const": "chart" },
+        "title": { "$ref": "#/definitions/label" },
+        "kind": { "enum": ["bar", "line"] },
+        "x": { "$ref": "#/definitions/label" },
+        "y": { "$ref": "#/definitions/label" },
+        "series": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "points"],
+            "properties": {
+              "name": { "$ref": "#/definitions/label" },
+              "points": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 60,
+                "items": {
+                  "type": "array",
+                  "minItems": 2,
+                  "maxItems": 2,
+                  "items": [{ "anyOf": [{ "type": "string", "minLength": 1, "maxLength": 40 }, { "type": "number" }] }, { "type": "number" }],
+                  "additionalItems": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "diagram": {
+      "description": "Boxes and arrows, laid out in layers going down or to the right.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "nodes"],
+      "properties": {
+        "type": { "const": "diagram" },
+        "title": { "$ref": "#/definitions/label" },
+        "direction": { "enum": ["down", "right"] },
+        "nodes": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 30,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "label"],
+            "properties": {
+              "id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,40}$" },
+              "label": { "$ref": "#/definitions/short" },
+              "tone": { "$ref": "#/definitions/tone" }
+            }
+          }
+        },
+        "edges": {
+          "type": "array",
+          "maxItems": 60,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["from", "to"],
+            "properties": {
+              "from": { "type": "string" },
+              "to": { "type": "string" },
+              "label": { "type": "string", "minLength": 1, "maxLength": 40, "pattern": "\\S" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

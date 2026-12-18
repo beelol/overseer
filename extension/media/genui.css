@@ -1,0 +1,52 @@
+/* Views drawn from checked JSON (media/genui.js). Every colour is a design token (tokens.css). */
+.genui { display: flex; flex-direction: column; gap: var(--ov-space-4); margin: var(--ov-space-3) 0; padding: var(--ov-space-4); border: 1px solid var(--ov-border); border-radius: var(--ov-radius-card); background: var(--ov-raised); color: var(--ov-text); font-size: var(--ov-font-sm); }
+.genui-title { font-size: var(--ov-font-md, 13px); font-weight: var(--ov-weight-semibold); }
+.genui-block { display: flex; flex-direction: column; gap: var(--ov-space-2); min-width: 0; }
+.genui-block-title { color: var(--ov-muted); font-weight: var(--ov-weight-semibold); text-transform: none; }
+.genui-text { margin: 0; line-height: var(--ov-line-body, 1.5); white-space: pre-wrap; }
+.genui-table-wrap { overflow-x: auto; }
+.genui-table { border-collapse: collapse; width: 100%; }
+.genui-table th, .genui-table td { padding: 6px 10px; border-bottom: 1px solid var(--ov-border); text-align: left; }
+.genui-table th { color: var(--ov-muted); font-weight: var(--ov-weight-semibold); }
+.genui-table td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.genui-count { color: var(--ov-muted); }
+.genui-checklist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.genui-checklist li { display: flex; align-items: center; gap: var(--ov-space-2); }
+.genui-check { flex: none; width: 14px; height: 14px; border-radius: 4px; border: 1.5px solid var(--ov-muted); box-sizing: border-box; }
+.genui-checklist li.done .genui-check { background: var(--ov-done); border-color: var(--ov-done); }
+.genui-checklist li.done .genui-check-text { color: var(--ov-muted); text-decoration: line-through; }
+.genui-progress { display: grid; grid-template-columns: minmax(80px, max-content) minmax(0, 1fr) max-content; gap: 8px var(--ov-space-3); align-items: center; }
+.genui-bar-row { display: contents; }
+.genui-bar { height: 8px; border-radius: var(--ov-radius-pill); background: var(--ov-border-strong); overflow: hidden; }
+.genui-fill { height: 100%; border-radius: inherit; }
+.genui-bar-value { color: var(--ov-muted); font-variant-numeric: tabular-nums; }
+.tone-running.genui-fill { background: var(--ov-running); } .tone-done.genui-fill { background: var(--ov-done); }
+.tone-waiting.genui-fill { background: var(--ov-waiting); } .tone-failed.genui-fill { background: var(--ov-failed); } .tone-neutral.genui-fill { background: var(--ov-muted); }
+.genui-chart-svg, .genui-diagram-svg { display: block; width: 100%; height: auto; overflow: visible; }
+.genui-grid { stroke: var(--ov-border); stroke-width: 1; }
+.genui-axis { stroke: var(--ov-border-strong); stroke-width: 1; }
+.genui-tick { fill: var(--ov-muted); font-size: 10px; }
+.genui-series.s0, .genui-swatch.s0 { fill: var(--ov-running); background: var(--ov-running); }
+.genui-series.s1, .genui-swatch.s1 { fill: var(--ov-done); background: var(--ov-done); }
+.genui-series.s2, .genui-swatch.s2 { fill: var(--ov-waiting); background: var(--ov-waiting); }
+.genui-series.s3, .genui-swatch.s3 { fill: var(--ov-modified); background: var(--ov-modified); }
+.genui-line { stroke-width: 2; } .genui-line.s0 { stroke: var(--ov-running); } .genui-line.s1 { stroke: var(--ov-done); } .genui-line.s2 { stroke: var(--ov-waiting); } .genui-line.s3 { stroke: var(--ov-modified); }
+.genui-dot.s0 { fill: var(--ov-running); } .genui-dot.s1 { fill: var(--ov-done); } .genui-dot.s2 { fill: var(--ov-waiting); } .genui-dot.s3 { fill: var(--ov-modified); }
+.genui-legend { display: flex; flex-wrap: wrap; gap: var(--ov-space-3); color: var(--ov-muted); }
+.genui-legend-item { display: inline-flex; align-items: center; gap: 6px; }
+.genui-swatch { width: 10px; height: 10px; border-radius: 3px; }
+.genui-axes { margin-left: auto; }
+.genui-diagram { overflow-x: auto; }
+.genui-node rect { fill: var(--ov-bg); stroke: var(--ov-border-strong); stroke-width: 1.5; }
+.genui-node text { fill: var(--ov-text); font-size: 12px; }
+.genui-node.tone-running rect { stroke: var(--ov-running); } .genui-node.tone-done rect { stroke: var(--ov-done); }
+.genui-node.tone-waiting rect { stroke: var(--ov-waiting); } .genui-node.tone-failed rect { stroke: var(--ov-failed); }
+.genui-edge { stroke: var(--ov-muted); stroke-width: 1.5; }
+.genui-arrowhead { fill: var(--ov-muted); }
+.genui-edge-label { fill: var(--ov-muted); font-size: 10px; }
+/* In a chat reply: a quiet header with Edit and the JSON. */
+.genui-host { margin: var(--ov-space-3) 0; }
+.genui-host > .genui { margin: 0; }
+.genui-host-head { display: flex; align-items: center; gap: var(--ov-space-2); margin: 0 0 6px; color: var(--ov-muted); font-size: var(--ov-font-xs); }
+.genui-host-head .spacer { flex: 1; }
+.genui-invalid { margin: 6px 0 0; color: var(--ov-failed); font-size: var(--ov-font-sm); }
