@@ -14,8 +14,9 @@
 //! frame to the next and in a speaking range, held for at least 100 ms without a break. A burp, a
 //! throat clear and the voiced tail of a cough are rough voice (their period wanders from cycle to
 //! cycle), and a desk's knocks ring in short bursts; none of them opens it (the owner's first
-//! check, had a burp become "Go!" and coughs move the mark). Off, any sound well above
-//! the room's floor opens the gate and moves the mark.
+//! check, had a burp become "Go!" and coughs move the mark). With the trained speech
+//! detector's model downloaded (`crate::vad`, Silero VAD), the filter also asks it whether the latest
+//! sound is speech. Off, any sound well above the room's floor opens the gate and moves the mark.
 
 use crate::pcm::{FRAME, RATE};
 
@@ -71,6 +72,15 @@ pub struct GateConfig {
     /// ...and no unvoiced burst this many dB louder than the voice may lead it (a cough's
     /// explosion before its voiced tail; 0 is off).
     pub burst_db: f32,
+    /// With the trained speech detector (`crate::vad`, when its model is downloaded): of the last
+    /// `vad_recent` windows it scores (32 ms each), at least `vad_needed` must reach `vad_threshold`.
+    pub vad_threshold: f32,
+    pub vad_recent: usize,
+    pub vad_needed: usize,
+    /// How much of the latest sound the detector scores at a time, in ms.
+    pub vad_ms: usize,
+    /// Whether the sound checks above still apply when the detector decides.
+    pub shape_with_vad: bool,
     /// With the filter off: this many of the last `loud_window` frames well above the floor open it
     /// (one of one: the mark follows every sound, a single tap included).
     pub loud_needed: usize,
@@ -106,6 +116,11 @@ impl Default for GateConfig {
             burst_db: 6.0,
             loud_needed: 1,
             loud_window: 1,
+            vad_threshold: 0.85,
+            vad_recent: 6,
+            vad_needed: 1,
+            vad_ms: 640,
+            shape_with_vad: true,
         }
     }
 }
@@ -209,6 +224,12 @@ pub struct SpeechGate {
     level: f32,
     /// The voice's recent peak, so the mark follows syllables whatever the microphone's gain.
     peak_db: f32,
+    /// The trained speech detector, when its model is downloaded (AC-222).
+    detector: Option<Box<dyn crate::vad::SpeechDetector>>,
+    /// The latest sound as it came, for the detector: `vad_ms` at most, in memory only (AC-173).
+    raw: std::collections::VecDeque<f32>,
+    /// The detector failed once: the sound checks decide from then on.
+    detector_failed: bool,
 }
 
 impl SpeechGate {
@@ -227,7 +248,21 @@ impl SpeechGate {
             quiet: 0,
             level: 0.0,
             peak_db: -100.0,
+            detector: None,
+            raw: Default::default(),
+            detector_failed: false,
         }
+    }
+
+    /// Gives the gate the trained speech detector: with "Filter out noise" on, it decides whether
+    /// voice is speech (AC-222).
+    pub fn set_detector(&mut self, detector: Option<Box<dyn crate::vad::SpeechDetector>>) {
+        self.detector = detector;
+        self.detector_failed = false;
+    }
+
+    pub fn has_detector(&self) -> bool {
+        self.detector.is_some() && !self.detector_failed
     }
 
     pub fn is_open(&self) -> bool {
@@ -259,6 +294,13 @@ impl SpeechGate {
     /// Feeds one frame of `FRAME` samples; returns the frame's analysis and any change.
     pub fn push(&mut self, samples: &[f32]) -> (Frame, Option<GateEvent>) {
         debug_assert_eq!(samples.len(), FRAME);
+        if self.has_detector() {
+            self.raw.extend(samples.iter().copied());
+            let keep = self.cfg.vad_ms * RATE as usize / 1000;
+            while self.raw.len() > keep {
+                self.raw.pop_front();
+            }
+        }
         self.band.drain(..FRAME);
         let mut whole = 0.0f32;
         for &x in samples {
@@ -340,7 +382,14 @@ impl SpeechGate {
         let mut event = None;
         if !self.open {
             let window: Vec<Frame> = self.recent.iter().copied().collect();
-            if opens(&window, &self.cfg) {
+            let opens_now = if self.cfg.filter && self.has_detector() {
+                base(&window, &self.cfg)
+                    && (!self.cfg.shape_with_vad || modal_voice(&window, &self.cfg))
+                    && self.detector_says_speech(&window)
+            } else {
+                opens(&window, &self.cfg)
+            };
+            if opens_now {
                 self.open = true;
                 self.quiet = 0;
                 let first = self
@@ -364,6 +413,20 @@ impl SpeechGate {
             }
         }
         (frame, event)
+    }
+
+    /// Whether the detector scores the latest sound as speech. If it fails, the sound checks decide
+    /// from then on (and for this frame).
+    fn detector_says_speech(&mut self, window: &[Frame]) -> bool {
+        let audio: Vec<f32> = self.raw.iter().copied().collect();
+        let Some(d) = self.detector.as_mut() else { return modal_voice(window, &self.cfg) };
+        match d.probabilities(&audio) {
+            Ok(p) => speech_scored(&p, &self.cfg),
+            Err(_) => {
+                self.detector_failed = true;
+                modal_voice(window, &self.cfg)
+            }
+        }
     }
 
     /// The gate's numbers.
@@ -403,6 +466,11 @@ pub fn opens(recent: &[Frame], cfg: &GateConfig) -> bool {
     if !cfg.filter {
         return recent.iter().rev().take(cfg.loud_window).filter(|f| f.loud).count() >= cfg.loud_needed;
     }
+    base(recent, cfg) && modal_voice(recent, cfg)
+}
+
+/// Enough voice, recently enough, that is not a held note: what every opening needs.
+pub fn base(recent: &[Frame], cfg: &GateConfig) -> bool {
     let voiced_n = recent.iter().filter(|f| f.voiced).count();
     let fast = recent
         .iter()
@@ -411,7 +479,14 @@ pub fn opens(recent: &[Frame], cfg: &GateConfig) -> bool {
         .filter(|f| f.voiced && f.level_db - f.floor_db >= cfg.fast_above_db)
         .count();
     let enough = (recent.len() == cfg.window && voiced_n >= cfg.voiced_needed) || fast >= cfg.fast_needed;
-    enough && !held_note(recent, cfg) && modal_voice(recent, cfg)
+    enough && !held_note(recent, cfg)
+}
+
+/// Whether the detector's scores (oldest first) read as speech: of the last `vad_recent`
+/// windows, at least `vad_needed` reach `vad_threshold`.
+pub fn speech_scored(probabilities: &[f32], cfg: &GateConfig) -> bool {
+    let recent = &probabilities[probabilities.len().saturating_sub(cfg.vad_recent)..];
+    recent.iter().filter(|p| **p >= cfg.vad_threshold).count() >= cfg.vad_needed
 }
 
 /// A ring, a chime or a held note sounds the same from frame to frame; speech never does.
@@ -541,6 +616,62 @@ mod tests {
     use super::*;
 
     pub use crate::synth::*;
+
+    /// A stand-in for the trained detector: every window scores the same.
+    struct Scores(f32);
+    impl crate::vad::SpeechDetector for Scores {
+        fn probabilities(&mut self, samples: &[f32]) -> anyhow::Result<Vec<f32>> {
+            Ok(vec![self.0; samples.len().div_ceil(512)])
+        }
+        fn window(&self) -> usize {
+            512
+        }
+    }
+    struct Broken;
+    impl crate::vad::SpeechDetector for Broken {
+        fn probabilities(&mut self, _: &[f32]) -> anyhow::Result<Vec<f32>> {
+            anyhow::bail!("broken")
+        }
+        fn window(&self) -> usize {
+            512
+        }
+    }
+
+    fn voice() -> Vec<f32> {
+        let mut s = room(0.5, 0.002, 3);
+        s.extend(speechlike(1.5, 0.4));
+        s.extend(room(0.8, 0.002, 4));
+        s
+    }
+
+    /// AC-222: with "Filter out noise" on, the trained detector decides: voice it scores as speech
+    /// opens the gate, voice it does not stays out; with the filter off it is not asked; when it
+    /// fails, the sound checks decide.
+    #[test]
+    fn the_detector_decides_with_the_filter_on() {
+        let mut g = SpeechGate::new(GateConfig::default());
+        g.set_detector(Some(Box::new(Scores(0.9))));
+        assert_eq!(run(&mut g, &voice()).0, 1, "scored as speech");
+        let mut g = SpeechGate::new(GateConfig::default());
+        g.set_detector(Some(Box::new(Scores(0.1))));
+        let (opens, _, level) = run(&mut g, &voice());
+        assert_eq!((opens, level), (0, 0.0), "scored as not speech: no opening, no level for the mark");
+        let mut g = SpeechGate::new(GateConfig::with_filter(false));
+        g.set_detector(Some(Box::new(Scores(0.0))));
+        assert_eq!(run(&mut g, &voice()).0, 1, "the filter off: every sound, whatever the detector says");
+        let mut g = SpeechGate::new(GateConfig::default());
+        g.set_detector(Some(Box::new(Broken)));
+        assert_eq!(run(&mut g, &voice()).0, 1, "a failing detector: the sound checks decide");
+        assert!(!g.has_detector());
+    }
+
+    #[test]
+    fn the_scores_read_as_speech_by_the_last_windows() {
+        let cfg = GateConfig { vad_threshold: 0.5, vad_recent: 4, vad_needed: 2, ..GateConfig::default() };
+        assert!(speech_scored(&[0.0, 0.0, 0.9, 0.2, 0.6, 0.1], &cfg));
+        assert!(!speech_scored(&[0.9, 0.9, 0.9, 0.2, 0.1, 0.1], &cfg), "old windows do not count");
+        assert!(!speech_scored(&[], &cfg));
+    }
 
     #[test]
     fn silence_and_room_tone_never_open() {

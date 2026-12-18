@@ -808,9 +808,15 @@ opened it). A check for a knock's ring (a stretch of voice that starts at its lo
 away) kept out 7 more but opened speech whose first syllable starts loud 100 ms later, so it is off. AC-164's noises, the cough, taps and typing among
 them, never open it either way. A sound-only classifier cannot tell every burp from a short "Go.":
 a command word alone ("Go!", "Run.") now asks for nothing unless it answers Overseer or follows its
-answer, and the real coughs and taps are the owner's check. A trained speech detector (whisper.cpp
-ships Silero VAD support) would do better than these checks; it needs its model downloaded like the
-speech model, and is the next step if the owner's check finds the filter wanting. With the filter
+answer, and the real coughs and taps are the owner's check. **Speech detection.** With "Filter out noise" on and
+its model downloaded, the gate also asks Silero VAD, the speech detector whisper.cpp ships and runs
+(`ggml-silero-v6.2.0.bin`, 885,098 bytes, MIT, from ggml-org/whisper-vad on Hugging Face, the source
+whisper.cpp's own download script uses), pinned by SHA-256 and downloaded beside the speech model
+after the same question. When the gate's checks above would open it, the detector scores the latest
+640 ms (in memory only) in 32 ms windows, and the gate opens only if one of the last six reaches
+0.85. The detector runs on the CPU only while the gate is shut and its checks pass.
+Without the model, or if it does not load, the sound checks decide alone and the
+voice view says so. With the filter
 off, any sound well above the room's floor opens the gate and moves the mark.
 
 **Other audio (AC-223).** The voice-processing unit lowered a video as soon as Voice Mode was on:
@@ -853,7 +859,7 @@ Everything else in Gate R is tested with the simulated voice and fixtures.
    ([dev-instance.md](dev-instance.md)), shown in Overseer Dev pinned to it; the installed Overseer is untouched. The owner
    says "let's start the voice mode test" and an agent opens it and walks through the steps below.
 2. **Turn it on (AC-163):** ⌘⌥⇧V (*Overseer: Voice Mode: Turn On or Off*). Accept the speech model
-   download (small.en, 465 MiB, once). macOS asks for the microphone: the prompt must name
+   and speech detector download (small.en and Silero VAD, 466 MiB, once). macOS asks for the microphone: the prompt must name
    **Overseer Listener**. Allow.
 3. **Mute (AC-163):** ⌘⌥⇧M. The orange microphone dot in the menu bar goes off within a second. ⌘⌥⇧M
    again to unmute.

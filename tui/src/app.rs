@@ -2529,7 +2529,7 @@ impl App {
             return;
         }
         if self.voice["model"]["downloaded"] != true {
-            self.say("Voice Mode needs its speech model: turn it on once in VS Code, which downloads it after asking", true);
+            self.say("Voice Mode needs its speech model and speech detector: turn it on once in the Overseer app, which downloads them after asking", true);
             return;
         }
         self.request("voice.set", json!({ "enabled": true }), Pending::VoiceSet);

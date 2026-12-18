@@ -31,7 +31,7 @@
       "id": "2",
       "criteria": ["AC-163"],
       "title": "Turn it on",
-      "do": "In Overseer Dev press ⌘⌥⇧V (Overseer: Voice Mode: Turn On or Off). Accept the speech model download (small.en, 465 MiB, once). When macOS asks for the microphone, read the prompt, then Allow.",
+      "do": "In Overseer Dev press ⌘⌥⇧V (Overseer: Voice Mode: Turn On or Off). Accept the speech model and speech detector download (small.en and Silero VAD, 466 MiB, once). When macOS asks for the microphone, read the prompt, then Allow.",
       "watch": "The prompt must name Overseer Listener.",
       "record": "What did the microphone prompt say, and did Voice Mode turn on?"
     },

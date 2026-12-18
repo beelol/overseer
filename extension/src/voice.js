@@ -8,6 +8,25 @@ const vscode = require('vscode');
 const LABEL = { off: 'Voice off', starting: 'Starting', listening: 'Listening', hearing: 'Hearing you', thinking: 'Thinking', speaking: 'Speaking', muted: 'Muted', paused: 'Paused for a call', failed: 'Voice stopped' };
 const ICON = { starting: 'loading~spin', listening: 'mic', hearing: 'record', thinking: 'loading~spin', speaking: 'unmute', muted: 'mute', paused: 'debug-pause', failed: 'warning' };
 
+/**
+ * What the owner is asked before Voice Mode downloads what it still needs (AC-162, AC-222): the
+ * speech model, the speech detector that "Filter out noise" uses, or both, with the size still to
+ * fetch. `model` is `voice.get`'s `model`.
+ */
+function downloadQuestion(model) {
+  const missing = (model.files || []).filter(f => !f.downloaded);
+  const detector = missing.some(f => f.kind === 'detector');
+  const speech = missing.some(f => f.kind === 'speech') || !detector;
+  const mib = model.bytes / 1024 / 1024;
+  const size = `${mib >= 10 ? Math.round(mib) : mib.toFixed(1)} MiB`;
+  const kept = 'downloaded once and kept here. Nothing you say leaves the Mac as sound.';
+  if (speech && detector) {
+    return { text: `Voice Mode turns speech into words on this Mac with a speech model (${model.name}) and tells your voice from other sounds with a speech detector: ${size}, ${kept}`, button: `Download ${size}`, progress: 'Downloading the speech model and detector' };
+  }
+  if (speech) return { text: `Voice Mode turns speech into words on this Mac with a speech model (${model.name}, ${size}), ${kept}`, button: `Download ${size}`, progress: 'Downloading the speech model' };
+  return { text: `Voice Mode tells your voice from other sounds with a speech detector (${size}), ${kept}`, button: `Download ${size}`, progress: 'Downloading the speech detector' };
+}
+
 class Voice {
   constructor(context, client, { selectRun, view, showHome, place } = {}) {
     this.context = context; this.client = client; this.selectRun = selectRun;
@@ -200,16 +219,18 @@ class Voice {
     await this.refresh();
   }
 
-  /** Turns Voice Mode on or off; the first time, the speech model is downloaded after a yes. */
+  /** Turns Voice Mode on or off; the first time, the speech model and the speech detector are downloaded after a yes. */
   async toggle() {
     const v = this.voice || await this.client.request('voice.get');
     if (v.enabled) { await this.client.request('voice.set', { enabled: false }); return this.refresh(); }
     if (!v.available) throw new Error('Voice Mode needs the listener, which ships with Overseer on macOS.');
-    if (!v.model.downloaded) {
-      const mib = Math.round(v.model.bytes / 1024 / 1024);
-      const yes = await vscode.window.showInformationMessage(`Voice Mode turns speech into words on this Mac with a speech model (${v.model.name}, ${mib} MiB), downloaded once and kept here. Nothing you say leaves the Mac as sound.`, { modal: true }, `Download ${mib} MiB`);
+    // What is still to fetch as it is now: the view's copy may be older.
+    const model = v.model.downloaded ? v.model : (await this.client.request('voice.get')).model;
+    if (!model.downloaded) {
+      const ask = downloadQuestion(model);
+      const yes = await vscode.window.showInformationMessage(ask.text, { modal: true }, ask.button);
       if (!yes) return;
-      await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Downloading the speech model', cancellable: false }, progress => new Promise((resolve, reject) => {
+      await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: ask.progress, cancellable: false }, progress => new Promise((resolve, reject) => {
         let last = 0;
         this.downloadProgress = p => {
           if (p.state === 'downloading') { const pct = Math.floor(p.received / p.bytes * 100); progress.report({ increment: pct - last, message: `${pct}%` }); last = pct; }
@@ -265,4 +286,4 @@ class Voice {
   }
 }
 
-module.exports = { Voice };
+module.exports = { Voice, downloadQuestion };

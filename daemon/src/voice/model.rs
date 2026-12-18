@@ -1,6 +1,11 @@
 //! The speech model (AC-162, AC-173): whisper.cpp's English models, downloaded only when the owner
 //! asks (`voice.download`, after the size is shown), checked against a pinned SHA-256, and kept
 //! under the daemon's data folder. Loaded only by the listener, inside the memory budget.
+//!
+//! With it comes whisper.cpp's speech detector, Silero VAD (AC-222): `ggml-silero-v6.2.0.bin`,
+//! 885,098 bytes, MIT, from ggml-org/whisper-vad on Hugging Face, pinned the same way and
+//! downloaded with the speech model. "Filter out noise" uses it to tell speech from a burp, a cough
+//! or a desk's knock; until it is downloaded the listener's sound checks decide alone.
 
 use super::Voice;
 use anyhow::{anyhow, bail, Result};
@@ -25,14 +30,78 @@ const MODELS: &[(&str, u64, &str)] = &[
 ];
 pub const NAMES: &[&str] = &["small.en", "base.en"];
 
+/// The speech detector (Silero VAD for whisper.cpp): name, size in bytes, SHA-256 (the file's
+/// Git LFS id on Hugging Face) and where it comes from.
+pub const DETECTOR: (&str, u64, &str) = (
+    "silero-v6.2.0",
+    885_098,
+    "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987",
+);
+const DETECTOR_URL: &str = "https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v6.2.0.bin";
+
 pub fn path(name: &str) -> PathBuf {
     if let Some(p) = std::env::var_os("OVERSEER_VOICE_MODEL") {
         return PathBuf::from(p);
     }
-    crate::paths::data_dir()
-        .join("voice")
-        .join("models")
-        .join(format!("ggml-{name}.bin"))
+    folder().join(format!("ggml-{name}.bin"))
+}
+
+fn folder() -> PathBuf {
+    crate::paths::data_dir().join("voice").join("models")
+}
+
+/// Where the speech detector is kept: beside the speech models.
+pub fn detector_path() -> PathBuf {
+    if let Some(p) = std::env::var_os("OVERSEER_VOICE_DETECTOR") {
+        return PathBuf::from(p);
+    }
+    folder().join(format!("ggml-{}.bin", DETECTOR.0))
+}
+
+/// One file Voice Mode downloads: the speech model or the speech detector.
+#[derive(Clone, Debug)]
+pub struct File {
+    pub name: String,
+    /// `speech` (the speech model) or `detector` (the speech detector).
+    pub kind: &'static str,
+    pub bytes: u64,
+    pub sha: &'static str,
+    pub url: String,
+    pub target: PathBuf,
+}
+
+/// The files Voice Mode needs with the speech model `name`, there or not: the model, then the
+/// speech detector.
+pub fn files(name: &str) -> Vec<File> {
+    files_in(name, path(name), detector_path())
+}
+
+/// What `voice.download` still has to fetch; empty once both files are there.
+pub fn missing(name: &str) -> Vec<File> {
+    files(name).into_iter().filter(|f| !f.target.exists()).collect()
+}
+
+fn files_in(name: &str, model: PathBuf, detector: PathBuf) -> Vec<File> {
+    let mut out = Vec::new();
+    if let Some(&(n, bytes, sha)) = MODELS.iter().find(|m| m.0 == name) {
+        let url = std::env::var("OVERSEER_VOICE_MODEL_URL").unwrap_or_else(|_| {
+            format!("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-{n}.bin")
+        });
+        out.push(File { name: n.to_string(), kind: "speech", bytes, sha, url, target: model });
+    }
+    let url = std::env::var("OVERSEER_VOICE_DETECTOR_URL").unwrap_or_else(|_| DETECTOR_URL.to_string());
+    out.push(File { name: DETECTOR.0.to_string(), kind: "detector", bytes: DETECTOR.1, sha: DETECTOR.2, url, target: detector });
+    out
+}
+
+/// The files for `voice.get`: name, kind, size and whether each is there.
+pub fn describe(name: &str) -> Value {
+    Value::Array(
+        files(name)
+            .iter()
+            .map(|f| json!({"name": f.name, "kind": f.kind, "bytes": f.bytes, "downloaded": f.target.exists()}))
+            .collect(),
+    )
 }
 
 pub fn size(name: &str) -> u64 {
@@ -68,15 +137,16 @@ pub fn check_budget(name: &str) -> Result<()> {
     Ok(())
 }
 
-/// Starts the download in the background; progress goes on the live channel.
+/// Starts the download in the background, of the speech model and the speech detector that are
+/// not there yet, one after the other; progress (over both) goes on the live channel.
 pub fn download(v: &Arc<Voice>, name: &str) -> Result<Value> {
-    let (_, bytes, sha) = *MODELS
-        .iter()
-        .find(|m| m.0 == name)
-        .ok_or_else(|| anyhow!("unknown model {name}"))?;
-    let target = path(name);
-    if target.exists() {
-        return Ok(json!({"downloaded": true, "bytes": bytes}));
+    if !MODELS.iter().any(|m| m.0 == name) {
+        bail!("unknown model {name}");
+    }
+    let files = missing(name);
+    let bytes: u64 = files.iter().map(|f| f.bytes).sum();
+    if files.is_empty() {
+        return Ok(json!({"downloaded": true, "bytes": 0}));
     }
     if v.st
         .lock()
@@ -87,15 +157,20 @@ pub fn download(v: &Arc<Voice>, name: &str) -> Result<Value> {
     {
         return Ok(json!({"downloading": true}));
     }
-    let url = std::env::var("OVERSEER_VOICE_MODEL_URL").unwrap_or_else(|_| {
-        format!("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-{name}.bin")
-    });
     v.st.lock().unwrap().download =
         Some(json!({"state": "downloading", "received": 0, "bytes": bytes}));
     let v = v.clone();
     let name = name.to_string();
     std::thread::spawn(move || {
-        let result = fetch(&v, &url, &target, bytes, sha);
+        let mut before = 0u64;
+        let mut result = Ok(());
+        for f in &files {
+            result = fetch(&v, &f.url, &f.target, f.bytes, f.sha, before, bytes);
+            if result.is_err() {
+                break;
+            }
+            before += f.bytes;
+        }
         let state = match &result {
             Ok(()) => json!({"state": "done", "bytes": bytes}),
             Err(e) => json!({"state": "failed", "reason": e.to_string()}),
@@ -106,7 +181,8 @@ pub fn download(v: &Arc<Voice>, name: &str) -> Result<Value> {
     Ok(json!({"downloading": true, "bytes": bytes}))
 }
 
-fn fetch(v: &Arc<Voice>, url: &str, target: &PathBuf, bytes: u64, sha: &str) -> Result<()> {
+/// One file: `before` bytes of the download came before it, `total` in all (for the progress).
+fn fetch(v: &Arc<Voice>, url: &str, target: &PathBuf, bytes: u64, sha: &str, before: u64, total: u64) -> Result<()> {
     let dir = target
         .parent()
         .ok_or_else(|| anyhow!("no folder for the model"))?;
@@ -132,7 +208,7 @@ fn fetch(v: &Arc<Voice>, url: &str, target: &PathBuf, bytes: u64, sha: &str) -> 
             }
             if last.elapsed().as_millis() >= 500 {
                 last = std::time::Instant::now();
-                let p = json!({"state": "downloading", "received": received, "bytes": bytes});
+                let p = json!({"state": "downloading", "received": before + received, "bytes": total});
                 v.st.lock().unwrap().download = Some(p.clone());
                 v.emit(json!({"kind": "download", "progress": p}));
             }
@@ -147,4 +223,31 @@ fn fetch(v: &Arc<Voice>, url: &str, target: &PathBuf, bytes: u64, sha: &str) -> 
         }
         Ok(())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    /// AC-222: the speech detector is pinned like the speech models: its official file, size and
+    /// SHA-256, kept beside them, and fetched by the same download when it is not there.
+    #[test]
+    fn the_speech_detector_is_pinned_and_downloaded_with_the_model() {
+        assert_eq!(super::DETECTOR, ("silero-v6.2.0", 885_098, "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987"));
+        assert_eq!(super::DETECTOR_URL, "https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v6.2.0.bin");
+        let dir = tempfile::tempdir().unwrap();
+        let (model, detector) = (dir.path().join("ggml-small.en.bin"), dir.path().join("ggml-silero-v6.2.0.bin"));
+        let missing = || -> Vec<(String, &'static str)> {
+            super::files_in("small.en", model.clone(), detector.clone())
+                .into_iter()
+                .filter(|f| !f.target.exists())
+                .map(|f| (f.name, f.kind))
+                .collect()
+        };
+        assert_eq!(missing(), [("small.en".to_string(), "speech"), ("silero-v6.2.0".to_string(), "detector")]);
+        std::fs::write(&model, b"x").unwrap();
+        assert_eq!(missing(), [("silero-v6.2.0".to_string(), "detector")], "the owner who has the speech model gets the detector alone");
+        std::fs::write(&detector, b"x").unwrap();
+        assert!(missing().is_empty());
+        let both = super::files_in("small.en", model.clone(), detector.clone());
+        assert_eq!((both[1].bytes, both[1].sha, both[1].target.parent()), (885_098, super::DETECTOR.2, model.parent()), "kept beside the speech model");
+    }
 }

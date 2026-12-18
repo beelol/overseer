@@ -23,9 +23,9 @@
       "id": "1",
       "criteria": ["AC-163"],
       "title": "Turn it on",
-      "do": "In Overseer Dev press Voice in the conversation's header (or ⌘⌥⇧V). If macOS asks for the microphone, read the prompt, then Allow.",
-      "watch": "The prompt names Overseer Listener. With no prompt, the permission was given in the first check (2026-09-28).",
-      "record": "What did the microphone prompt say (or was there none), and is Voice Mode listening?"
+      "do": "In Overseer Dev press Voice in the conversation's header (or ⌘⌥⇧V). If Overseer asks to download the speech model and the speech detector, read the question, then Download. If macOS asks for the microphone, read the prompt, then Allow.",
+      "watch": "The download question names the speech model, the speech detector and the size. If macOS requests access, the microphone prompt names Overseer Listener.",
+      "record": "What did the download question and the microphone prompt say (or was there none), and is Voice Mode listening?"
     },
     {
       "id": "2",
