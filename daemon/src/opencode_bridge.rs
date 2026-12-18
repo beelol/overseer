@@ -10,7 +10,7 @@
 //! - standard input, one JSON object per line: `{"op":"start",…}` first, then
 //!   `{"op":"permission","id":…,"reply":"once"|"reject"}` and `{"op":"abort"}`;
 //! - standard output, one JSON object per line with a `b` field (`ready`, `session`, `text`,
-//!   `tool`, `permission`, `child`, `usage`, `compacted`, `error`, `note`, `turn_done`), which
+//!   `tool`, `permission`, `child`, `usage`, `compacted`, `todo`, `error`, `note`, `turn_done`), which
 //!   `parse` turns into the daemon's normalized events.
 //!
 //! The user's own OpenCode configuration is never read or written: a local run always uses
@@ -244,6 +244,7 @@ pub fn parse(v: &Value) -> Vec<Norm> {
         "error" => vec![Norm::Error { class: text(&v["class"]), message: clip(&text(&v["message"]), 2000), semantic_authority: true }],
         "note" => vec![Norm::Text { role: "system".into(), text: clip(&text(&v["text"]), 2000) }],
         "turn_done" => vec![Norm::TurnDone { ok: v["ok"] == true, summary: v["summary"].as_str().map(|s| clip(s, 300)) }],
+        "todo" => crate::plan::from_opencode(v).map(Norm::Plan).into_iter().collect(),
         _ => vec![Norm::Unparsed(clip(&v.to_string(), 4000))],
     }
 }
@@ -427,6 +428,9 @@ impl Turn {
                 vec![json!({"b": "compacted", "auto": auto})]
             }
             "permission.asked" => vec![with_child(json!({"b": "permission", "id": p["id"], "permission": p["permission"], "patterns": p["patterns"], "metadata": p["metadata"], "call": p["tool"]["callID"]}))],
+            // The session's todo list as OpenCode saved it (session/todo.ts `todo.updated`): the
+            // agent's own plan. A child session's list is not the agent's.
+            "todo.updated" if child.is_none() => vec![json!({"b": "todo", "todos": p["todos"]})],
             _ => Vec::new(),
         }
     }
@@ -846,6 +850,28 @@ mod tests {
             "child" => format!("child {}", l["status"].as_str().unwrap()),
             other => other.to_string(),
         }).collect()
+    }
+
+    #[test]
+    fn the_todo_list_reaches_the_plan_from_its_server_event() {
+        // The real OpenCode 1.15.13 server keeping a three-step todo list (`todo.updated`), with the
+        // repo's mock model (fixtures/mock-openai/server.js "plan 3": scripted replies, no paid turn).
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("fixtures/transcripts/opencode-1.15.13-serve-todo-mock.jsonl");
+        let events: Vec<Value> = std::fs::read_to_string(path).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        let root = events.iter().find(|e| e["type"] == "session.created" && e["properties"]["info"]["parentID"].is_null()).map(|e| text(&e["properties"]["info"]["id"])).unwrap();
+        let mut turn = Turn::new(&root, "mock-coder");
+        let lines: Vec<Value> = events.iter().flat_map(|e| turn.lines(e)).collect();
+        assert_eq!(lines.iter().filter(|l| l["b"] == "todo").count(), 4, "one line per todo.updated: {lines:?}");
+        let mut plan = crate::plan::Plan::default();
+        let mut done = Vec::new();
+        for n in lines.iter().flat_map(parse) {
+            if let Norm::Plan(op) = n { plan.apply(op); done.push(plan.payload()["done"].as_u64().unwrap()); }
+        }
+        assert_eq!(done, [0, 1, 2, 3]);
+        assert_eq!(plan.payload()["total"], 3);
+        // Another session's list on the same server is not this run's.
+        let other = json!({"type": "todo.updated", "properties": {"sessionID": "ses_other", "todos": [{"content": "x", "status": "pending", "priority": "high"}]}});
+        assert!(turn.lines(&other).is_empty());
     }
 
     #[test]

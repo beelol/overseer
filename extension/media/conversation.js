@@ -90,7 +90,7 @@
       case 'apply_patch': case 'fileChange': return { icon: 'edit', verb: 'Edited', target: String(summary || '').replace(/\s*\[[^\]]*\]\s*$/, '').split(', ').map(ui.basename).join(', '), full: summary };
       case 'WebFetch': return { icon: 'globe', verb: 'Fetched', target: host(i.url), full: i.url };
       case 'WebSearch': case 'web_search': case 'webSearch': return { icon: 'globe', verb: 'Searched the web', target: i.query ? `“${i.query}”` : '', full: i.query };
-      case 'TodoWrite': return { icon: 'checklist', verb: 'Updated the plan', target: Array.isArray(i.todos) ? `${i.todos.length} items` : '' };
+      case 'TodoWrite': case 'todowrite': return { icon: 'checklist', verb: 'Updated the plan', target: Array.isArray(i.todos) ? `${i.todos.length} items` : '' };
       // Plan mode: the plan itself shows on its card, to approve; the row names it by its title.
       case 'ExitPlanMode': return { icon: 'checklist', verb: 'Proposed a plan', pending: 'Approve the plan', target: ui.firstLine(String(i.plan || '').replace(/^#+\s*/, ''), 80), full: i.plan };
       case 'Agent': case 'Task': case 'task': return { icon: 'hubot', verb: 'Delegated', target: i.description || ui.firstLine(i.prompt, 80), full: i.prompt };
@@ -123,7 +123,75 @@
       this.list = el('div', 'conv-turns');
       this.working = el('div', 'working'); this.working.hidden = true; this.working.setAttribute('aria-live', 'polite');
       this.working.append(el('span', 'working-dot'), el('span', 'working-label', 'Working…'));
-      root.replaceChildren(this.banner, this.list, this.working);
+      // Plan view: the agent's own plan as a live checklist. A host may move it (the chat puts it
+      // just above the composer, where the owner looks).
+      this.planEl = el('section', 'plan-panel'); this.planEl.hidden = true; this.planEl.setAttribute('aria-label', "The agent's plan");
+      root.replaceChildren(this.banner, this.planEl, this.list, this.working);
+    }
+
+    /** A fold the owner may open or close; once they do, their choice wins over the code's. */
+    planFoldOf(key, cls) {
+      this.planFolds = this.planFolds || {};
+      if (!this.planFolds[key]) {
+        const fold = el('details', cls);
+        // Only the owner's own click on its summary counts (a toggle also fires when code opens it).
+        fold.addEventListener('click', e => { if (e.target.closest('summary')?.parentElement === fold) fold.dataset.owner = '1'; });
+        this.planFolds[key] = fold;
+      }
+      return this.planFolds[key];
+    }
+
+    /** The agent's plan (a `plan` event: the whole plan each time, from the harness's typed plan
+     *  channel), drawn in place: its checklist, and the plan it proposed in plan mode as Markdown. */
+    renderPlan(p) {
+      const items = Array.isArray(p.items) ? p.items : [];
+      const proposal = typeof p.proposal === 'string' && p.proposal.trim() ? p.proposal : '';
+      this.plan = p;
+      if (!items.length && !proposal) { this.planEl.hidden = true; return; }
+      const done = Number(p.done) || 0, total = Number(p.total) || 0;
+      const finished = items.length > 0 && total > 0 && done >= total;
+      const fold = this.planFoldOf('plan', 'plan-fold');
+      // Open while steps are left; folded to one line when they are all done, or when there is only
+      // a proposal (its approval card shows it while it waits).
+      if (!fold.dataset.owner) fold.open = items.length > 0 && !finished;
+      const head = el('summary', 'plan-head');
+      if (items.length) {
+        const bar = el('span', 'plan-bar'); const fill = el('span', 'plan-fill'); fill.style.width = `${total ? Math.round(done * 100 / total) : 0}%`; bar.append(fill);
+        bar.setAttribute('role', 'progressbar'); bar.setAttribute('aria-label', 'Steps done'); bar.setAttribute('aria-valuemin', '0'); bar.setAttribute('aria-valuemax', String(total)); bar.setAttribute('aria-valuenow', String(done));
+        head.append(ui.icon(finished ? 'pass-filled' : 'checklist', 'sm plan-icon'), el('span', 'plan-title', finished ? 'Plan done' : 'Plan'), el('span', 'plan-count', `${done} of ${total}`), bar);
+        if (p.current && !finished) head.append(el('span', 'plan-now', p.current));
+      } else {
+        head.append(ui.icon('checklist', 'sm plan-icon'), el('span', 'plan-title', 'Proposed plan'), el('span', 'plan-now', ui.firstLine(proposal.replace(/^#+\s*/, ''), 120)));
+      }
+      const parts = [head];
+      if (items.length) {
+        const list = el('ol', 'plan-items');
+        for (const it of items) {
+          const st = ['completed', 'in_progress', 'cancelled'].includes(it.status) ? it.status : 'pending';
+          const li = el('li', `plan-item ${st}`);
+          const mark = st === 'completed' ? ui.icon('pass-filled', 'sm plan-mark') : st === 'cancelled' ? ui.icon('circle-slash', 'sm plan-mark') : el('span', 'plan-mark plan-dot');
+          li.append(mark, el('span', 'plan-text', st === 'in_progress' && it.active ? it.active : it.text));
+          li.setAttribute('aria-label', `${it.text}: ${st === 'in_progress' ? 'in progress' : st}`);
+          list.append(li);
+        }
+        parts.push(list);
+      }
+      if (p.explanation) parts.push(el('div', 'plan-explanation', p.explanation));
+      if (proposal) {
+        const md = el('div', 'text md plan-proposal-text');
+        if (window.OverseerMarkdown) window.OverseerMarkdown.render(md, proposal, this.opts); else md.textContent = proposal;
+        if (items.length) {
+          // Under the checklist, the plan it proposed stays one line until the owner opens it.
+          const more = this.planFoldOf('proposal', 'plan-proposal');
+          const summary = el('summary', 'plan-proposal-head'); summary.append(ui.icon('chevron-right', 'sm plan-chevron'), el('span', null, 'The plan it proposed'));
+          more.replaceChildren(summary, md);
+          parts.push(more);
+        } else parts.push(md);
+      }
+      fold.replaceChildren(...parts);
+      this.planEl.replaceChildren(fold);
+      this.planEl.hidden = false;
+      this.planEl.dataset.done = String(done); this.planEl.dataset.total = String(total); this.planEl.dataset.proposal = proposal ? '1' : '';
     }
 
     setRun(msg) {
@@ -681,6 +749,7 @@
       if (window.OverseerContinuity && window.OverseerContinuity.event(this, ev)) return;
       switch (ev.kind) {
         case 'auto_decision': this.autoDecision(p, ev); break;
+        case 'plan': if (!child) this.renderPlan(p); break;
         // A Notice the extension made (notice-center.js `add`): one card per id, redrawn in place.
         case 'notice': this.notice(ev, p); break;
         case 'turn_started': if (!child) { this.dropRetry(); if (this.limitCard && !this.limitCard.closed) { this.limitCard.closed = true; this.renderError(this.limitCard); } this.stopping = false; this.newTurn(p.turn || { n: this.turns.length + 1, prompt: '' }, false, ev); this.active = true; this.updateWorking('Working…'); } break;
@@ -1189,7 +1258,7 @@
     }
   }
   Conversation.noticeSerial = 0;
-  Conversation.KNOWN = new Set(['notice', 'pending_request', 'pending_request_changed', 'auto_decision', 'turn_started', 'output', 'tool', 'tool_result', 'file_activity', 'permission', 'permission_answered', 'error', 'child', 'child_reparented', 'turn_done', 'retention', 'raw_unparsed', 'proposal', 'proposal_answered', 'queued', 'steered', 'queue_changed', 'briefing', 'overseer_message', 'redirect', 'hold', 'release', 'guardrail', 'guardrail_crossed', 'check_in', 'report', 'ask', 'claim', 'share', 'share_withdrawn', 'finding', 'watch_started', 'watch_ended', 'handoff', 'remote_command', 'merge_back', 'pull_request', 'limit_retry', 'worktree_files', 'worktree_base', 'worktree_setup', 'harness_install', 'rewind', 'forked', 'fork', 'session_opened', 'turn_retry', 'account_switch', 'account_group_off', 'watch_refused', 'guardrail_removed', 'answer', 'cadence', 'role_moved', 'swarm_advisory', 'claim_refused', 'daemon_error']);
+  Conversation.KNOWN = new Set(['plan', 'notice', 'pending_request', 'pending_request_changed', 'auto_decision', 'turn_started', 'output', 'tool', 'tool_result', 'file_activity', 'permission', 'permission_answered', 'error', 'child', 'child_reparented', 'turn_done', 'retention', 'raw_unparsed', 'proposal', 'proposal_answered', 'queued', 'steered', 'queue_changed', 'briefing', 'overseer_message', 'redirect', 'hold', 'release', 'guardrail', 'guardrail_crossed', 'check_in', 'report', 'ask', 'claim', 'share', 'share_withdrawn', 'finding', 'watch_started', 'watch_ended', 'handoff', 'remote_command', 'merge_back', 'pull_request', 'limit_retry', 'worktree_files', 'worktree_base', 'worktree_setup', 'harness_install', 'rewind', 'forked', 'fork', 'session_opened', 'turn_retry', 'account_switch', 'account_group_off', 'watch_refused', 'guardrail_removed', 'answer', 'cadence', 'role_moved', 'swarm_advisory', 'claim_refused', 'daemon_error']);
   // Drawn by Continuity (continuity.js): waits, transitions, local models, the way back.
   Conversation.CONTINUITY = new Set(['attention', 'connection', 'continuity_decision', 'continuity_settings', 'handoff', 'local_download', 'local_load', 'local_model', 'local_queue', 'memory_valve', 'ollama_install', 'ollama_server', 'retry', 'stall']);
   Conversation.describe = describe;
