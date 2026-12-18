@@ -43,7 +43,7 @@
 .genui-node.tone-waiting rect { stroke: var(--ov-waiting); } .genui-node.tone-failed rect { stroke: var(--ov-failed); }
 .genui-edge { stroke: var(--ov-muted); stroke-width: 1.5; }
 .genui-arrowhead { fill: var(--ov-muted); }
-.genui-edge-label { fill: var(--ov-muted); font-size: 10px; }
+.genui-edge-label { fill: var(--ov-muted); font-size: 10px; paint-order: stroke; stroke: var(--ov-raised); stroke-width: 3px; stroke-linejoin: round; }
 /* In a chat reply: a quiet header with Edit and the JSON. */
 .genui-host { margin: var(--ov-space-3) 0; }
 .genui-host > .genui { margin: 0; }
