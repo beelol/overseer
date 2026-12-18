@@ -164,7 +164,10 @@ function repository(dir, files) {
     const blogView = await s.agentView(blogRun);
     check('from the agents list too, in another repository', await opened(blogView, 'posts/first.md', 'follow'), await blogView.eval('({ ...document.body.dataset })'));
 
-    const slotsAfter = await slots();
+    // The new editor can finish opening before the old review tab has closed.
+    // Keep checking for stray editors while the three original slots settle.
+    const slotsAfter = await until(slots, shown => shown.join() === slotsBefore.join()
+      || shown.some(slot => !slot.includes('overseer.')), 15000, 200);
     check('no plain editor opened and the three slots are as they were', (await strays()).length === 0 && slotsBefore.length === 3 && slotsAfter.join() === slotsBefore.join(), { slotsBefore, slotsAfter, strays: await strays() });
     const activations = await s.quiet.activations();
     check('hidden test windows never took the owner\'s focus', !activations.some(event => ['app became active', 'window focused'].includes(event.what)), activations);

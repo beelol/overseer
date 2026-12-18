@@ -260,26 +260,50 @@ function repository(dir) {
     await host.command('overseer.files.openBeside', [{ runId: signIn, path: 'src/main.ts', line: 1 }]);
     const lint = await inFiles(async page => {
       const underlined = await until(() => page.evalWorkbench(`document.querySelectorAll('.monaco-editor .squiggly-error').length`), n => n > 0, 60000, 500);
-      const point = await page.evalWorkbench(`(() => { const spans = [...document.querySelectorAll('.monaco-editor .view-line span')]; const s = spans.find(e => e.textContent.trim() === 'User'); const r = s?.getBoundingClientRect(); return r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null; })()`);
-      let hover;
-      if (point) {
-        await page.move(point.x, point.y);
-        hover = await until(() => page.evalWorkbench(`[...document.querySelectorAll('.monaco-hover-content, .monaco-hover .hover-contents')].map(e => e.textContent).join(' ')`), text => /interface User/.test(text || ''), 15000, 300);
-      }
+      // A restored editor may still be under the window overlay when diagnostics arrive.
+      // Hover a visible token in the active editor and follow it if the layout moves.
+      const token = `(() => {
+        const spans = document.querySelectorAll('.monaco-editor .view-line span');
+        for (const span of spans) {
+          if (span.textContent.trim() !== 'User') continue;
+          const rect = span.getBoundingClientRect();
+          const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+          if (rect.width && span.contains(document.elementFromPoint(x, y))) return { x, y };
+        }
+      })()`;
+      let point;
+      await page.move(1, 1);
+      const hover = await until(async () => {
+        const next = await page.evalWorkbench(token);
+        if (next && (point?.x !== next.x || point?.y !== next.y)) {
+          point = next;
+          await page.move(point.x, point.y);
+        }
+        return page.evalWorkbench(`[...document.querySelectorAll('.monaco-hover-content, .monaco-hover .hover-contents')].map(e => e.textContent).join(' ')`);
+      }, text => /interface User/.test(text || ''), 15000, 300);
       const shot = await page.screenshot(path.join(s.evidence, 'file-window-typescript.png'));
       return { underlined, hover, shot, point };
     });
     check('TypeScript underlines the type error in the File window (strict tsconfig found without a workspace file)', lint.underlined > 0, lint);
     check('a hover shows the imported type from the project', /interface User/.test(lint.hover || ''), lint);
     // ⌘-click on the imported name: go to definition (a hidden window takes the pointer, not keys).
-    const jumped = await inFiles(async page => {
+    const jump = await inFiles(async page => {
       const { x, y } = lint.point;
       for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
         await page.call('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: 1, modifiers: 4 }, page.workbench);
       }
-      return until(async () => (await where()).elsewhere.find(t => t.active && t.label === 'user.ts · Fix sign-in'), Boolean, 15000, 200);
+      // The editor can move between columns as the definition opens. Verify the
+      // target and the absence of strays in the same reading. The watcher above
+      // continues to measure how long any file stays in the main window.
+      return until(async () => {
+        const { main, elsewhere } = await where();
+        return {
+          jumped: elsewhere.find(t => t.active && t.label === 'user.ts · Fix sign-in'),
+          strays: main.filter(tab => !isPiece(tab)),
+        };
+      }, state => !!state.jumped && !state.strays.length, 15000, 200);
     });
-    check('jump to definition opens the target in the File window, not a slot', !!jumped && !(await strayInMain()).length, { jumped, strays: await strayInMain() });
+    check('jump to definition opens the target in the File window, not a slot', !!jump.jumped && !jump.strays.length, jump);
 
     // Pictures: the File window showing a second agent's file; the main window untouched.
     await host.command('overseer.files.openBeside', [{ runId: search, path: 'src/main.ts', line: 1 }]);

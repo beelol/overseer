@@ -261,7 +261,7 @@ const G = 2 ** 30;
     check('one Needs-you item counts the waiting agents, and the status bar counts them too', !!needs && needs.label === '1 agent waiting for a connection' && /1 waiting/.test(bar.text), { needs, bar });
     await s.screenshot('waiting-dark');
     // The grid shows the waiting agent as a tile, not as a failure.
-    await cdp.command('Overseer: Toggle Agent Grid'); await delay(1500);
+    await s.hostProbe.command('overseer.toggleGrid', [{ open: true }]);
     const grid = await s.editorView(`document.body.dataset.gridOnly==='1' && !!document.querySelector('.agent-grid-board')`);
     const tileSelector = `[data-run="${waiting.run.id}"] iframe.agent-surface`;
     await grid.waitFor(`!!document.querySelector(${JSON.stringify(tileSelector)})?.contentDocument?.querySelector('#view-mode')`,20000);
@@ -269,7 +269,11 @@ const G = 2 ** 30;
     const tile = await grid.waitFor(`(()=>{const frame=document.querySelector(${JSON.stringify(tileSelector)}),d=frame?.contentDocument,c=d?.querySelector('[data-continuity-card="waiting"]');return c?{run:d.body.dataset.runId,view:d.body.dataset.view,status:d.getElementById('status')?.getAttribute('aria-label'),card:c.querySelector('.cont-title')?.textContent,errors:d.querySelectorAll('#conv .error-block').length}:null;})()`,20000);
     check('the shared grid Agent shows the bound waiting card without marking it failed',tile?.run===waiting.run.id&&tile.view==='chat'&&tile.status==='Waiting for a connection'&&tile.card==='Waiting for a connection'&&tile.errors===0,tile);
     await s.screenshot('grid-waiting-dark');
-    await cdp.command('Overseer: Toggle Agent Grid'); await delay(1000);
+    // The next width audit needs the same two editor groups as the first one.
+    // A second toggle can reopen a grid that closed while the layout was changing.
+    await s.hostProbe.command('overseer.toggleGrid', [{ close: true }]);
+    await cdp.waitFor(`![...document.querySelectorAll('.tab')].some(t => /Agent grid/.test(t.getAttribute('aria-label') || ''))`,
+      15000, 'grid closed after checking the waiting tile');
     await s.selectAgent('Update the docs');
     dash = await agentChat(waiting.run.id);
     await dash.waitFor(`!!document.querySelector('#conv [data-continuity-card="waiting"]')`,15000);
