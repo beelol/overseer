@@ -31,9 +31,15 @@ const { Session, makeRepo, latestVsix } = require('./harness');
       desktopShow('open');
     })()`);
     const key = async (selector, key, code, virtual) => {
+      const at = await s.webviewPoint(view, '.desktop-launch .notice-line');
+      await cdp.click(at.x, at.y);
       await view.eval(`document.querySelector(${JSON.stringify(selector)}).focus()`);
-      await cdp.call('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode: virtual }, cdp.workbench);
-      await cdp.call('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: virtual }, cdp.workbench);
+      await view.waitFor(`document.activeElement.matches(${JSON.stringify(selector)}) && document.hasFocus()`, 5000);
+      // Chromium activates native buttons on Enter's character event or Space's release.
+      const event = { key, code, windowsVirtualKeyCode: virtual };
+      await cdp.call('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...event }, cdp.workbench);
+      await cdp.call('Input.dispatchKeyEvent', { type: 'char', ...event, text: key === 'Enter' ? '\r' : ' ' }, cdp.workbench);
+      await cdp.call('Input.dispatchKeyEvent', { type: 'keyUp', ...event }, cdp.workbench);
     };
     for (const theme of ['Overseer Dark', 'Overseer Light']) {
       await s.colorTheme(cdp, theme, theme.endsWith('Light') ? `document.querySelector('.monaco-workbench').classList.contains('vs')` : `document.querySelector('.monaco-workbench').classList.contains('vs-dark')`);
