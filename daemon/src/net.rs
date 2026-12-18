@@ -144,11 +144,15 @@ pub fn probe_round() -> (Option<Baseline>, BTreeMap<String, Probe>) {
 
 /// A credential-free `HEAD`: no cookies, no authorization, no body. Redirects are not followed.
 pub fn probe(url: &str) -> Probe {
-    let agent = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(3)).timeout(Duration::from_secs(5)).redirects(0).user_agent("overseerd-probe").build();
+    probe_with(ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(3)).timeout(Duration::from_secs(5)), url)
+}
+
+fn probe_with(agent: ureq::AgentBuilder, url: &str) -> Probe {
+    let agent = agent.redirects(0).user_agent("overseerd-probe").build();
     match agent.head(url).call() {
         Ok(r) => answered(r.status()),
         Err(ureq::Error::Status(code, _)) => answered(code),
-        Err(ureq::Error::Transport(t)) => Probe { ok: false, reason: classify_transport(t.kind(), &t.to_string()).into() },
+        Err(ureq::Error::Transport(t)) => Probe { ok: false, reason: classify_transport(&t).into() },
     }
 }
 
@@ -156,19 +160,24 @@ fn answered(status: u16) -> Probe {
     Probe { ok: true, reason: format!("answered {status}") }
 }
 
-/// The failure class of a transport error, from its kind and its text.
-pub fn classify_transport(kind: ureq::ErrorKind, text: &str) -> &'static str {
-    let t = text.to_ascii_lowercase();
-    if t.contains("certificate") || t.contains("tls") || t.contains("handshake") || t.contains("unknownissuer") {
-        "tls"
-    } else if kind == ureq::ErrorKind::Dns || t.contains("dns") || t.contains("failed to lookup") || t.contains("nodename nor servname") {
-        "dns"
-    } else if t.contains("timed out") || t.contains("timeout") {
-        "timeout"
-    } else if kind == ureq::ErrorKind::ConnectionFailed || t.contains("connection refused") || t.contains("unreachable") || t.contains("network is down") {
-        "connect"
-    } else {
-        "other"
+/// The failure class of a transport error, from ureq's own kind and the `std::io::Error` it
+/// carries as its source, never from its words. rustls wraps every TLS failure (a certificate it
+/// refuses, a peer that does not speak TLS) in an `InvalidData` I/O error holding the
+/// `rustls::Error` (rustls 0.23 `ConnectionCommon::complete_io`): that is `tls`, which the baseline
+/// reads as a captive portal. A read that times out is `TimedOut`, or `WouldBlock` where a blocking
+/// socket's read timeout gives `EAGAIN` (the TLS handshake reads the raw socket).
+pub fn classify_transport(t: &ureq::Transport) -> &'static str {
+    use std::error::Error as _;
+    use std::io::ErrorKind as Io;
+    let io = t.source().and_then(|source| source.downcast_ref::<std::io::Error>());
+    let tls = io.and_then(std::io::Error::get_ref).is_some_and(|inner| inner.is::<ureq::rustls::Error>());
+    let timed_out = io.is_some_and(|e| matches!(e.kind(), Io::TimedOut | Io::WouldBlock));
+    match t.kind() {
+        _ if tls => "tls",
+        ureq::ErrorKind::Dns => "dns",
+        _ if timed_out => "timeout",
+        ureq::ErrorKind::ConnectionFailed => "connect",
+        _ => "other",
     }
 }
 
@@ -327,14 +336,46 @@ pub fn has_default_route_v6(table: &str) -> bool {
 mod tests {
     use super::*;
 
+    /// Real transport errors from ureq and rustls, made against servers on this machine: each class
+    /// comes from the error's kind and its I/O source, whatever its words say.
     #[test]
-    fn transport_errors_are_classified() {
-        use ureq::ErrorKind::*;
-        assert_eq!(classify_transport(Dns, "Dns Failed: resolve dns name 'chatgpt.com:443': failed to lookup address information"), "dns");
-        assert_eq!(classify_transport(ConnectionFailed, "Connection Failed: Connect error: Connection refused (os error 61)"), "connect");
-        assert_eq!(classify_transport(ConnectionFailed, "Connection Failed: tls connection init failed: invalid peer certificate: UnknownIssuer"), "tls");
-        assert_eq!(classify_transport(Io, "Network Error: timed out reading response"), "timeout");
-        assert_eq!(classify_transport(Io, "something else"), "other");
+    fn transport_errors_are_classified_by_their_kind_and_source() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        let quick = || ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(5)).timeout(Duration::from_millis(400));
+        // A name that does not resolve: ureq's own Dns kind (the resolver's error is its source).
+        let unresolved = ureq::AgentBuilder::new().resolver(|_: &str| -> std::io::Result<Vec<std::net::SocketAddr>> {
+            Err(std::io::Error::new(std::io::ErrorKind::NotFound, "no such host"))
+        });
+        assert_eq!(probe_with(unresolved, "https://probe.invalid/").reason, "dns");
+        // Nothing listens on the port: the connection is refused.
+        let port = { let l = TcpListener::bind("127.0.0.1:0").unwrap(); l.local_addr().unwrap().port() };
+        assert_eq!(probe_with(quick(), &format!("https://127.0.0.1:{port}/")).reason, "connect");
+        // A server that answers the TLS handshake with plain HTTP: rustls refuses it (a captive
+        // portal's interception looks like this to the probe).
+        let plain = TcpListener::bind("127.0.0.1:0").unwrap();
+        let plain_url = format!("https://127.0.0.1:{}/", plain.local_addr().unwrap().port());
+        let answering = std::thread::spawn(move || {
+            let (mut socket, _) = plain.accept().unwrap();
+            let mut hello = [0u8; 512];
+            let _ = socket.read(&mut hello);
+            let _ = socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+            let _ = socket.flush();
+            std::thread::sleep(Duration::from_millis(200));
+        });
+        assert_eq!(probe_with(quick(), &plain_url).reason, "tls");
+        answering.join().unwrap();
+    }
+
+    /// A server that accepts the connection and then says nothing is a timeout, not a captive
+    /// portal: the handshake's read timed out, though ureq's message for it says "tls".
+    #[test]
+    fn a_silent_server_is_a_timeout_not_a_captive_portal() {
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("https://127.0.0.1:{}/", silent.local_addr().unwrap().port());
+        let quick = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(5)).timeout(Duration::from_millis(400));
+        assert_eq!(probe_with(quick, &url).reason, "timeout");
+        drop(silent);
     }
 
     #[test]

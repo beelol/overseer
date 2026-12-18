@@ -2,7 +2,8 @@
 //! reads its final message in full, its whole diff and its last test output (all bounded), so
 //! Overseer can say whether it did what was asked and propose the next step: the merge, a pull
 //! request, or a message with the fix. The daemon finds the test output with no model: the last
-//! command the agent ran that looks like a test run, with its outcome.
+//! command the agent ran that looks like a test run, with its outcome as the harness typed it on
+//! the tool's result (`is_error`, `status`, and Codex's `exitCode`), never from the output's words.
 
 use crate::daemon::Daemon;
 use anyhow::Result;
@@ -18,10 +19,42 @@ pub fn is_test_command(command: &str) -> bool {
     ["test", "pytest", "jest", "vitest", "mocha", "rspec", "phpunit", "ctest", "make check", "cargo check", "tox"].iter().any(|w| c.contains(w))
 }
 
-/// Whether test output reports a failure, when the harness did not say.
-fn output_fails(output: &str) -> bool {
-    let o = output.to_ascii_lowercase();
-    o.contains("test result: failed") || o.contains(" failing") || o.contains("failures:") || o.contains("tests failed") || o.contains("assertionerror")
+/// The last test run among a run's events (kind and payload, oldest first): its command, whether
+/// it passed and the end of its output. Every harness reports a command's end as a `tool_result`
+/// with the command in its input; the outcome is that result's own typed fields: `is_error`
+/// (Claude Code's Bash tool errs on a failing exit code), `status` (`failed`, `declined`) and
+/// Codex's `exitCode` (`exit_code` on the event).
+fn test_run_in<'a>(events: impl IntoIterator<Item = (&'a str, &'a Value)>) -> Option<Value> {
+    let mut commands = std::collections::HashMap::new();
+    let mut last: Option<Value> = None;
+    for (kind, p) in events {
+        if kind != "tool_result" {
+            continue;
+        }
+        let Some(id) = p["id"].as_str().filter(|id| !id.is_empty()) else { continue };
+        if let Some(c) = p["input"]["command"].as_str().or(p["input"]["cmd"].as_str()) {
+            commands.insert(id, c);
+        }
+        let status = p["status"].as_str();
+        if matches!(status, Some("started" | "inProgress" | "running")) {
+            continue;
+        }
+        let done = matches!(status, Some("completed" | "failed" | "declined"))
+            || p["exit_code"].is_i64()
+            || (p["is_error"].is_boolean() && !p["output"].is_null() && status.is_none());
+        if !done {
+            continue;
+        }
+        let Some(command) = commands.remove(id) else { continue };
+        if !is_test_command(command) {
+            continue;
+        }
+        let output = p["output"].as_str().map(str::to_string).unwrap_or_else(|| p["output"].to_string());
+        let exited_ok = p["exit_code"].as_i64().is_none_or(|code| code == 0);
+        let ok = p["is_error"] != true && !matches!(status, Some("failed" | "declined")) && exited_ok;
+        last = Some(json!({"command": command, "ok": ok, "output": tail(&crate::redact::redact(&output), TEST_OUTPUT_CHARS)}));
+    }
+    last
 }
 
 fn tail(text: &str, chars: usize) -> String {
@@ -36,42 +69,7 @@ impl Daemon {
     /// The last test run of an agent: its command, whether it passed and the end of its output.
     pub(crate) fn last_test_run(&self, run_id: &str) -> Result<Option<Value>> {
         let events = self.store.lock().unwrap().events_after(0, Some(run_id), crate::store::EVENTS_PER_RUN)?;
-        let mut commands: std::collections::HashMap<String, String> = std::collections::HashMap::new();
-        let mut last: Option<Value> = None;
-        for e in &events {
-            let p = &e.payload;
-            let id = p["id"].as_str().unwrap_or("").to_string();
-            match e.kind.as_str() {
-                "tool_result" => {
-                    if let Some(c) = p["input"]["command"].as_str().or(p["input"]["cmd"].as_str()) {
-                        commands.insert(id.clone(), c.to_string());
-                    }
-                    let done = matches!(p["status"].as_str(), Some("completed") | Some("failed")) || (!p["output"].is_null() && p["status"] != "started");
-                    if !done {
-                        continue;
-                    }
-                    let Some(command) = commands.get(&id).cloned() else { continue };
-                    if !is_test_command(&command) {
-                        continue;
-                    }
-                    let output = p["output"].as_str().map(str::to_string).unwrap_or_else(|| p["output"].to_string());
-                    let ok = p["is_error"] != true && p["status"] != "failed" && !output_fails(&output);
-                    last = Some(json!({"command": command, "ok": ok, "output": tail(&crate::redact::redact(&output), TEST_OUTPUT_CHARS)}));
-                }
-                // Codex reports a shell command as one tool line: "npm test [completed, exit 1]".
-                "tool" if matches!(p["name"].as_str(), Some("shell") | Some("exec_command")) => {
-                    let summary = p["summary"].as_str().unwrap_or("");
-                    let command = summary.rsplit_once(" [").map(|(c, _)| c).unwrap_or(summary).to_string();
-                    commands.insert(id, command.clone());
-                    if is_test_command(&command) && summary.contains("exit ") {
-                        let ok = summary.contains("exit 0]");
-                        last = Some(json!({"command": command, "ok": ok, "output": ""}));
-                    }
-                }
-                _ => {}
-            }
-        }
-        Ok(last)
+        Ok(test_run_in(events.iter().map(|e| (e.kind.as_str(), &e.payload))))
     }
 
     /// An agent's finished work for a check-in: its final message in full, its whole diff and its
@@ -117,10 +115,45 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_commands_and_failures_are_recognised() {
+    fn test_commands_are_recognised() {
         assert!(is_test_command("npm test") && is_test_command("cargo test -p x") && is_test_command("python -m pytest -q"));
         assert!(!is_test_command("ls -la") && !is_test_command("git status"));
-        assert!(output_fails("2 passing\n1 failing") && output_fails("test result: FAILED. 1 passed; 1 failed"));
-        assert!(!output_fails("3 passing") && !output_fails("test result: ok. 3 passed"));
+    }
+
+    /// The outcome is the result's typed fields. A passing run whose output mentions failures
+    /// (an expected failure, a test named after one) passed; a failing exit code failed, whatever
+    /// the output says.
+    #[test]
+    fn a_test_run_passes_or_fails_by_its_typed_fields_not_its_words() {
+        let run = |events: Vec<(&str, Value)>| {
+            let owned: Vec<(String, Value)> = events.into_iter().map(|(k, p)| (k.to_string(), p)).collect();
+            test_run_in(owned.iter().map(|(k, p)| (k.as_str(), p))).map(|t| (t["command"].as_str().unwrap().to_string(), t["ok"] == true))
+        };
+        // Claude Code: the tool_use's input, then its result with `is_error`.
+        let claude = |is_error: bool, output: &str| vec![
+            ("tool", json!({"name": "Bash", "id": "toolu_1", "summary": "{\"command\":\"npm test\"}"})),
+            ("tool_result", json!({"id": "toolu_1", "input": {"command": "npm test"}, "output": null, "status": "started", "is_error": false})),
+            ("tool_result", json!({"id": "toolu_1", "input": null, "output": output, "status": if is_error { "failed" } else { "completed" }, "is_error": is_error})),
+        ];
+        assert_eq!(run(claude(false, "  12 passing\n  1 pending\n\n  AssertionError expected and caught: 0 failing")), Some(("npm test".into(), true)));
+        assert_eq!(run(claude(true, "Exit code 1\n  3 passing")), Some(("npm test".into(), false)));
+        // Codex: the commandExecution item's `exitCode`, kept as its own field.
+        let codex = |status: &str, exit_code: Option<i64>| {
+            let mut done = json!({"id": "call_1", "input": {"command": "cargo test", "cwd": "/w"}, "output": "test result: ok. 3 passed; 0 failed", "status": status, "is_error": exit_code.is_some_and(|c| c != 0)});
+            if let Some(code) = exit_code { done["exit_code"] = json!(code); }
+            vec![
+                ("tool", json!({"name": "shell", "id": "call_1", "summary": "cargo test [inProgress]"})),
+                ("tool_result", json!({"id": "call_1", "input": {"command": "cargo test", "cwd": "/w"}, "output": null, "status": "inProgress", "is_error": false})),
+                ("tool_result", done),
+            ]
+        };
+        assert_eq!(run(codex("completed", Some(0))), Some(("cargo test".into(), true)));
+        assert_eq!(run(codex("completed", Some(101))), Some(("cargo test".into(), false)), "a failing exit code, whatever the output's words");
+        assert_eq!(run(codex("declined", None)), Some(("cargo test".into(), false)));
+        for state in ["started", "inProgress", "running", "unknown"] {
+            assert_eq!(run(codex(state, None)), None, "no verdict while {state}");
+        }
+        // A command that is not a test is not reported.
+        assert_eq!(run(vec![("tool_result", json!({"id": "x", "input": {"command": "ls"}, "output": "a", "status": "completed", "is_error": false}))]), None);
     }
 }
