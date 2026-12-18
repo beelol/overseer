@@ -257,12 +257,14 @@ impl Reporter for Claude {
             None => {
                 // Exits 1 when signed out; the JSON says which.
                 let (_, text) = run_with_env(p.program, &["auth", "status", "--json"], env)?;
-                // Digest taken after the read: a first read can create the record.
+                // The CLI may have read the old identity just before a sign-in
+                // change. Key its answer to the files observed before launch, so
+                // a change during the read makes the next check probe again.
                 CLAUDE_SIGN_IN_READS
                     .get_or_init(Default::default)
                     .lock()
                     .unwrap()
-                    .insert(id.to_string(), (now(), claude_sign_in_files(env), text.clone()));
+                    .insert(id.to_string(), (now(), files, text.clone()));
                 text
             }
         };
