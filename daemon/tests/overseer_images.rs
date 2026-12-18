@@ -59,15 +59,17 @@ fn claude_first_queued_and_later_images_keep_actual_bytes() {
     let logs = temp.path().join("inputs");
     std::fs::create_dir(&logs).unwrap();
     let release = temp.path().join("release");
+    let mode = temp.path().join("mode");
+    std::fs::write(&mode, "slow").unwrap();
     let fixture = repo_root().join("fixtures/fake-harness/claude-fixture.js");
     let d = Daemon::start(&[
         ("OVERSEER_CLAUDE_PATH", fixture.to_str().unwrap()),
-        ("FIXTURE_MODE", "slow"),
+        ("CLAUDE_FIXTURE_OVERSEER_MODE_FILE", mode.to_str().unwrap()),
         ("FIXTURE_STDIN_LOG_DIR", logs.to_str().unwrap()),
         ("FIXTURE_SLOW_RELEASE", release.to_str().unwrap()),
         (
             "OVERSEER_HARNESS_ENV_PASSTHROUGH",
-            "FIXTURE_MODE,FIXTURE_STDIN_LOG_DIR,FIXTURE_SLOW_RELEASE",
+            "CLAUDE_FIXTURE_OVERSEER_MODE_FILE,FIXTURE_STDIN_LOG_DIR,FIXTURE_SLOW_RELEASE",
         ),
     ]);
     d.call("agent.cadence", json!({"cadence":"off", "by":"owner"}));
@@ -186,11 +188,11 @@ fn failed_image_turn_retries_with_the_same_bytes() {
     let fixture = repo_root().join("fixtures/fake-harness/claude-fixture.js");
     let d = Daemon::start(&[
         ("OVERSEER_CLAUDE_PATH", fixture.to_str().unwrap()),
-        ("CLAUDE_FIXTURE_MODE_FILE", mode.to_str().unwrap()),
+        ("CLAUDE_FIXTURE_OVERSEER_MODE_FILE", mode.to_str().unwrap()),
         ("FIXTURE_STDIN_LOG_DIR", logs.to_str().unwrap()),
         (
             "OVERSEER_HARNESS_ENV_PASSTHROUGH",
-            "CLAUDE_FIXTURE_MODE_FILE,FIXTURE_STDIN_LOG_DIR",
+            "CLAUDE_FIXTURE_OVERSEER_MODE_FILE,FIXTURE_STDIN_LOG_DIR",
         ),
     ]);
     d.call("agent.cadence", json!({"cadence":"off", "by":"owner"}));
@@ -199,13 +201,15 @@ fn failed_image_turn_retries_with_the_same_bytes() {
         json!({"text":"Inspect this", "harness":"claude", "images":[image()]}),
     );
     until(|| d.call("overseer.session", json!({}))["run_status"] == "failed");
-    std::fs::write(&mode, "text").unwrap();
-    d.call(
+    std::fs::write(&mode, "overseer").unwrap();
+    let retry = d.call(
         "overseer.retry",
         json!({"message_id": sent["message"]["id"]}),
     );
-    until(|| claude_inputs(&logs).len() >= 2);
+    assert_eq!(retry["retried"], true);
+    until(|| d.call("overseer.session", json!({}))["run_status"] == "completed");
     let inputs = claude_inputs(&logs);
+    assert_eq!(inputs.len(), 2, "one initial attempt and one retry");
     let content = inputs[1]["message"]["content"].as_array().unwrap();
     let received = content.iter().find(|part| part["type"] == "image").unwrap();
     assert_eq!(received["source"]["data"], PNG);
