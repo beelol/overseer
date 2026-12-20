@@ -36,14 +36,17 @@ const VIEW = '#agent-chat-view';
     await cdp.command('Overseer: Refresh Account Status');
     const runOf = id => s.ctl('state').runs.find(r => r.id === id);
     const turnsOf = id => s.ctl('run.turns', { run_id: id }) || [];
-    // What the harness was started with for each turn: the echo fixture's argv, from raw output.
-    const argvs = id => {
-      const out = [];
+    // Each new process replaces the raw output. Match the fixture's exact prompt
+    // so a missing or previous echo cannot satisfy the default-model assertion.
+    const argvFor = (id, text) => {
       for (const rec of s.ctl('run.raw_output', { run_id: id, max_bytes: 1024 * 1024 }).lines || []) for (const line of String(rec.d || '').split('\n')) {
         let m; try { m = JSON.parse(line); } catch { continue; }
-        for (const c of (m.type === 'assistant' && m.message?.content) || []) if (c.type === 'text' && c.text.startsWith('ECHO ')) out.push(JSON.parse(c.text.slice(5)).argv);
+        for (const c of (m.type === 'assistant' && m.message?.content) || []) {
+          if (c.type !== 'text' || !c.text.startsWith('ECHO ')) continue;
+          const echo = JSON.parse(c.text.slice(5));
+          if (echo.text === text) return echo.argv;
+        }
       }
-      return out;
     };
     const arg = (argv, key) => { const at = (argv || []).indexOf(key); return at < 0 ? null : argv[at + 1]; };
     const modelArg = argv => arg(argv, '--model');
@@ -70,11 +73,13 @@ const VIEW = '#agent-chat-view';
     check('every label in the model menu is shown whole', fit.length > 0 && fit.every(f => !f.cut), fit);
 
     const send = async text => {
-      const n = turnsOf(id).length, echoed = argvs(id).length;
+      const n = turnsOf(id).length;
       await chat.eval(`(() => { const p = document.querySelector('${VIEW} #prompt'); p.value = ${JSON.stringify(text)}; p.dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('${VIEW} #send').click(); })()`);
       await until(() => turnsOf(id), t => t.length > n, 20000, 200);
       await until(() => runOf(id), r => r && !ACTIVE.includes(r.status), 30000, 200);
-      return (await until(() => argvs(id), a => a.length > echoed, 15000, 200)).pop();
+      const argv = await until(() => argvFor(id, text), Array.isArray, 15000, 200);
+      if (!Array.isArray(argv)) throw Error('Missing fixture echo for the selected model and prompt');
+      return argv;
     };
     // A pick from the list reaches the harness as its id.
     await chat.eval(`[...document.querySelectorAll('.menu .menu-item')].find(b => b.querySelector('.menu-label')?.textContent === 'Sonnet').click()`);
