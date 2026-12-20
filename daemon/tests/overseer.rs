@@ -1162,10 +1162,12 @@ fn ac185_actions_have_classes_and_cards() {
         let l = line.trim();
         if let Some(rest) = l.strip_prefix('"') {
             if let Some(end) = rest.find("\" =>") {
-                let method = &rest[..end];
-                if method.contains('.') || method == "hello" || method == "state" || method == "search" {
-                    if !classes.contains(&format!("(\"{method}\", ")) {
-                        missing.push(method.to_string());
+                // A shared dispatch arm still needs a class for each method.
+                for method in rest[..end].split("\" | \"") {
+                    if method.contains('.') || method == "hello" || method == "state" || method == "search" {
+                        if !classes.contains(&format!("(\"{method}\", ")) {
+                            missing.push(method.to_string());
+                        }
                     }
                 }
             }
