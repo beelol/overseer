@@ -100,7 +100,7 @@ const { Session, makeRepo, latestVsix, repoRoot } = require('./harness');
     await view.waitFor(`document.querySelector('#home-effort')?.checkVisibility()`, 30000).catch(() => {});
     await crop(view, ['#home .home-head'], 'overseer-head-dark');
     const first = await chip();
-    check("an effort picker sits beside Overseer's model, on its default", first?.text === 'Default effort', first);
+    check("an effort picker sits beside Overseer's model, on its default", first?.text === 'Effort' && first.effort === '' && /Reasoning effort.*the model's default/.test(first.title), first);
     let shown = await openMenu(CLAUDE);
     check("on Claude Code: the levels the pinned Claude Code documents, Default checked", shown.head === 'Reasoning effort' && JSON.stringify(shown.items.map(i => i.label)) === JSON.stringify(CLAUDE) && shown.items[0].checked, shown);
     await pick('high');

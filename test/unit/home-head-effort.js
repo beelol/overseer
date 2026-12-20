@@ -38,7 +38,18 @@ try {
   const picker = w.document.getElementById('home-effort'), account = w.document.getElementById('home-account');
   assert.equal(account.nextElementSibling, picker, 'the effort sits right after the model and account');
   assert.equal(picker.hidden, false);
-  assert.equal(picker.textContent.trim(), 'Default effort');
+  const checkDefault = () => {
+    assert.equal(picker.textContent.trim(), 'Effort');
+    assert.equal(picker.dataset.effort, '');
+    assert.match(picker.title, /Reasoning effort.*the model's default/);
+    assert.equal(picker.getAttribute('aria-label'), picker.title);
+  };
+  checkDefault();
+  const grid = w.document.getElementById('home-agent-grid');
+  assert.equal(grid.title, 'Agent grid');
+  assert.equal(grid.getAttribute('aria-label'), grid.title);
+  grid.click();
+  assert.deepEqual(posted.pop(), { type: 'command', command: 'overseer.toggleGrid' });
   const menu = () => [...w.document.querySelectorAll('.menu .menu-head, .menu .menu-item')].map(e => e.classList.contains('menu-head') ? '# ' + e.textContent : e.querySelector('.menu-label').textContent + (e.getAttribute('aria-checked') === 'true' ? ' *' : ''));
   picker.click();
   assert.deepEqual(menu(), ['# Reasoning effort', 'Default *', 'low', 'medium', 'high', 'xhigh', 'max'], "Claude Code's pinned levels, as every composer lists them");
@@ -63,6 +74,6 @@ try {
   // A model that does not offer the kept effort: it reads as the default.
   state = { ...state, overseerEffort: { accountId: 'codex-b', harness: 'codex', model: 'gpt-6-luna', key: 'codex/gpt-6-luna', chosen: 'ultra' } };
   home.state();
-  assert.equal(picker.textContent.trim(), 'Default effort');
+  checkDefault();
   console.log("PASS Overseer's head offers the efforts of the model it is on now and posts the choice");
 } finally { w.close(); }

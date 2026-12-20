@@ -139,8 +139,7 @@
     const backLabel = el('span', 'home-back-agent-label');
     backAgent.append(ui.icon('eye', 'sm'), el('span', 'home-back-agent-verb', 'Back'), backLabel, el('kbd', null, '⌥⌘U'));
     backAgent.addEventListener('click', () => post({ type: 'backToAgent', runId: backAgent.dataset.run }));
-    const grid = el('button', 'btn sm home-grid', 'Agent grid'); grid.type = 'button'; grid.id = 'home-agent-grid';
-    grid.prepend(ui.icon('layout', 'sm'));
+    const grid = ui.iconButton('layout', 'Agent grid', { cls: 'sm home-grid' }); grid.id = 'home-agent-grid';
     grid.addEventListener('click', () => post({ type: 'command', command: 'overseer.toggleGrid' }));
     // Mods opens in its own window (standalone) or beside the conversation; one icon, beside the grid.
     const mods = ui.iconButton('extensions', 'Mods', { cls: 'sm' }); mods.id = 'home-mods';
@@ -826,7 +825,7 @@
       effort.hidden = account.hidden || !getState().overseerAccount || !levels.length;
       const chosen = e && levels.includes(e.chosen) ? e.chosen : '';
       effort.dataset.effort = chosen;
-      effort.replaceChildren(ui.icon('dashboard', 'xs'), el('span', 'ellipsis', chosen ? `${chosen} effort` : 'Default effort'), ui.icon('chevron-down', 'xs'));
+      effort.replaceChildren(ui.icon('dashboard', 'xs'), el('span', 'ellipsis', chosen ? `${chosen} effort` : 'Effort'), ui.icon('chevron-down', 'xs'));
       effort.title = `Reasoning effort for Overseer's turns: ${chosen || 'the model\'s default'}. Click to change.`;
       effort.setAttribute('aria-label', effort.title);
     }
