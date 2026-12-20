@@ -13,11 +13,7 @@ use anyhow::{anyhow, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::io::{ErrorKind, Read};
-use std::os::fd::AsRawFd;
-use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 /// The native request tables as schema 27 has them (`store::SCHEMA_VERSION`); an existing
@@ -58,70 +54,7 @@ pub fn launch_qualification(
     if !matches!(harness, "codex-app" | "claude") {
         return Value::Null;
     }
-    let probe = || -> Option<String> {
-        let mut child = Command::new(program)
-            .arg("--version")
-            .current_dir(adapters::neutral_dir())
-            .env_clear()
-            .envs(env)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .process_group(0)
-            .spawn()
-            .ok()?;
-        let group = child.id() as i32;
-        let result = (|| -> Option<String> {
-            let mut output = child.stdout.take()?;
-            let fd = output.as_raw_fd();
-            let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
-            if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0
-            {
-                return None;
-            }
-            let deadline = Instant::now() + VERSION_PROBE_DEADLINE;
-            let mut bytes = Vec::new();
-            let mut exited = None;
-            let mut eof = false;
-            loop {
-                let mut chunk = [0u8; 4097];
-                match output.read(&mut chunk[..4097 - bytes.len()]) {
-                    Ok(0) => eof = true,
-                    Ok(n) => {
-                        bytes.extend_from_slice(&chunk[..n]);
-                        if bytes.len() > 4096 {
-                            return None;
-                        }
-                    }
-                    Err(e)
-                        if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => {}
-                    Err(_) => return None,
-                }
-                if exited.is_none() {
-                    exited = child.try_wait().ok()?;
-                }
-                if let Some(status) = exited.as_ref().filter(|_| eof) {
-                    return status
-                        .success()
-                        .then(|| String::from_utf8(bytes).ok())
-                        .flatten()
-                        .map(|s| s.trim().to_string());
-                }
-                if Instant::now() >= deadline {
-                    return None;
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            }
-        })();
-        // Only this newly spawned probe group is addressed; never a harness run,
-        // owner daemon or caller-supplied process. Close pipes before cleanup.
-        unsafe {
-            libc::kill(-group, libc::SIGKILL);
-        }
-        let _ = child.wait();
-        result
-    };
-    let version = probe().unwrap_or_default();
+    let version = adapters::version::probe(program, env, VERSION_PROBE_DEADLINE).unwrap_or_default();
     // Explicit installed schemas and previously qualified boolean transports.
     // Synthetic defaults are qualified only by their exact fixture version text.
     match (harness, version.as_str()) {

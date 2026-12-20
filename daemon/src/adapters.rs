@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 // AC274 Task1 codec is deliberately not connected to the legacy attention path.
 #[allow(dead_code)]
 pub mod native_requests;
+pub(crate) mod version;
 
 pub const PARSER_VERSION: &str = "2026-09-24.1";
 
@@ -341,9 +342,7 @@ pub fn probe_env(program: &str) -> BTreeMap<String, String> {
 }
 
 pub fn version_of(program: &Path) -> Option<String> {
-    let out = std::process::Command::new(program).arg("--version").current_dir(neutral_dir()).env_clear().envs(probe_env(&program.display().to_string())).stdin(std::process::Stdio::null()).output().ok()?;
-    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if text.is_empty() { None } else { Some(text.lines().next().unwrap_or_default().to_string()) }
+    version::first_line(program, std::time::Duration::from_secs(15))
 }
 
 pub fn capabilities(harness: &str) -> Value {

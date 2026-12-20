@@ -1907,12 +1907,13 @@ fn dispatch_inner(d: &Arc<Daemon>, method: &str, p: &Value) -> Result<Value> {
         "voice.read_back" => crate::voice::request::read_back(d, p)?,
         "voice.answer" => crate::voice::request::answer(d, p)?,
         "harness.list" => {
-            let list: Vec<Value> = ["codex-app", "claude", "opencode", "opencode-serve", "gemini", "antigravity", "generic"]
-                .iter()
-                .map(|h| {
-                    let program = crate::adapters::resolve_program(h);
-                    let version = program.as_deref().and_then(crate::adapters::version_of);
-                    let capabilities = crate::adapters::capabilities_for(h, version.as_deref());
+            let programs = ["codex-app", "claude", "opencode", "opencode-serve", "gemini", "antigravity", "generic"]
+                .map(|h| (h, crate::adapters::resolve_program(h)));
+            let versions = crate::adapters::version::for_picker(programs.iter().filter_map(|(_, p)| p.as_deref()));
+            let list: Vec<Value> = programs.iter()
+                .map(|(h, program)| {
+                    let version = program.as_deref().and_then(|p| versions.get(p)).map(String::as_str);
+                    let capabilities = crate::adapters::capabilities_for(h, version);
                     let pin = crate::harness_pins::tool_for(h).filter(|t| !crate::harness_pins::overridden(t)).map(crate::harness_pins::status);
                     // Codex has one harness, its app server, listed under the name accounts and
                     // every client use for it ("codex"; the daemon runs "codex" as codex-app).
