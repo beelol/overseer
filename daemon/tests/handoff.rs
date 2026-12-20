@@ -962,6 +962,8 @@ fn ac89_interrupted_automatic_download_resumes_after_restart_once() {
         let mut state = l.o.state.lock().unwrap();
         state.pull_steps = 40;
         state.pull_step_ms = 100;
+        // Keep the last layer incomplete until the restarted daemon requests the resume.
+        state.pull_held = true;
     }
     rusqlite::Connection::open(l.d.home.path().join("overseer.sqlite"))
         .unwrap()
@@ -975,23 +977,19 @@ fn ac89_interrupted_automatic_download_resumes_after_restart_once() {
     l.behave("network", "network");
     let created = l.start("codex", "write restarted.txt resumed once; say done", None);
     let first = run_id(&created);
-    l.status(&first, "waiting_for_connection");
-
     let total = 18_556_700_761u64;
-    let until = Instant::now() + Duration::from_secs(8);
-    loop {
+    l.until(&first, "waiting with a partial download", |run| {
         let reached = l.o.state.lock().unwrap().pulled
             .get("qwen3-coder:30b").copied().unwrap_or(0);
-        if reached > 0 && reached < total {
-            break;
-        }
-        assert!(Instant::now() < until, "automatic download never reached a partial layer");
-        std::thread::sleep(Duration::from_millis(30));
-    }
+        run["status"] == "waiting_for_connection" && reached > 0 && reached < total
+    });
+    assert_eq!(l.o.asked("/api/pull").len(), 1, "only the original request before restart");
     l.d.child.as_mut().unwrap().kill().unwrap();
     l.d.child.as_mut().unwrap().wait().unwrap();
     l.d.child = None;
     l.d.spawn();
+    l.until(&first, "resuming the interrupted download", |_| l.o.asked("/api/pull").len() >= 2);
+    l.o.state.lock().unwrap().pull_held = false;
 
     let next = l.successor(&first);
     assert_eq!(l.status(&next, "completed")["status"], "completed");
