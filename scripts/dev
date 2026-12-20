@@ -322,6 +322,17 @@ function daemonEnv(i, meta) {
     OVERSEER_INSTANCE: i.id, OVERSEER_HOME: i.home, OVERSEER_SOCKET: i.socket,
     OVERSEER_GATEWAY_PORT: String(meta.port), OVERSEER_NOTIFY_COMMAND: path.join(i.bin, 'notify'),
   });
+  // The dev lifecycle test repeatedly starts and removes instances. Keep
+  // background catalog fetches from racing their teardown or contacting GitHub.
+  if (process.env.OVERSEER_TEST_DEV_EMPTY_CATALOG === '1') {
+    const empty = path.join(i.dir, 'test-catalog');
+    fs.mkdirSync(path.join(empty, 'github'), { recursive: true });
+    const catalog = path.join(empty, 'catalog.json');
+    fs.writeFileSync(catalog, '[]\n');
+    env.OVERSEER_TEST_FLAGSHIP_DEFAULTS = 'off';
+    env.OVERSEER_TEST_GITHUB_BASE = path.join(empty, 'github');
+    env.OVERSEER_TEST_MOD_CATALOG = catalog;
+  }
   // --notifier: real Mac notifications through Overseer Dev's notifier instead of notifications.log.
   if (meta.notifier?.app) {
     delete env.OVERSEER_NOTIFY_COMMAND;
@@ -949,12 +960,7 @@ function openDevApp(i, repo) {
   const devApp = require('./dev-app-instance');
   const inst = devApp.instanceApp({ base: DEV_APP, dir: i.dir, name: i.name, repo, live: false });
   if (devApp.appPids(inst.app).length) die(`${inst.label} is already open: quit it first, then start the check again`);
-  const env = {};
-  for (const [k, v] of Object.entries(process.env)) if (!k.startsWith('OVERSEER_') && k !== 'OVERSEERD') env[k] = v;
-  Object.assign(env, {
-    OVERSEER_DEV_APP_SOCKET: i.socket, OVERSEER_DEV_APP_INSTANCE: i.id, OVERSEER_DEV_APP_DAEMON: i.daemon,
-    OVERSEER_INSTANCE: i.id, OVERSEER_HOME: i.home, OVERSEER_SOCKET: i.socket, OVERSEERD: i.daemon,
-  });
+  const env = devApp.appEnv(i);
   const log = fs.openSync(path.join(i.dir, 'dev-app.log'), 'a');
   const child = cp.spawn(inst.exe, [], { detached: true, stdio: ['ignore', log, log], env });
   child.unref(); fs.closeSync(log);

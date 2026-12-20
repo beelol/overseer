@@ -10,8 +10,12 @@ window.OverseerChat = class {
 };
 vm.runInNewContext(fs.readFileSync(require.resolve('../../extension/media/agent-chat.js'), 'utf8'), { window });
 const view = window.OverseerAgentChat.create(root, { runId: 'bound', vscode: { getState: () => saved, setState: s => { saved = s; }, postMessage: m => posts.push(m) } });
+assert.equal(posts[0].runId, 'bound');
+instance.opts.post({ type: 'followUp', text: 'Next step' });
+assert.equal(posts.at(-1).runId, 'bound');
 view.receive({ type: 'history', root: 'bound', events: [] });
 instance.position = 123; instance.stick = false; instance.opts.onState();
+assert.equal(posts.at(-1).runId, 'bound');
 assert.strictEqual(saved.agentChat.scrollTop, 123);
 root.clientHeight = 0;
 view.receive({ type: 'run', run: { id: 'bound' } });

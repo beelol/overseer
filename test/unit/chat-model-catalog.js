@@ -97,6 +97,48 @@ try {
   assert.deepEqual(models().map(([label]) => label), ['Default model', 'GPT-6.1-Sol', 'GPT-6-Luna', 'Other model…'], "a Codex agent's chat lists its account's models");
   assert.equal(bar4.querySelector('[data-action="attach"]').hidden, false, "a Codex agent's chat takes images");
   window.OverseerUI.closeMenu();
+
+  // On an existing agent the two controls reflect its actual run until the owner makes a choice.
+  const bar5 = d.createElement('div'), prompt5 = d.createElement('textarea'), tray5 = d.createElement('div');
+  d.body.append(bar5, prompt5, tray5);
+  const choices = { models: [
+    { id: 'fast', label: 'Fast', efforts: ['low', 'medium'], isDefault: true, defaultEffort: 'low' },
+    { id: 'deep', label: 'Deep', efforts: ['low', 'high'], defaultEffort: 'high' },
+  ] };
+  const agent = window.OverseerPromptTools.create(prompt5, bar5, tray5, {
+    liveMode: true, agentPickers: () => true, harness: () => 'codex-app', catalog: () => choices,
+    runModel: () => 'deep', runEffort: () => 'high', post() {}, target: () => null,
+  });
+  const selector = name => tray5.querySelector('[data-action="agent-' + name + '"]');
+  const pick = (name, label) => {
+    window.OverseerUI.closeMenu();
+    selector(name).click();
+    const row = [...d.querySelectorAll('.menu .menu-item')].find(item => item.querySelector('.menu-label')?.textContent === label);
+    assert.ok(row, label); row.click();
+  };
+  assert.equal(selector('model').textContent, 'Deep');
+  assert.equal(selector('effort').textContent, 'high effort');
+  assert.equal(agent.needsNextTurn(), false);
+  selector('model').focus(); agent.refresh();
+  assert.equal(d.activeElement, selector('model'), 'refresh retains keyboard focus');
+  selector('model').click();
+  assert.equal(models().find(([label]) => label === 'Deep')[2], 'true');
+  window.OverseerUI.closeMenu();
+  pick('model', 'Fast');
+  assert.equal(agent.needsNextTurn(), true, 'a changed model cannot be applied to a live turn');
+  assert.equal(agent.take().options.effort, 'low', 'the old unsupported effort gives way to the selected model default');
+  pick('effort', 'medium');
+  const manual = agent.take().options;
+  assert.equal(manual.model, 'fast');
+  assert.equal(manual.effort, 'medium');
+  pick('model', 'Default model'); pick('effort', 'Default');
+  const defaults = agent.take().options;
+  assert.equal(defaults.model, 'fast', 'name the default Codex model on an existing thread');
+  assert.equal(defaults.effort, 'low', 'explicitly restore the account default effort');
+  agent.reset();
+  assert.equal(agent.take().options.model, undefined);
+  assert.equal(agent.take().options.effort, undefined);
+
   console.log('agent chat model list: the account catalogue with Default and Other model… PASS');
 } finally {
   dom.window.close();

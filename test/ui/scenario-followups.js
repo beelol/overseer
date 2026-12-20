@@ -7,7 +7,7 @@
 const fs = require('fs');
 const path = require('path');
 const cp = require('child_process');
-const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
+const { Session, makeRepo, latestVsix, delay, repoRoot, until } = require('./harness');
 
 (async () => {
   const s = new Session('followups');
@@ -101,11 +101,12 @@ const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
 
     // AC-112: search you can see. Three agents to search among.
     await ready(() => state().runs.filter(r => searchRuns.includes(r.id) && r.status === 'completed').length, count => count === searchRuns.length, 'completed search fixture run IDs');
-    const agentsList = () => cdp.evalWorkbench(`(() => { const pane = [...document.querySelectorAll('.pane')].find(p => /^(Agents|Hierarchy)/.test(p.querySelector('.pane-header')?.textContent.trim() || '')); return [...pane.querySelectorAll('.monaco-list-row')].filter(r => r.offsetParent).map(r => ({ label: r.querySelector('.label-name')?.textContent.trim(), description: r.querySelector('.label-description')?.textContent.trim() || '', icon: (r.querySelector('.custom-view-tree-node-item-icon')?.className.match(/codicon-([a-z-]+)/) || [])[1] || '' })); })()`);
+    // The Hierarchy is Overseer's own list: its rows from its page.
+    const agentsList = () => s.agentRows();
     const agentLabels = async () => (await agentsList()).filter(r => r.label && !/^“/.test(r.label)).map(r => r.label);
     // Native completion matters too: timing a search while the final run changes state
     // can put its refresh behind VS Code's 200 ms tree batch. Creation alone is too early.
-    await cdp.waitFor(`(() => { const rows = [...document.querySelectorAll('.part.sidebar .monaco-list-row')].filter(r => r.offsetParent); return ['Alpha refactor', 'Beta docs', 'Gamma tests'].every(title => rows.some(r => r.querySelector('.label-name')?.textContent.trim() === title && (r.getAttribute('aria-label') || '').startsWith(title + ', done'))); })()`, 15000, 'three completed native search rows');
+    await until(async () => (await s.agentRows()).filter(r => ['Alpha refactor', 'Beta docs', 'Gamma tests'].includes(r.label) && (r.aria || '').startsWith(r.label + ', done')).length, n => n === 3, 15000, 100);
     // AC-112 as AC-264 has it: no Search section; the Agents view's search button (⌥⌘F) opens VS Code's
     // input box at the top of the window, and the Agents title says how many the list shows.
     const box = () => cdp.evalWorkbench(`(() => { const w = document.querySelector('.quick-input-widget'); const i = w?.querySelector('input'); if (!w || w.style.display === 'none') return null;
@@ -115,13 +116,19 @@ const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
     { const at = await s.webviewPoint(dash, '#task'); await cdp.click(at.x, at.y); await dash.waitFor(`document.activeElement?.id === 'task' && document.hasFocus()`, 15000); }
     await cdp.key('f', { meta: true, alt: true });
     const openedFromEditor = await s.searchFocused().then(() => true, () => false);
-    await cdp.evalWorkbench(`(${require('./search-timing').toString()})('beta')`);
+    // The keystroke's moment in the workbench, the result's in the Hierarchy's page (search-timing.js).
+    const timingFns = require('./search-timing');
+    const listPage = await s.hierarchy();
+    await cdp.evalWorkbench(`(${timingFns.input.toString()})('beta')`);
+    await listPage.eval(`(${timingFns.rows.toString()})('Beta docs', 'Alpha refactor')`);
     await cdp.call('Input.insertText', { text: 'beta' }, cdp.workbench);
     const t0 = Date.now(); let shown = [];
     for (let i = 0; i < 200; i++) { shown = await agentLabels(); if (shown.includes('Beta docs') && !shown.includes('Alpha refactor')) break; await delay(5); }
     const transportObservedMs = Date.now() - t0;
-    const timing = await cdp.evalWorkbench(`(() => { const s=window.__overseerSearchTiming; s?.stop(); return s && {inputSeen:s.inputSeen,elapsedMs:s.elapsedMs,shown:s.shown}; })()`);
-    const ms = timing?.inputSeen && Number.isFinite(timing.elapsedMs) ? timing.elapsedMs : Infinity;
+    const typedAt = await cdp.evalWorkbench(`(() => { const s=window.__overseerSearchTiming; s?.stop(); return s && {inputSeen:s.inputSeen,inputAt:s.inputAt}; })()`);
+    const drawnAt = await listPage.eval(`(() => { const s=window.__overseerSearchTiming; s?.stop(); return s && {shownAt:s.shownAt,shown:s.shown}; })()`);
+    const timing = { ...typedAt, ...drawnAt, elapsedMs: typedAt?.inputAt && drawnAt?.shownAt ? drawnAt.shownAt - typedAt.inputAt : null };
+    const ms = timing?.inputSeen && Number.isFinite(timing.elapsedMs) && timing.elapsedMs >= 0 ? timing.elapsedMs : Infinity;
     await ready(box, value => value?.value === 'beta' && /1 match/.test(value.prompt), 'beta search count');
     const typed = await box();
     await s.screenshot('search-box');
@@ -136,7 +143,7 @@ const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
     const clearedByKey = !(await box()) && shown.includes('Alpha refactor') && shown.includes('Beta docs') && !/match/.test(await s.agentsDescription());
     // From the side bar: ⌥⌘F, type, Enter keeps the filter; the title bar's Clear Search (the mouse) clears it.
     await cdp.command('Overseer: Focus on Agents View');
-    await cdp.waitFor(`!!document.activeElement?.closest('.pane') && /^(Agents|Hierarchy)/.test(document.activeElement.closest('.pane').querySelector('.pane-header')?.textContent.trim() || '')`, 15000, 'Agents view keyboard focus');
+    if (!(await until(() => s.hierarchyFocused(), Boolean, 15000, 100))) throw new Error('The Hierarchy did not take the keyboard');
     await cdp.key('f', { meta: true, alt: true });
     const openedFromSide = await s.searchFocused().then(() => true, () => false);
     await cdp.call('Input.insertText', { text: 'gamma' }, cdp.workbench);

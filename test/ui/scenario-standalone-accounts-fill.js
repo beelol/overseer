@@ -53,6 +53,8 @@ const { nativeLists } = require('../standalone/startup-support');
       const top = Math.max(o.top, c.top), bottom = Math.min(o.bottom, c.bottom);
       return { ...out, kind: 'webview', frameTop: o.top, list: { top, bottom, height: bottom - top } };
     })()`);
+    // The Hierarchy is Overseer's own list (a webview view): its agents' rows, from its page.
+    g.agentRows = (await s.agentRows()).length;
     if (g.kind !== 'webview') return g;
     frame = frame || await cdp.webview(`document.body.dataset.view === 'accounts'`, 5000).catch(() => undefined);
     if (!frame) return g;

@@ -92,7 +92,8 @@ const VIEWS = ['fresh-app', 'agent-audit', 'agent-code', 'agent-diffs', 'agent-c
       await attempt('agent-chat', async () => { const v = await s.agentView(showcase, { view: 'chat' }); await v.waitFor(`!!document.querySelector('#agent-chat-view .msg')`, 15000).catch(() => {}); await delay(800); await shot('agent-chat', "Agent view: the agent's Chat"); });
       await attempt('agent-permission', async () => { await s.selectRun(perm); await s.agentView(perm, { view: 'audit' }); await delay(1200); await shot('agent-permission', 'An agent waiting on a permission request'); });
       await attempt('agent-nested', async () => { await s.selectRun(nested); await s.agentView(nested, { view: 'audit' });
-        await cdp.evalWorkbench(`(() => { for (const r of document.querySelectorAll('.monaco-list-row[aria-expanded="false"]')) r.querySelector('.monaco-tl-twistie')?.click(); return true; })()`); await delay(1200);
+        // The Hierarchy is Overseer's own list: every folded row unfolded from its chevron, in its page.
+        await s.hierarchy(10000).then(f => f.eval(`(() => { for (const r of document.querySelectorAll('.alist-row[aria-expanded="false"]')) r.querySelector('.alist-twistie')?.click(); return true; })()`)).catch(() => {}); await delay(1200);
         await shot('agent-nested', 'A nested agent: its sub-agent in the Hierarchy'); });
       await attempt('agent-running', async () => { await s.selectRun(watch); await s.agentView(watch, { view: 'audit' }); await delay(1500); await shot('agent-running', 'A running agent'); });
       await attempt('agent-grid', async () => { await command('overseer.toggleGrid', { open: true });

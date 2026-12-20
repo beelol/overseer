@@ -53,7 +53,7 @@
     },
     "views": {
       "overseer": [
-        { "id": "overseer.agents", "name": "Hierarchy", "initialSize": 200 },
+        { "id": "overseer.agents", "name": "Hierarchy", "initialSize": 200, "type": "webview" },
         { "type": "webview", "id": "overseer.accounts", "name": "Accounts", "initialSize": 100 },
         { "id": "overseer.devices", "name": "Devices", "visibility": "collapsed", "initialSize": 1, "when": "!overseer.standalone" }
       ]
@@ -111,6 +111,7 @@
       { "command": "overseer.newAgent", "title": "New Agent", "category": "Overseer", "icon": "$(add)", "enablement": "isWorkspaceTrusted || overseer.workspaceTrusted" },
       { "command": "overseer.toggleGrid", "title": "Toggle Agent Grid", "category": "Overseer", "icon": "$(layout)" },
       { "command": "overseer.collapseAgents", "title": "Collapse All", "category": "Overseer", "icon": "$(collapse-all)" },
+      { "command": "overseer.focusHierarchy", "title": "Focus the Hierarchy", "category": "Overseer" },
       { "command": "overseer.resetGridLayout", "title": "Reset Grid Layout", "category": "Overseer" },
       { "command": "overseer.jumpTo", "title": "Jump To…", "category": "Overseer", "icon": "$(location)" },
       { "command": "overseer.jumpTo.hierarchy", "title": "Jump to Hierarchy", "category": "Overseer" },
@@ -226,9 +227,9 @@
     "keybindings": [
       {"command": "overseer.windows.reset", "key": "ctrl+alt+shift+w", "mac": "cmd+alt+shift+w", "when": "overseer.standalone"},
 
-      { "command": "overseer.archiveAgent", "key": "delete", "mac": "cmd+backspace", "when": "focusedView == overseer.agents" },
+      { "command": "overseer.archiveAgent", "key": "delete", "mac": "cmd+backspace", "when": "overseer.agentsFocused" },
       { "command": "overseer.searchAgents", "key": "ctrl+alt+f", "mac": "cmd+alt+f", "when": "!editorTextFocus" },
-      { "command": "overseer.clearAgentSearch", "key": "escape", "when": "focusedView == overseer.agents && overseer.agentsFiltered" },
+      { "command": "overseer.clearAgentSearch", "key": "escape", "when": "overseer.agentsFocused && overseer.agentsFiltered" },
       { "command": "overseer.openWorkspace", "key": "ctrl+alt+shift+o", "mac": "cmd+alt+shift+o" },
       { "command": "overseer.voice.open", "key": "ctrl+alt+v", "mac": "cmd+alt+v" },
       { "command": "overseer.voice.toggle", "key": "ctrl+alt+shift+v", "mac": "cmd+alt+shift+v" },

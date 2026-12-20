@@ -44,19 +44,16 @@ const { Session, makeRepo, latestVsix, delay, until, repoRoot } = require('./har
 
     await cdp.command('View: Show Overseer'); await delay(1500);
     // The Hierarchy's rows in order, each with the group it is under (the last top-level row above it).
-    const rows = () => cdp.evalWorkbench(`(() => {
-      const pane = [...document.querySelectorAll('.pane')].find(p => /^(Agents|Hierarchy)/.test(p.querySelector('.pane-header')?.textContent.trim() || ''));
-      if (!pane) return [];
-      let group = '';
-      return [...pane.querySelectorAll('.monaco-list-row')].filter(r => r.offsetParent).map(r => {
-        const level = Number(r.getAttribute('aria-level')), label = r.querySelector('.label-name')?.textContent.trim();
-        if (level === 1) group = label;
-        const icon = r.querySelector('.custom-view-tree-node-item-icon');
-        return { label, level, group: level === 1 ? '' : group, description: r.querySelector('.label-description')?.textContent.trim() || '', aria: r.getAttribute('aria-label'), expanded: r.getAttribute('aria-expanded'),
+    // The Hierarchy is Overseer's own list: its rows from its page, each with its group, its section
+    // icon and colour, and its mark (the dot at its front: ✦ done to review, ✓ reviewed).
+    const rows = async () => {
+      const frame = await s.hierarchy(15000).catch(() => null);
+      if (!frame) return [];
+      return frame.eval(`[...document.querySelectorAll('.alist-row')].map(r => { const icon = r.querySelector(':scope > .alist-line > .alist-icon');
+        return { label: r.dataset.label, level: Number(r.getAttribute('aria-level')), group: r.dataset.group || '', description: r.dataset.desc || '', aria: r.getAttribute('aria-label'), expanded: r.getAttribute('aria-expanded'),
           codicon: (icon?.className.match(/codicon-([a-z-]+)/) || [])[1] || '', iconColor: icon ? getComputedStyle(icon).color : '',
-          badge: (() => { for (const e of [r.querySelector('.monaco-icon-label'), r.querySelector('.label-name'), r.querySelector('.monaco-icon-label-container')]) { const c = e && getComputedStyle(e, '::after').content; if (c && c !== 'none' && c !== 'normal') return c.replace(/^"|"$/g, ''); } return ''; })() };
-      });
-    })()`);
+          badge: r.querySelector(':scope > .alist-line > .alist-dot')?.textContent.trim() || '' }; })`).catch(() => []);
+    };
     const under = (v, group) => v.filter(r => r.group === group && r.level === 2);
     const header = (v, label) => v.find(r => r.level === 1 && r.label === label);
     const repoAgent = (v, title) => v.find(r => r.level === 2 && r.label === title && !['Needs you', 'To review'].includes(r.group));
@@ -115,10 +112,7 @@ const { Session, makeRepo, latestVsix, delay, until, repoRoot } = require('./har
     await delay(1000);
 
     // ---------- Opening one from its row: its Agent opens and its row leaves the group.
-    const point = await cdp.waitFor(`(() => { const pane = [...document.querySelectorAll('.pane')].find(p => /^(Agents|Hierarchy)/.test(p.querySelector('.pane-header')?.textContent.trim() || ''));
-      let group = ''; for (const r of pane.querySelectorAll('.monaco-list-row')) { if (!r.offsetParent) continue; const label = r.querySelector('.label-name')?.textContent.trim();
-        if (r.getAttribute('aria-level') === '1') { group = label; continue; }
-        if (group === 'To review' && label === 'Site footer') { const b = r.getBoundingClientRect(); return { x: b.left + 80, y: b.top + b.height / 2 }; } } return null; })()`, 20000, 'the To review row');
+    const point = await s.agentRowPoint('Site footer', { group: 'To review' });
     await cdp.click(point.x, point.y);
     const agent = await s.agentView(done[1]);
     const opened = await agent.eval(`document.body.dataset.runId`);

@@ -55,7 +55,8 @@ const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
     }
     check('the agent reaches its owner check', run?.goal?.state === 'waiting_on_you', run?.goal);
     await cdp.command('View: Show Overseer'); await delay(600);
-    const roster = await cdp.evalWorkbench(`[...document.querySelectorAll('.monaco-list-row')].filter(r => r.offsetParent && r.closest('[id="workbench.view.extension.overseer"], .pane-body')).map(r => r.getAttribute('aria-label') || r.textContent)`);
+    // The Hierarchy is Overseer's own list: each row's accessible name (its words), from its page.
+    const roster = (await s.agentRows()).map(r => r.aria || r.label);
     check('the agent row shows its goal state', roster.some(row => /Goal fixture/.test(row) && /Goal: Waiting on you/.test(row)), roster);
     await s.selectAgent('Goal fixture', { settle: 1200 });
     view = await s.agentView(runId,{view:'chat'});

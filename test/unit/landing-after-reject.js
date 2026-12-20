@@ -20,5 +20,26 @@ const settle=()=>new Promise(resolve=>setImmediate(resolve));
  assert.strictEqual(asked,2,'one fresh plan per Reject');
  client.emit('event',{kind:'review_mark',run_id:'r-1',payload:{reviewed:true}});await settle();
  assert.strictEqual(asked,2,'an Accept (a mark) changes no files and fetches nothing');
+ // A newer read after a Reject can finish before an obsolete one for the very same run.
+ const reads=[];
+ client.request=()=>new Promise((resolve,reject)=>reads.push({resolve,reject}));
+ const plan=paths=>({ok:true,target:'main',files:paths,remote:null});
+ const beforeReject=landing.refresh(run.id,{force:true});
+ client.emit('event',{kind:'review_reject',run_id:run.id});
+ reads[1].resolve(plan(['contacts.js']));await settle();
+ reads[0].resolve(plan(['contacts.js','obsolete.js']));await beforeReject;
+ assert.equal(landing.summary(run.id).files,1,'a late response cannot put a rejected file back in the count');
+
+ const beforeTurn=landing.refresh(run.id,{force:true});
+ run.ended_ms++;
+ assert.equal(landing.summary(run.id).canMerge,false,'the new turn never offers the old merge plan');
+ assert.equal(reads.length,4,'a new completion starts its own read');
+ reads[3].resolve(plan(['contacts.js','company.js']));await settle();
+ reads[2].reject(new Error('old read failed'));await beforeTurn;
+ assert.equal(landing.summary(run.id).files,2,'an obsolete error cannot roll back the latest result');
+ assert.equal(landing.hasWork(run.id),true);
+ model.workspace=id=>({id,kind:'worktree',removed_ms:9});
+ assert.equal(landing.hasWork(run.id),false);
+ assert.equal(landing.summary(run.id).canMerge,false,'a removed worktree offers no merge');
  console.log('Landing: the files to land follow a Reject at once PASS');
 })().catch(error=>{console.error(error);process.exitCode=1;});

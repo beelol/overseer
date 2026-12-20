@@ -16,7 +16,7 @@ const WORKBENCH = `(() => {
   const side = document.querySelector('.part.sidebar');
   const title = side?.querySelector('.composite.title .title-label')?.textContent.trim() || '';
   const agentsPane = [...document.querySelectorAll('.part.sidebar .pane')].find(p => /^(Agents|Hierarchy)/.test(p.querySelector('.pane-header')?.textContent.trim() || ''));
-  return { sideBar: shown(side) ? title : '', agents: shown(agentsPane) && agentsPane.querySelectorAll('.monaco-list-row').length > 0,
+  return { sideBar: shown(side) ? title : '', agents: shown(agentsPane),
     explorer: shown(side) && /Explorer/i.test(title),
     dirtyTabs: [...document.querySelectorAll('.tabs-container .tab.dirty')].filter(shown).map(t => t.getAttribute('aria-label')) };
 })()`;
@@ -29,6 +29,8 @@ const WEBVIEW = `(() => {
     mode: document.body.dataset.view || document.body.dataset.gridOnly || '',
     kind: document.getElementById('diffs') ? 'review' : document.querySelector('.view-chat, .view-grid, .view-composer') ? 'overseer' : 'other',
     agentsList: any('[data-audit-view="agents"], .agents-list, #tree .row[data-run]'),
+    // The Hierarchy, Overseer's own list in the side bar (extension/src/agents-list.js).
+    hierarchy: document.body.dataset.view === 'hierarchy' && any('.alist-row'),
     filesPane: any('[data-audit-view="files"], .files-panel, #files-toggle'),
     changesStrip: any('.changes-bar, #changes'),
     reviewFiles: !!document.getElementById('diffs') && any('#tree .file'),
@@ -97,10 +99,12 @@ const WEBVIEW = `(() => {
     const count = async () => {
       const wb = await cdp.evalWorkbench(WORKBENCH);
       const views = [];
-      for (const frame of await cdp.webviews().catch(() => [])) views.push(await frame.eval(WEBVIEW).catch(() => null));
+      // Overseer's views and the review, and the Hierarchy (Overseer's own list in the side bar).
+      const pages = `!!(document.getElementById('diffs') || document.querySelector('.view-chat, .view-grid, .view-composer') || document.body?.dataset.view === 'hierarchy')`;
+      for (const frame of await cdp.webviews(pages).catch(() => [])) views.push(await frame.eval(WEBVIEW).catch(() => null));
       const live = views.filter(v => v && v.visible);
       const places = {
-        agents: [wb.agents && 'side bar', ...live.filter(v => v.agentsList).map(v => v.kind + ' agent list')].filter(Boolean),
+        agents: [wb.agents && live.some(v => v.hierarchy) && 'side bar', ...live.filter(v => v.agentsList).map(v => v.kind + ' agent list')].filter(Boolean),
         files: [wb.explorer && 'Explorer', ...live.filter(v => v.filesPane).map(() => 'chat Files pane'), ...live.filter(v => v.reviewFiles).map(() => 'review navigator')].filter(Boolean),
         changedFiles: [...live.filter(v => v.reviewChanged).map(() => 'review navigator'), ...live.filter(v => v.changesStrip).map(() => 'chat changed-files strip'), ...live.filter(v => v.filesPane).map(() => 'chat Files pane')],
         unsaved: [...live.filter(v => v.unsaved).map(() => 'review'), ...(wb.dirtyTabs.length ? ['editor tab'] : [])],

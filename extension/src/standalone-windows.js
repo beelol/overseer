@@ -250,7 +250,13 @@ class StandaloneWindows {
       post(this.center?.panel, this.roles.has('overseer'));
       post(this.grid?.panel, this.roles.has('grid'));
       // An Agent's Chat tab shows that its chat is out, in the Agent Chat window, rather than a second copy.
-      for (const [session, panel] of this.review?.manager?.panels || []) post(panel, this.agentViewShows(session.overseer?.runId), { chatOut: this.chatShows(session.overseer?.runId) });
+      for (const [session, panel] of this.review?.manager?.panels || []) {
+        const id = session.overseer?.runId, chatOut = this.chatShows(id);
+        // Only the tab taking its chat back needs the popped-out window's latest draft.
+        if (chatOut) (this.detachedChats ||= new WeakSet()).add(panel);
+        const returned = !chatOut && this.detachedChats?.delete(panel) ? this.review.chatState?.(id) : undefined;
+        post(panel, this.agentViewShows(id), { chatOut, ...(returned && returned.runId === id ? { returnedChat: returned } : {}) });
+      }
     } catch {}
   }
   request(method, args = {}) {

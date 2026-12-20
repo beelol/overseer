@@ -269,7 +269,8 @@ fn ac197_a_redirect_sent_while_waiting_arrives_once() {
     let a = l.start("codex", "write first.txt the old direction; say done");
     l.status(&a, "waiting_for_connection");
     let launched = l.starts("codex").len();
-    let r = l.d.call("run.redirect", json!({"run_id": a, "text": "write second.txt the new direction; say done"}));
+    let r = l.d.call("run.redirect", json!({"run_id": a, "text": "write second.txt the new direction; say done",
+        "options": {"model": "fixture-fast", "effort": "low"}}));
     assert_eq!(r["delivery"], "when the agent can run again", "{r}");
     assert_eq!(l.d.call("run.queue", json!({"run_id": a, "text": "write third.txt afterwards; say done"}))["delivery"], "queued");
     std::thread::sleep(Duration::from_millis(900));
@@ -293,7 +294,10 @@ fn ac197_a_redirect_sent_while_waiting_arrives_once() {
         prompts.iter().any(|s| s["prompt"].as_str().unwrap().contains("second.txt"))
             && prompts.iter().any(|s| s["prompt"].as_str().unwrap().contains("third.txt"))
     });
-    let prompts: Vec<String> = l.starts("codex")[launched..].iter().map(|s| s["prompt"].as_str().unwrap().to_string()).collect();
+    let starts = l.starts("codex");
+    assert_eq!(starts[launched]["model"], "fixture-fast", "the redirect launches with the selected model");
+    assert_eq!(l.run(&a)["effort"], "low", "the redirect keeps the chosen effort");
+    let prompts: Vec<String> = starts[launched..].iter().map(|s| s["prompt"].as_str().unwrap().to_string()).collect();
     assert_eq!(prompts.iter().filter(|p| p.contains("second.txt")).count(), 1, "{prompts:?}");
     assert_eq!(prompts.iter().filter(|p| p.contains("third.txt")).count(), 1, "{prompts:?}");
     assert!(!prompts.iter().any(|p| p.contains("first.txt")), "the replaced message is never sent: {prompts:?}");

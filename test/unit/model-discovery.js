@@ -8,8 +8,9 @@ const { ModelDiscovery, normalize, readCLI } = require('../../extension/src/mode
  assert.equal(claude[1].id,'sonnet');
  assert.deepEqual(normalize([{model:'bad name'},{model:'valid'},{model:'valid'}]).map(m=>m.id),['valid']);
  // A model's efforts as the daemon's Codex catalogue reports them (model/list, per model).
- const codex=normalize([{model:'gpt-6-luna',efforts:['low','medium','high','xhigh','max'],is_default:false},{model:'odd',efforts:['ok','Not Valid',7]}]);
+ const codex=normalize([{model:'gpt-6-luna',efforts:['low','medium','high','xhigh','max'],default_effort:'medium',is_default:false},{model:'odd',efforts:['ok','Not Valid',7]}]);
  assert.deepEqual(codex[0].efforts,['low','medium','high','xhigh','max']);
+ assert.equal(codex[0].defaultEffort,'medium');
  assert.deepEqual(codex[1].efforts,['ok']); assert.equal('efforts' in claude[0],false,'no efforts when none are reported');
  let reads=0, now=0;
  const client={request:async(method)=>{reads++;assert.equal(method,'auto.models.refresh');return {catalog:{models:[{model:'actual-sol',is_default:true}]}}}};

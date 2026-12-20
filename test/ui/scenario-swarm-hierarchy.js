@@ -22,11 +22,12 @@ const hierarchy=require('./swarm-hierarchy-fixture'),hostApi=require('./host-api
   let primary=await s.editorView("document.body.dataset.gridOnly==='' && !!document.getElementById('task')");
   await primary.eval("const task=document.getElementById('task');task.value='Keep the independent hierarchy draft';task.dispatchEvent(new Event('input',{bubbles:true}));");
   const primaryIdentity=(await host.tabs()).filter(t=>t.uri?.startsWith('overseer-primary:'));assert.equal(primaryIdentity.length,1,'one actual native primary identity required');
-  const agentsPoint=()=>cdp.evalWorkbench("(() => {const pane=[...document.querySelectorAll('.pane')].find(p=>/^(Agents|Hierarchy)/.test(p.querySelector('.pane-header')?.textContent.trim()||''));const r=pane?.querySelector('.monaco-scrollable-element')?.getBoundingClientRect();if(!r||!r.height)throw Error('Agents list absent');return{x:r.x+r.width/2,y:r.y+r.height/2}})()");
+  // The Hierarchy is Overseer's own list (a webview view): the wheel goes to its pane's middle, and the rows shown are the ones inside its page's view.
+  const agentsPoint=()=>cdp.evalWorkbench("(() => {const pane=[...document.querySelectorAll('.pane')].find(p=>/^(Agents|Hierarchy)/.test(p.querySelector('.pane-header')?.textContent.trim()||''));const r=pane?.querySelector('.pane-body')?.getBoundingClientRect();if(!r||!r.height)throw Error('Agents list absent');return{x:r.x+r.width/2,y:r.y+r.height/2}})()");
   const scrollAgentsTo=async(predicate,delta,description)=>{
    const started=Date.now();let events=0;
    while(Date.now()-started<15000&&events<40){
-    const visible=await cdp.evalWorkbench("(() => {const pane=[...document.querySelectorAll('.pane')].find(p=>/^(Agents|Hierarchy)/.test(p.querySelector('.pane-header')?.textContent.trim()||''));const box=pane?.querySelector('.monaco-scrollable-element')?.getBoundingClientRect();if(!box)return[];return [...pane.querySelectorAll('.monaco-list-row')].filter(row=>{const r=row.getBoundingClientRect();return r.height>0&&r.top>=box.top&&r.bottom<=box.bottom}).map(row=>({label:row.querySelector('.label-name')?.textContent.trim(),aria:row.getAttribute('aria-label')}))})()");
+    const visible=await (await s.hierarchy()).eval("[...document.querySelectorAll('.alist-row')].filter(row=>{const r=row.getBoundingClientRect();return r.height>0&&r.top>=0&&r.bottom<=innerHeight}).map(row=>({label:row.dataset.label,aria:row.getAttribute('aria-label')}))").catch(()=>[]);
     if(predicate(visible)){s.note('native Agents wheel navigation',{description,events,elapsedMs:Date.now()-started,rows:visible.map(r=>r.label)});return;}
     const point=await agentsPoint();await cdp.wheel(point.x,point.y,delta);events++;
    }

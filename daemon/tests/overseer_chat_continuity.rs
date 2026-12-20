@@ -841,6 +841,19 @@ fn overseers_first_codex_turn_runs_with_the_chosen_effort() {
     assert_eq!(first["flags"]["method"], "thread/start", "{first}");
     assert_eq!(first["flags"]["effort"], "high", "{first}");
     assert!(l.starts_on("personal-claude").is_empty());
+    // A model change on the same Codex account keeps the conversation.
+    let session = l.session();
+    l.d.call(
+        "client.preferences.set",
+        json!({"manual": {
+            "account": l.ids["Personal ChatGPT"], "harness": "codex", "model": "gpt-5.6-luna",
+            "efforts": {"codex/": "high", "codex/gpt-5.6-luna": "low"}
+        }}),
+    );
+    assert_eq!(l.session()["id"], session["id"]);
+    l.talk("What about the parser?");
+    assert_eq!(l.session()["run_id"], session["run_id"]);
+    assert_eq!(effort_at(&l, "personal-chatgpt"), "low");
     // Refused: an effort for a harness the chat does not run, or not an effort name at all.
     for bad in [json!({"gemini/": "high"}), json!({"codex/": "High Effort"}), json!({"codex/": 3})] {
         assert!(l.d.try_call("client.preferences.set", json!({"manual": {"account": l.ids["Personal ChatGPT"], "harness": "codex", "model": "", "efforts": bad}})).is_err(), "{bad}");

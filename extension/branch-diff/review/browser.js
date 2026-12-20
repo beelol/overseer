@@ -15,6 +15,7 @@ import { RENAMED_ONLY, fileTitle, renamedOnly, noChangesText } from './file-chan
 const HARNESS_NAME = { claude: 'Claude Code', codex: 'Codex', 'codex-app': 'Codex', opencode: 'OpenCode', 'opencode-serve': 'Local model', generic: 'Program' };
 
 const vscode = acquireVsCodeApi();
+window.OverseerUI?.agentDrops?.(m => vscode.postMessage(m));
 let nativePresentation = {};
 try { nativePresentation = JSON.parse(document.body.dataset.presentation || '{}'); } catch {}
 const saved = vscode.getState() || nativePresentation;
@@ -65,22 +66,29 @@ let chatWindowAvailable = false, chatOut = false;
 function ensureAgentChat() {
   if (chatOut) return { activate() {}, receive() {}, persist() {}, state() {} };
   return agentChat || (agentChat = window.OverseerAgentChat.create(document.getElementById('agent-chat-body'), { vscode, runId: identity.runId, restored: JSON.parse(document.body.dataset.agentChatState || '{}'),
-    window: { out: false, shown: chatWindowAvailable, click: () => vscode.postMessage({ type: 'agentChatWindow', out: false }) } }));
+    window: { out: false, shown: chatWindowAvailable, click: () => {
+      agentChat.persist();
+      vscode.postMessage({ type: 'agentChatWindow', runId: identity.runId, out: false });
+    } } }));
 }
-function renderChatOut(out) {
+function renderChatOut(out, returnedChat) {
   if (out === chatOut) return;
   chatOut = out;
   document.body.dataset.agentChatOut = out ? '1' : '';
   document.getElementById('agent-chat-out').hidden = !out;
   if (out && agentChat) {
     // The conversation now lives in its own window: this copy goes, with its channel.
-    agentChat.persist(); agentChat = undefined;
+    agentChat = undefined;
     document.getElementById('agent-chat-body').replaceChildren();
-    vscode.postMessage({ type: 'agentChatRelease' });
+    vscode.postMessage({ type: 'agentChatRelease', runId: identity.runId });
+  }
+  // The popped-out window may have edited or sent the draft cached here before it left.
+  if (!out && returnedChat && returnedChat.runId === identity.runId) {
+    vscode.setState({ ...vscode.getState(), agentChat: returnedChat });
   }
   if (!out && view === 'chat') ensureAgentChat().activate();
 }
-document.getElementById('agent-chat-back')?.addEventListener('click', () => vscode.postMessage({ type: 'agentChatWindow', out: true }));
+document.getElementById('agent-chat-back')?.addEventListener('click', () => vscode.postMessage({ type: 'agentChatWindow', runId: identity.runId, out: true }));
 const activity = new window.OverseerActivity.Timeline();
 const activityEvents = new Map();
 let activityRun = identity.runId;
@@ -1418,7 +1426,7 @@ function applyOverseer(o) {
   document.body.dataset.workspace = o.workspacePath || '';
   renderLand(o.land);
   // A switch made here wins over a message the host sent before it heard of it (older viewAt).
-  if (o.view && o.view !== view && (Number(o.viewAt) || 0) >= viewChosenAt) setView(o.view);
+  if (o.view && o.view !== view && (Number(o.viewAt) || 0) >= viewChosenAt && !fileDirty()) setView(o.view);
   if (o.view) hostViewSeen = true;
   // Still following: the file and line the last reveal named stay (an update of the review, such as
   // its comparison choices, does not turn them back into the general note).
@@ -1598,7 +1606,10 @@ function renderViewSwitch() {
 }
 function setView(next) {
   if (!['audit', 'follow', 'diffs', 'chat'].includes(next)) return;
-  if (fileOpen && next !== view) closeFile({ force: !fileDirty() });
+  if (fileOpen && next !== view) {
+    closeFile('view:' + next);
+    if (fileOpen) return;
+  }
   if (view === 'diffs' && next !== view) { const position = anchor(); if (position) restoreGoal = position; persist(); flushState(); }
   if (view === 'chat' && next !== view) agentChat?.persist();
   if (view === 'audit' && next !== view) persistAudit();
@@ -1611,18 +1622,22 @@ function setView(next) {
 }
 // ---------------------------------------------------------------- A file opened from Diffs, in the Agent view: one file at a time, replacing what was open, edited and saved here,
 // with Back / Close returning to the view it was opened from.
-let fileEditor, fileModel, fileOpen, fileSeq = 0, fileCloseArmed = false;
+let fileEditor, fileModel, fileOpen, fileSeq = 0, saveSeq = 0, fileCloseArmed = false;
 const fileView = document.getElementById('file-view'), fileEditorHost = document.getElementById('file-editor');
 const fileState = (text, kind = '') => { const el = document.getElementById('file-state'); el.textContent = text; el.dataset.kind = kind; };
-const fileDirty = () => !!fileOpen && !!fileModel && fileModel.getValue() !== fileOpen.saved;
+const fileDirty = () => !!fileOpen && !!fileModel && (!!fileOpen.saving || fileModel.getValue() !== fileOpen.saved);
 function renderFileSave() {
   const save = document.getElementById('file-save');
   save.hidden = !fileOpen?.editable || !fileDirty();
   document.body.dataset.fileDirty = fileDirty() ? '1' : '';
 }
-function closeFile({ force = false } = {}) {
+function closeFile(action = 'close') {
   if (!fileOpen) return;
-  if (fileDirty() && !force && !fileCloseArmed) { fileCloseArmed = true; fileState('Unsaved edits: Save them, or close again to discard them.', 'error'); return; }
+  if (fileDirty() && fileCloseArmed !== action) {
+    fileCloseArmed = action;
+    fileState('Unsaved edits. Save them or repeat this action to discard them.', 'error');
+    return;
+  }
   fileOpen = undefined; fileCloseArmed = false; document.body.dataset.fileOpen = ''; document.body.dataset.filePath = '';
   vscode.postMessage({ type: 'fileClosed' });
   fileModel?.dispose(); fileModel = undefined; fileEditor?.setModel(null);
@@ -1632,9 +1647,23 @@ function closeFile({ force = false } = {}) {
 }
 async function showSurfaceFile(value) {
   if (!Number.isSafeInteger(value.seq) || value.seq < fileSeq) return;
-  // Another file replaces the open one; unsaved edits are not dropped silently.
-  if (fileOpen && fileDirty() && fileOpen.path !== value.path && !fileCloseArmed) { fileCloseArmed = true; fileState('Unsaved edits: Save them, or open the other file again to discard them.', 'error'); return; }
+  if (fileDirty()) {
+    if (fileOpen.path === value.path) {
+      fileCloseArmed = false;
+      revealFileLine(value.line);
+      return;
+    }
+    const action = 'open:' + value.path;
+    if (fileCloseArmed !== action) {
+      fileCloseArmed = action;
+      fileState('Unsaved edits. Save them or select the other file again to discard them.', 'error');
+      return;
+    }
+  }
   fileCloseArmed = false;
+  fileEditor?.setModel(null);
+  fileModel?.dispose();
+  fileModel = undefined;
   const from = ['audit', 'follow', 'diffs'].includes(value.from) ? value.from : view;
   fileOpen = { path: String(value.path || ''), saved: typeof value.text === 'string' ? value.text : '', mtimeMs: value.mtimeMs, editable: value.editable === true, from };
   document.getElementById('file-path').textContent = fileOpen.path; document.getElementById('file-path').title = fileOpen.path;
@@ -1646,25 +1675,33 @@ async function showSurfaceFile(value) {
   revealShown = from === 'follow';
   markShown();
   if (value.problem || typeof value.text !== 'string') { renderFileSave(); return; }
+  const opening = fileOpen;
   await loadMonaco();
-  if (stopped || fileOpen?.path !== value.path) return;
+  if (stopped || fileOpen !== opening) return;
   if (!fileEditor) {
     fileEditor = monaco.editor.create(fileEditorHost, { ...followOptions(), readOnly: false, domReadOnly: false, contextmenu: true, links: true, renderLineHighlight: 'line', folding: true });
     fileEditor.onDidChangeModelContent(() => { fileCloseArmed = false; fileState(fileDirty() ? 'Edited' : ''); renderFileSave(); });
     fileEditor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => saveFile());
   }
-  const old = fileModel;
   fileModel = monaco.editor.createModel(value.text, language(fileOpen.path), monaco.Uri.from({ scheme: 'overseer-file', path: '/' + fileOpen.path + '#' + value.seq }));
   fileEditor.setModel(fileModel); fileEditor.updateOptions({ readOnly: !fileOpen.editable, domReadOnly: !fileOpen.editable });
-  old?.dispose(); fileEditor.setScrollTop(0); fileEditor.layout();
-  // Opened at a line (Manual edit, an agent's file from elsewhere in the app): that line in view.
-  if (Number.isSafeInteger(value.line) && value.line > 0) { fileEditor.revealLineInCenter(value.line); fileEditor.setPosition({ lineNumber: value.line, column: 1 }); }
+  fileEditor.setScrollTop(0); fileEditor.layout();
+  revealFileLine(value.line);
   renderFileSave();
 }
-function saveFile({ force = false } = {}) {
-  if (!fileOpen?.editable || !fileModel) return;
+function revealFileLine(line) {
+  if (!Number.isSafeInteger(line) || line < 1) return;
+  fileEditor.revealLineInCenter(line);
+  fileEditor.setPosition({ lineNumber: line, column: 1 });
+}
+function saveFile(text = fileModel?.getValue()) {
+  if (!fileOpen?.editable || typeof text !== 'string') return;
+  // Serialize explicit saves and retain exactly what was in the editor at each click.
+  if (fileOpen.saving) { fileOpen.nextSave = text; return; }
+  fileOpen.saving = { id: ++saveSeq, text };
+  fileCloseArmed = false;
   fileState('Saving…');
-  vscode.postMessage({ type: 'fileSave', path: fileOpen.path, text: fileModel.getValue(), mtimeMs: fileOpen.mtimeMs, force: force || !!fileOpen.conflict });
+  vscode.postMessage({ type: 'fileSave', saveId: saveSeq, path: fileOpen.path, text, mtimeMs: fileOpen.mtimeMs });
 }
 function openSurfaceFile(relPath, from = view) { vscode.postMessage({ type: 'fileOpen', path: relPath, from, seq: ++fileSeq }); }
 /** The File window: VSCodium's own editor beside the main window, with the owner's extensions. */
@@ -1843,9 +1880,19 @@ window.addEventListener('message', event => {
   // Back to Follow from Manual edit (⌥⌘E): the file view closes, unsaved edits asked about as on Back.
   if (value.type === 'fileHide') { closeFile(); return; }
   if (value.type === 'fileSaved') {
-    if (!fileOpen || value.path !== fileOpen.path) return;
-    if (value.ok) { fileOpen.saved = fileModel?.getValue() ?? fileOpen.saved; fileOpen.mtimeMs = value.mtimeMs; fileOpen.conflict = false; fileState('Saved'); }
-    else { fileOpen.conflict = !!value.conflict; fileState(value.error || 'Not saved.', 'error'); }
+    if (!fileOpen?.saving || value.path !== fileOpen.path || fileOpen.saving.id !== value.saveId) return;
+    const { saving, nextSave } = fileOpen;
+    fileOpen.saving = fileOpen.nextSave = undefined;
+    if (value.ok) {
+      fileOpen.saved = saving.text;
+      fileOpen.mtimeMs = value.mtimeMs;
+      fileState(fileDirty() ? 'Edited' : 'Saved');
+      if (nextSave !== undefined && nextSave !== saving.text) saveFile(nextSave);
+    } else {
+      // A second explicit save may replace only the disk version the owner was warned about.
+      if (value.conflict) fileOpen.mtimeMs = value.mtimeMs;
+      fileState(value.error || 'Not saved.', 'error');
+    }
     renderFileSave(); return;
   }
   if (value.type === 'overseerWindow' && typeof value.owner === 'string' && /^[a-f0-9]{24}$/.test(value.owner) && document.body.dataset.standaloneOwner !== undefined) document.body.dataset.standaloneOwner = value.owner;
@@ -1855,7 +1902,7 @@ window.addEventListener('message', event => {
     windowToggle.setAttribute('aria-label', out ? 'Send back' : 'Pop out');
     windowToggle.firstElementChild.className = 'codicon codicon-' + (out ? 'screen-normal' : 'link-external');
     if (!chatWindowAvailable) { chatWindowAvailable = true; agentChat?.showWindowButton(true); }
-    renderChatOut(!!value.chatOut);
+    renderChatOut(!!value.chatOut, value.returnedChat);
     return;
   }
   if (value.type === 'agentChatData') {

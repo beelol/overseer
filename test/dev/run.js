@@ -40,6 +40,7 @@ function devEnvironment(home, root, extra = {}) {
   // Login folders come only from the test (AC-221), never from the shell running it.
   delete env.CLAUDE_CONFIG_DIR; delete env.CODEX_HOME;
   Object.assign(env, extra);
+  env.OVERSEER_TEST_DEV_EMPTY_CATALOG = '1';
   env.OVERSEER_DEV_MENUBAR = 'off'; // no dev item in the owner's menu bar from a test (AC-262)
   return env;
 }
@@ -231,6 +232,11 @@ try { await startMetro({ allowExisting: false, timeoutMs: Number(process.env.MET
 
   await check("AC-207: a dev daemon's environment: fixture harnesses, no owner logins, no Ollama, its own gateway", () => {
     const e = envOf(a.pid);
+    const catalog = path.join(rootA, 'a/test-catalog/catalog.json');
+    assert.ok(e.includes('OVERSEER_TEST_FLAGSHIP_DEFAULTS=off'));
+    assert.ok(e.includes('OVERSEER_TEST_GITHUB_BASE=' + path.dirname(catalog) + '/github'));
+    assert.ok(e.includes('OVERSEER_TEST_MOD_CATALOG=' + catalog));
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(catalog, 'utf8')), []);
     for (const s of ['OVERSEER_INSTANCE=dev-a', `OVERSEER_CLAUDE_PATH=${path.join(rootA, 'a/bin/claude-fixture.js')}`, 'OVERSEER_CODEX_PATH=/nonexistent/', `OVERSEER_SYSTEM_HOME=${path.join(rootA, 'a/system')}`, 'OVERSEER_OLLAMA_URL=http://127.0.0.1:9', `OVERSEER_GATEWAY_PORT=${a.port}`, 'OVERSEER_GATEWAY_MDNS=off', 'OVERSEER_NOTIFY_COMMAND=']) assert.ok(e.includes(s), `environment has ${s}`);
   });
 

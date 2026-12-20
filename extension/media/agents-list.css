@@ -1,0 +1,85 @@
+/* The Hierarchy drawn by Overseer (agents-list.js), in the side bar. Tokens only (tokens.css), so
+   Overseer Dark, Overseer Light and the bold Overseer theme each give it their own colours. The Rows
+   layout (the owner's pick, 2026-11-29): summaries for requests and the selected agent. */
+html, body { background: transparent; }
+body { margin: 0; padding: 0; overflow-x: hidden; background-image: none; }
+#agents { padding: 0 0 12px; }
+
+.alist { display: flex; flex-direction: column; font-size: var(--ov-font-md); --indent: 12px; }
+.alist-group { display: flex; flex-direction: column; }
+.alist-message { margin: 4px 8px 6px; padding: 6px 8px; border-radius: var(--ov-radius-control); background: var(--ov-raised); color: var(--ov-muted); font-size: var(--ov-font-sm); }
+.alist-empty { padding: 12px 20px; color: var(--ov-text); display: flex; flex-direction: column; gap: 10px; align-items: stretch; }
+.alist-empty p { margin: 0; }
+
+.alist-row { position: relative; color: var(--ov-text); cursor: pointer; outline: none; padding-left: calc(4px + var(--depth, 0) * var(--indent)); padding-right: 8px; }
+.alist-row:hover { background: var(--ov-hover); }
+.alist-row:focus-visible { box-shadow: inset 0 0 0 1px var(--ov-focus); }
+.alist-row.selected { background: var(--ov-selected); }
+.alist-row.selected:focus-visible { background: var(--ov-selected-strong); color: var(--ov-selected-fg); }
+.alist-line { display: flex; align-items: center; gap: 6px; min-height: 22px; min-width: 0; white-space: nowrap; }
+.alist-twistie { display: inline-flex; align-items: center; justify-content: center; width: 14px; flex: none; color: var(--ov-muted); }
+.alist-icon { flex: none; color: var(--ov-muted); }
+.alist-logo { flex: none; }
+.alist-label { flex: 0 1 auto; min-width: 2em; overflow: hidden; text-overflow: ellipsis; }
+.alist-count { margin-left: auto; padding-left: 8px; flex: none; color: var(--ov-muted); font-size: var(--ov-font-sm); font-variant-numeric: tabular-nums; }
+.alist-desc { margin-left: auto; padding-left: 8px; flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ov-muted); font-size: var(--ov-font-sm); }
+.alist-time { margin-left: auto; padding-left: 6px; flex: none; color: var(--ov-muted); font-size: var(--ov-font-xs); font-variant-numeric: tabular-nums; }
+.alist-where { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; padding: 0 5px; border-radius: var(--ov-radius-pill); border: 1px solid var(--ov-border); color: var(--ov-muted); font-size: var(--ov-font-xs); line-height: 15px; }
+.alist-chip { flex: none; padding: 0 5px; border-radius: var(--ov-radius-pill); background: var(--ov-raised-2); color: var(--ov-muted); font-size: var(--ov-font-xs); line-height: 15px; }
+
+/* Group headers: Needs you, To review and Archived keep their icon, name and plain number. */
+.alist-section .alist-line, .alist-repo .alist-line, .alist-swarm .alist-line { min-height: 24px; }
+.alist-section .alist-label { font-weight: var(--ov-weight-semibold); }
+.alist-section.tone-needs .alist-icon { color: var(--ov-waiting); }
+.alist-section.tone-review .alist-icon { color: var(--ov-done); }
+.alist-repo .alist-label { font-weight: var(--ov-weight-semibold); }
+.alist-section, .alist-repo { margin-top: 2px; }
+
+/* The state's mark at the front of each agent: a dot that pulses while it works. */
+.alist-dot { display: inline-flex; align-items: center; justify-content: center; width: 12px; height: 12px; flex: none; font-size: 11px; line-height: 1; font-weight: var(--ov-weight-semibold); color: var(--ov-muted); }
+.alist-pulse { display: block; width: 7px; height: 7px; border-radius: 50%; background: var(--ov-running); box-shadow: 0 0 0 0 var(--ov-running); animation: pulse 1.8s var(--ov-ease) infinite; }
+.alist-dot.s-queued .alist-pulse { background: transparent; box-shadow: inset 0 0 0 1.5px var(--ov-running); animation: none; }
+.alist-dot.s-needs { width: 12px; height: 12px; border-radius: 50%; background: var(--ov-waiting); color: var(--ov-bg); font-size: 9px; }
+.alist-dot.s-review { color: var(--ov-done); font-size: 12px; }
+.alist-dot.s-done { color: var(--ov-muted); }
+.alist-dot.s-failed { color: var(--ov-failed); }
+.alist-dot.s-failed-seen { color: var(--ov-muted); }
+.alist-dot.s-stopped { color: var(--ov-faint); font-size: 8px; }
+.alist-dot.s-waiting { color: var(--ov-waiting); }
+/* Agents that wait for the owner read first: their names in a heavier weight. */
+.alist-row.s-needs > .alist-line .alist-label, .alist-row.s-review > .alist-line .alist-label, .alist-row.s-failed > .alist-line .alist-label { font-weight: var(--ov-weight-semibold); }
+
+.alist-tally { margin-left: auto; padding-left: 8px; display: inline-flex; gap: 8px; flex: none; font-size: var(--ov-font-xs); color: var(--ov-muted); font-variant-numeric: tabular-nums; }
+.alist-tally-part { display: inline-flex; align-items: center; gap: 3px; }
+.alist-tally-pulse { display: block; width: 6px; height: 6px; border-radius: 50%; background: var(--ov-running); }
+.alist-tally-part.s-needs .alist-tally-mark { display: inline-flex; align-items: center; justify-content: center; width: 10px; height: 10px; border-radius: 50%; background: var(--ov-waiting); color: var(--ov-bg); font-size: 8px; font-weight: var(--ov-weight-semibold); }
+.alist-tally-part.s-review .alist-tally-mark { color: var(--ov-done); }
+.alist-tally-part.s-failed .alist-tally-mark { color: var(--ov-failed); }
+
+/* Its buttons, on hover and focus, take the time's place. */
+.alist-actions { display: none; margin-left: auto; gap: 0; flex: none; }
+.alist-row > .alist-line > .alist-actions { position: absolute; right: 4px; top: 2px; background: inherit; }
+.alist-row:hover > .alist-line > .alist-actions, .alist-row:focus-within > .alist-line > .alist-actions { display: inline-flex; }
+.alist-row:hover > .alist-line > .alist-time, .alist-row:focus-within > .alist-line > .alist-time { visibility: hidden; }
+.alist-action.icon-btn { width: 20px; height: 20px; }
+.alist-action .codicon { font-size: 14px; }
+.alist-row:hover > .alist-line > .alist-actions { background: var(--ov-hover); border-radius: var(--ov-radius-control); }
+.alist-row.selected > .alist-line > .alist-actions { background: var(--ov-selected); }
+
+/* Rows: per agent, under its title, what it is doing or did (where it is, outside its repository),
+   then the account it runs on: its label and plan chip as the Accounts list draws them, and on the
+   next line its usage chips (ui.usageChips), only the windows its harness reports. The summary gives
+   way when it is long; the account's label and chips show in full. */
+.alist-agent, .alist-earlier { padding-top: 3px; padding-bottom: 4px; }
+.alist-sub, .alist-account, .alist-usage { padding-left: calc(14px + 6px + 12px + 6px); min-width: 0; }
+.alist-sub { display: flex; align-items: center; gap: 6px; white-space: nowrap; font-size: var(--ov-font-sm); line-height: 18px; }
+.alist-row:not(.selected) > .alist-sub.on-selection,
+.alist-row:not(.selected) > .alist-sub.with-marks > .alist-summary { display: none; }
+.alist-summary { flex: 1 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ov-muted); }
+.alist-summary.plain { color: var(--ov-faint); }
+.alist-account { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 0; padding-top: 1px; font-size: var(--ov-font-xs); line-height: 18px; color: var(--ov-muted); }
+.alist-account-label { min-width: 0; overflow-wrap: anywhere; }
+.alist-account .plan-tag { margin-left: var(--ov-space-1); }
+.alist-usage { padding-top: 2px; }
+
+@media (prefers-reduced-motion: reduce) { .alist-pulse { animation: none; } }

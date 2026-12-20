@@ -28,7 +28,22 @@
     const wrap = el('section', 'home'); wrap.setAttribute('aria-label', 'Conversation with Overseer'); wrap.id = 'home';
     // The editor tab already names Overseer, so the head leads with what it runs on instead.
     const head = el('header', 'home-head');
-    // The model and account Overseer's own run uses (AC-235), named like every agent's.
+    const route = el('div', 'home-route');
+    const modelButton = el('button', 'home-model'); modelButton.type = 'button'; modelButton.id = 'home-model'; modelButton.hidden = true;
+    modelButton.setAttribute('aria-haspopup', 'menu'); modelButton.setAttribute('aria-expanded', 'false');
+    const modelCatalog = (state, id) => (state.overseerAccounts || []).find(a => a.id === id)?.modelCatalog;
+    let openModels;
+    function showModels() {
+      const state = getState(), account = state.overseerAccount?.id;
+      if (!account) return;
+      const catalog = modelCatalog(state, account);
+      const items = window.OverseerPromptTools.modelItems(catalog, state.overseerModel?.id || '',
+        model => post({ type: 'overseerModel', account, model }),
+        () => post({ type: 'overseerModel', account, other: true }));
+      openModels = { account, checked: catalog?.checked, loaded: !!catalog };
+      ui.menu(modelButton, items, { label: 'Overseer model' });
+    }
+    modelButton.addEventListener('click', showModels);
     const account = el('button', 'home-account ellipsis'); account.type = 'button'; account.id = 'home-account'; account.hidden = true;
     account.setAttribute('aria-haspopup', 'menu'); account.setAttribute('aria-expanded', 'false');
     account.addEventListener('click', () => {
@@ -56,7 +71,7 @@
     const effortLevels = () => {
       const state = getState(), e = state.overseerEffort, PT = window.OverseerPromptTools;
       if (!e || !PT) return [];
-      const catalog = (state.overseerAccounts || []).find(a => a.id === e.accountId)?.modelCatalog;
+      const catalog = modelCatalog(state, e.accountId);
       return PT.effortsFor(e.harness, catalog, e.model);
     };
     effort.addEventListener('click', () => {
@@ -131,7 +146,8 @@
     const mods = ui.iconButton('extensions', 'Mods', { cls: 'sm' }); mods.id = 'home-mods';
     mods.addEventListener('click', () => post({ type: 'command', command: 'overseer.mods' }));
     // No "Where am I" pin (AC-66): Overseer › Jump To and ⌥⌘M go to each piece.
-    head.append(account, effort, vToggle, vstrip, el('span', 'spacer'), fresh, grid, mods, needs, unaside);
+    route.append(modelButton, account, effort);
+    head.append(route, vToggle, vstrip, el('span', 'spacer'), fresh, grid, mods, needs, unaside);
     // The conversation's level and Start fresh sit at the bottom right, under the message box, in the composer's foot when it is there.
     // (No footer row any more: the level is in the message box's "…" menu.)
     // The voice view's stage: the mark, the words heard and said, and the strip's controls.
@@ -158,7 +174,7 @@
     function renderStop() {
       if (!sendButton || !host.isConnected || !document.body) return;
       const toOverseer = !composerBox || composerBox.dataset.target !== 'agent';
-      const on = working() && toOverseer && !(taskField && taskField.value.trim());
+      const on = working() && toOverseer && !taskField?.value.trim() && !composerBox?.querySelector('.attach-chip');
       stop.hidden = !on; sendButton.hidden = on;
       // While Overseer answers, the box says what Enter and Ctrl+Enter do with the words.
       if (taskField) {
@@ -169,6 +185,8 @@
       document.body.dataset.overseerWorking = working() ? '1' : '';
     }
     if (taskField) taskField.addEventListener('input', renderStop);
+    const tray = composerBox?.querySelector('.composer-tray');
+    if (tray) new MutationObserver(renderStop).observe(tray, { childList: true });
     if (composerBox) new MutationObserver(renderStop).observe(composerBox, { attributes: true, attributeFilter: ['data-target'] });
     document.addEventListener('keydown', e => { if (e.key === '.' && (e.metaKey || e.ctrlKey) && !stop.hidden && host.isConnected && !host.hidden) { e.preventDefault(); stop.click(); } });
     let session, voiceOn = false, activity = {};
@@ -762,6 +780,7 @@
     // face, "What's next?" and the composer. A conversation with nothing listed cannot happen.
     const rowShown = e => !e.hidden && !e.classList.contains('folded') && (typeof getComputedStyle !== 'function' || getComputedStyle(e).display !== 'none');
     function refreshVisibility() {
+      if (!wrap.isConnected) return;
       const any = [...list.children].some(rowShown);
       if (list.hidden !== !any) list.hidden = !any;
       const flag = any ? '1' : '';
@@ -779,11 +798,24 @@
       // Never infer a replacement account or start a run just to recover this control.
       const choices = (state.overseerAccounts || []).some(choice => ['codex', 'claude', 'opencode'].some(harness => choice.harness === harness || choice.harnesses?.includes(harness)));
       account.hidden = !a && !choices;
-      // The model leads, so it stays readable when a long account name is cut short.
+      route.hidden = account.hidden;
+      modelButton.hidden = !a;
+      modelButton.replaceChildren(el('span', 'ellipsis', model), ui.icon('chevron-down', 'xs'));
+      modelButton.title = `Model for Overseer's next turn: ${model}. Click to change model.`;
+      modelButton.setAttribute('aria-label', modelButton.title);
+      if (openModels && modelButton.getAttribute('aria-expanded') === 'true') {
+        const catalog = modelCatalog(state, a?.id);
+        if (openModels.account !== a?.id) ui.closeMenu();
+        else if (openModels.loaded !== !!catalog || openModels.checked !== catalog?.checked) {
+          // The menu may already be open when the account finishes reporting its models.
+          ui.closeMenu();
+          showModels();
+        }
+      }
       // Its group is a prefix on the account once there is more than Personal (AC-318).
       const groups = state.accountGroups || [], G = window.AccountGroupsText;
       const group = a && G && G.shown(groups) ? (groups.find(g => (g.accounts || []).includes(a.id)) || groups.find(g => g.id === 'personal'))?.name : '';
-      account.replaceChildren(el('span', 'ellipsis', a ? `${model} · ${group ? group + ' · ' : ''}${a.short}` : 'Choose account'), ui.icon('chevron-down', 'xs'));
+      account.replaceChildren(el('span', 'ellipsis', a ? `${group ? group + ' · ' : ''}${a.short}` : 'Choose account'), ui.icon('chevron-down', 'xs'));
       account.dataset.model = a ? model : '';
       account.title = a ? `Overseer runs on ${a.label}, ${state.overseerModel && state.overseerModel.id ? `model ${model}` : 'the default model'}. Click to change account.` : 'Choose the account Overseer will use.';
       account.setAttribute('aria-label', account.title);

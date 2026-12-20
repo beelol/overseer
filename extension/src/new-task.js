@@ -26,7 +26,7 @@ class NewTaskPanel {
     panel.webview.options = { enableScripts: true, localResourceRoots: localRoots(this.context.extensionUri) };
     panel.iconPath = vscode.Uri.joinPath(this.context.extensionUri, 'media', 'overseer-logo.png');
     const owner = require('./standalone').standalonePresentationOwner(this.context);
-    panel.webview.html = page(panel.webview, this.context.extensionUri, { bodyAttrs: owner ? `data-standalone-owner='${owner}' data-tool='new-agent'` : '', title: 'New Agent', css: ['new-task.css', 'continuity.css'], js: ['continuity-text.js', 'continuity.js', 'new-task.js'], body: `
+    panel.webview.html = page(panel.webview, this.context.extensionUri, { bodyAttrs: owner ? `data-standalone-owner='${owner}' data-tool='new-agent'` : '', title: 'New Agent', css: ['new-task.css', 'continuity.css'], js: ['continuity-text.js', 'continuity.js', 'prompt-tools.js', 'new-task.js'], body: `
 <main class="form" data-audit-view="new-task">
 <header class="form-head"><h1>New agent</h1><button id="close-form" class="icon-btn" type="button" aria-label="Close full form" title="Close full form"><span class="codicon codicon-close" aria-hidden="true"></span></button></header>
 <div id="error" class="error" role="alert" hidden></div>
@@ -36,12 +36,17 @@ class NewTaskPanel {
 <section id="auto-preference" hidden><label for="preferred-harness" class="sec">Preferred agent (optional)</label><select id="preferred-harness"><option value="">Any eligible agent</option><option value="codex-app">Prefer Codex</option><option value="claude">Prefer Claude Code</option><option value="opencode">Prefer OpenCode</option></select><p class="help">Auto can choose another eligible agent when the preferred one cannot do this work.</p></section>
 <section id="account-section"><h2 id="accounts-h" class="sec">Account</h2><div id="accounts" class="tiles" aria-labelledby="accounts-h"></div>
 <p id="no-accounts" class="empty" hidden>No account for this agent yet. Add one from Accounts.</p></section>
+<section id="model-wrap" class="row" hidden>
+<div><label for="model">Model</label><select id="model"></select></div>
+<div id="custom-wrap" hidden><label for="custom-model">Custom model</label><input id="custom-model" placeholder="Model ID" spellcheck="false"></div>
+<div id="effort-wrap" hidden><label for="effort">Reasoning effort</label><select id="effort"></select></div>
+</section>
 <section id="local-section" hidden><h2 id="local-h" class="sec">Local model</h2><div id="local-models" class="tiles" aria-labelledby="local-h"></div>
 <p id="local-why" class="empty" hidden></p></section>
 <section id="generic-section" hidden><h2 class="sec">Program</h2><div class="row"><div><label for="program">Executable</label><input id="program" placeholder="/absolute/path/to/program"></div>
 <div><label for="args">Arguments (JSON)</label><input id="args" value="[]"></div></div></section>
 <section><h2 id="modes-h" class="sec">Workspace</h2><div id="modes" class="tiles" aria-labelledby="modes-h"></div>
-<div id="ref-row" class="row ref-row"><div><label for="ref">Start from</label><select id="ref"></select></div><div id="model-wrap"><label for="model">Model</label><input id="model" placeholder="Default"></div></div></section>
+<div id="ref-row" class="row ref-row"><div><label for="ref">Start from</label><select id="ref"></select></div></div></section>
 <section id="approval-section" hidden><h2 id="approvals-h" class="sec">Approvals</h2><div id="approvals" class="tiles" aria-labelledby="approvals-h"></div></section>
 <div class="actions"><button id="start" class="btn primary">Start agent</button><span id="start-why" class="why" role="status"></span></div>
 </main>` });
@@ -83,7 +88,13 @@ class NewTaskPanel {
       const repo = await this.launcher.browse();
       if (repo) this.panel.webview.postMessage({ type: 'repoAdded', repo });
     } else if (m.type === 'start') {
-      const runId = await this.launcher.start(m.form || {});
+      const form = m.form || {};
+      // An account can disappear between the last refresh and clicking Start.
+      if (form.routing !== 'auto' && !['generic', 'opencode-serve'].includes(form.harness)) {
+        const account = this.launcher.accounts().find(a => a.id === form.account && a.harnesses?.includes(form.harness));
+        if (!account?.signedIn || account.unusable) throw new Error('Choose an available signed-in account before starting.');
+      }
+      const runId = await this.launcher.start(form);
       if (!runId) return;
       this.panel?.webview.postMessage({ type: 'started' });
       this.panel?.dispose();

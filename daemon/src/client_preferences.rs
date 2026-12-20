@@ -256,7 +256,8 @@ pub fn set(d: &Daemon, params: &Value) -> Result<Value> {
     if let Some(manual) = params.get("manual").filter(|v| !v.is_null()) {
         let session = d.overseer_session()?;
         if let Some(run) = session["run_id"].as_str().and_then(|id| d.run(id).ok()).map(|run| d.overseer_route_origin(run)) {
-            if run.profile_id.as_deref() != manual["account"].as_str() || Some(run.harness.as_str()) != manual["harness"].as_str() {
+            let harness = manual["harness"].as_str().map(crate::adapters::canonical_harness);
+            if run.profile_id.as_deref() != manual["account"].as_str() || Some(run.harness.as_str()) != harness {
                 // Existing history stays archived with its original account; a default change
                 // cannot silently send the next owner turn through that previous session.
                 d.overseer_route_changed(&guard)?;

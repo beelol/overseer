@@ -26,6 +26,27 @@ const { Steering, handleRunMessage } = require('../../extension/src/run-actions'
   assert(calls.some(c => c.method === 'run.resume_queue'));
   assert(calls.some(c => c.method === 'run.clear_queue'));
   assert(calls.some(c => c.method === 'run.unqueue' && c.params.id === 2));
+  const count = calls.filter(c => c.method === 'run.unqueue').length;
+  await handleRunMessage(env, 'a', { type: 'steer', how: 'cancel' }, () => {});
+  assert.equal(calls.filter(c => c.method === 'run.unqueue').length, count, 'an unspecified Remove never defaults to the first row');
+
+  let reads = 0, finish;
+  client.request = () => {
+    reads++;
+    return new Promise(resolve => { finish = resolve; });
+  };
+  const loading = steering.refresh('a');
+  for (let i = 0; i < 40; i++) client.emit('event', { kind: 'queued', run_id: 'a' });
+  assert.equal(reads, 1, 'only one queue read in flight before the first state snapshot');
+  finish({ queued: [] });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(reads, 2, 'one trailing read covers changes during the first read');
+  assert.equal(steering.queued('a').paused, true, 'the stale empty response did not clear the queue');
+  finish(queue);
+  await loading;
+  client.request = async () => { throw Error('Disconnected'); };
+  await steering.refresh('a');
+  assert.equal(steering.queued('a').messages.length, 2, 'disconnect is not a queue clear');
   vscode.workspace.isTrusted = false;
   await assert.rejects(handleRunMessage(env, 'a', { type: 'steer', how: 'resume' }, () => {}), /trusted/);
   console.log('ok AC-265 full paused queue, explicit resume/clear/remove, trusted workspace');

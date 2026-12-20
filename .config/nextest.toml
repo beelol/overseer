@@ -134,7 +134,7 @@ test-group = 'skill-version-proofs'
 filter = 'package(overseerd) & binary(=goals)'
 test-group = 'goal-fixtures'
 
-# overseer_brain::heavy() excludes only its seven process-heavy acceptance cases.
+# overseer_brain::heavy() excludes only its process-heavy acceptance cases.
 [[profile.default.overrides]]
 filter = '''
 package(overseerd) & binary(=overseer_brain) & (
@@ -142,6 +142,7 @@ package(overseerd) & binary(=overseer_brain) & (
   test(=ac107_talk_to_overseer_starts_on_the_exact_selected_account) |
   test(=ac237_an_unnamed_start_follows_the_route_pick) |
   test(=ac239_stuck_failed_and_limited_agents_come_back_to_overseer) |
+  test(=silence_waits_for_real_progress_before_warning_again) |
   test(=ac238_overseer_checks_finished_work_and_offers_the_next_step) |
   test(=ac248_a_question_at_the_daily_cap_is_kept) |
   test(=ac231_agents_start_with_what_overseer_knows) |

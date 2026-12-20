@@ -8,9 +8,9 @@ const { Model, AgentsProvider, AccountsProvider, ACTIVE, accountName, COMPUTER_S
 const AccountGroups = require('./account-groups');
 const { AccountsView } = require('./accounts-view');
 const { AgentSearch, FILTER_LABELS } = require('./agent-search');
-const { RowGuard } = require('./row-guard');
 const { changesState } = require('./state-events');
 const { OverseerAgentFollow, SETTING: FOLLOW_OVERSEER_AGENTS } = require('./overseer-agent-follow');
+const { AgentsListView } = require('./agents-list');
 const { OutputPanels } = require('./output-panel');
 const { Review } = require('./review');
 const { CommandCenter } = require('./command-center');
@@ -139,8 +139,17 @@ async function activate(context) {
   const archivedGroup = () => { agents.archivedGroup = vscode.workspace.getConfiguration('overseer.sideBar').get('showArchived') === true; };
   archivedGroup();
   const accounts = new AccountsProvider(model, context.extensionUri);
-  // Collapse All is Overseer's own (overseer.collapseAgents): it keeps Needs you and To review open.
-  const agentsView = vscode.window.createTreeView('overseer.agents', { treeDataProvider: agents, showCollapseAll: false, dragAndDropController: agentDrag() });
+  // The Hierarchy: Overseer's own list where VS Code's tree stood (agents-list.js, the owner's Rows
+  // layout, 2026-11-29), drawn from the same rows (AgentsProvider). It answers for the TreeView the
+  // rest of the extension used: visible, selection, reveal(), description, badge and message.
+  const agentsView = new AgentsListView({ context, agents, model, client, log: m => say(m), handlers: {
+    attention: () => attention(), selected: () => selectedRun, uri: id => chatUri(id),
+    problem: error => noticeCenter.problem(undefined, 'Hierarchy', error),
+    // What each agent is doing now: the grid's own words for it (AC-228), kept by Overseer's chat.
+    activity: id => { try { return center?.activity?.[id]?.text; } catch { return undefined; } },
+    ownerInput: at => { try { ownerMoved(at); } catch {} },
+  } });
+  context.subscriptions.push(vscode.window.registerWebviewViewProvider('overseer.agents', agentsView, { webviewOptions: { retainContextWhenHidden: true } }));
   // Searching agents (AC-112, AC-264): the Agents view's search button opens VS Code's input box;
   // typing filters the list through the daemon's search. There is no Search section in the side bar.
   const searchView = new AgentSearch({ onQuery: q => runAgentSearch(q), onFilterMenu: () => filterMenu(), onShown: shown => agents.holdBackground(shown) });
@@ -260,7 +269,13 @@ async function activate(context) {
   const overseerAgentFollow = new OverseerAgentFollow({
     read: () => overseerConfig().get(FOLLOW_OVERSEER_AGENTS, false),
     write: on => overseerConfig().update(FOLLOW_OVERSEER_AGENTS, on, vscode.ConfigurationTarget.Global) });
-  const center = new CommandCenter(context, model, { ownerInput: at => ownerMoved(at), log: say, windowWidth, select: (runId, opts) => selectRun(runId, opts), selected: () => selectedRun, client, model, launcher, attention, rollup, pinned, setPinned, archived: archivedTasks, search, steering,
+  // Resolve only a live row in this window. Never open a URI supplied by a drop.
+  function agentDrop(key) {
+    const id = agentsView.rows.droppedRun(key);
+    if (id && model.run(id)) return selectRun(id);
+  }
+  review.onAgentDrop = agentDrop;
+  const center = new CommandCenter(context, model, { agentDrop, ownerInput: at => ownerMoved(at), log: say, windowWidth, select: (runId, opts) => selectRun(runId, opts), selected: () => selectedRun, client, model, launcher, attention, rollup, pinned, setPinned, archived: archivedTasks, search, steering,
     // A card, a request's stage or a Needs-you item opens its agent, or its finished work (AC-226).
     openAgent: (runId, opts) => openAgent(runId, opts),
     // The grid takes the editor area and gives it back as it was (AC-79).
@@ -462,9 +477,7 @@ async function activate(context) {
   context.subscriptions.push(
     vscode.workspace.registerFileSystemProvider('overseer-chat', chatFileSystem(), { isReadonly: true, isCaseSensitive: true }),
     vscode.window.registerCustomEditorProvider('overseer.chatEditor', outputs.chatEditorProvider(), { webviewOptions: { retainContextWhenHidden: true }, supportsMultipleEditorsPerDocument: false }));
-  context.subscriptions.push(vscode.window.registerWebviewPanelSerializer('overseer.output', outputs),
-    agentsView.onDidExpandElement(e => agents.setCollapsed(e.element, false)),
-    agentsView.onDidCollapseElement(e => agents.setCollapsed(e.element, true)));
+  context.subscriptions.push(vscode.window.registerWebviewPanelSerializer('overseer.output', outputs));
   // AC-264: one button for the Overseer layout, beside Overseer's own item.
   const workspaceButton = vscode.window.createStatusBarItem('overseer.workspace', vscode.StatusBarAlignment.Left, 49);
   workspaceButton.name = 'Overseer Workspace';
@@ -538,16 +551,6 @@ async function activate(context) {
   };
   const guard = fn => async (...args) => {
     try { return await fn(...args); } catch (error) { noticeCenter.problem(typeof args[0] === 'string' ? args[0] : args[0]?.run?.id, '', error); say('error: ' + (error.stack || error.message)); }
-  };
-  // A row button (Archive, Stop, Pin and the rest) clicked after the Hierarchy's rows moved or went
-  // away, with the pointer not moved since, does nothing: the second click of
-  // a double click where an archived or stopped agent's row was would act on the agent that moved
-  // there. Moving, then clicking, acts as ever. The main process watches the pointer (row-guard.js).
-  const rowGuard = new RowGuard((method, args) => standaloneWindows.request(method, args));
-  context.subscriptions.push(agents.onDidMoveRows(() => rowGuard.rowsMoved()));
-  const rowButton = fn => async (arg, ...rest) => {
-    if (arg?.item instanceof vscode.TreeItem && !(await rowGuard.allows())) { say('hierarchy: a row button was clicked after the rows moved, before the pointer did; nothing was done'); return undefined; }
-    return fn(arg, ...rest);
   };
   const runArg = arg => (typeof arg === 'string' ? arg : arg?.run?.id || arg?.swarmMemberRunId ||
     arg?.worker?.overseer_run_id) || selectedRun;
@@ -845,19 +848,6 @@ async function activate(context) {
     attempt().catch(failed);
   }
 
-  /** Dragging an agent row into the editor area opens its chat there (AC-71). */
-  function agentDrag() {
-    return {
-      dragMimeTypes: ['text/uri-list', 'application/vnd.code.tree.overseer.agents'],
-      dropMimeTypes: [],
-      handleDrag(source, data) {
-        const runs = source.map(n => n.run?.id).filter(Boolean);
-        if (!runs.length) return;
-        data.set('text/uri-list', new vscode.DataTransferItem(runs.map(id => chatUri(id).toString()).join('\r\n')));
-      },
-    };
-  }
-
   /** The task an agent row (or run id) stands for. */
   function agentTask(arg) {
     // From a key press in the side bar there is no argument: use the focused row.
@@ -1020,7 +1010,7 @@ async function activate(context) {
   async function signIn(profileId) {
     requireTrust();
     signInWindows ||= new SignInWindows({ context, client, model, windows: standaloneWindows, accounts, log: say, refreshAccounts,
-      refreshStatus: refreshAccountStatus, forgetModels: id => launcher.modelDiscovery.cache.delete(id) });
+      refreshStatus: refreshAccountStatus, forgetModels: id => launcher.modelDiscovery.forget(id) });
     await signInWindows.open(profileId);
   }
 
@@ -1223,9 +1213,8 @@ async function activate(context) {
   /** One account's own sign-in status, shown on its row as soon as it is read. Whether it is signed in. */
   async function refreshAccountStatus(profileId) {
     try {
-      const before = model.profileStatus.get(profileId), now = await client.request('profile.status', { id: profileId });
-      // Models read while the account was signed out (none) are read again once it is signed in.
-      if (now.logged_in === true && before && before.logged_in !== true) launcher.modelDiscovery.cache.delete(profileId);
+      const now = await client.request('profile.status', { id: profileId });
+      launcher.modelDiscovery.statusChanged(profileId, model.profileStatus.get(profileId), now);
       model.profileStatus.set(profileId, now);
       accounts.refresh();
       return now.logged_in === true;
@@ -1263,13 +1252,13 @@ async function activate(context) {
         selectRun: runId => selectRun(runId) });
     })),
     vscode.commands.registerCommand('overseer.refresh', guard(async () => { await model.refresh(true); })),
-    vscode.commands.registerCommand('overseer.filterSwarmJobs', guard(whenOn('swarm', rowButton(async () => {
+    vscode.commands.registerCommand('overseer.filterSwarmJobs', guard(whenOn('swarm', async () => {
       const choices = [['all', 'All jobs'], ['ready', 'Ready'], ['running', 'Running'],
         ['submitted', 'Awaiting review'], ['blocked', 'Blocked'], ['accepted', 'Accepted'], ['failed', 'Failed']]
         .map(([value, label]) => ({ value, label, description: agents.swarmStatusFilter === value ? '✓' : '' }));
       const picked = await vscode.window.showQuickPick(choices, { title: 'Show Swarm jobs' });
       if (picked) agents.setSwarmStatusFilter(picked.value);
-    })))),
+    }))),
     vscode.commands.registerCommand('overseer.startSwarm', guard(whenOn('swarm', async () => {
       requireTrust();
       const folders = vscode.workspace.workspaceFolders || [];
@@ -1355,7 +1344,7 @@ async function activate(context) {
       noticeCenter.say(`Swarm deadline extended until ${new Date(result.deadline_at_ms).toLocaleString()}. Account allocation is unchanged.`);
     }))),
     vscode.commands.registerCommand('overseer.selectRun', guard(runId => selectRun(runId))),
-    vscode.commands.registerCommand('overseer.followSwarmMember', guard(rowButton(arg => followAgent(runArg(arg))))),
+    vscode.commands.registerCommand('overseer.followSwarmMember', guard(arg => followAgent(runArg(arg)))),
     // The agent's head (AC-233) and the way between it and Overseer's conversation (AC-257).
     vscode.commands.registerCommand('overseer.head.toggleMode', guard(async () => head.toggleMode(await standaloneWindows?.commandAgent() || head.runId || selectedRun))),
     vscode.commands.registerCommand('overseer.head.follow', guard(async () => head.setMode(await standaloneWindows?.commandAgent() || head.runId || selectedRun, 'follow'))),
@@ -1386,7 +1375,7 @@ async function activate(context) {
       await client.request('run.follow_up', { run_id: runId, prompt: text });
       await model.refresh();
     })),
-    vscode.commands.registerCommand('overseer.interrupt', guard(rowButton(async arg => { requireTrust(); const id = await pickAgent(arg, { title: 'Stop which agent?', fits: r => ACTIVE.has(r.status), none: 'No agent is running.' }); if (id) await client.request('run.interrupt', { run_id: id }); }))),
+    vscode.commands.registerCommand('overseer.interrupt', guard(async arg => { requireTrust(); const id = await pickAgent(arg, { title: 'Stop which agent?', fits: r => ACTIVE.has(r.status), none: 'No agent is running.' }); if (id) await client.request('run.interrupt', { run_id: id }); })),
     vscode.commands.registerCommand('overseer.selectComparison', guard(arg => review.pickComparison(runArg(arg)))),
     vscode.commands.registerCommand('overseer.cleanupWorkspace', guard(async arg => {
       requireTrust();
@@ -1630,17 +1619,15 @@ async function activate(context) {
     // Collapse All folds the repositories and their agents, never what waits for the owner: Needs you
     // and To review open again at once (the Hierarchy's click-path audit). Their own
     // chevrons still fold them.
-    vscode.commands.registerCommand('overseer.collapseAgents', guard(async () => {
-      await vscode.commands.executeCommand('workbench.actions.treeView.overseer.agents.collapseAll');
-      for (const node of agents.rows().filter(n => n.section)) await Promise.resolve(agentsView.reveal(node, { expand: true, select: false, focus: false })).catch(error => say('collapse all: ' + error.message));
-    })),
+    vscode.commands.registerCommand('overseer.collapseAgents', guard(async () => agentsView.collapseAll())),
+    vscode.commands.registerCommand('overseer.focusHierarchy', guard(async () => agentsView.focusList())),
     vscode.commands.registerCommand('overseer.clearAgentSearch', guard(async () => { searchSeq++; setAgentFilter(undefined); searchView.clear(); })),
     // The way back from a search or filter that leaves nothing: the whole list.
     vscode.commands.registerCommand('overseer.showAllAgents', guard(async () => { searchSeq++; agents.filter = undefined; searchView.clear(); searchView.setFilter('all'); setStatusFilter('all'); })),
     // Delete on an archived row (the Archived group) restores it, as it did in the Gate J rail. An
-    // archived agent's row leaves the list at once; the row buttons' guard (rowButton) keeps a second
-    // click from archiving the agent that moves up under the pointer.
-    vscode.commands.registerCommand('overseer.archiveAgent', guard(rowButton(async arg => {
+    // archived agent's row leaves the list at once; the list's row-button guard (agents-list-view.js)
+    // keeps a second click from archiving the agent that moves up under the pointer.
+    vscode.commands.registerCommand('overseer.archiveAgent', guard(async arg => {
       const task = agentTask(arg); if (!task) return;
       const archiving = !task.archived_ms;
       await client.request('task.archive', { task_id: task.id, archived: archiving }); await model.refresh();
@@ -1650,10 +1637,10 @@ async function activate(context) {
       if (selectedRun && model.run(selectedRun)?.task_id === task.id) selectedRun = undefined;
       const shown = arrangement.runId && model.run(arrangement.runId);
       if (shown && shown.task_id === task.id) await queueViewChange(() => arrangement.closeAgentView());
-    }))),
-    vscode.commands.registerCommand('overseer.restoreAgent', guard(rowButton(async arg => { const task = agentTask(arg); if (task) { await client.request('task.archive', { task_id: task.id, archived: false }); await model.refresh(); } }))),
-    vscode.commands.registerCommand('overseer.pinAgent', guard(rowButton(async arg => { const id = runArg(arg); if (id) { await setPinned(id, true); } }))),
-    vscode.commands.registerCommand('overseer.unpinAgent', guard(rowButton(async arg => { const id = runArg(arg); if (id) { await setPinned(id, false); } }))),
+    })),
+    vscode.commands.registerCommand('overseer.restoreAgent', guard(async arg => { const task = agentTask(arg); if (task) { await client.request('task.archive', { task_id: task.id, archived: false }); await model.refresh(); } })),
+    vscode.commands.registerCommand('overseer.pinAgent', guard(async arg => { const id = runArg(arg); if (id) { await setPinned(id, true); } })),
+    vscode.commands.registerCommand('overseer.unpinAgent', guard(async arg => { const id = runArg(arg); if (id) { await setPinned(id, false); } })),
     vscode.commands.registerCommand('overseer.switchAgent', guard(async () => {
       const pick = await chooseAgent('Switch to agent');
       if (pick) await selectRun(pick.run.id);

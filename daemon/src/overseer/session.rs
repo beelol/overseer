@@ -3323,7 +3323,7 @@ impl Daemon {
         }
         // An open question of the agent's own takes the message as its answer (the owner's words,
         // or Overseer's message for the owner); nothing waits behind it.
-        if matches!(source, "overseer" | "owner" | "user") && detail["report"] != true && self.open_question(run_id).is_some() {
+        if can_answer_question(source, &detail) && self.open_question(run_id).is_some() {
             let told = if source == "overseer" {
                 self.answer_question_for_owner(run_id, text, detail["proposal"].as_str().unwrap_or("overseer"))?
             } else {
@@ -3363,16 +3363,16 @@ impl Daemon {
             }
         }
         if idle {
-            let turn = self.start_turn(run_id, &prompt, true, &TurnOpts { model: None, effort: None, mode: None, images: Vec::new(), ..Default::default() })?;
+            let turn = self.start_turn(run_id, &prompt, true, &TurnOpts::from_message(&detail["options"])?)?;
             self.store.lock().unwrap().conn.execute("INSERT OR REPLACE INTO turn_sources(turn_id, source, detail) VALUES(?1, ?2, ?3)", rusqlite::params![turn.id, source, detail.to_string()])?;
             return Ok("sent".into());
         }
         let store = self.store.lock().unwrap();
         let current: String = store.conn.query_row("SELECT owner_id FROM queue_owners WHERE run_id=?1", [run_id], |r| r.get(0)).unwrap_or_else(|_| run_id.to_string());
         if current != owner { drop(store); drop(_guard); return self.queue_message(&current, text, source, detail); }
-        store.conn.execute("INSERT INTO queued_messages(run_id, ts, source, text, detail) VALUES(?1, ?2, ?3, ?4, ?5)", rusqlite::params![run_id, crate::daemon::now(), source, prompt, detail.to_string()])?;
+        store.insert_queued_message(run_id, source, &prompt, &detail)?;
         drop(store);
-        self.emit(Some(&run.task_id), Some(run_id), "queued", source, "exact", json!({"text": text, "detail": detail}))?;
+        self.emit(Some(&run.task_id), Some(run_id), "queued", source, "exact", json!({"text": text, "detail": queue_event_detail(&detail)}))?;
         Ok("queued".into())
     }
 
@@ -3440,17 +3440,14 @@ impl Daemon {
             if current != owner { drop(store); drop(_guard); return self.deliver_queued(&current); }
             let state: (bool, bool) = store.conn.query_row("SELECT paused, serial FROM queue_states WHERE run_id=?1", [run_id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap_or((false, false));
             drop(store);
-            // The agent asks its own question: the first queued message is its answer, given
-            // through the harness's answer path (its turn cannot end before it is answered, so
-            // the message would otherwise never go). A pause the owner set holds what was queued
-            // before the question; a message queued since is for the question and goes.
+            // A pause protects even the owner's messages queued before the question.
             if let Some(open) = self.open_question(run_id) {
                 let since = if state.0 { open.since } else { 0 };
-                let first: Option<(i64, String, String, String)> = self.store.lock().unwrap().conn.query_row("SELECT rowid, source, text, detail FROM queued_messages WHERE run_id=?1 AND delivered_ms IS NULL AND ts>=?2 ORDER BY rowid LIMIT 1", rusqlite::params![run_id, since], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).ok();
-                if let Some(first) = first {
+                if let Some(first) = self.queued_answer(run_id, since)? {
                     drop(_guard);
                     return self.answer_from_queue(run_id, &open, first);
                 }
+                return Ok(());
             }
             if state.0 { return Ok(()); }
             let store = self.store.lock().unwrap();
@@ -3503,9 +3500,23 @@ impl Daemon {
         }
         let goal = crate::overseer::goals::queue_intent(&self.store.lock().unwrap(), pending[0].0)?;
         if goal.is_some() { pending.truncate(1); }
+        let detail: Value = serde_json::from_str(&pending[0].3)?;
+        let mut opts = TurnOpts::from_message(&detail["options"])?;
+        // Batch only adjacent messages with matching turn options. Keep attachments with their message.
+        let mut count = 1;
+        if opts.images.is_empty() {
+            for (row, _, _, raw) in pending.iter().skip(1) {
+                let next: Value = serde_json::from_str(raw)?;
+                if next["options"] != detail["options"]
+                    || crate::overseer::goals::queue_intent(&self.store.lock().unwrap(), *row)?.is_some()
+                {
+                    break;
+                }
+                count += 1;
+            }
+        }
+        pending.truncate(count);
         let text = queued_turn_prompt(&pending);
-        let detail: Value = serde_json::from_str(&pending[0].3).unwrap_or(json!({}));
-        let mut opts = if detail["options"].is_object() { TurnOpts::from_params(&detail["options"])? } else { TurnOpts::default() };
         opts.goal = goal;
         let turn = match self.start_turn(run_id, &text, true, &opts) {
             Ok(turn) => turn,
@@ -3526,11 +3537,34 @@ impl Daemon {
         Ok(())
     }
 
+    /// Leave background instructions queued and find the oldest actual reply.
+    fn queued_answer(&self, run_id: &str, since: i64) -> Result<Option<(i64, String, String, Value)>> {
+        let store = self.store.lock().unwrap();
+        let mut stmt = store.conn.prepare(
+            "SELECT rowid, source, text, detail FROM queued_messages
+             WHERE run_id=?1 AND delivered_ms IS NULL AND ts>=?2 ORDER BY rowid",
+        )?;
+        let mut rows = stmt.query(rusqlite::params![run_id, since])?;
+        while let Some(row) = rows.next()? {
+            let source: String = row.get(1)?;
+            let raw: Option<String> = row.get(3)?;
+            let detail: Value = serde_json::from_str(raw.as_deref().unwrap_or("{}"))?;
+            if can_answer_question(&source, &detail) {
+                return Ok(Some((row.get(0)?, source, row.get(2)?, detail)));
+            }
+        }
+        Ok(None)
+    }
+
     /// A queued message given as the answer to the agent's open question.
-    fn answer_from_queue(self: &Arc<Self>, run_id: &str, open: &super::questions::Open, first: (i64, String, String, String)) -> Result<()> {
+    fn answer_from_queue(
+        self: &Arc<Self>,
+        run_id: &str,
+        open: &super::questions::Open,
+        first: (i64, String, String, Value),
+    ) -> Result<()> {
         let run = self.run(run_id)?;
         let (rowid, source, text, detail) = first;
-        let detail: Value = serde_json::from_str(&detail).unwrap_or(json!({}));
         let told = if source == "overseer" {
             self.answer_question_for_owner(run_id, &text, detail["proposal"].as_str().unwrap_or("overseer"))
         } else {
@@ -4058,6 +4092,36 @@ pub(crate) fn blocked_on_permission(run: &crate::store::Run) -> Option<String> {
     }
     let tool = a["native_tool"].as_str().filter(|_| a["tool"] == "Native tool request").or(a["tool"].as_str()).filter(|t| !t.is_empty()).map(|t| format!(" to use {t}")).unwrap_or_default();
     Some(format!("{} is blocked on your permission{tool}", run.title))
+}
+
+/// The delivery queue needs the original options, including images. Subscribers only need queue metadata.
+pub(super) fn queue_event_detail(detail: &Value) -> Value {
+    let Some(fields) = detail.as_object() else {
+        return detail.clone();
+    };
+    let mut visible = serde_json::Map::new();
+    for (key, value) in fields {
+        if key != "options" {
+            visible.insert(key.clone(), value.clone());
+        }
+    }
+    Value::Object(visible)
+}
+
+/// Only plain chat messages can answer a question. Briefings, reports and other actions need their own turn.
+fn can_answer_question(source: &str, detail: &Value) -> bool {
+    if !matches!(source, "owner" | "user" | "overseer") {
+        return false;
+    }
+    let Some(fields) = detail.as_object() else { return false };
+    for key in fields.keys() {
+        match key.as_str() {
+            "options" | "steer_fallback" | "proposal" => {}
+            "by" if detail["proposal"].is_string() => {}
+            _ => return false,
+        }
+    }
+    detail["options"]["images"].as_array().is_none_or(Vec::is_empty)
 }
 
 /// A briefing can arrive after a voice message while the agent is busy. The chat

@@ -443,20 +443,20 @@ impl Daemon {
             let store = self.store.lock().unwrap();
             let current: String = store.conn.query_row("SELECT owner_id FROM queue_owners WHERE run_id=?1", [run_id], |r| r.get(0)).unwrap_or_else(|_| run_id.to_string());
             if current != owner { drop(store); drop(_guard); return self.agent_redirect(&current, text, source, detail); }
-            store.conn.execute("INSERT INTO queued_messages(run_id, ts, source, text, detail) VALUES(?1, ?2, ?3, ?4, ?5)", rusqlite::params![run_id, crate::daemon::now(), source, prompt, detail.to_string()])?;
+            store.insert_queued_message(run_id, source, &prompt, &detail)?;
             drop(store);
-            self.emit(Some(&run.task_id), Some(run_id), "queued", source, "exact", json!({"text":text,"detail":detail,"paused":true}))?;
+            self.emit(Some(&run.task_id), Some(run_id), "queued", source, "exact", json!({"text":text,"detail":super::session::queue_event_detail(&detail),"paused":true}))?;
             return Ok(json!({"run_id":run_id,"snapshot":snap.id,"delivery":"paused"}));
         }
         let waits = run.status == crate::handoff::WAITING_FOR_CONNECTION || run.status == crate::handoff::WAITING_FOR_MEMORY;
-        self.emit(Some(&run.task_id), Some(run_id), "redirect", source, "exact", json!({"text": text, "snapshot": snap.id, "stopped": active && !waits, "waiting": waits, "detail": detail}))?;
+        self.emit(Some(&run.task_id), Some(run_id), "redirect", source, "exact", json!({"text": text, "snapshot": snap.id, "stopped": active && !waits, "waiting": waits, "detail": super::session::queue_event_detail(&detail)}))?;
         if waits {
             // Nothing runs to be stopped: the direction takes the place of the message the run
             // kept and goes once, when the wait ends or to the agent Continuity moves the work to.
             let preface = self.guardrail_preface(run_id);
             let prompt = if preface.is_empty() { prompt } else { format!("{preface}\n\n{prompt}") };
-            let turn = crate::handoff::replace_waiting_turn(self, &run, &prompt)?;
-            self.store.lock().unwrap().conn.execute("INSERT OR REPLACE INTO turn_sources(turn_id, source, detail) VALUES(?1, ?2, ?3)", rusqlite::params![turn.id, source, detail.to_string()])?;
+            detail["redirect_harness"] = json!(run.harness);
+            let turn = crate::handoff::replace_waiting_turn(self, &run, &prompt, source, &detail)?;
             return Ok(json!({"run_id": run_id, "snapshot": snap.id, "delivery": "when the agent can run again", "turn": turn.id}));
         }
         if active {
@@ -464,13 +464,13 @@ impl Daemon {
             let store = self.store.lock().unwrap();
             let current: String = store.conn.query_row("SELECT owner_id FROM queue_owners WHERE run_id=?1", [run_id], |r| r.get(0)).unwrap_or_else(|_| run_id.to_string());
             if current != owner { drop(store); drop(_guard); return self.agent_redirect(&current, text, source, detail); }
-            store.conn.execute("INSERT INTO queued_messages(run_id, ts, source, text, detail) VALUES(?1, ?2, ?3, ?4, ?5)", rusqlite::params![run_id, crate::daemon::now(), source, prompt, detail.to_string()])?;
+            store.insert_queued_message(run_id, source, &prompt, &detail)?;
             drop(store);
             let waits = matches!(crate::adapters::interrupt_plan(&run.harness), crate::adapters::InterruptPlan::Signal) && run.harness == "generic";
             self.interrupt_turn(run_id)?;
             return Ok(json!({"run_id": run_id, "snapshot": snap.id, "delivery": if waits { "queued until the turn ends" } else { "stopping, then the direction" }}));
         }
-        let turn = self.start_turn(run_id, &prompt, true, &TurnOpts { model: None, effort: None, mode: None, images: Vec::new(), ..Default::default() })?;
+        let turn = self.start_turn(run_id, &prompt, true, &TurnOpts::from_message(&detail["options"])?)?;
         self.store.lock().unwrap().conn.execute("INSERT OR REPLACE INTO turn_sources(turn_id, source, detail) VALUES(?1, ?2, ?3)", rusqlite::params![turn.id, source, detail.to_string()])?;
         Ok(json!({"run_id": run_id, "snapshot": snap.id, "delivery": "sent", "turn": turn.id}))
     }

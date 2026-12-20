@@ -58,7 +58,8 @@ const { overseerRun, judgeAnswer, judgeRun } = require('./talk-live-checks');
     const sent = s.ctl('run.turns', { run_id: s.ctl('overseer.session').run_id }).pop()?.prompt || '';
     check('the agents\' state goes with the message but is not shown as text', sent.includes('<overseer-state>') && ['API tests', 'Frontend fixer', 'Build watcher'].every(t => sent.includes(t)) && !summary.includes('overseer-state'), { sent: sent.length });
     await s.openOverseerView(); await delay(1000);
-    const sideBar = await cdp.evalWorkbench(`[...document.querySelectorAll('.part.sidebar .monaco-list-row .label-name')].map(e => e.textContent.trim())`);
+    // The Hierarchy is Overseer's own list: its rows' names, from its page.
+    const sideBar = (await s.agentRows()).map(r => r.label);
     check('Overseer\'s own conversation is not listed as an agent', !sideBar.includes('Talk to Overseer') && sideBar.includes('API tests'), sideBar);
 
     // A proposal accepted.

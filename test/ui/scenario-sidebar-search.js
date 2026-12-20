@@ -35,10 +35,10 @@ const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
     // Select one agent first: the selection must survive search and clear.
     await cdp.command('Overseer: Switch Agent…'); await cdp.waitQuickTitle('Switch to agent');
     await cdp.type('Refresh sessions once'); await delay(400); await cdp.key('Enter'); await delay(2500);
-    const labels = () => cdp.evalWorkbench(`(() => { const pane = [...document.querySelectorAll('.pane')].find(p => /^(Agents|Hierarchy)/.test(p.querySelector('.pane-header')?.textContent.trim() || ''));
-      return [...pane.querySelectorAll('.monaco-list-row')].filter(r => r.offsetParent && r.getAttribute('aria-level') === '2').map(r => r.querySelector('.label-name')?.textContent.trim()); })()`);
+    // The Hierarchy is Overseer's own list: its agents (second level) and its selected row, from its page.
+    const labels = async () => (await s.agentRows()).filter(r => r.level === 2).map(r => r.label);
     // The side bar's selection; the command palette's last chosen row keeps its own `.selected`.
-    const selectedLabel = () => cdp.evalWorkbench(`[...document.querySelectorAll('.monaco-list-row.selected')].filter(r => !r.closest('.quick-input-widget')).map(r => r.querySelector('.label-name')?.textContent.trim()).filter(Boolean).pop()`);
+    const selectedLabel = async () => (await s.agentRows()).filter(r => r.selected).map(r => r.label).pop();
     const before = await labels(); const selBefore = await selectedLabel();
     // What the filtered list shows is said beside the Agents title ("“query” · N matches"; AC-264: no search section).
     const message = () => s.agentsDescription().then(t => /match|agent/.test(t) ? t : '').catch(() => '');

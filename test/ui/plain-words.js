@@ -13,7 +13,7 @@ const PATTERNS = [
   ['a tool name', /\bmcp__[A-Za-z0-9_]+/],
   ['a lowercase harness id', /(?<![\w./@~:-])(?:claude|codex|opencode)(?:-app|-serve)?(?![\w./@-])/],
   ['a confidence tag', /\btool-input\b|\((?:exact|inferred)[\w-]*\)/],
-  ['who answered and where', /\b(?:owner|overseer|agent|ctl)\s·\s(?:vscode|voice|phone|tui|ctl|settle|mcp)\b/],
+  ['who answered and where', /(?<![\w/-])(?:owner|overseer|agent|ctl)\s·\s(?:vscode|voice|phone|tui|ctl|settle|mcp)\b/],
   ['a raw error', /\bos error \d+|Connection refused|ECONNREFUSED|ENOENT|\bfatal: |\bHTTP [1-5]\d\d\b|\[rate_limit\]|API Error|panicked at|Caused by:|turn reported failure|error sending request|\bstack backtrace\b/],
 ];
 

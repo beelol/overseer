@@ -1823,7 +1823,7 @@ fn switch_in_place(d: &Arc<Daemon>, run: &Run, target: &Target, reason: &str, by
         crate::log(&format!("local: the model could not be unloaded: {e}"));
     }
     if let Some(turn) = resend {
-        let opts = TurnOpts { retry_of: Some(turn.id.clone()), ..Default::default() };
+        let opts = TurnOpts { retry_of: Some(turn.id.clone()), ..redirect_options(d, &moved, &turn)? };
         d.start_turn(&moved.id, &turn.prompt, false, &opts)?;
     }
     Ok(Some(d.run(&run.id)?))
@@ -2613,6 +2613,22 @@ fn reachable(status: &Status, provider: &str) -> bool {
             .is_none_or(|h| h.reachable != Some(false))
 }
 
+/// Offline redirects have no previous launch to inherit. Keep their settings on this harness only.
+fn redirect_options(d: &Daemon, run: &Run, turn: &Turn) -> Result<TurnOpts> {
+    use rusqlite::OptionalExtension;
+    let store = d.store.lock().unwrap();
+    let raw: Option<String> = store.conn.query_row(
+        "SELECT json_extract(detail,'$.options') FROM turn_sources
+         WHERE turn_id=?1 AND json_extract(detail,'$.redirect_harness')=?2 AND json_type(detail,'$.options')='object'",
+        rusqlite::params![turn.id, run.harness],
+        |row| row.get(0),
+    ).optional()?;
+    match raw {
+        Some(options) => TurnOpts::from_message(&serde_json::from_str(&options)?),
+        None => Ok(TurnOpts::default()),
+    }
+}
+
 fn retry(d: &Arc<Daemon>, run: &Run, wait: &Wait) -> Result<()> {
     crate::account_selection::require_run(&d.store.lock().unwrap().conn, &run.id, false)?;
     let turn: Turn = d
@@ -2627,7 +2643,7 @@ fn retry(d: &Arc<Daemon>, run: &Run, wait: &Wait) -> Result<()> {
     let opts = TurnOpts {
         retry_of: Some(turn.id.clone()),
         overseer_cause: d.overseer_retry_cause(&run.id, &turn.id),
-        ..Default::default()
+        ..redirect_options(d, run, &turn)?
     };
     // The harness's own resume continues the session when one was reported; otherwise the turn starts it.
     d.start_turn(&run.id, &turn.prompt, run.native_id.is_some(), &opts)?;
@@ -3353,7 +3369,7 @@ pub fn before_follow_up(
 /// A redirect to a run that waits (AC-197): it has no process to stop, so the direction takes the
 /// place of the message it kept. The wait goes on with the direction as its turn, which is sent
 /// once when the wait ends, or travels as the pending message when the work is handed off.
-pub fn replace_waiting_turn(d: &Daemon, run: &Run, prompt: &str) -> Result<Turn> {
+pub fn replace_waiting_turn(d: &Daemon, run: &Run, prompt: &str, source: &str, detail: &Value) -> Result<Turn> {
     let _one = PASS.lock().unwrap_or_else(|e| e.into_inner());
     let wait = wait_of(d, &run.id).ok_or_else(|| anyhow!("the agent is not waiting any more"))?;
     let store = d.store.lock().unwrap();
@@ -3368,15 +3384,22 @@ pub fn replace_waiting_turn(d: &Daemon, run: &Run, prompt: &str) -> Result<Turn>
         ended_ms: None,
         status: "waiting".into(),
     };
+    // Publish the replacement and its settings together before the scheduler can retry it.
+    let tx = store.conn.unchecked_transaction()?;
     store.insert_turn(&turn)?;
-    store.conn.execute(
+    tx.execute(
+        "INSERT INTO turn_sources(turn_id, source, detail) VALUES(?1, ?2, ?3)",
+        rusqlite::params![turn.id, source, detail.to_string()],
+    )?;
+    tx.execute(
         "UPDATE turns SET status='interrupted', ended_ms=COALESCE(ended_ms, ?2) WHERE id=?1",
         rusqlite::params![wait.turn_id, now()],
     )?;
-    store.conn.execute(
+    tx.execute(
         "UPDATE continuity_waits SET turn_id=?2 WHERE run_id=?1",
         rusqlite::params![run.id, turn.id],
     )?;
+    tx.commit()?;
     drop(store);
     d.emit(
         Some(&run.task_id),

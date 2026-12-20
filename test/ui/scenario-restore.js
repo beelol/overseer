@@ -71,7 +71,8 @@ echo done`) });
         glyph: line ? { text: line.textContent, y: Math.round(r.top - box.top), number: Number(line.textContent.replaceAll(String.fromCharCode(160), ' ').match(/^L([0-9]+):/)[1]) } : null };
     })()`);
     const sameGlyph = (before, after) => !!before && !!after && before.text === after.text && before.path === after.path && Math.abs(before.y - after.y) <= 5;
-    const rowOf = label => cdp.evalWorkbench(`(() => { const r = [...document.querySelectorAll('.monaco-list-row')].filter(r => r.offsetParent && r.querySelector('.label-name')?.textContent.trim() === ${JSON.stringify(label)}).pop(); return r ? { selected: r.classList.contains('selected'), expanded: r.getAttribute('aria-expanded') } : null; })()`);
+    // The Hierarchy is Overseer's own list (a webview view): a row's state and its menu, from its page.
+    const rowOf = async label => { const r = (await s.agentRows()).filter(r => r.label === label).pop(); return r ? { selected: r.selected, expanded: r.expanded } : null; };
     // A run panel beside the rest, as Show Output opens it (the removed worktree's inspector has that
     // button). Open to the Side opens the Agent chat window instead (scenario-open-to-side-way-back).
     const openRunPanel = async runId => { await s.hostProbe.command('overseer.showOutput', [runId]); await delay(2000); };

@@ -30,6 +30,18 @@ const {Review}=require('../../extension/src/review');Module._load=load;
    assert.equal(session.followShown.path,'c.txt','old stat completion cannot restore its stale target');
    assert.equal(posted.at(-1).line,61);assert.equal(posted.length,count);
   } finally {continueStat?.();fs.stat=stat;}
+  // Selecting the displayed file is an immediate change of who controls
+  // scrolling, even if an edit arrives before the selected file finishes loading.
+  const selected=review.showFollow('r',{path:'c.txt',source:'user',line:7});
+  const loadFile=review.showFollow.bind(review);
+  let refresh;
+  review.showFollow=(id,value)=>refresh=loadFile(id,value);
+  review.followQueues=new Map([['r',{nextAt:0,items:[{path:'c.txt',line:90,source:'agent',edits:1}]}]]);
+  review.followPump('r');
+  await Promise.all([selected, refresh]);
+  assert.equal(posted.at(-1).source,'user','a concurrent edit to this file must preserve manual reading');
+  assert.equal(posted.at(-1).line,7);
+  assert.equal(posted.at(-1).reveal,false);
   console.log('Newer Follow intent survives an in-flight old-file background refresh PASS');
  }finally{release?.();await fs.rm(root,{recursive:true,force:true});}
 })().catch(error=>{console.error(error);process.exitCode=1});

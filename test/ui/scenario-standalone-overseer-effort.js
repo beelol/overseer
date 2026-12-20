@@ -22,7 +22,10 @@ const { Session, makeRepo, latestVsix, repoRoot } = require('./harness');
   fs.mkdirSync(path.join(sys, '.claude'), { recursive: true }); fs.mkdirSync(catalogs, { recursive: true });
   // This Mac's Claude Code sign-in, with the model list its initialize reports (claude-fixture.js).
   fs.writeFileSync(path.join(sys, '.claude/fixture-account.json'), JSON.stringify({ email: 'owner@example.test', plan: 'max' }));
-  fs.writeFileSync(path.join(sys, '.claude/fixture-models.json'), JSON.stringify([{ value: 'default', displayName: 'Default (recommended)', resolvedModel: 'claude-fixture-default-1' }]));
+  fs.writeFileSync(path.join(sys, '.claude/fixture-models.json'), JSON.stringify([
+    { value: 'default', displayName: 'Default (recommended)', resolvedModel: 'claude-fixture-default-1' },
+    { value: 'haiku', displayName: 'Haiku', resolvedModel: 'claude-fixture-haiku-1' },
+  ]));
   // This Mac's Codex sign-in, and the model/list rows the pinned app server reported (its own recording).
   fs.writeFileSync(next, 'desk:pro');
   cp.execFileSync(cli, ['login'], { env: { ...process.env, OVERSEER_TEST_SYSTEM_HOME: sys, FIXTURE_LOGIN_ACCOUNT_FILE: next } });
@@ -65,6 +68,16 @@ const { Session, makeRepo, latestVsix, repoRoot } = require('./harness');
     await view.waitFor(`document.querySelector('#overseer-account-${id}')?.checkVisibility()`, 10000);
     await view.eval(`document.querySelector('#overseer-account-${id}').click()`);
   };
+  const selectModel = async (label, id, screenshot) => {
+    await view.eval(`window.OverseerUI.closeMenu(); document.getElementById('home-model').click()`);
+    const row = `[...document.querySelectorAll('.menu .menu-item')].find(b => b.querySelector('.menu-label')?.textContent.toLowerCase() === ${JSON.stringify(label.toLowerCase())})`;
+    await view.waitFor(`!!(${row})`, 15000);
+    if (screenshot) await crop(view, ['#home .home-head', '.menu'], screenshot);
+    await view.eval(`(${row}).click()`);
+    const expected = id ? label.toLowerCase() : 'default model';
+    await view.waitFor(`document.getElementById('home-model').innerText.trim().toLowerCase() === ${JSON.stringify(expected)}`, 15000);
+    check('Overseer stores the selected model ' + label, manual().model === id, manual().model);
+  };
   const openView = async () => {
     await s.cdp.command('Overseer: Open Overseer View');
     view = await s.editorView(`!!document.querySelector('#home-account')`);
@@ -98,6 +111,11 @@ const { Session, makeRepo, latestVsix, repoRoot } = require('./harness');
     await openMenu(CLAUDE);
     await crop(view, ['#home .home-head', '.menu'], 'claude-effort-menu-dark');
 
+    await selectModel('Haiku', 'haiku', 'claude-model-menu-dark');
+    check("Haiku starts with its own effort choice", (await chip())?.effort === '', await chip());
+    await openMenu(CLAUDE);
+    await pick('low');
+    check("Haiku's low effort leaves the default model's choice alone", manual().efforts?.['claude/haiku'] === 'low' && manual().efforts?.['claude/'] === 'high');
     await chooseAccount('Codex', 'system-codex');
     await view.waitFor(`document.querySelector('#home-effort')?.dataset.effort === ''`, 15000).catch(() => {});
     shown = await openMenu(CODEX);
@@ -114,6 +132,16 @@ const { Session, makeRepo, latestVsix, repoRoot } = require('./harness');
     const reloaded = await chip();
     shown = await openMenu(CODEX);
     check('after the window reloads, the choice is still there', reloaded?.text === 'ultra effort' && shown.items.find(i => i.checked)?.label === 'ultra', { reloaded, shown });
+
+    const luna = pinned.data.find(m => m.model === 'gpt-5.6-luna');
+    await selectModel(luna.model, luna.model, 'codex-model-menu-dark');
+    const levels = ['Default', ...luna.supportedReasoningEfforts.map(e => e.reasoningEffort)];
+    shown = await openMenu(levels);
+    check('the named Codex model offers only its own levels', JSON.stringify(shown.items.map(i => i.label)) === JSON.stringify(levels) && shown.items[0].checked, shown);
+    await pick('low');
+    check('the Codex model keeps its own effort', manual().efforts?.['codex/gpt-5.6-luna'] === 'low');
+    await selectModel('Default model', '');
+    check('returning to the default model restores its effort', (await chip())?.effort === 'ultra', await chip());
 
     await chooseAccount('Claude Code', 'system-claude');
     await view.waitFor(`document.querySelector('#home-effort')?.dataset.effort === 'high'`, 15000).catch(() => {});

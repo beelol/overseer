@@ -12,7 +12,7 @@ use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
 use std::sync::Arc;
 
-/// How long a running agent may go with no event before it counts as stuck (10 minutes; the
+/// How long a running agent may go with no agent activity before it counts as stuck (10 minutes; the
 /// owner, or a test, sets `overseer.silence_ms`).
 pub const DEFAULT_SILENCE_MS: i64 = 10 * 60 * 1000;
 /// The queue reason's prefix: kept until a turn of Overseer's can take it.
@@ -26,6 +26,39 @@ fn ensure(conn: &rusqlite::Connection) -> Result<()> {
     conn.execute_batch("CREATE TABLE IF NOT EXISTS overseer_trouble(run_id TEXT NOT NULL, kind TEXT NOT NULL, key TEXT NOT NULL, ts INTEGER NOT NULL, reason TEXT NOT NULL, PRIMARY KEY(run_id, kind, key));
         CREATE TABLE IF NOT EXISTS limit_retries(run_id TEXT PRIMARY KEY, at_ms INTEGER NOT NULL, ts INTEGER NOT NULL, by TEXT NOT NULL);")?;
     Ok(())
+}
+
+/// Exclude Overseer's own warnings, check-ins and queued messages from agent activity.
+fn last_activity(conn: &rusqlite::Connection, run: &str) -> Result<Option<(i64, i64)>> {
+    use rusqlite::OptionalExtension;
+    Ok(conn
+        .query_row(
+            "SELECT COALESCE(e.seq, 0), COALESCE(e.ts, r.created_ms)
+             FROM runs r LEFT JOIN events e ON e.seq=(
+                 SELECT seq FROM events WHERE run_id=r.id
+                   AND (source='harness' OR kind IN ('turn_started', 'status', 'file_activity', 'permission'))
+                 ORDER BY seq DESC LIMIT 1)
+             WHERE r.id=?1 AND r.status='running' AND r.parent_run_id IS NULL",
+            [run],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?)
+}
+
+fn already_warned(conn: &rusqlite::Connection, run: &str, seq: i64) -> Result<bool> {
+    // Older daemons used the last event of any kind, possibly after the last real activity.
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM overseer_trouble WHERE run_id=?1 AND kind='silent' AND CAST(key AS INTEGER)>=?2)",
+        rusqlite::params![run, seq],
+        |r| r.get(0),
+    )?)
+}
+
+pub(super) fn still_silent(conn: &rusqlite::Connection, run: &str) -> Result<bool> {
+    let Some((seq, _)) = last_activity(conn, run)? else {
+        return Ok(false);
+    };
+    already_warned(conn, run, seq)
 }
 
 /// What went wrong, in the owner's words: the kind (limit, signed_out, failed, silent) and one
@@ -157,7 +190,7 @@ impl Daemon {
     }
 
     /// Running agents that have said nothing for the silence limit: stuck, back to Overseer, once
-    /// per silence (a later event starts a new one).
+    /// per silence (new agent activity starts a new one).
     pub(crate) fn find_silent_agents(self: &Arc<Self>) -> Result<()> {
         use rusqlite::OptionalExtension;
         let limit = {
@@ -177,14 +210,15 @@ impl Daemon {
         let now = crate::daemon::now();
         let quiet: Vec<(String, i64, i64)> = {
             let store = self.store.lock().unwrap();
-            // The newest event by its number (the run's index), then its time by the key.
-            let mut stmt = store.conn.prepare("SELECT r.id, r.created_ms, (SELECT MAX(seq) FROM events e WHERE e.run_id=r.id) FROM runs r WHERE r.status='running' AND r.parent_run_id IS NULL")?;
-            let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, Option<i64>>(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
-            drop(stmt);
+            let mut stmt = store
+                .conn
+                .prepare("SELECT id FROM runs WHERE status='running' AND parent_run_id IS NULL")?;
             let mut out = Vec::new();
-            for (id, created, seq) in rows {
-                let ts = match seq { Some(seq) => store.conn.query_row("SELECT ts FROM events WHERE seq=?1", [seq], |r| r.get::<_, i64>(0)).optional()?.unwrap_or(created), None => created };
-                out.push((id, ts, seq.unwrap_or(0)));
+            for id in stmt.query_map([], |r| r.get::<_, String>(0))? {
+                let id = id?;
+                if let Some((seq, ts)) = last_activity(&store.conn, &id)? {
+                    out.push((id, ts, seq));
+                }
             }
             out
         };
@@ -208,6 +242,15 @@ impl Daemon {
         let fresh = {
             let store = self.store.lock().unwrap();
             ensure(&store.conn)?;
+            if kind == "silent" {
+                // The agent could have resumed between the scan and taking this lock.
+                let Some((seq, _)) = last_activity(&store.conn, &run.id)? else {
+                    return Ok(());
+                };
+                if key != seq.to_string() || already_warned(&store.conn, &run.id, seq)? {
+                    return Ok(());
+                }
+            }
             store.conn.execute("INSERT OR IGNORE INTO overseer_trouble(run_id, kind, key, ts, reason) VALUES(?1, ?2, ?3, ?4, ?5)", rusqlite::params![run.id, kind, key, crate::daemon::now(), reason])? == 1
         };
         if !fresh {

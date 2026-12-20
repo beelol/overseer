@@ -214,8 +214,10 @@ pre.code.error { color: var(--ov-failed); }
 .working-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ov-running); animation: blink 1.2s ease-in-out infinite; }
 
 /* ---- Bottom: needs-you bar, changes bar, composer ---- */
-.chat-bottom { position: relative; flex: none; padding: 0 var(--ov-chat-gutter) var(--ov-space-4); }
-.chat-bottom-inner { max-width: var(--ov-chat-column); margin: 0 auto; display: flex; flex-direction: column; gap: var(--ov-space-2); }
+/* Keep part of the conversation in view even with a long plan, queue and draft.
+   The plan yields space first. On very short tiles the other controls can still scroll. */
+.chat-bottom { position: relative; display: flex; flex-direction: column; flex: none; max-height: max(60%, 100% - 96px); padding: 0 var(--ov-chat-gutter) var(--ov-space-4); }
+.chat-bottom-inner { width: 100%; overflow-y: auto; max-width: var(--ov-chat-column); margin: 0 auto; display: flex; flex-direction: column; gap: var(--ov-space-2); }
 .needs-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ov-space-2); padding: var(--ov-space-2) var(--ov-space-2) var(--ov-space-2) var(--ov-space-3); border-radius: var(--ov-radius-card); border: 1px solid var(--ov-waiting); background: var(--ov-raised); }
 .needs-bar .codicon { color: var(--ov-waiting); }
 /* The question keeps a readable width (two lines at most); the answers wrap below it when narrow. */
@@ -244,6 +246,7 @@ pre.code.error { color: var(--ov-failed); }
 .composer-row .chips:empty { display: none; }
 .composer.inline { flex-direction: row; align-items: flex-end; gap: 8px; }
 .composer.inline textarea { flex: 1; padding: 5px 0; }
+.chat-bottom .composer.inline textarea { max-height: min(240px, 20vh); }
 .composer.inline .composer-row { flex: none; }
 .composer .send { width: 30px; height: 30px; }
 .composer .send .codicon { font-size: 16px; }
@@ -265,6 +268,8 @@ pre.code.error { color: var(--ov-failed); }
 .composer-tools { display: flex; align-items: center; gap: 0; flex: none; margin-left: -6px; }
 .composer.inline .composer-tools { align-self: flex-end; }
 .composer-tray { display: flex; flex-wrap: wrap; gap: 6px; }
+.composer-tray .agent-picker { min-width: 0; max-width: 100%; }
+.composer-tray .agent-picker[data-action="agent-model"] { max-width: min(55%, 32ch); }
 .attach-chip { padding-left: 3px; height: 30px; }
 .attach-chip img { width: 22px; height: 22px; border-radius: 4px; object-fit: cover; }
 .opt-chip .chip-label { color: var(--ov-text); }
@@ -396,7 +401,12 @@ pre.code.error { color: var(--ov-failed); }
 .limit-choice-hint { color: var(--ov-muted); font-size: var(--ov-font-sm); overflow-wrap: anywhere; }
 
 /* ---- Plan view: the agent's own plan (its checklist, and the plan it proposed) above the composer ---- */
-.plan-slot:empty, .plan-panel[hidden] { display: none; }
+.plan-slot:empty, .plan-slot:has(> .plan-panel[hidden]), .plan-panel[hidden] { display: none; }
+.plan-slot { min-height: 34px; max-height: 40vh; overflow-y: auto; overflow-wrap: anywhere; }
+.plan-slot .plan-panel { margin: 0; }
+.plan-slot .plan-fold > summary { position: sticky; top: 0; z-index: 1; background: var(--ov-raised); }
+.plan-slot .plan-fold > summary:hover { background: var(--ov-hover); }
+.plan-slot .plan-items, .plan-slot .plan-proposal-text { max-height: none; overflow: visible; }
 .plan-panel { margin: 0 0 var(--ov-space-2); border: 1px solid var(--ov-border); border-radius: var(--ov-radius-card); background: var(--ov-raised); font-size: var(--ov-font-sm); }
 .plan-fold > summary { list-style: none; display: flex; align-items: center; gap: var(--ov-space-2); min-height: 32px; padding: 0 var(--ov-space-3); cursor: pointer; color: var(--ov-text); border-radius: var(--ov-radius-card); }
 .plan-fold > summary::-webkit-details-marker, .plan-proposal > summary::-webkit-details-marker { display: none; }

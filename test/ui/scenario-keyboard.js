@@ -28,8 +28,14 @@ const AUDIT = `(() => { const bad = []; for (const e of document.querySelectorAl
     s.launch(repo, { OVERSEER_CLAUDE_PATH: path.join(repoRoot, 'fixtures/fake-harness/claude-fixture.js'), OVERSEER_CODEX_PATH: '/nonexistent/codex', OVERSEER_OPENCODE_PATH: '/nonexistent/opencode', CLAUDE_FIXTURE_MODE_FILE: modeFile, OVERSEER_HARNESS_ENV_PASSTHROUGH: 'CLAUDE_FIXTURE_MODE_FILE' });
     const cdp = await s.connect();
     const palette = async title => {
+      // Startup may leave focus on the document body, outside the keybinding service.
+      if (await cdp.evalWorkbench('document.activeElement === document.body')) await cdp.focusWorkbench();
       await cdp.key('p', { meta: true, shift: true });
-      await cdp.waitFor("document.activeElement?.matches('.quick-input-widget input')", 5000, 'keyboard command palette');
+      // When it does not open, where the keyboard was (the workbench's focused element), for the log.
+      await cdp.waitFor("document.activeElement?.matches('.quick-input-widget input')", 5000, 'keyboard command palette').catch(async error => {
+        s.note('the command palette did not open; the keyboard was on', await cdp.evalWorkbench(`({ tag: document.activeElement?.tagName, cls: String(document.activeElement?.className || '').slice(0, 120), title: document.activeElement?.getAttribute('title') || '', pane: document.activeElement?.closest?.('.pane')?.querySelector('.pane-header .title')?.textContent || '', overlay: !!document.activeElement?.closest?.('.webview-overlay, [data-parent-flow-to-element-id]'), hasFocus: document.hasFocus() })`).catch(e => e.message));
+        throw error;
+      });
       await cdp.type(title);
       await cdp.waitFor(`[...document.querySelectorAll('.quick-input-widget .monaco-list-row.focused')].some(row => (row.getAttribute('aria-label') || row.textContent).includes(${JSON.stringify(title)}))`, 5000, title);
       await cdp.key('Enter');
@@ -51,9 +57,9 @@ const AUDIT = `(() => { const bad = []; for (const e of document.querySelectorAl
     let dash = await s.editorView();
     await s.openOverseerView(); await delay(800);
     // Gate K: Needs you is the first section of the side bar's agents list.
-    const needs = () => cdp.evalWorkbench(`(() => { const rows = [...document.querySelectorAll('.part.sidebar .monaco-list-row')].filter(r => r.offsetParent); const i = rows.findIndex(r => r.querySelector('.label-name')?.textContent.trim() === 'Needs you'); if (i < 0) return [];
-      const out = []; for (const r of rows.slice(i + 1)) { if (r.getAttribute('aria-level') === '1') break; out.push({ title: r.querySelector('.label-name')?.textContent.trim(), why: r.querySelector('.label-description')?.textContent.trim() }); } return out; })()`);
-    const badge = () => cdp.evalWorkbench(`[...document.querySelectorAll('.part.sidebar .monaco-list-row')].find(r => r.querySelector('.label-name')?.textContent.trim() === 'Needs you')?.querySelector('.label-description')?.textContent.trim()`);
+    // The Hierarchy is Overseer's own list: Needs you's rows and its count, from its page.
+    const needs = async () => (await s.agentRows()).filter(r => r.group === 'Needs you' && r.level === 2).map(r => ({ title: r.label, why: r.description }));
+    const badge = async () => (await s.agentRows()).find(r => r.level === 1 && r.label === 'Needs you')?.description;
     const status = () => cdp.evalWorkbench(`[...document.querySelectorAll('.statusbar-item')].map(e => e.getAttribute('aria-label') || e.textContent).find(t => /Overseer/.test(t)) || ''`);
     // Needs you is what waits for an answer (AC-246); the failure and the finished run carry the
     // "to review" mark instead (AC-254), counted in the Agents view's header.
@@ -206,16 +212,16 @@ const AUDIT = `(() => { const bad = []; for (const e of document.querySelectorAl
     await s.screenshot('keyboard-done');
 
     // Gate K (AC-81): the shortcuts also work with keyboard focus in the side bar's Agents list.
-    await palette('Focus on Hierarchy View'); // the agents list is named Hierarchy
-    const inList = await until(() => cdp.evalWorkbench(`!!document.activeElement?.closest('.part.sidebar')`), Boolean, 10000, 100);
+    await palette('Overseer: Focus the Hierarchy');
+    const inList = await until(() => s.hierarchyFocused(), Boolean, 10000, 100);
     await cdp.key('a', { meta: true, alt: true }); await delay(700);
     const switcher = await cdp.waitQuickTitle('Switch to agent').then(() => true, () => false);
     await cdp.key('Escape'); await delay(300);
-    await palette('Focus on Hierarchy View'); // the agents list is named Hierarchy
-    await until(() => cdp.evalWorkbench(`!!document.activeElement?.closest('.part.sidebar')`), Boolean, 10000, 100);
+    await palette('Overseer: Focus the Hierarchy');
+    const backInList = await until(() => s.hierarchyFocused(), Boolean, 10000, 100);
     await cdp.key('n', { meta: true, alt: true }); await delay(900);
     const composer = await dash.waitFor(`document.body.dataset.mode === 'composer'`, 8000).then(() => true, () => false);
-    check('the shortcuts also work from the side bar (⌥⌘A opens the agent switcher, ⌥⌘N the composer)', inList && switcher && composer, { inList, switcher, composer });
+    check('the shortcuts also work from the side bar (⌥⌘A opens the agent switcher, ⌥⌘N the composer)', inList && backInList && switcher && composer, { inList, backInList, switcher, composer });
 
     const audit = await dash.eval(AUDIT);
     check('every control in the dashboard has a screen-reader label', audit.bad.length === 0 && audit.checked > 10, audit);

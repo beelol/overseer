@@ -107,13 +107,19 @@ body { overflow: hidden; background: var(--ov-bg); background-image: var(--ov-ba
 .menu-level { width: min(360px, calc(100vw - 16px)); max-width: none; }
 .menu-level .menu-item { height: auto; min-height: 44px; flex-wrap: wrap; align-content: center; }
 .menu-level .menu-hint { flex-basis: calc(100% - 24px); margin-left: 24px; white-space: normal; }
-.home-account { color: var(--ov-muted); font: inherit; font-size: var(--ov-font-xs); max-width: 48%; border: 0; background: transparent; padding: var(--ov-space-1) var(--ov-space-2); display: inline-flex; align-items: center; gap: var(--ov-space-1); min-width: 0; border-radius: var(--ov-radius-sm); }
-.home-account:hover, .home-account:focus-visible, .home-account[aria-expanded="true"] { color: var(--ov-fg); background: var(--ov-hover); }
-.home-account > .ellipsis { min-width: 0; }
-/* Overseer's reasoning effort, beside its model and account: the same quiet text button. */
-.home-effort { color: var(--ov-muted); font: inherit; font-size: var(--ov-font-xs); border: 0; background: transparent; padding: var(--ov-space-1) var(--ov-space-2); display: inline-flex; align-items: center; gap: var(--ov-space-1); min-width: 0; flex: none; border-radius: var(--ov-radius-sm); white-space: nowrap; }
-.home-effort:hover, .home-effort:focus-visible, .home-effort[aria-expanded="true"] { color: var(--ov-fg); background: var(--ov-hover); }
-.home-effort[hidden] { display: none; }
+.home-route { display: flex; align-items: center; min-width: 0; max-width: 100%; gap: var(--ov-space-1); }
+.home-route > button { color: var(--ov-muted); font: inherit; font-size: var(--ov-font-xs); border: 0; background: transparent; padding: var(--ov-space-1) var(--ov-space-2); display: inline-flex; align-items: center; gap: var(--ov-space-1); min-width: 0; white-space: nowrap; border-radius: var(--ov-radius-sm); }
+.home-route > button:is(:hover, :focus-visible, [aria-expanded="true"]) { color: var(--ov-fg); background: var(--ov-hover); }
+.home-route > button > .ellipsis { min-width: 0; }
+.home-route[hidden], .home-route > button[hidden] { display: none; }
+.home-route .home-model:not([hidden]) + .home-account { flex-shrink: 3; max-width: 48%; }
+.home-route .home-model { color: var(--ov-fg); }
+.home-route .home-effort { flex: none; }
+@media (max-width: 510px) {
+  .home-route { flex-wrap: wrap; max-width: 100%; row-gap: 0; }
+  .home-route .home-model:not([hidden]) + .home-account { order: -1; flex: 1 0 100%; max-width: 100%; }
+  .home-route .home-model, .home-route .home-effort { max-width: 100%; }
+}
 /* The groups Overseer may use (AC-321), under its composer. */
 .home-groups { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ov-space-1) var(--ov-space-3); padding: var(--ov-space-1) var(--ov-space-2); color: var(--ov-muted); font-size: var(--ov-font-xs); min-width: 0; }
 .home-groups[hidden] { display: none; }
@@ -121,7 +127,7 @@ body { overflow: hidden; background: var(--ov-bg); background-image: var(--ov-ba
 .home-group input { accent-color: var(--ov-accent); margin: 0; }
 .home-group.off { color: var(--ov-muted); cursor: default; }
 /* With no title before it, the chip's words line up with the conversation's edge; its hover fill reaches past it. */
-.home-head > .home-account:first-child { margin-left: calc(-1 * var(--ov-space-2)); }
+.home-head > .home-route:first-child { margin-left: calc(-1 * var(--ov-space-2)); }
 .home-list { display: flex; flex-direction: column; gap: var(--ov-space-2); max-height: 45vh; overflow: auto; padding: var(--ov-space-1); }
 .home-goal { margin: 0 var(--ov-space-1); }
 .home-msg { padding: var(--ov-space-2) var(--ov-space-3); border-radius: var(--ov-radius-card); background: var(--ov-raised); }

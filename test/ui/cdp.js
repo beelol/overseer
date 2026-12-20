@@ -220,10 +220,11 @@ class Cdp {
   async focusWorkbench() {
     if (this.focusWorkbenchWindow) await this.focusWorkbenchWindow();
     // Blurring a webview leaves focus on <body>, where the first key press misses VS Code's
-    // keybindings; put it on a real workbench element instead.
+    // keybindings; put it on a real workbench element instead (the Hierarchy is a webview view, so the
+    // side bar's own element is its pane header).
     await this.evalWorkbench(`(() => { const a = document.activeElement; if (a && a.tagName === 'IFRAME') a.blur();
       if (document.activeElement && document.activeElement !== document.body) return true;
-      for (const sel of ['.part.sidebar .monaco-list[tabindex]', '.part.editor .editor-group-container.active', '.part.activitybar .action-item.checked a', '.part.activitybar .action-item a']) {
+      for (const sel of ['.part.sidebar .monaco-list[tabindex]', '.part.sidebar .pane-header[tabindex]', '.part.editor .editor-group-container.active', '.part.activitybar .action-item.checked a', '.part.activitybar .action-item a', '.part.statusbar .statusbar-item a', '.part.statusbar .statusbar-item [tabindex]']) {
         const el = document.querySelector(sel); if (!el) continue; el.focus(); if (document.activeElement === el) return true; }
       return false; })()`).catch(() => {});
   }

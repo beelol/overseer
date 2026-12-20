@@ -250,8 +250,6 @@ function nativeAmount(milli, unit) {
 }
 
 function unconfirmedExitLabel(count) { return `${count} exit${count === 1 ? '' : 's'} unconfirmed`; }
-/** A row's identity in the tree: its id, else its label. */
-function rowKey(node) { const item = node?.item; return String(item?.id || (typeof item?.label === 'string' ? item.label : item?.label?.label) || ''); }
 
 /** The side bar's agents list (AC-67 to AC-71): Needs you and To review, then agents by repository. */
 class AgentsProvider {
@@ -275,11 +273,6 @@ class AgentsProvider {
     this.loads = 0;
     this.loadEmitter = new vscode.EventEmitter();
     this.onDidLoad = this.loadEmitter.event;
-    // The order of each level's rows as VS Code last drew it (see noteShape): a change means rows
-    // moved or went away under the pointer.
-    this.shapes = new Map();
-    this.movedEmitter = new vscode.EventEmitter();
-    this.onDidMoveRows = this.movedEmitter.event;
     // Redraw only when something the list shows changed: a redraw between a click's mouse-down and
     // mouse-up loses the click, and busy agents change the model many times a second.
     const changed = () => { const sig = this.signature(); this.expiryRedraw(); if (sig === this.shownSignature) return; this.shownSignature = sig; this.redraw(); this.decorationEmitter?.fire(undefined); };
@@ -544,21 +537,8 @@ class AgentsProvider {
   /** The view's own request for rows: answered, then counted and announced once VS Code has them. */
   getChildren(node) {
     const rows = this.rows(node);
-    Promise.resolve(rows).then(list => { this.noteShape(node, list); setImmediate(() => { this.loads++; this.loadEmitter.fire(node); }); }, () => {});
+    Promise.resolve(rows).then(() => setImmediate(() => { this.loads++; this.loadEmitter.fire(node); }), () => {});
     return rows;
-  }
-  /**
-   * Rows that moved or went away: a level's rows, in order, differ from what
-   * VS Code was last given for it. Its row buttons then wait for the pointer to move (extension.js
-   * rowButton), so a second click where a row used to be never acts on the row that moved there.
-   * A label or a description changing moves nothing.
-   */
-  noteShape(node, list) {
-    const key = node ? rowKey(node) : '';
-    const shape = (Array.isArray(list) ? list : []).map(rowKey).join('\n');
-    const before = this.shapes.get(key);
-    this.shapes.set(key, shape);
-    if (before !== undefined && before !== shape) this.movedEmitter.fire(node);
   }
   rows(node) {
     const m = this.model;
@@ -1258,13 +1238,15 @@ class AccountsProvider {
 
   /** An account row's plan chip and gray email: the plan and email the daemon
    *  read, else the identity's plan and short fingerprint, else "Not signed in" in the email's place. */
-  planAndEmail(p, a, st) {
+  planAndEmail(p, a, st) { return planAndEmail(p, a, st); }
+}
+
+function planAndEmail(p, a, st) {
     const shown = p.account || a.account || {};
     if (!st?.logged_in) return { plan: '', email: st?.installed === false ? '' : NOT_SIGNED_IN };
     // The identity's own plan word stands in until the daemon has named the plan, as the daemon names it ("pro_lite" is "Pro Lite").
     const words = String(st.identity?.plan || '').split(/[_\-\s]+/).filter(Boolean).map(w => w[0].toUpperCase() + w.slice(1).toLowerCase()).join(' ');
     return { plan: shown.plan || words, email: shown.email || (st.identity?.account_fingerprint || st.identity?.fingerprint || '').slice(0, 8) };
   }
-}
 
-module.exports = { Model, AgentsProvider, AccountsProvider, ACTIVE, statusIcon, ago, accountName, accountTip, accountLabel, accountShort, accountBrief, NOT_SIGNED_IN, COMPUTER_SIGN_IN };
+module.exports = { planAndEmail, Model, AgentsProvider, AccountsProvider, ACTIVE, statusIcon, ago, accountName, accountTip, accountLabel, accountShort, accountBrief, NOT_SIGNED_IN, COMPUTER_SIGN_IN };

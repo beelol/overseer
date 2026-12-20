@@ -288,6 +288,15 @@ pub struct TurnOpts {
 }
 
 impl TurnOpts {
+    /// On a follow-up, omission inherits the current setting. An explicit empty choice asks for the default.
+    pub(crate) fn from_message(p: &Value) -> Result<Self> {
+        Ok(Self {
+            clear_model: p["model"] == "",
+            clear_effort: p["effort"] == "",
+            ..Self::from_params(p)?
+        })
+    }
+
     pub fn from_params(p: &Value) -> Result<Self> {
         let text = |k: &str| p[k].as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
         let mut images = Vec::new();
@@ -2735,9 +2744,9 @@ impl Daemon {
                 generic_meta["sandbox"] = json!("read-only");
             }
         }
-        if opts.clear_effort && run.effort.is_some() {
-            self.store.lock().unwrap().conn.execute("UPDATE runs SET effort=NULL WHERE id=?1", [run_id])?;
-            run.effort = None;
+        if (opts.clear_effort || effort.is_some()) && run.effort != effort {
+            self.store.lock().unwrap().conn.execute("UPDATE runs SET effort=?2 WHERE id=?1", rusqlite::params![run_id, effort])?;
+            run.effort = effort.clone();
         }
         if opts.clear_model {
             if opts.model.is_some() { bail!("a default model cannot also name an explicit model"); }

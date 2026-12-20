@@ -3363,10 +3363,10 @@ fn dispatch_inner(d: &Arc<Daemon>, method: &str, p: &Value) -> Result<Value> {
                 let empty = queue["queued"].as_array().is_some_and(Vec::is_empty);
                 if empty && !crate::daemon::ACTIVE.contains(&run.status.as_str()) && d.hold_of(run_id).is_none() {
                     d.validate_follow_up_target(&run)?;
-                    crate::daemon::TurnOpts::from_params(p)?;
+                    crate::daemon::TurnOpts::from_message(p)?;
                     d.resume_queue(run_id)?;
                 } else {
-                    crate::daemon::TurnOpts::from_params(p)?;
+                    crate::daemon::TurnOpts::from_message(p)?;
                     return Ok(json!({"delivery":d.queue_message(run_id, s(p, "prompt")?, "owner", json!({"options":p}))?}));
                 }
             }
@@ -3390,7 +3390,7 @@ fn dispatch_inner(d: &Arc<Daemon>, method: &str, p: &Value) -> Result<Value> {
                             // The same run on its new account (one thread): the message is its next
                             // turn, the one model call, with the owner's options.
                             if successor.id == run_id {
-                                return Ok(json!(d.start_turn(run_id, s(p, "prompt")?, true, &crate::daemon::TurnOpts::from_params(p)?)?));
+                                return Ok(json!(d.start_turn(run_id, s(p, "prompt")?, true, &crate::daemon::TurnOpts::from_message(p)?)?));
                             }
                             return Ok(json!({"delivery": d.queue_message(&successor.id, s(p, "prompt")?, "owner", json!({"options":p}))?, "run_id": successor.id}));
                         }
@@ -3399,7 +3399,7 @@ fn dispatch_inner(d: &Arc<Daemon>, method: &str, p: &Value) -> Result<Value> {
                     return Err(e);
                 }
             }
-            json!(d.start_turn(run_id, s(p, "prompt")?, true, &crate::daemon::TurnOpts::from_params(p)?)?)
+            json!(d.start_turn(run_id, s(p, "prompt")?, true, &crate::daemon::TurnOpts::from_message(p)?)?)
         }
         "run.interrupt" => d.interrupt_by_owner(s(p, "run_id")?)?,
         // An agent waits on a command Overseer cannot answer (an editor, a pager): end it (AC-337).
@@ -3863,9 +3863,24 @@ fn dispatch_inner(d: &Arc<Daemon>, method: &str, p: &Value) -> Result<Value> {
         "overseer.cancel" => d.overseer_cancel(s(p, "id")?, p["by"].as_str().unwrap_or("owner"))?,
         "overseer.fresh" => d.overseer_fresh()?,
         "overseer.retry" => d.overseer_retry_after(s(p, "message_id")?, p["after_stop"] == true)?,
-        "run.queue" => json!({"delivery": d.queue_message(s(p, "run_id")?, s(p, "text")?, p["source"].as_str().unwrap_or("owner"), json!({}))?}),
-        "run.steer" => d.steer_message(s(p, "run_id")?, s(p, "text")?, p["source"].as_str().unwrap_or("owner"), p["options"].clone())?,
-        "run.redirect" => d.agent_redirect(s(p, "run_id")?, s(p, "text")?, p["source"].as_str().unwrap_or("owner"), json!({}))?,
+        "run.queue" | "run.steer" | "run.redirect" => {
+            let run_id = s(p, "run_id")?;
+            let text = s(p, "text")?;
+            let source = p["source"].as_str().unwrap_or("owner");
+            let mut detail = json!({});
+            if p["options"].as_object().is_some_and(|options| !options.is_empty()) {
+                // Reject invalid options before interrupting a turn or blocking the queue.
+                let run = d.run(&d.queue_owner(run_id))?;
+                let opts = crate::daemon::TurnOpts::from_message(&p["options"])?;
+                crate::adapters::check_turn_options(&run.harness, opts.effort.as_deref(), opts.mode.as_deref(), opts.images.len())?;
+                detail["options"] = p["options"].clone();
+            }
+            match method {
+                "run.queue" => json!({"delivery": d.queue_message(run_id, text, source, detail)?}),
+                "run.steer" => d.steer_message(run_id, text, source, detail)?,
+                _ => d.agent_redirect(run_id, text, source, detail)?,
+            }
+        }
         "agent.hold" => d.agent_hold(s(p, "run_id")?, p["reason"].as_str().unwrap_or("held by the owner"), p["by"].as_str().unwrap_or("owner"), p["now"].as_bool().unwrap_or(false), p["release_on"].clone(), p["card"].as_str())?,
         "agent.release" => d.agent_release(s(p, "run_id")?, p["by"].as_str().unwrap_or("owner"), p["why"].as_str().unwrap_or("released"))?,
         "agent.holds" => d.holds_list()?,

@@ -56,14 +56,14 @@ const { ACCOUNT_ROWS } = require('./harness');
       await cdp.host.begin('overseer.accounts.focus', []).catch(() => {});
       await cdp.host.begin('overseer.refreshAccounts', []).catch(() => {});
     };
-    // The agents list is a native tree; the Accounts section is the one accounts tree (a webview
-    // view). Both, in side bar order.
+    // Both sections are webviews. Read the task's displayed account label, including its group.
     let accountsFrame;
     const rows = async () => {
-      const agents = await cdp.evalWorkbench(`(() => {
-        const list = [...document.querySelectorAll('.part.sidebar .monaco-list-row')].filter(r => r.offsetParent);
-        return list.map(r => ({ level: Number(r.getAttribute('aria-level')), label: (r.querySelector('.label-name')?.textContent || '').trim(), description: (r.querySelector('.label-description')?.textContent || '').trim(), pane: (r.closest('.pane')?.querySelector('.pane-header')?.getAttribute('aria-label') || '') }));
-      })()`);
+      const hierarchy = await s.hierarchy();
+      const agents = await hierarchy.eval(`[...document.querySelectorAll('.alist-row')].map(r => ({
+        level: Number(r.getAttribute('aria-level')), label: r.dataset.label, pane: 'Hierarchy',
+        description: r.querySelector('.alist-account-label')?.innerText || ''
+      }))`);
       try { accountsFrame = accountsFrame || await cdp.webview(`document.body.dataset.view === 'accounts' && !!document.querySelector('#accounts .atree')`, 5000); } catch { return agents; }
       const accounts = await accountsFrame.eval(ACCOUNT_ROWS).catch(() => { accountsFrame = undefined; return []; });
       return [...agents, ...accounts.map(r => ({ ...r, pane: 'Accounts' }))];

@@ -154,6 +154,11 @@
       // Open while steps are left; folded to one line when they are all done, or when there is only
       // a proposal (its approval card shows it while it waits).
       if (!fold.dataset.owner) fold.open = items.length > 0 && !finished;
+      // Each update replaces the list. Keep keyboard focus on the same disclosure,
+      // without moving the reader or taking focus from the reply box.
+      const active = this.planEl.ownerDocument.activeElement;
+      const focused = active && this.planEl.contains(active) && active.matches('.plan-head, .plan-proposal-head');
+      const onProposal = focused && active.classList.contains('plan-proposal-head');
       const head = el('summary', 'plan-head');
       if (items.length) {
         const bar = el('span', 'plan-bar'); const fill = el('span', 'plan-fill'); fill.style.width = `${total ? Math.round(done * 100 / total) : 0}%`; bar.append(fill);
@@ -191,6 +196,7 @@
       fold.replaceChildren(...parts);
       this.planEl.replaceChildren(fold);
       this.planEl.hidden = false;
+      if (focused) ((onProposal && fold.open && fold.querySelector('.plan-proposal-head')) || head).focus({ preventScroll: true });
       this.planEl.dataset.done = String(done); this.planEl.dataset.total = String(total); this.planEl.dataset.proposal = proposal ? '1' : '';
     }
 

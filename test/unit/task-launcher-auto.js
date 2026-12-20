@@ -35,6 +35,28 @@ function fixture(reply, excludedProfiles = [], enabled = true) {
 }
 
 (async () => {
+  // An initial composer load can finish after a profile refresh has already
+  // updated the picker. The late response must keep the new label and removals.
+  {
+    const { launcher, client } = fixture();
+    const request = client.request;
+    client.request = async (method, ...args) => method === 'harness.list' ? [] : request(method, ...args);
+    launcher.repos = async () => [];
+    const [first, second] = launcher.model.accounts;
+    launcher.model.accounts = [first, second];
+    let release;
+    const pending = new Promise(resolve => { release = resolve; });
+    launcher.modelDiscovery.collect = async () => pending;
+    const loading = launcher.data();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(launcher.modelDiscovery.pending.has(second.id));
+    launcher.model.accounts = [{ ...second, name: 'Review', account: { label: 'Review', plan: 'Max' } }];
+    release([{ id: 'sample' }]);
+    const { accounts } = await loading;
+    assert.deepStrictEqual(accounts.map(a => [a.name, a.label, a.plan]), [['Review', 'Review', 'Max']]);
+    assert.deepStrictEqual(accounts[0].modelCatalog.models, [{ id: 'sample' }]);
+  }
+
   const f = { repo: '/tmp/overseer-auto-test-repo', routing: 'auto', mode: 'worktree',
     prompt: 'Inspect the browser flow', preferredHarness: 'codex-app' };
   const x = fixture({ state: 'launch_pending', run: { id: 'r-auto' },

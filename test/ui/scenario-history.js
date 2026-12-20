@@ -86,12 +86,10 @@ const { Session, makeRepo, latestVsix, delay, git, until } = require('./harness'
       await cdp.key('Enter');
     };
     const archiveShortcut = async () => {
-      await s.hostProbe.command('overseer.agents.focus');
-      await cdp.waitFor(`(() => {
-        const active = document.activeElement;
-        const row = active?.closest('.monaco-list')?.querySelector('.monaco-list-row.focused');
-        return row?.querySelector('.label-name')?.textContent.trim() === 'History task 005';
-      })()`, 10000, 'exact History row has keyboard focus');
+      await s.hostProbe.command('overseer.focusHierarchy');
+      // The Hierarchy is Overseer's own list: it has the keyboard, on that row.
+      const focused = await until(async () => (await s.hierarchyFocused()) && (await s.agentRows()).some(r => r.focused && r.label === 'History task 005'), Boolean, 10000, 100);
+      if (!focused) throw new Error('Timed out waiting for exact History row has keyboard focus');
       await cdp.key('Backspace', { meta: true });
     };
     await filterTo('History task 005');

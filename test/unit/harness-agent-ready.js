@@ -6,8 +6,9 @@ const method=vm.runInNewContext('({'+source.slice(start,end)+'}).selectAgent',{d
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
 (async()=>{
  let native,renderer,done=false,clicks=0,readyCalls=0,expectedRun;
- const fixture={openOverseerView:async()=>{},note(){},cdp:{
-  waitFor:async(expression,ms,label)=>{assert.equal(ms,30000);if(label==='agent Fixture')return{x:10,y:20};readyCalls++;assert(expression.includes('Agent: Fixture,'));assert(!expression.includes('.editor-group-container.active'),'primary focus cannot prevent observing the active Agent tab in its own inspection region');return new Promise(resolve=>native=resolve);},
+ // The Hierarchy is Overseer's own list: its row's point and its rows come from the harness's list helpers.
+ const fixture={openOverseerView:async()=>{},note(){},agentRowPoint:async(title,{ms})=>{assert.equal(title,'Fixture');assert.equal(ms,30000);return{x:10,y:20}},agentRows:async()=>[{label:'Fixture',selected:true}],cdp:{
+  waitFor:async(expression,ms,label)=>{assert.equal(ms,30000);readyCalls++;assert(expression.includes('Agent: Fixture,'));assert(!expression.includes('.editor-group-container.active'),'primary focus cannot prevent observing the active Agent tab in its own inspection region');return new Promise(resolve=>native=resolve);},
   evalWorkbench:async()=>true,click:async()=>clicks++,webview:async expression=>{readyCalls++;assert(expression.includes("rendererState === 'ready'"));if(expectedRun){assert(expression.includes('document.body.dataset.runId === '+JSON.stringify(expectedRun)),'selection must bind the exact actor, even while its Git comparison is still loading');assert(!expression.includes('comparison'),'Audit selection does not wait for unrelated Git comparison metadata');}else assert(expression.includes('comparison'));return new Promise(resolve=>renderer=resolve);},
  }};
  const pending=method.call(fixture,'Fixture').then(()=>done=true);await flush();assert.equal(clicks,1);assert.equal(readyCalls,2);assert(!done);

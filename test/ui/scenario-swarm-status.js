@@ -54,12 +54,9 @@ function benefitEstimate(ids, parallelContext = 20) {
     await primary.eval("const task=document.getElementById('task');task.value='Keep the independent Swarm draft';task.dispatchEvent(new Event('input',{bubbles:true}));");
     const tabs = async () => (await s.hostProbe.tabs()).map(t => t.label).sort(); // no tab strip in the standalone app: the host probe
     const beforeFolderTabs = await tabs();
-    const rows = await cdp.waitFor(`(() => {
-      const pane = [...document.querySelectorAll('.pane')].find(p => /^(Agents|Hierarchy)/.test(p.querySelector('.pane-header')?.textContent.trim() || ''));
-      const rows = [...(pane?.querySelectorAll('.monaco-list-row') || [])].filter(r => r.offsetParent);
-      if (!rows.some(r => r.querySelector('.label-name')?.textContent.trim() === 'Backend audit')) return null;
-      return rows.map(r => ({ label: r.querySelector('.label-name')?.textContent.trim(), description: r.querySelector('.label-description')?.textContent.trim() || '', level: Number(r.getAttribute('aria-level')) }));
-    })()`, 20000, 'Swarm category row');
+    // The Hierarchy is Overseer's own list: its rows from its page.
+    const rows = await until(() => s.agentRows(), rs => rs.some(r => r.label === 'Backend audit'), 20000, 200);
+    if (!rows.some(r => r.label === 'Backend audit')) throw new Error('Timed out waiting for Swarm category row');
     check('Agents sidebar shows the named instance as a root folder with its 100-job summary',
       !rows.some(r => r.label === 'Swarms') &&
       rows.filter(r => r.label === 'Backend audit').length === 1 &&
@@ -97,23 +94,8 @@ function benefitEstimate(ids, parallelContext = 20) {
     await s.screenshot('swarm-serial-capacity');
 
     const chooseControl = async (title, category = 'Backend audit') => {
-      const pt = await cdp.waitFor(`(() => {
-        const row = [...document.querySelectorAll('.monaco-list-row')].find(r => r.offsetParent &&
-          r.querySelector('.label-name')?.textContent.trim() === ${JSON.stringify(category)});
-        if (!row) return null;
-        const b = row.getBoundingClientRect(); return { x: b.left + 130, y: b.top + b.height / 2 };
-      })()`, 10000, 'Swarm row');
-      await cdp.click(pt.x, pt.y, { button: 'right' });
-      await delay(400);
-      s.note('Swarm context menu', await cdp.evalWorkbench(`[...document.querySelectorAll('.monaco-menu .action-item .action-label')]
-        .map(a => a.getAttribute('aria-label') || a.textContent.trim()).filter(Boolean)`));
-      const action = await cdp.waitFor(`(() => {
-        const label = [...document.querySelectorAll('.monaco-menu .action-item .action-label')]
-          .find(a => (a.getAttribute('aria-label') || a.textContent.trim()) === ${JSON.stringify(title)});
-        if (!label) return null;
-        const b = label.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 };
-      })()`, 10000, title);
-      await cdp.click(action.x, action.y);
+      s.note('Swarm context menu', await s.agentRowMenuItems(category));
+      await s.agentRowMenu(category, title);
     };
     const waitStatus = async (status, id = made.id) => {
       for (let n = 0; n < 40; n++) {
@@ -171,18 +153,17 @@ function benefitEstimate(ids, parallelContext = 20) {
     s.ctl('swarm.plan', { id: duplicate.id, generation: 1, revision: 0,
       jobs: [{ id: 'independent', title: 'Independent duplicate-name job', acceptance: 'Keep instance identity', deps: [] }] });
     await cdp.command('Overseer: Refresh');
-    const instanceRows = () => cdp.evalWorkbench(`(() => {
-      const pane=[...document.querySelectorAll('.pane')].find(p=>/^(Agents|Hierarchy)/.test(p.querySelector('.pane-header')?.textContent.trim()||''));
-      return [...(pane?.querySelectorAll('.monaco-list-row')||[])].filter(r=>r.offsetParent && r.querySelector('.label-name')?.textContent.trim()==='Backend audit').map(r=>({id:r.getAttribute('aria-label'),level:Number(r.getAttribute('aria-level')),expanded:r.getAttribute('aria-expanded')}));
-    })()`);
+    const instanceRows = async () => (await s.agentRows()).filter(r => r.label === 'Backend audit').map(r => ({ id: r.aria, level: r.level, expanded: r.expanded }));
     const sameNames = await until(instanceRows, rows => rows.length === 2, 10000);
     check('duplicate-name persisted instances retain two exact stable root IDs',
       duplicate.id !== made.id && sameNames.length === 2 && sameNames.every(r=>r.level===1) &&
       sameNames.some(r=>r.id?.includes('Swarm instance '+made.id+',')) && sameNames.some(r=>r.id?.includes('Swarm instance '+duplicate.id+',')), sameNames);
-    const point = await cdp.waitFor(`(() => {
-      const r=[...document.querySelectorAll('.monaco-list-row')].find(r=>r.offsetParent && r.getAttribute('aria-label')?.includes(${JSON.stringify('Swarm instance ')}+${JSON.stringify(duplicate.id)}+','));
-      const b=r?.querySelector('.monaco-tl-twistie')?.getBoundingClientRect();return b&&{x:b.left+b.width/2,y:b.top+b.height/2};
-    })()`,10000,'exact duplicate instance folder');
+    // The duplicate instance's own folder, by its accessible name (its instance id), then its chevron.
+    const frame = await s.hierarchy();
+    const inner = await frame.waitFor(`(() => { const r = [...document.querySelectorAll('.alist-row')].find(r => (r.getAttribute('aria-label') || '').includes(${JSON.stringify('Swarm instance ' + duplicate.id + ',')}));
+      const b = r?.querySelector('.alist-twistie')?.getBoundingClientRect(); return b && b.width ? { x: b.left + b.width / 2, y: b.top + b.height / 2 } : null; })()`, 10000);
+    const origin = await s.hierarchyOrigin();
+    const point = { x: origin.x + inner.x, y: origin.y + inner.y };
     await cdp.click(point.x,point.y);
     const duplicateRows = await until(()=>s.agentRows(), rows=>rows.some(r=>r.label==='Independent duplicate-name job'),10000);
     check('expanding the exact duplicate instance exposes only its authoritative job',

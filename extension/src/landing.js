@@ -48,8 +48,15 @@ class Landing {
    */
   hasWork(runId) {
     const run = this.root(runId);
-    const had = run && this.plans.get(run.workspace_id);
-    return !!(had && had.plan && had.plan.ok && !ACTIVE.has(run.status) && had.key === this.key(run) && (had.plan.files || []).length > 0);
+    const plan = run && this.currentPlan(run);
+    return !!(plan?.ok && plan.files?.length);
+  }
+
+  currentPlan(run) {
+    const ws = this.model.workspace(run.workspace_id);
+    if (!ws || ws.removed_ms || ACTIVE.has(run.status)) return undefined;
+    const entry = this.plans.get(ws.id);
+    return entry?.key === this.key(run) ? entry.plan : undefined;
   }
 
   /** Fetches the merge plan again (in the background unless awaited). */
@@ -59,15 +66,24 @@ class Landing {
     if (!run || !ws || ws.kind !== 'worktree' || ws.removed_ms || ACTIVE.has(run.status) || !this.client.connected) return undefined;
     const key = this.key(run);
     const had = this.plans.get(ws.id);
-    if (!force && had && (had.loading || (had.key === key && Date.now() - had.at < 20000))) return had.loading || had.plan;
-    const loading = this.client.request('workspace.merge_plan', { workspace_id: ws.id }).then(plan => {
-      const before = JSON.stringify(this.plans.get(ws.id)?.plan);
+    const same = had?.key === key;
+    if (!force && same && (had.loading || Date.now() - had.at < 20000)) return had.loading || had.plan;
+
+    // A save, Reject or new turn can supersede an in-flight read of the same worktree.
+    const entry = { key, plan: same ? had.plan : undefined };
+    const publish = plan => {
+      const current = this.plans.get(ws.id);
+      if (current !== entry) return current?.loading || current?.plan;
       this.plans.set(ws.id, { plan, key, at: Date.now() });
-      if (JSON.stringify(plan) !== before) for (const fn of this.listeners) fn(run.id);
+      if (JSON.stringify(plan) !== JSON.stringify(entry.plan)) for (const fn of this.listeners) fn(run.id);
       return plan;
-    }, error => { this.plans.set(ws.id, { plan: had?.plan, key, at: Date.now() }); this.deps.log?.('merge plan: ' + error.message); return had?.plan; });
-    this.plans.set(ws.id, { ...(had || {}), loading });
-    return loading;
+    };
+    entry.loading = this.client.request('workspace.merge_plan', { workspace_id: ws.id }).then(publish, error => {
+      this.deps.log?.('merge plan: ' + error.message);
+      return publish(undefined);
+    });
+    this.plans.set(ws.id, entry);
+    return entry.loading;
   }
 
   /**
@@ -81,7 +97,7 @@ class Landing {
     const landing = this.model.state?.landings?.[run.workspace_id] || null;
     const active = ACTIVE.has(run.status);
     this.refresh(run.id);
-    const plan = this.plans.get(run.workspace_id)?.plan;
+    const plan = this.currentPlan(run);
     const midMerge = !!plan && (plan.state === 'resolving' || plan.state === 'resolved');
     return {
       runId: run.id, worktree: ws?.kind === 'worktree', removed: !!ws?.removed_ms, active,

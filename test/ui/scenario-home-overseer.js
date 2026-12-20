@@ -46,13 +46,14 @@ const { initialSettings, runSettings } = require('./settings-qualification');
       const shown = sel => { const e = document.querySelector(sel); return !!e && e.checkVisibility(); };
       return { target: document.querySelector('#target')?.dataset.target, label: document.querySelector('#target .chip-label')?.textContent, hint: shown('#composer-hint') ? document.querySelector('#composer-hint').textContent : '',
         head: shown('#home .home-head'), title: !!document.querySelector('#home .home-title, #home .home-head .overseer-mark'), headText: document.querySelector('#home .home-head')?.innerText || '',
+        model: shown('#home-model') ? document.querySelector('#home-model').innerText.trim() : '',
         account: shown('#home-account') ? document.querySelector('#home-account').innerText.trim() : '', placeholder: document.querySelector('#task').placeholder, ariaLabel: document.querySelector('#task').getAttribute('aria-label'),
         choices: [...document.querySelectorAll('.composer-choices .chip')].filter(c => c.checkVisibility()).map(c => c.dataset.chip) };
     })()`);
     check('a fresh profile\'s home sends to Overseer, and says so in words', first.target === 'overseer' && first.label === 'Overseer' && /Overseer/.test(first.placeholder) && first.ariaLabel === 'Message to Overseer', first);
     check('home shows the conversation\'s head and a one-line hint of what to ask from the first visit', first.head && /Ask what your agents are doing/.test(first.hint), first);
     // The editor tab already says Overseer; the head names the model and account it runs on instead.
-    check('home\'s head does not repeat the tab\'s "Overseer", and leads with Overseer\'s model and account', !first.title && !/\bOverseer\b/.test(first.headText) && /^Default model · \S/.test(first.account), { title: first.title, headText: first.headText, account: first.account });
+    check('home\'s head does not repeat the tab\'s "Overseer", and leads with Overseer\'s model and account', !first.title && !/\bOverseer\b/.test(first.headText) && first.model === 'Default model' && /\S/.test(first.account), { title: first.title, headText: first.headText, model: first.model, account: first.account });
     check('with Overseer as the target there is no repository, agent, model or workspace choice to make', JSON.stringify(first.choices) === JSON.stringify(['target', 'auto', 'permission']) /* AC-328: Overseer's permission mode */, first.choices);
     for (const [theme, tag] of THEMES) { if (tag !== 'overseer') await setTheme(theme); await s.screenshot(`first-visit-${tag}`); }
     await setTheme('Overseer');

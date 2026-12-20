@@ -63,7 +63,11 @@ const { ACCOUNT_ROWS } = require('./harness');
     await until(() => s.ctl('state').runs.find(r => r.id === started.run.id), r => r && !['queued', 'starting', 'running'].includes(r.status), 60000, 300);
 
     // ---------- AC-318: the agents list labels the task with its group.
-    const rowDesc = () => cdp.evalWorkbench(`(() => { const r = [...document.querySelectorAll('.part.sidebar .monaco-list-row')].find(r => r.offsetParent && (r.querySelector('.label-name')?.textContent || '').trim() === 'Draft the Q3 report'); return r ? (r.querySelector('.label-description')?.textContent || '') : null; })()`);
+    // The Hierarchy is Overseer's own list: the row's words (its tree description, and the account it
+    // shows on its second line), from its page.
+    const rowDesc = async () => { const r = (await s.agentRows()).find(r => r.label === 'Draft the Q3 report'); if (!r) return null;
+      const shown = await (await s.hierarchy()).eval(`[...document.querySelectorAll('.alist-row')].find(r => r.dataset.label === 'Draft the Q3 report')?.querySelector('.alist-account-label')?.textContent || ''`).catch(() => '');
+      return shown || r.description; };
     const before = await until(rowDesc, d => d && /Work · /.test(d), 20000, 250).catch(() => null);
     check('the agents list labels the task "Work · …" before a switch', !!before, before);
 

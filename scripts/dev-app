@@ -20,7 +20,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const cp = require('child_process');
-const { nameFor, appPids, instanceApp, prepareExtension } = require('./dev-app-instance');
+const { nameFor, appEnv, appPids, instanceApp, prepareExtension } = require('./dev-app-instance');
 
 const SELF = __filename;
 const DEV_SCRIPT = process.env.OVERSEER_DEV_APP_DEV_SCRIPT || path.join(__dirname, 'dev');
@@ -51,17 +51,6 @@ function dev(args, opts = {}) {
   const r = cp.spawnSync(process.execPath, [DEV_SCRIPT, ...args], { stdio: opts.capture ? ['ignore', 'pipe', 'inherit'] : 'inherit', encoding: 'utf8' });
   if (r.status !== 0) die(`scripts/dev ${args[0]} failed (see above)`);
   return r.stdout;
-}
-
-/** What the app gets: the pin, and the dev tools' variables so its terminals reach the same daemon. */
-function appEnv(st) {
-  const env = {};
-  for (const [k, v] of Object.entries(process.env)) if (!k.startsWith('OVERSEER_') && k !== 'OVERSEERD') env[k] = v;
-  const daemon = path.join(st.bin, 'overseerd');
-  return Object.assign(env, {
-    OVERSEER_DEV_APP_SOCKET: st.socket, OVERSEER_DEV_APP_INSTANCE: st.instance, OVERSEER_DEV_APP_DAEMON: daemon,
-    OVERSEER_INSTANCE: st.instance, OVERSEER_HOME: st.home, OVERSEER_SOCKET: st.socket, OVERSEERD: daemon,
-  });
 }
 
 async function watch(o) {
@@ -100,12 +89,13 @@ async function main() {
   if (!st.running) die(`dev-${name} did not start (scripts/dev logs --name ${name})`);
   try { prepareExtension(repo, { noBuild: o['no-build'] }); } catch (e) { die(e.message); }
   const inst = instanceApp({ base, dir: path.join(DEV_ROOT, name), name, repo });
+  const env = appEnv({ id: st.instance, home: st.home, socket: st.socket, daemon: path.join(st.bin, 'overseerd') });
   const what = `${inst.label} on ${repo} (${st.commit}${st.dirty ? ', with uncommitted changes' : ''})`;
   const log = fs.openSync(path.join(DEV_ROOT, name, 'dev-app.log'), 'a');
   const open = appPids(inst.app);
   if (open.length) {
     // A second launch hands over to the open app (same profile), which comes forward.
-    cp.spawnSync(inst.exe, [], { stdio: 'ignore', env: appEnv(st), timeout: 30000 });
+    cp.spawnSync(inst.exe, [], { stdio: 'ignore', env, timeout: 30000 });
     const prior = readState(name);
     if (!prior || !alive(prior.watcher) || !open.includes(prior.pid)) {
       fs.writeFileSync(stateFile(name), JSON.stringify({ app: inst.app, pid: open[0], watcher: startWatcher(name, inst.app, open[0], log), instance: st.instance, repo, opened: new Date().toISOString() }, null, 2) + '\n');
@@ -114,7 +104,7 @@ async function main() {
     console.log(`${what}: already open, brought forward; dev-${name} restarted on the latest code.`);
     return;
   }
-  const child = cp.spawn(inst.exe, [], { detached: true, stdio: ['ignore', log, log], env: appEnv(st) });
+  const child = cp.spawn(inst.exe, [], { detached: true, stdio: ['ignore', log, log], env });
   child.unref();
   fs.writeFileSync(stateFile(name), JSON.stringify({ app: inst.app, pid: child.pid, watcher: startWatcher(name, inst.app, child.pid, log), instance: st.instance, repo, opened: new Date().toISOString() }, null, 2) + '\n');
   fs.closeSync(log);

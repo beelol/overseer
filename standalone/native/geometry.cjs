@@ -56,12 +56,4 @@ function workspaceMinimumWidth(zoom) {
   if (!Number.isFinite(zoom) || zoom <= 0) throw Error('A positive actual editor zoom is required.');
   return Math.ceil(WORKSPACE_MIN_WIDTH * zoom);
 }
-// The Hierarchy's row-button guard (extension/src/row-guard.js): the pointer has moved once it is
-// more than a few pixels from where it was when the rows moved, as a drag begins on macOS; a hand
-// resting on a mouse or trackpad during a double click stays within them.
-const POINTER_SLOP = 4;
-function pointerMoved(from, to, slop = POINTER_SLOP) {
-  if (!from || !to || ![from.x, from.y, to.x, to.y].every(Number.isFinite)) return true;
-  return Math.hypot(to.x - from.x, to.y - from.y) > slop;
-}
-module.exports = { valid, reachable, clamp, restore, savedDisplay, firstSize, centered, workspaceMinimumWidth, pointerMoved, POINTER_SLOP };
+module.exports = { valid, reachable, clamp, restore, savedDisplay, firstSize, centered, workspaceMinimumWidth };

@@ -338,13 +338,22 @@ class ReviewManager {
       panel.webview.onDidReceiveMessage(async message => {
         try {
           if (this.disposed || this.panels.get(session) !== panel || !message || typeof message !== 'object') return;
-          const send = value => { if (this.panels.get(session) === panel) panel.webview.postMessage(value).then(undefined, () => {}); };
+          const send = value => {
+            if (value.type === 'editAccepted' && value.saved) this.host.refreshLanding?.(session.overseer?.runId);
+            if (this.panels.get(session) === panel) panel.webview.postMessage(value).then(undefined, () => {});
+          };
           if (this.editing.receive(session, message, send)) return;
           if (message.type === 'ready') { const queued = session.pendingSurfaceFile; session.pendingSurfaceFile = undefined; if (queued && Date.now() - queued.at < 30000) setTimeout(() => this.showSurfaceFile(session.overseer?.runId, queued.path, queued).catch(() => {}), 0); this.identityReady?.add(panel); if (!this.host.sessionKey) this.onNativeIdentityReady?.(session.overseer?.runId); this.editing.recoverStored(session).then(async drafts => send({ type: 'editRecovery', drafts, handedOff: await this.editing.handoffDrafts(session, message.drafts) })).catch(() => {}); await panel.webview.postMessage({ type: 'progress', stage: session.stage || 'Finding changed files…' }); this.startActivity(session, true); await sendSnapshot(); this.host.followReady(session.overseer?.runId); await this.host.followInit?.(session.overseer?.runId); return; }
+          if (message.type === 'agentDrop') { await this.host.agentDrop?.(message.key); return; }
           if (message.type === 'ownerInput') { this.host.ownerInput?.(message.at); return; }
           if (message.type === 'reviewPresentation') { if (!this.disposed && !this.host.sessionKey && this.panels.get(session) === panel) this.presentations.put(message.state, this.presentationIdentity(session)); return; }
+          if (['agentChatAction', 'agentChatState', 'agentChatWindow', 'agentChatRelease'].includes(message.type)
+              && (!message.runId || message.runId !== session.overseer?.runId)) return;
           if (message.type === 'agentChatAction') { await chat()?.receive(message.message); return; }
-          if (message.type === 'agentChatState') { await this.host.rememberChat?.(session.overseer?.runId, message.state); return; }
+          if (message.type === 'agentChatState') {
+            if (message.state?.runId === message.runId) await this.host.rememberChat?.(message.runId, message.state);
+            return;
+          }
           if (message.type === 'agentChat') { await this.host.agentChat?.(session.overseer?.runId); return; }
           // Standalone: the Chat is in its own window, so this tab stops rendering it (and its channel).
           if (message.type === 'agentChatRelease') { chatChannel?.dispose(); chatChannel = undefined; return; }
@@ -361,15 +370,26 @@ class ReviewManager {
           if (message.type === 'showFile') { await this.host.followPick?.(session.overseer?.runId, String(message.path || '')); return; }
           if (message.type === 'fileOpen') { send({ type: 'fileShow', seq: Number(message.seq) || 0, from: String(message.from || ''), ...await surfaceFile(session.repo.rootUri, String(message.path || '')) }); return; }
           if (message.type === 'fileSave') {
-            const rel = String(message.path || ''), current = await surfaceFile(session.repo.rootUri, rel);
-            if (current.problem) { send({ type: 'fileSaved', path: rel, ok: false, error: current.problem }); return; }
-            if (typeof message.text !== 'string' || Buffer.byteLength(message.text) > 5 * 1024 * 1024) { send({ type: 'fileSaved', path: rel, ok: false, error: 'This file is too large to save here.' }); return; }
-            // The agent may have written it since: never overwrite that without the owner saying so.
-            if (!message.force && Number.isFinite(message.mtimeMs) && Math.abs(current.mtimeMs - message.mtimeMs) > 1) { send({ type: 'fileSaved', path: rel, ok: false, conflict: true, error: `${rel} changed on disk since you opened it. Save again to replace it with your version.`, mtimeMs: current.mtimeMs }); return; }
-            const real = await fsp.realpath(path.join(session.repo.rootUri.fsPath, ...rel.split('/').filter(Boolean)));
-            await fsp.writeFile(real, message.text);
-            const st = await fsp.stat(real);
-            send({ type: 'fileSaved', path: rel, ok: true, mtimeMs: st.mtimeMs });
+            const rel = String(message.path || '');
+            const reply = result => send({ type: 'fileSaved', path: rel, saveId: message.saveId, ...result });
+            const current = await surfaceFile(session.repo.rootUri, rel);
+            if (current.problem) { reply({ ok: false, error: current.problem }); return; }
+            if (typeof message.text !== 'string' || Buffer.byteLength(message.text) > 5 * 1024 * 1024) {
+              reply({ ok: false, error: 'This file is too large to save here.' }); return;
+            }
+            if (current.mtimeMs !== message.mtimeMs) {
+              reply({ ok: false, conflict: true, error: `${rel} changed on disk since you opened it. Save again to replace it with your version.`, mtimeMs: current.mtimeMs });
+              return;
+            }
+            try {
+              const real = await fsp.realpath(path.join(session.repo.rootUri.fsPath, ...rel.split('/').filter(Boolean)));
+              await fsp.writeFile(real, message.text);
+              const st = await fsp.stat(real);
+              reply({ ok: true, mtimeMs: st.mtimeMs });
+            } catch (error) {
+              reply({ ok: false, error: Plain.failure(error, 'Could not save this file.') }); return;
+            }
+            this.host.refreshLanding?.(session.overseer?.runId);
             session.invalidate(true); await sendSnapshot();
             return;
           }
@@ -384,7 +404,14 @@ class ReviewManager {
             return;
           }
           // Refresh reloads the whole Agent view: its Chat too, once it has one (its history again, as when it opened).
-          if (message.type === 'refresh') { session.invalidate(true); await sendSnapshot(); this.startActivity(session, true); await chatChannel?.receive({ type: 'ready' }); return; }
+          if (message.type === 'refresh') {
+            this.host.refreshLanding?.(session.overseer?.runId);
+            session.invalidate(true);
+            await sendSnapshot();
+            this.startActivity(session, true);
+            await chatChannel?.receive({ type: 'ready' });
+            return;
+          }
           if (message.type === 'pickComparison') { await this.host.pickComparison(session.overseer?.runId); return; }
           if (message.type === 'chooseComparison') { await this.host.chooseComparison?.(session.overseer?.runId, String(message.mode || '')); return; }
           if (message.type === 'scope') { this.host.setScope?.(session.overseer?.runId, String(message.scope)); await sendSnapshot(); return; }

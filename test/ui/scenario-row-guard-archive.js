@@ -39,21 +39,17 @@ const { Session, makeRepo, latestVsix, delay, until } = require('./harness');
     await until(site, v => v.length === 4, 30000, 250);
     // Site footer is open in the Agent view.
     await s.selectAgent('Site footer', { runId: ids['Site footer'] });
-    const pane = `[...document.querySelectorAll('.pane')].find(p => /^(Agents|Hierarchy)/.test(p.querySelector('.pane-header')?.textContent.trim() || ''))`;
-    const rowAt = (label, group) => cdp.waitFor(`(() => { const p = ${pane}; let g = ''; for (const r of p.querySelectorAll('.monaco-list-row')) { if (!r.offsetParent) continue; const n = r.querySelector('.label-name')?.textContent.trim(); if (r.getAttribute('aria-level') === '1') { g = n; continue; }
-      if (g === ${JSON.stringify(group)} && n === ${JSON.stringify(label)}) { const b = r.getBoundingClientRect(); return { x: b.left + 60, y: b.top + b.height / 2 }; } } return null; })()`, 10000, 'row ' + label);
-    // A row's button by its title, once the pointer rests on the row (the buttons show on hover).
-    const buttonOf = async (label, group, title) => {
-      const row = await rowAt(label, group);
-      await cdp.move(row.x, row.y); await delay(400);
-      return cdp.waitFor(`(() => { const e = document.elementFromPoint(${row.x}, ${row.y}); const r = e && e.closest('.monaco-list-row');
-        const a = r && [...r.querySelectorAll('.actions .action-label')].find(a => (a.getAttribute('aria-label') || a.title || '').startsWith(${JSON.stringify(title)}));
-        if (!a) return null; const b = a.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; })()`, 8000, `${title} on ${label}`);
-    };
+    // The Hierarchy is Overseer's own list (a webview view): a row's point and its buttons (shown while
+    // the pointer rests on the row) from its page.
+    const buttonOf = (label, group, title) => s.agentRowPoint(label, { group, part: 'button:' + title });
     // The row and the button under a point. The pointer stirs by 1 px and back, as a resting hand does
     // (within the guard's 4 px), so the row under it shows its buttons as it would on screen.
-    const under = async pt => { await cdp.move(pt.x - 1, pt.y); await cdp.move(pt.x, pt.y); await delay(400); return cdp.evalWorkbench(`(() => { const e = document.elementFromPoint(${pt.x}, ${pt.y}); const r = e && e.closest('.monaco-list-row'); const a = e && e.closest('.action-label');
-      return { row: r?.querySelector('.label-name')?.textContent.trim(), button: a ? (a.getAttribute('aria-label') || a.title || '') : '' }; })()`); };
+    const under = async pt => {
+      await cdp.move(pt.x - 1, pt.y); await cdp.move(pt.x, pt.y); await delay(400);
+      const at = await s.hierarchyOrigin();
+      return (await s.hierarchy()).eval(`(() => { const e = document.elementFromPoint(${pt.x} - ${at.x}, ${pt.y} - ${at.y}); const r = e && e.closest('.alist-row'); const a = e && e.closest('.alist-action');
+        return { row: r?.dataset.label, button: a ? (a.getAttribute('aria-label') || a.title || '') : '', held: Number(document.body.dataset.heldClicks || 0) }; })()`);
+    };
 
     // ---------- Archive Site footer with its row's Archive button.
     const button = await buttonOf('Site footer', 'site', 'Archive');
@@ -61,9 +57,11 @@ const { Session, makeRepo, latestVsix, delay, until } = require('./harness');
     await cdp.click(button.x, button.y);
     await until(() => archived('Site footer'), Boolean, 10000, 100);
     const gone = await until(site, v => !v.includes('Site footer'), 2000, 100);
-    const slots = await s.editorSlots();
+    // Removing the row and disposing its editor are separate host updates.
+    const closed = slots => slots?.length && !slots.flat().some(label => /Site footer/.test(label));
+    const slots = await until(() => s.editorSlots(), closed, 2000, 100);
     check('archiving hides the row at once and closes the archived agent\'s Agent view',
-      !gone.includes('Site footer') && gone.length === 3 && !slots.flat().some(label => /Site footer/.test(label)), { rows: gone, slots });
+      !gone.includes('Site footer') && gone.length === 3 && closed(slots), { rows: gone, slots });
     await s.screenshot('right-after-archiving');
 
     // ---------- A second click where the button was, the pointer not moved: the next agent moved there.
@@ -78,11 +76,15 @@ const { Session, makeRepo, latestVsix, delay, until } = require('./harness');
 
     // ---------- Moving the pointer, then clicking, archives as ever.
     await cdp.move(button.x + 40, button.y + 30); await delay(200);
-    await cdp.move(button.x, button.y); await delay(400);
-    const now = await under(button);
-    await cdp.click(button.x, button.y);
-    const acted = await until(() => !!ids[now.row] && archived(now.row), Boolean, 10000, 100);
-    check('moving the pointer, then clicking, acts as ever', !!acted && /^Archive/.test(now.button), { under: now });
+    // The new selection's summary can move the next button again. Intentionally
+    // target that same agent after the guard has blocked the stationary click.
+    const moved = await buttonOf(next.row, 'site', 'Archive');
+    await cdp.move(moved.x, moved.y); await delay(400);
+    const now = await under(moved);
+    if (now.row !== next.row || !/^Archive/.test(now.button)) throw Error('The intended Archive button moved before the click');
+    await cdp.click(moved.x, moved.y);
+    const acted = await until(() => archived(next.row), Boolean, 10000, 100);
+    check('moving the pointer, then clicking, acts as ever', !!acted, { under: now });
 
     // ---------- The Archived group, with its setting on: at the bottom, each agent with Restore.
     const settingsFile = path.join(s.profile, 'User/settings.json');

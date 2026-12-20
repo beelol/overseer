@@ -214,17 +214,16 @@ const openCodeForStandalone = s => { if (!s.standalone) return {}; try { return 
     await s.openOverseerView();
     // The parent can arrive before its children and stay collapsed. Expand the
     // delegation subtree through the sidebar before looking for the grandchild.
+    // The Hierarchy is Overseer's own list (a webview view): rows and chevrons from its page.
     for (const title of ['delegation', 'child that delegates']) {
-      const twistie = await cdp.waitFor(`(() => {
-        const row = [...document.querySelectorAll('.monaco-list-row')].filter(r => r.offsetParent && r.querySelector('.label-name')?.textContent.trim().startsWith(${JSON.stringify(title)})).pop();
-        if (!row || !row.hasAttribute('aria-expanded')) return null;
-        if (row.getAttribute('aria-expanded') === 'true') return { expanded: true };
-        const box = row.querySelector('.monaco-tl-twistie')?.getBoundingClientRect();
-        return box?.width ? { x: box.left + box.width / 2, y: box.top + box.height / 2 } : null;
-      })()`, 15000, title + ' expansion');
-      if (!twistie.expanded) await cdp.click(twistie.x, twistie.y);
+      const row = (await until(() => s.agentRows(), rows => rows.some(r => (r.label || '').startsWith(title) && r.expanded), 15000, 200)).filter(r => (r.label || '').startsWith(title)).pop();
+      if (!row?.expanded) throw new Error('Timed out waiting for ' + title + ' expansion');
+      if (row.expanded !== 'true') await s.clickAgentRow(row.label, { twisty: true, settle: 300 });
     }
-    const childRow = await cdp.waitFor(`(() => { const r = [...document.querySelectorAll('.monaco-list-row')].find(r => r.offsetParent && /grandchild hi/.test(r.textContent)); if (!r) return null; const b = r.getBoundingClientRect(); return { x: b.left + 80, y: b.top + b.height / 2, text: r.textContent, level: Number(r.getAttribute('aria-level')) }; })()`, 60000, 'grandchild row');
+    const isGrand = r => /grandchild hi/.test(`${r.label || ''} ${r.aria || ''}`);
+    const grandRow = (await until(() => s.agentRows(), rows => rows.some(isGrand), 15000, 200)).find(isGrand);
+    if (!grandRow) throw new Error('Timed out waiting for the grandchild row');
+    const childRow = { ...(await s.agentRowPoint(grandRow.label)), text: grandRow.aria || grandRow.label, level: grandRow.level };
     // Gate K side bar: repository (1) → task (2) → native child (3) → grandchild (4).
     check('three-level native tree visible in the UI', childRow.level >= 4, { text: childRow.text, level: childRow.level });
     await cdp.click(childRow.x, childRow.y);

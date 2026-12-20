@@ -5,7 +5,7 @@
 const fs = require('fs');
 const path = require('path');
 const cp = require('child_process');
-const { Session, snapshotTree, latestVsix, delay, repoRoot } = require('./harness');
+const { Session, snapshotTree, latestVsix, delay, repoRoot, until } = require('./harness');
 
 const MODEL = process.env.CODEX_MODEL || 'gpt-6-luna';
 
@@ -131,8 +131,11 @@ async function sendFollowUp(s, output, text) {
     const icon = await cdp2.waitFor(`(() => { const a = [...document.querySelectorAll('.activitybar .action-item a, .activitybar .action-label')].find(a => /^Overseer/.test(a.getAttribute('aria-label') || '')); if (!a) return null; const b = a.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; })()`, 20000, 'Overseer activity icon');
     await cdp2.click(icon.x, icon.y);
     await delay(1500);
-    const row = await cdp2.waitFor(`(() => { const r = [...document.querySelectorAll('.monaco-list-row')].find(r => /codex/.test(r.getAttribute('aria-label') || r.textContent) && /completed/.test(r.textContent)); if (!r) return null; const b = r.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2, text: r.textContent }; })()`, 20000, 'codex row');
-    check('reopened UI shows the run completed from daemon state', /completed/.test(row.text), row.text);
+    // The Hierarchy is Overseer's own list: the finished Codex agent's row, from its page.
+    const words = r => `${r.label || ''} ${r.description || ''} ${r.aria || ''}`;
+    const done = (await until(() => s.agentRows(), rows => rows.some(r => /codex/i.test(words(r)) && /completed|done/i.test(words(r))), 20000, 200)).find(r => /codex/i.test(words(r)) && /completed|done/i.test(words(r)));
+    const row = { ...(await s.agentRowPoint(done.label, { group: done.group })), text: words(done) };
+    check('reopened UI shows the run completed from daemon state', /completed|done/i.test(row.text), row.text);
     await cdp2.click(row.x, row.y);
     const output2 = await cdp2.webview('!!document.getElementById("prompt") && !!document.getElementById("log")', 30000);
     const log = await output2.waitFor(`(() => { const t = document.getElementById('log').innerText; return /done/.test(t) && /sleep 25/.test(t) ? t : null; })()`, 20000);

@@ -27,9 +27,9 @@ const { Session, makeRepo, latestVsix, delay, until } = require('./harness');
     const cdp = await s.connect();
     await cdp.waitFor(`[...document.querySelectorAll('.statusbar-item')].some(e => /Overseer (?:dev-standalone-shell12 )?\\d+ active/.test(e.textContent))`, 60000, 'status bar');
     const pane = `[...document.querySelectorAll('.pane')].find(p => /^(Agents|Hierarchy)/.test(p.querySelector('.pane-header')?.textContent.trim() || ''))`;
-    // What the empty list says, and its buttons.
-    const welcome = () => cdp.evalWorkbench(`(() => { const p = ${pane}; const w = p && [...p.querySelectorAll('.welcome-view-content')].find(e => e.offsetParent);
-      return w ? { text: [...w.querySelectorAll('p')].map(e => e.textContent.trim()).join(' '), buttons: [...w.querySelectorAll('a.monaco-button, .monaco-button')].map(b => b.textContent.trim()).filter(Boolean) } : null; })()`);
+    // What the empty list says, and its buttons: the Hierarchy's own page (Overseer's list) draws them.
+    const welcome = async () => { const frame = await s.hierarchy(5000).catch(() => null); return frame ? frame.eval(`(() => { const w = document.querySelector('.alist-empty');
+      return w ? { text: [...w.querySelectorAll('p')].map(e => e.textContent.trim()).join(' '), buttons: [...w.querySelectorAll('button')].map(b => b.textContent.trim()).filter(Boolean) } : null; })()`).catch(() => null) : null; };
     const says = (w, text, button) => !!w && w.text === text && w.buttons.length === 1 && w.buttons[0] === button;
 
     // ---------- 1. No agents at all, no search, no filter: "No agents yet." and New Agent, as before.
@@ -45,9 +45,10 @@ const { Session, makeRepo, latestVsix, delay, until } = require('./harness');
     const agents = () => s.agentRows().then(v => v.filter(r => r.level >= 2 && /^Site /.test(r.label || '')));
     await until(agents, v => v.length >= 3, 30000, 250);
     const press = async label => {
-      const p = await cdp.waitFor(`(() => { const p = ${pane}; const b = p && [...p.querySelectorAll('.welcome-view-content .monaco-button')].find(b => b.offsetParent && b.textContent.trim() === ${JSON.stringify(label)});
-        if (!b) return null; const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`, 10000, 'button ' + label);
-      await cdp.click(p.x, p.y);
+      const inner = await (await s.hierarchy()).waitFor(`(() => { const b = [...document.querySelectorAll('.alist-empty button')].find(b => b.textContent.trim() === ${JSON.stringify(label)});
+        if (!b) return null; const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`, 10000);
+      const at = await s.hierarchyOrigin();
+      await cdp.click(at.x + inner.x, at.y + inner.y);
     };
     const header = async title => {
       const p = await cdp.waitFor(`(() => { const p = ${pane}; const a = p && [...p.querySelectorAll('.pane-header .actions .action-label')].find(a => (a.getAttribute('aria-label') || '').startsWith(${JSON.stringify(title)}));

@@ -153,12 +153,12 @@ fn queue_view(f: &mut Frame, app: &App, area: Rect) {
     let mut lines = vec![Line::from(Span::styled("s Send queued   c Clear   d Remove   j/k select   Esc close", Style::new().fg(accent()))), Line::raw("")];
     if messages.is_empty() { lines.push(Line::raw("No queued messages")); }
     let visible = (inner.height as usize).saturating_sub(2).max(1);
-    let cursor = app.queue_cursor.min(messages.len().saturating_sub(1));
-    let start = cursor.saturating_sub(visible.saturating_sub(1));
+    let cursor = app.selected_queue_index(&messages);
+    let start = cursor.unwrap_or(0).saturating_sub(visible.saturating_sub(1));
     for (i,m) in messages.iter().enumerate().skip(start).take(visible) {
         let text = m["text"].as_str().unwrap_or("").trim_start_matches("From Overseer: ");
-        let row = format!("{} {}. {}{}", if i == cursor { "›" } else { " " }, i+1, if paused { "Paused " } else { "" }, text);
-        lines.push(Line::from(Span::styled(fit(&row, inner.width as usize), if i == cursor { Style::new().fg(accent()).add_modifier(Modifier::BOLD) } else { Style::new().fg(MUTED) })));
+        let row = format!("{} {}. {}{}", if Some(i) == cursor { "›" } else { " " }, i+1, if paused { "Paused " } else { "" }, text);
+        lines.push(Line::from(Span::styled(fit(&row, inner.width as usize), if Some(i) == cursor { Style::new().fg(accent()).add_modifier(Modifier::BOLD) } else { Style::new().fg(MUTED) })));
     }
     f.render_widget(Paragraph::new(lines), inner);
 }
@@ -772,6 +772,8 @@ fn tile(f: &mut Frame, app: &mut App, run: &Run, slot: usize, area: Rect, zoomed
         let mut spans = vec![Span::styled(" ◆ ", Style::new().fg(waiting())), Span::styled(fit(&what, room.max(8)), Style::new().fg(waiting()).add_modifier(Modifier::BOLD))];
         spans.extend(answers);
         Some(Line::from(spans))
+    } else if app.saved_draft_count(&run.id) > 0 && !matches!(app.mode, Mode::Compose) {
+        Some(Line::from(Span::styled(" ✎ i edit drafts ", Style::new().fg(accent()))))
     } else if app.drafts.get(&run.id).is_some_and(|d| !d.trim().is_empty()) && !matches!(app.mode, Mode::Compose) {
         Some(Line::from(Span::styled(" ✎ draft ", Style::new().fg(accent()))))
     } else if let Some(landed) = app.state.landing_text(&run.workspace_id).filter(|_| !run.active()) {
@@ -1029,6 +1031,11 @@ fn composer(f: &mut Frame, app: &App, area: Rect) {
     let lead = if run.permission_request().is_some() { " deny with a note → " } else { " message → " };
     let title = Line::from(vec![Span::styled(lead, Style::new().fg(MUTED)), Span::styled(short(&run.title, 50), Style::new().fg(accent()).add_modifier(Modifier::BOLD)), Span::raw(" ")]);
     let mut block = Block::bordered().border_type(BorderType::Rounded).border_style(Style::new().fg(accent())).title(title);
+    let saved = app.saved_draft_count(&run.id);
+    if saved > 0 {
+        let hint = format!(" ctrl+r switch draft · {saved} saved ");
+        block = block.title_bottom(Line::from(Span::styled(hint, Style::new().fg(accent()))));
+    }
     if let Some(why) = &blocker {
         block = block.title_bottom(Line::from(Span::styled(format!(" can't send now: {why} "), Style::new().fg(waiting()))));
     }

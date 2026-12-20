@@ -3,7 +3,7 @@
 // the source checkout. No provider account or model turn is used.
 const fs = require('fs');
 const path = require('path');
-const { Session, makeRepo, snapshotTree, latestVsix, git, delay } = require('./harness');
+const { Session, makeRepo, snapshotTree, latestVsix, git, delay, until } = require('./harness');
 
 function benefitEstimate(ids) {
   const phase = elapsed_ms => ({ elapsed_ms, usage_milli: { points: 1 } });
@@ -56,10 +56,16 @@ function benefitEstimate(ids) {
     for (let i = 0; i < 50 && !(files = await inFiles(`(() => { const t = document.querySelector('.editor-instance .monaco-editor textarea'); t?.focus(); return document.activeElement === t; })()`)).value; i++) await delay(200);
     if (!files.value) throw Error('The owner file has no focused editor in the File window');
     // Typed through the editor's own commands: a hidden window gets no keyboard input.
-    await s.hostProbe.command('cursorBottom');
+    // Type on the first visible line. The hidden File window can restore
+    // its scroll position after opening a long document.
+    const ready = await until(() => inFiles(`[...document.querySelectorAll('.editor-instance .view-lines .view-line')].some(v => v.textContent.startsWith('L1:'))`),
+      page => page.session === files.session && page.value, 10000, 150);
+    if (!ready.value) throw Error('The fixture document did not appear in the focused File window');
     await s.hostProbe.command('type', [{ text: ' OWNER UNSAVED SWARM DRAFT' }]); await delay(400);
     const shownDraft = async () => (await inFiles(`/OWNER.*UNSAVED.*SWARM.*DRAFT/.test([...document.querySelectorAll('.editor-instance .view-lines .view-line')].map(v => v.textContent).join(' '))`)).value === true;
-    const editorBefore = { dirty: !!(await ownerFile())?.dirty, text: await shownDraft() };
+    // A dirty document can precede the painted line in the auxiliary window.
+    const editorBefore = await until(async () => ({ dirty: !!(await ownerFile())?.dirty, text: await shownDraft() }),
+      state => state.dirty && state.text, 10000, 150);
     check('the owner has an unsaved editor buffer before Swarm starts',
       editorBefore.dirty && editorBefore.text, editorBefore);
 
@@ -126,15 +132,11 @@ function benefitEstimate(ids) {
     await s.openOverseerView();
     // The row first renders from the state read before both workers started; wait for the rollup
     // to show them (it never does if the sidebar loses a running writer), then report what it shows.
-    const rowExpr = `(() => {
-      const row = [...document.querySelectorAll('.monaco-list-row')].find(r => r.offsetParent &&
-        r.querySelector('.label-name')?.textContent.trim() === 'Isolated writers');
-      if (!row) return null;
-      return { label: row.querySelector('.label-name')?.textContent.trim(),
-        description: row.querySelector('.label-description')?.textContent.trim() || '' };
-    })()`;
-    await cdp.waitFor(`/2 working/.test(${rowExpr}?.description || '')`, 10000, 'isolated writers row with both working').catch(() => {});
-    const swarmRow = await cdp.waitFor(rowExpr, 10000, 'isolated writers row');
+    // The Hierarchy is Overseer's own list (a webview view): the row from its page.
+    const rowOf = async () => { const r = (await s.agentRows()).find(r => r.label === 'Isolated writers'); return r ? { label: r.label, description: r.description } : null; };
+    await until(rowOf, r => /2 working/.test(r?.description || ''), 10000, 200);
+    const swarmRow = await until(rowOf, Boolean, 10000, 200);
+    if (!swarmRow) throw new Error('Timed out waiting for isolated writers row');
     check('the Agents sidebar shows both isolated writers while the owner draft remains open',
       /2 working/.test(swarmRow.description), swarmRow);
     await s.screenshot('two-isolated-writers-owner-draft');

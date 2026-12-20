@@ -405,28 +405,9 @@ function overseerChrome(win) {
   };
   wc?.on?.('dom-ready', apply);
 }
-// The Hierarchy's row-button guard (extension/src/row-guard.js): where the
-// pointer last was in each window, and per workspace the place it was when the Hierarchy's rows moved.
-// A row button's click does nothing until the pointer has moved from there. Positions only, of the
-// pointer over Overseer's own windows; nothing is recorded or kept.
-const pointers = new Map(), rowHolds = new Map();
-function watchPointer(win) {
-  const id = win.id;
-  win.webContents?.on?.('input-event', (_event, input) => {
-    const type = input?.type;
-    if (type === 'mouseLeave') { pointers.delete(id); for (const [owner, hold] of rowHolds) if (hold.id === id) rowHolds.delete(owner); return; }
-    if (type !== 'mouseMove' && type !== 'mouseDown' && type !== 'mouseUp') return;
-    if (!Number.isFinite(input.x) || !Number.isFinite(input.y)) return;
-    const at = { x: input.x, y: input.y };
-    pointers.set(id, at);
-    for (const [owner, hold] of rowHolds) if (hold.id === id && geometry.pointerMoved(hold, at)) rowHolds.delete(owner);
-  });
-  win.on('closed', () => { pointers.delete(id); for (const [owner, hold] of rowHolds) if (hold.id === id) rowHolds.delete(owner); });
-}
 app.on('browser-window-created', (_, win) => {
   trace('window created');
   try { overseerChrome(win); } catch {}
-  try { watchPointer(win); } catch {}
   // Creation order is not workspace authority. Only an actual matching surface and its
   // real workbench/opener establish ownership; a concurrent new main must never consume intent.
   win.webContents?.on?.('did-start-navigation', (details, _url, inPlace, mainFrame) => {
@@ -537,14 +518,6 @@ async function dispatch(m) {
       // next pop-out goes back to the same monitor. One Agent's own window is forgotten with it.
       if (/^agent:/.test(m.role)) { delete saved[key]; persist(); } return true;
     }
-    // The Hierarchy's rows moved: its row buttons wait until the pointer moves from where it is now in
-    // the workspace's main window. A pointer outside that window is over no row.
-    case 'rowsMoved': {
-      const win = knownWorkspaceMain(owner), at = win && pointers.get(win.id);
-      if (at) rowHolds.set(owner, { id: win.id, x: at.x, y: at.y }); else rowHolds.delete(owner);
-      return !!at;
-    }
-    case 'rowsHeld': return rowHolds.has(owner);
     case 'displays': return screen.getAllDisplays().map(d => ({ id: String(d.id), workArea: d.workArea, scaleFactor: d.scaleFactor, primary: d.id === primary().id }));
     default: throw new Error('Unsupported native window operation.');
   }

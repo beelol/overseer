@@ -969,17 +969,7 @@ pub(crate) fn command_result(
 }
 fn enqueue(store: &Store, goal: &mut Goal, role: &str, text: &str) -> Result<()> {
     let tx = store.conn.unchecked_transaction()?;
-    store.conn.execute(
-        "INSERT INTO queued_messages(run_id,ts,source,text,detail)
-        VALUES(?1,?2,'overseer',?3,?4)",
-        params![
-            goal.run_id,
-            now(),
-            text,
-            json!({"by":"Overseer goal"}).to_string()
-        ],
-    )?;
-    let row = store.conn.last_insert_rowid();
+    let row = store.insert_queued_message(&goal.run_id, "overseer", text, &json!({"by":"Overseer goal"}))?;
     store.conn.execute(
         "INSERT INTO agent_goal_queue(queue_row,run_id,revision,role) VALUES(?1,?2,?3,?4)",
         params![row, goal.run_id, goal.revision, role],
@@ -2675,20 +2665,13 @@ impl Daemon {
                 "The exact owner-provided dependency is available; continuing its frozen part."
                     .into();
             let tx = store.conn.unchecked_transaction()?;
-            store.conn.execute(
-                "INSERT INTO queued_messages(run_id,ts,source,text,detail)
-                VALUES(?1,?2,'owner',?3,?4)",
-                params![
-                    run_id,
-                    now(),
-                    format!(
-                        "Continue only the resumed goal part {}: {}",
-                        id, goal.parts[index].condition
-                    ),
-                    json!({"by":"owner","goal_dependency_resume":true}).to_string()
-                ],
+            let prompt = format!("Continue only the resumed goal part {}: {}", id, goal.parts[index].condition);
+            let row = store.insert_queued_message(
+                run_id,
+                "owner",
+                &prompt,
+                &json!({"by":"owner","goal_dependency_resume":true}),
             )?;
-            let row = store.conn.last_insert_rowid();
             store.conn.execute("INSERT INTO agent_goal_queue(queue_row,run_id,revision,role) VALUES(?1,?2,?3,'work')",
                 params![row,run_id,revision])?;
             goal.phase = "queued".into();

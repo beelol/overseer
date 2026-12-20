@@ -655,7 +655,7 @@ class Session {
   /** Selects an agent by clicking its row in the side bar's agents list (Gate K). */
   async selectAgent(title, { settle = 1500, runId } = {}) {
     await this.openOverseerView();
-    const rowPoint = () => this.cdp.waitFor(`(() => { const r = [...document.querySelectorAll('.monaco-list-row')].filter(r => r.offsetParent && r.querySelector('.label-name')?.textContent.trim() === ${JSON.stringify(title)}).pop(); if (!r) return null; const b = r.getBoundingClientRect(); return { x: b.left + 80, y: b.top + b.height / 2 }; })()`, 30000, 'agent ' + title);
+    const rowPoint = () => this.agentRowPoint(title, { ms: 30000 });
     const pt = await rowPoint();
     const agentTab = `[...document.querySelectorAll('.tab.active')].some(t => (t.getAttribute('aria-label') || '').startsWith(${JSON.stringify('Agent: ' + title + ',')}))`;
     const tabBefore = await this.cdp.evalWorkbench(agentTab); // already the visible tab of its group
@@ -664,7 +664,7 @@ class Session {
     // The row's selected class can lag the click's command. This title's Agent becoming the visible
     // tab of its group (it was not before the click) means the click landed; a second click would queue a second
     // selection (which reopens Audit after the caller has moved on). An Agent already visible proves nothing.
-    const selected = () => this.cdp.evalWorkbench(`[...document.querySelectorAll('.monaco-list-row.selected')].some(r => r.offsetParent && r.querySelector('.label-name')?.textContent.trim() === ${JSON.stringify(title)})${tabBefore ? '' : ' || ' + agentTab}`);
+    const selected = async () => (await this.agentRows()).some(r => r.selected && r.label === title) || (!tabBefore && await this.cdp.evalWorkbench(agentTab));
     for (let i = 0; i < 10 && !(await selected()); i++) await delay(100);
     // The tree may have re-rendered since the first measurement (a row folded or appeared above
     // this one): measure the row again, or the second click lands on whichever agent moved there.
@@ -747,22 +747,86 @@ class Session {
   }
 
   /** Visible rows of the side bar's Agents view, in order: label, description, level, expanded, selected, focused. */
-  agentRows() {
-    return this.cdp.evalWorkbench(`(() => {
+  // The Hierarchy is Overseer's own list (a webview view, extension/src/agents-list.js): its page.
+  hierarchy(ms = 30000) {
+    return this.cdp.webview(`document.body.dataset.view === 'hierarchy' && !!document.querySelector('#agents .alist')`, ms);
+  }
+  /** Where the Hierarchy's page starts in the window: the webview over the Hierarchy pane's body. */
+  async hierarchyOrigin() {
+    const at = await this.cdp.evalWorkbench(`(() => { const pane = [...document.querySelectorAll('.pane')].find(p => /^(Agents|Hierarchy)/.test(p.querySelector('.pane-header')?.textContent.trim() || ''));
+      const body = pane?.querySelector('.pane-body')?.getBoundingClientRect(); if (!body) return null;
+      const frame = [...document.querySelectorAll('iframe.webview')].map(f => f.getBoundingClientRect()).find(r => r.width > 0 && r.height > 0 && r.left + r.width / 2 >= body.left && r.left + r.width / 2 <= body.right && r.top + r.height / 2 >= body.top && r.top + r.height / 2 <= body.bottom);
+      const r = frame || body; return { x: r.left, y: r.top }; })()`);
+    if (!at) throw new Error('The Hierarchy is not open');
+    return at;
+  }
+  /** Whether the Hierarchy has the keyboard: the window's focus is its webview and its page has a row focused. */
+  async hierarchyFocused() {
+    const own = await this.cdp.evalWorkbench(`(() => { const a = document.activeElement; if (!a || a.tagName !== 'IFRAME') return false;
       const pane = [...document.querySelectorAll('.pane')].find(p => /^(Agents|Hierarchy)/.test(p.querySelector('.pane-header')?.textContent.trim() || ''));
-      if (!pane) return [];
-      // group: the top-level row a row is under (a repository, Needs you or To review, AC-254).
-      let group = '';
-      return [...pane.querySelectorAll('.monaco-list-row')].filter(r => r.offsetParent).map(r => ({ label: r.querySelector('.label-name')?.textContent.trim(), description: r.querySelector('.label-description')?.textContent.trim() || '',
-        level: Number(r.getAttribute('aria-level')), expanded: r.getAttribute('aria-expanded'), selected: r.classList.contains('selected'), focused: r.classList.contains('focused'), aria: r.getAttribute('aria-label'),
-        group: r.getAttribute('aria-level') === '1' ? (group = r.querySelector('.label-name')?.textContent.trim(), '') : group }));
-    })()`);
+      const body = pane?.querySelector('.pane-body')?.getBoundingClientRect(), r = a.getBoundingClientRect(); if (!body) return false;
+      return r.left + r.width / 2 >= body.left && r.left + r.width / 2 <= body.right && r.top + r.height / 2 >= body.top && r.top + r.height / 2 <= body.bottom; })()`).catch(() => false);
+    if (!own) return false;
+    // The row the keys act on: the focused row, or, when the page's body has the keyboard (a redraw
+    // replaced the focused row), the row kept as its place (extension/media/agents-list.js).
+    return (await this.hierarchy(5000)).eval(`(() => { const a = document.activeElement; if (a?.closest?.('.alist-row')) return true;
+      return (!a || a === document.body || a === document.documentElement || a.id === 'agents') && !!document.querySelector('.alist-row[tabindex="0"]'); })()`).catch(() => false);
+  }
+  /** The Hierarchy's rows as they are drawn: label, description, level, folded or not, selected, its group (the top row above it). */
+  async agentRows() {
+    const frame = await this.hierarchy(15000).catch(() => null);
+    if (!frame) return [];
+    return frame.eval(`[...document.querySelectorAll('.alist-row')].map(r => ({ label: r.dataset.label, description: r.dataset.desc || '', level: Number(r.getAttribute('aria-level')),
+      expanded: r.getAttribute('aria-expanded'), selected: r.classList.contains('selected'), focused: document.activeElement === r || ([document.body, document.documentElement, document.getElementById('agents'), null].includes(document.activeElement) && r.tabIndex === 0), aria: r.getAttribute('aria-label'), group: r.dataset.group || '', kind: r.dataset.kind }))`).catch(() => []);
+  }
+  /**
+   * A point on a Hierarchy row, in the window: `part` 'row' (its title), 'twistie', or a button's
+   * title ('button:Archive'), which shows once the pointer rests on the row. `group` narrows to the
+   * rows under a top row ('' for top rows); without it, the last row with that label.
+   */
+  async agentRowPoint(label, { group, part = 'row', ms = 20000 } = {}) {
+    const frame = await this.hierarchy(ms);
+    const button = part.startsWith('button:') ? part.slice(7) : '';
+    const find = `(() => { const rows = [...document.querySelectorAll('.alist-row')].filter(r => r.dataset.label === ${JSON.stringify(label)} && (${JSON.stringify(group ?? null)} === null || r.dataset.group === ${JSON.stringify(group ?? '')}));
+      const r = rows.pop(); if (!r) return null; r.scrollIntoView({ block: 'nearest' });
+      const t = ${JSON.stringify(part)} === 'twistie' ? r.querySelector('.alist-twistie') : ${JSON.stringify(button)} ? [...r.querySelectorAll('.alist-action')].find(b => (b.getAttribute('aria-label') || b.title || '').startsWith(${JSON.stringify(button)})) : r.querySelector('.alist-label') || r;
+      if (!t) return null; const b = t.getBoundingClientRect(); if (!b.width) return null;
+      return { x: ${JSON.stringify(part)} === 'row' ? Math.min(b.left + 40, b.right - 2) : b.left + b.width / 2, y: b.top + b.height / 2 }; })()`;
+    let inner;
+    if (button) {
+      // A row's buttons show while the pointer rests on it.
+      const row = await this.agentRowPoint(label, { group, part: 'row', ms });
+      await this.cdp.move(row.x, row.y); await delay(300);
+    }
+    inner = await frame.waitFor(find, ms).catch(() => null);
+    if (!inner) throw new Error(`Hierarchy row ${label}${button ? ' button ' + button : part === 'twistie' ? ' chevron' : ''} not found`);
+    const at = await this.hierarchyOrigin();
+    return { x: at.x + inner.x, y: at.y + inner.y };
+  }
+  /** Chooses `item` from a Hierarchy row's menu (its right-click menu, drawn in the list's page). */
+  async agentRowMenu(label, item, { group } = {}) {
+    const frame = await this.hierarchy();
+    const pt = await this.agentRowPoint(label, { group });
+    await this.cdp.click(pt.x, pt.y, { button: 'right' });
+    const inner = await frame.waitFor(`(() => { const b = [...document.querySelectorAll('.menu .menu-item')].find(b => b.offsetParent && (b.querySelector('.menu-label')?.textContent.trim() || '').startsWith(${JSON.stringify(item)}));
+      if (!b) return null; const r = b.getBoundingClientRect(); return { x: r.left + Math.min(r.width / 2, 40), y: r.top + r.height / 2 }; })()`, 10000).catch(() => null);
+    if (!inner) throw new Error(`Hierarchy row ${label}: no ${item} in its menu`);
+    const at = await this.hierarchyOrigin();
+    await this.cdp.click(at.x + inner.x, at.y + inner.y);
+  }
+  /** What a Hierarchy row's right-click menu offers. */
+  async agentRowMenuItems(label, { group } = {}) {
+    const frame = await this.hierarchy();
+    const pt = await this.agentRowPoint(label, { group });
+    await this.cdp.click(pt.x, pt.y, { button: 'right' });
+    const items = await frame.waitFor(`(() => { const b = [...document.querySelectorAll('.menu .menu-item')].filter(b => b.offsetParent).map(b => b.querySelector('.menu-label')?.textContent.trim()); return b.length ? b : null; })()`, 10000).catch(() => []);
+    await this.cdp.key('Escape');
+    return items || [];
   }
 
   /** Clicks a side-bar Agents row by label (the last match, so agents win over their Needs-you rows); twisty clicks the expander. */
-  async clickAgentRow(label, { twisty = false, settle = 700 } = {}) {
-    const pt = await this.cdp.waitFor(`(() => { const r = [...document.querySelectorAll('.monaco-list-row')].filter(r => r.offsetParent && r.querySelector('.label-name')?.textContent.trim() === ${JSON.stringify(label)}).pop(); if (!r) return null;
-      const t = r.querySelector('.monaco-tl-twistie'); const b = (${twisty} && t ? t : r).getBoundingClientRect(); return ${twisty} ? { x: b.left + b.width / 2, y: b.top + b.height / 2 } : { x: b.left + 80, y: b.top + b.height / 2 }; })()`, 20000, 'row ' + label);
+  async clickAgentRow(label, { twisty = false, settle = 700, group } = {}) {
+    const pt = await this.agentRowPoint(label, { group, part: twisty ? 'twistie' : 'row' });
     await this.cdp.click(pt.x, pt.y);
     await delay(settle);
   }

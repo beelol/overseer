@@ -94,12 +94,14 @@ const RAW = /\[rate_limit\]|\brate_limit\b|\b429\b|turn reported failure|API Err
 
     // ---------- The side bar's tooltip for the agent.
     await s.openOverseerView();
-    const rowAt = await cdp.waitFor(`(() => { const r = [...document.querySelectorAll('.monaco-list-row')].filter(r => r.offsetParent && r.querySelector('.label-name')?.textContent.trim() === 'write the API').pop(); if (!r) return null; const b = r.getBoundingClientRect(); return { x: b.left + 60, y: b.top + b.height / 2 }; })()`, 20000, 'the agent in the side bar');
+    // The Hierarchy is Overseer's own list (a webview view): the row's tooltip is its title, the words
+    // the pointer resting on it shows, read from its page.
+    const rowAt = await s.agentRowPoint('write the API');
     await cdp.move(rowAt.x, rowAt.y - 30); await delay(300);
     await cdp.move(rowAt.x, rowAt.y);
-    const hoverText = `[...document.querySelectorAll('.workbench-hover, .monaco-hover, .hover-contents')].filter(e => e.offsetParent || e.getClientRects().length).map(e => e.innerText).join('\\n')`;
+    const tipOf = () => s.hierarchy().then(f => f.eval(`[...document.querySelectorAll('.alist-row')].filter(r => r.dataset.label === 'write the API').pop()?.title || ''`)).catch(() => '');
     let tip = '';
-    for (let i = 0; i < 40 && !/write the API/.test(tip); i++) { await delay(250); tip = await cdp.evalWorkbench(hoverText); }
+    for (let i = 0; i < 40 && !/write the API/.test(tip); i++) { await delay(250); tip = await tipOf(); }
     await s.screenshot('sidebar-tooltip');
     check("the side bar's tooltip gives the plain reason, no error class or HTTP code", /write the API/.test(tip) && /usage limit/i.test(tip) && !RAW.test(tip), { tip });
     await cdp.move(5, 5); await delay(300);
