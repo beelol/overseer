@@ -473,6 +473,7 @@ Rows marked **Standalone candidate** remain parity targets and are not commands 
 | `overseer.windows.reset` | Reset Windows to Main Screen | | Native editor windows, groups and sidebar layout only. The terminal has no VS Code editor parts to detach, gather or reset. |
 | `overseer.resetLayout` | Reset Overseer Layout | | Native editor windows, groups and sidebar layout only. The terminal has no VS Code editor parts to detach, gather or reset. |
 | `overseer.showAllAgents` | Show All Agents | `f` |  |
+| `overseer.focusHierarchy` | Focus the Hierarchy | | The desktop moves keyboard focus to its sidebar. The terminal already handles list selection in its main view. |
 | `overseer.collapseAgents` | Collapse All |  | Folds the groups of the desktop's agents tree. The terminal's list has no groups to fold. |
 | `overseer.extensions` | Extensions… |  | Lists the standalone app's editor extensions. Terminal workflows do not host editor extensions. |
 | `overseer.findFile` | Find File… |  | The desktop's File window and its file finder only. The terminal has no editor part; a file opens in your own editor. |

@@ -7,6 +7,10 @@
 // Requests that are not the main conversation (titles, summaries, quota probes) get a short text.
 // FAKE_ANTHROPIC_PER_CONVERSATION=1 picks the reply by the conversation's own assistant turns, so
 // agents running at once each follow the script. A reply with "delay_ms" is held that long.
+// `${CWD}` in a scripted tool input is the session's working directory and `${PLAN_FILE}` the plan
+// file Claude Code names in plan mode, both as Claude Code states them to the model.
+// FAKE_ANTHROPIC_HOLD_STEP=N with FAKE_ANTHROPIC_HOLD_FILE: the Nth main reply (from 1) waits until
+// that file exists, so a test decides when the conversation goes on instead of racing a delay.
 // Prints "listening <port>" once ready. Usage: node server.js [port]
 const http = require('http');
 const fs = require('fs');
@@ -19,12 +23,14 @@ function sse(res, events) {
   for (const [event, data] of events) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   res.end();
 }
-function reply(body, res) {
+async function reply(body, res) {
   const main = Array.isArray(body.tools) && body.tools.length > 0;
   const own = (body.messages || []).filter(m => m.role === 'assistant').length;
   const at = process.env.FAKE_ANTHROPIC_PER_CONVERSATION === '1' ? own : step;
   if (main) step++;
   let item = main ? (script[at] || { text: 'Done.' }) : { text: 'Fixture.' };
+  const hold = process.env.FAKE_ANTHROPIC_HOLD_FILE;
+  if (main && hold && step === Number(process.env.FAKE_ANTHROPIC_HOLD_STEP)) while (!fs.existsSync(hold)) await new Promise(r => setTimeout(r, 50));
   if (item.delay_ms) {
     const { delay_ms, ...rest } = item;
     return setTimeout(() => send(body, res, rest), delay_ms);
@@ -32,9 +38,15 @@ function reply(body, res) {
   send(body, res, item);
 }
 function send(body, res, item) {
-  // `${CWD}` in a scripted tool input is the session's working directory, as Claude Code states it.
-  const cwd = (JSON.stringify(body).match(/Primary working directory: ([^\\"]+?)(?:\\n|")/) || [])[1];
-  if (item.tool && cwd) item = { tool: JSON.parse(JSON.stringify(item.tool).split('${CWD}').join(cwd)) };
+  const said = JSON.stringify(body);
+  const cwd = (said.match(/Primary working directory: ([^\\"]+?)(?:\\n|")/) || [])[1];
+  const planFile = (said.match(/create your plan at (\/[^\s\\"]+?\.md) using the Write tool/) || [])[1];
+  if (item.tool) {
+    let input = JSON.stringify(item.tool);
+    if (cwd) input = input.split('${CWD}').join(cwd);
+    if (planFile) input = input.split('${PLAN_FILE}').join(planFile);
+    item = { tool: JSON.parse(input) };
+  }
   const id = 'msg_fake_' + Date.now() + '_' + step;
   const usage = { input_tokens: 1, output_tokens: 1, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 };
   const start = ['message_start', { type: 'message_start', message: { id, type: 'message', role: 'assistant', model: body.model || 'fixture', content: [], stop_reason: null, stop_sequence: null, usage } }];

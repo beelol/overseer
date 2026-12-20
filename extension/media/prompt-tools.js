@@ -12,7 +12,9 @@
       modes: [['manual', 'Ask first', 'shield'], ['acceptEdits', 'Accept edits', 'edit'], ['plan', 'Plan only', 'checklist'], ['auto', 'Auto', 'rocket']] },
     codex: { model: true, efforts: [],
       modes: [['workspace-write', 'Can edit', 'edit'], ['read-only', 'Read only', 'eye']] },
-    opencode: { model: false, efforts: [], modes: [] },
+    opencode: { model: true, efforts: [], modes: [] },
+    'opencode-serve': { model: true, efforts: [], modes: [] },
+    gemini: { model: true, efforts: [], modes: [] },
     // Models and efforts come from the account's list: agy's model and thought-level options.
     antigravity: { model: true, efforts: [],
       modes: [['acceptEdits', 'Accept edits', 'edit'], ['plan', 'Plan only', 'checklist'], ['auto', 'Auto', 'rocket']] },
@@ -47,12 +49,30 @@
       ...levels.map(e => ({ ...id(e), label: e, icon: 'dashboard', checked: current === e, run: () => choose(e) }))];
   }
 
+  /** Shared account catalogue for the agent and Overseer model menus. */
+  function modelItems(catalog, current, choose, other) {
+    const models = catalog?.models || [];
+    const recommended = models.find(m => m.isDefault);
+    const items = [{ head: 'Model' }, {
+      label: recommended?.label && !recommended.id ? recommended.label : 'Default model',
+      hint: recommended?.resolved || '', icon: 'sparkle', checked: !current, run: () => choose(''),
+    }];
+    for (const m of models.filter(m => m.id)) {
+      const hint = [m.resolved || (m.label && m.label !== m.id ? m.id : ''), m.isDefault ? 'recommended' : '', catalog.stale ? 'last reported' : ''].filter(Boolean).join(' · ');
+      items.push({ label: m.label || m.id, hint, icon: 'sparkle', checked: current === m.id, run: () => choose(m.id) });
+    }
+    if (current && !modelEntry(catalog, current)) items.push({ label: current, icon: 'sparkle', checked: true, run: () => choose(current) });
+    if (!models.length) items.push({ label: catalog ? 'Model list unavailable' : 'Reading the model list…', icon: 'info', disabled: true, why: 'The account has not reported its models' });
+    if (other) items.push({ label: 'Other model…', icon: 'edit', run: other });
+    return items;
+  }
+
   /**
    * textarea: the prompt field; bar: element that receives the tool buttons; tray: element for
    * attachment and option chips. ctx: { post, harness(), target() -> {workspace_id}|{repo}, onChange() }
    */
   function create(textarea, bar, tray, ctx) {
-    const state = { images: [], mentions: new Set(), model: '', effort: '', mode: '', live: '' };
+    const state = { images: [], mentions: new Set(), model: undefined, effort: undefined, mode: '', live: '' };
     const liveOn = () => !!ctx.liveMode && LIVE_HARNESSES.includes(ctx.harness());
     const attach = ui.iconButton('attach', 'Attach images', { cls: 'sm', action: 'attach', shortcut: 'or paste' });
     const tune = ui.iconButton('settings', 'Model, effort and permissions', { cls: 'sm', action: 'tune' }); tune.setAttribute('aria-haspopup', 'menu');
@@ -63,8 +83,28 @@
     let mention = null, results = [], active = 0, seq = 0;
 
     const opts = () => OPTIONS[family(ctx.harness())] || { model: false, efforts: [], modes: [] };
+    function picker(action, icon, title, items) {
+      const button = el('button', 'chip quiet opt-chip agent-picker');
+      button.type = 'button';
+      button.dataset.action = action;
+      button.setAttribute('aria-haspopup', 'menu');
+      const label = el('span', 'chip-label');
+      button.append(ui.icon(icon, 'sm'), label, ui.icon('chevron-down', 'xs'));
+      button.addEventListener('click', () => ui.menu(button, items(), { label: title, align: 'start', returnFocus: textarea }));
+      tray.append(button);
+      return text => {
+        button.hidden = !text;
+        if (!text) return;
+        if (label.textContent !== text) label.textContent = text;
+        button.title = title + ' · ' + text;
+        button.setAttribute('aria-label', button.title);
+      };
+    }
+    const setModelLabel = ctx.agentPickers && picker('agent-model', 'package', 'Choose model', chatModels);
+    const setEffortLabel = ctx.agentPickers && picker('agent-effort', 'dashboard', 'Reasoning effort', () => effortMenu(efforts()));
     function renderTray() {
-      tray.replaceChildren();
+      // Leave the picker anchors and their keyboard focus in place during background refreshes.
+      for (const item of [...tray.children]) if (!item.classList.contains('agent-picker')) item.remove();
       for (const [i, img] of state.images.entries()) {
         const c = el('span', 'chip attach-chip'); const thumb = el('img'); thumb.src = img.url; thumb.alt = img.name || 'image'; c.append(thumb, el('span', 'chip-label', img.name || 'image'));
         const x = ui.iconButton('close', `Remove ${img.name || 'image'}`, { cls: 'sm' }); x.addEventListener('click', () => { state.images.splice(i, 1); renderTray(); });
@@ -72,7 +112,11 @@
       }
       const o = opts();
       const effort = separateEffort();
-      const set = [state.model && modelLabel(state.model), effort && `${effort} effort`, state.mode && (o.modes.find(m => m[0] === state.mode) || [])[1]].filter(Boolean);
+      const direct = ctx.agentPickers?.() && o.model;
+      if (setModelLabel) setModelLabel(direct && ctx.modelPicker?.() !== false && (activeModel() ? modelLabel(activeModel()) : 'Default model'));
+      if (setEffortLabel) setEffortLabel(direct && efforts().length && (effort ? effort + ' effort' : 'Effort'));
+      tune.hidden = !!ctx.hideOptions?.();
+      const set = [!direct && state.model && modelLabel(state.model), !direct && effort && `${effort} effort`, !tune.hidden && state.mode && (o.modes.find(m => m[0] === state.mode) || [])[1]].filter(Boolean);
       const live = liveOn() && state.live && state.live !== 'manual' ? (LIVE_MODES.find(m => m[0] === state.live) || [])[1] : '';
       if (live) {
         const c = el('button', 'chip quiet opt-chip live-mode-chip'); c.type = 'button'; c.id = (ctx.idPrefix || '') + 'live-mode';
@@ -83,7 +127,7 @@
         const c = el('button', 'chip quiet opt-chip'); c.type = 'button'; c.append(ui.icon('settings', 'sm'), el('span', 'chip-label', set.join(' · ')));
         c.title = 'Options for this message (click to change)'; c.addEventListener('click', menu); tray.append(c);
       }
-      tray.hidden = !tray.children.length;
+      tray.hidden = ![...tray.children].some(item => !item.hidden);
       tune.setAttribute('aria-pressed', String(!!set.length));
       tune.disabled = !(o.model && !ctx.noModel) && !efforts().length && !o.modes.length && !liveOn();
       attach.hidden = !['claude', 'codex'].includes(family(ctx.harness()));
@@ -94,29 +138,47 @@
     const catalog = () => (ctx.catalog && ctx.catalog()) || undefined;
     /** The chosen model's efforts as its list reports them (the default model's when none is chosen). */
     // The New Agent composer picks its model in the agent menu (ctx.model); a chat picks it here.
-    const chosenModel = () => ctx.model ? ctx.model() : state.model;
-    const efforts = () => effortsFor(ctx.harness(), catalog(), chosenModel() || ctx.runModel?.() || '');
-    /** The effort to send beside the model: one the model offers. */
-    const separateEffort = () => efforts().includes(state.effort) ? state.effort : '';
+    const activeModel = () => ctx.model?.() ?? state.model ?? ctx.runModel?.() ?? '';
+    const efforts = () => effortsFor(ctx.harness(), catalog(), activeModel());
+    const activeEffort = () => ctx.effort?.() ?? state.effort ?? ctx.runEffort?.() ?? '';
+    const separateEffort = () => efforts().includes(activeEffort()) ? activeEffort() : '';
     const modelLabel = id => modelEntry(catalog(), id)?.label || id;
 
-    /** The "Reasoning effort" items. */
-    const effortMenu = levels => effortItems(levels, state.effort, e => { state.effort = e; renderTray(); });
-    function modelItems() {
-      const cat = catalog(), models = cat?.models || [];
-      const pick = id => () => { state.model = id; renderTray(); };
-      const recommended = models.find(m => m.isDefault);
-      const items = [{ head: 'Model' }, { label: recommended?.label && !recommended.id ? recommended.label : 'Default model', hint: recommended?.resolved || '', icon: 'sparkle', checked: !state.model, run: pick('') }];
-      for (const m of models.filter(m => m.id)) items.push({ label: m.label || m.id, hint: [m.resolved || (m.label && m.label !== m.id ? m.id : ''), m.isDefault ? 'recommended' : '', cat.stale ? 'last reported' : ''].filter(Boolean).join(' · '), icon: 'sparkle', checked: !!state.model && modelEntry(cat, state.model) === m, run: pick(m.id) });
-      // A model chosen by name that the list does not hold stays visible and checked.
-      if (state.model && !modelEntry(cat, state.model)) items.push({ label: state.model, icon: 'sparkle', checked: true, run: pick(state.model) });
-      if (!cat || !models.length) items.push({ label: cat ? 'Model list unavailable' : 'Reading the model list…', icon: 'info', disabled: true, why: 'The account has not reported its models; Other model… takes any name' });
-      items.push({ label: 'Other model…', icon: 'edit', run: () => ctx.post({ type: 'chatModel', harness: ctx.harness(), current: state.model }) });
-      return items;
+    function chooseModel(id) {
+      state.model = id;
+      if (activeEffort() && !separateEffort()) state.effort = '';
+      renderTray();
+    }
+    function setEffort(value) {
+      if (ctx.setEffort?.(value) !== true) state.effort = value;
+      renderTray();
+    }
+    const effortMenu = levels => effortItems(levels, separateEffort(), setEffort);
+    // Codex keeps model and effort across turns, so its reported defaults need explicit values.
+    function selectedOptions() {
+      const levels = separateEffort();
+      if (!ctx.runModel) return { model: state.model || undefined, effort: levels || undefined };
+      const codex = family(ctx.harness()) === 'codex';
+      const models = catalog()?.models || [];
+      const selected = activeModel() ? modelEntry(catalog(), activeModel()) : models.find(m => m.isDefault);
+      const model = codex && state.model === '' ? selected?.id || '' : state.model;
+      const effort = state.effort === '' ? (codex && selected?.defaultEffort || '') : (levels && state.effort || undefined);
+      return { model, effort };
+    }
+    function needsNextTurn() {
+      const { model, effort } = selectedOptions();
+      return (model !== undefined && model !== (ctx.runModel?.() || '')) ||
+        (effort !== undefined && effort !== (ctx.runEffort?.() || '')) || !!state.mode || !!state.images.length;
+    }
+    function chatModels() {
+      const custom = ctx.pickModel?.();
+      if (custom) return custom;
+      const current = activeModel();
+      return modelItems(catalog(), current, chooseModel, () => ctx.post({ type: 'chatModel', harness: ctx.harness(), current }));
     }
     function menu() {
       const o = opts(); const items = [];
-      if (o.model && !ctx.noModel) items.push(...modelItems());
+      if (o.model && !ctx.noModel) items.push(...chatModels());
       const levels = efforts();
       if (levels.length) { if (items.length) items.push('sep'); items.push(...effortMenu(levels)); }
       if (liveOn()) {
@@ -138,12 +200,17 @@
     attach.addEventListener('click', () => file.click());
     file.addEventListener('change', () => { addFiles([...file.files]); file.value = ''; });
     function addFiles(files) {
+      const images = state.images;
       for (const f of files) {
         if (!/^image\/(png|jpeg|gif|webp)$/.test(f.type)) { ctx.notice && ctx.notice('Attach PNG, JPEG, GIF or WebP images.'); continue; }
         if (f.size > MAX_BYTES) { ctx.notice && ctx.notice(`${f.name || 'Image'} is larger than 5 MB.`); continue; }
         if (state.images.length >= MAX_IMAGES) { ctx.notice && ctx.notice('Attach at most 4 images per message.'); break; }
         const reader = new FileReader();
-        reader.onload = () => { state.images.push({ name: f.name || 'pasted image', mime: f.type, url: reader.result, bytes: f.size }); renderTray(); };
+        reader.onload = () => {
+          if (images.length >= MAX_IMAGES) return;
+          images.push({ name: f.name || 'pasted image', mime: f.type, url: reader.result, bytes: f.size });
+          if (images === state.images) renderTray();
+        };
         reader.readAsDataURL(f);
       }
     }
@@ -174,44 +241,58 @@
       });
       pop.hidden = false; place();
     }
+    function dismissFiles() {
+      mention = null; results = []; ++seq;
+      if (!pop.hidden) renderPop();
+    }
+    function sameMention() {
+      const at = currentMention();
+      return !!mention && at?.start === mention.start && at?.query === mention.query;
+    }
     function choose(f) {
-      if (!mention) return;
+      if (!sameMention()) { dismissFiles(); return; }
       const v = textarea.value;
       textarea.value = v.slice(0, mention.start) + '@' + f + ' ' + v.slice(mention.end);
       const caret = mention.start + f.length + 2; textarea.setSelectionRange(caret, caret);
-      state.mentions.add(f); mention = null; results = []; renderPop();
+      state.mentions.add(f);
       textarea.dispatchEvent(new Event('input'));
     }
     textarea.addEventListener('input', () => {
-      mention = currentMention();
-      if (!mention) { results = []; renderPop(); return; }
+      dismissFiles();
+      const query = currentMention();
+      if (!query) return;
       const target = ctx.target(); if (!target) return;
-      const id = ++seq;
-      ctx.post({ type: 'mentionFiles', query: mention.query, ...target, seq: id });
+      mention = query;
+      ctx.post({ type: 'mentionFiles', query: mention.query, ...target, seq });
     });
     textarea.addEventListener('keydown', e => {
-      if (pop.hidden) return;
+      if (pop.hidden || e.isComposing) return;
+      if (!sameMention()) { dismissFiles(); return; }
       if (e.key === 'ArrowDown') { active = (active + 1) % results.length; renderPop(); e.preventDefault(); e.stopImmediatePropagation(); }
       else if (e.key === 'ArrowUp') { active = (active - 1 + results.length) % results.length; renderPop(); e.preventDefault(); e.stopImmediatePropagation(); }
-      else if (e.key === 'Enter' || e.key === 'Tab') { choose(results[active]); e.preventDefault(); e.stopImmediatePropagation(); }
-      else if (e.key === 'Escape') { results = []; renderPop(); e.preventDefault(); e.stopImmediatePropagation(); }
+      else if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') { choose(results[active]); e.preventDefault(); e.stopImmediatePropagation(); }
+      else if (e.key === 'Escape') { dismissFiles(); e.preventDefault(); e.stopImmediatePropagation(); }
     }, true);
-    textarea.addEventListener('blur', () => setTimeout(() => { results = []; renderPop(); }, 150));
+    textarea.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== textarea) dismissFiles(); }, 150));
 
     renderTray();
     return {
-      files(m) { if (m.seq !== seq || !mention) return; results = m.files.slice(0, 12); active = 0; renderPop(); },
+      files(m) { if (m.seq !== seq || !sameMention()) return; results = m.files.slice(0, 12); active = 0; renderPop(); },
       /** Prompt text plus the options for daemon requests; clears attachments. */
       take() {
+        dismissFiles();
         const text = textarea.value;
         const mentioned = [...state.mentions].filter(f => text.includes('@' + f));
         const prompt = mentioned.length ? `${text.trim()}\n\nFiles mentioned (paths relative to the repository root): ${mentioned.map(f => '`' + f + '`').join(', ')}` : text;
-        const options = { model: state.model || undefined, effort: separateEffort() || undefined, permission_mode: state.mode || undefined,
+        const options = { ...selectedOptions(), permission_mode: state.mode || undefined,
           images: state.images.length ? state.images.map(i => ({ mime: i.mime, data: String(i.url).split(',')[1], name: i.name })) : undefined };
-        state.images = []; state.mentions.clear(); renderTray();
+        state.images = []; state.mentions = new Set(); renderTray();
         return { prompt, options };
       },
-      reset() { state.images = []; state.mentions.clear(); state.model = ''; state.effort = ''; state.mode = ''; state.live = ''; renderTray(); },
+      reset() {
+        dismissFiles();
+        state.images = []; state.mentions = new Set(); state.model = undefined; state.effort = undefined; state.mode = ''; state.live = ''; renderTray();
+      },
       /** The agent's own permission mode, as the daemon has it. */
       setLive(mode) { state.live = String(mode || ''); renderTray(); },
       /**
@@ -230,10 +311,11 @@
         return true;
       },
       /** A model typed under "Other model…" (G9); empty is the default. */
-      setModel(model) { state.model = String(model || ''); renderTray(); },
+      setModel(model) { chooseModel(String(model || '')); },
+      setEffort, needsNextTurn,
       refresh: renderTray,
       state,
     };
   }
-  window.OverseerPromptTools = { create, OPTIONS, modelEntry, effortsFor, effortItems };
+  window.OverseerPromptTools = { create, OPTIONS, modelEntry, modelItems, effortsFor, effortItems };
 })();

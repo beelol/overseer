@@ -226,8 +226,22 @@ impl Daemon {
         let due: Vec<(i64, String, String, i64)> = {
             let store = self.store.lock().unwrap();
             let mut stmt = store.conn.prepare(&format!("SELECT rowid, run_id, reason, ts FROM check_in_queue WHERE not_before <= ?1 AND {HELD} ORDER BY rowid"))?;
-            let rows = stmt.query_map([now], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<rusqlite::Result<_>>()?;
-            rows
+            let rows = stmt
+                .query_map([now], |r| {
+                    Ok((r.get(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get(3)?))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            drop(stmt);
+            // Drop obsolete silence checks before batching or spending a turn.
+            let mut due = Vec::new();
+            for (id, run, reason, ts) in rows {
+                if reason == "trouble:silent" && !super::trouble::still_silent(&store.conn, &run)? {
+                    store.conn.execute("DELETE FROM check_in_queue WHERE rowid=?1", [id])?;
+                } else {
+                    due.push((id, run, reason, ts));
+                }
+            }
+            due
         };
         if due.is_empty() {
             return Ok(());

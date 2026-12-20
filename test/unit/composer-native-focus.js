@@ -15,6 +15,15 @@ let p=fixture();try {
  p.api.open();p.flush();assert.notEqual(p.w.document.activeElement,p.task,'a native picker must retain keyboard ownership');
  p.focus();p.flush();assert.equal(p.w.document.activeElement,p.task,'open composer receives focus after actual native handoff');
 }finally{p.close();}
+// A layout refresh can repeat the open message between New Agent and native keyboard transfer.
+for(const moveOn of [false,true]) {p=fixture();try {
+ const voice=p.w.document.createElement('button');voice.id='voice-target';p.host.append(voice);voice.focus();
+ p.api.open();p.api.setTarget('agent');p.api.focus();p.flush();
+ p.api.open();
+ if(moveOn)voice.dispatchEvent(new p.w.Event('pointerdown',{bubbles:true}));
+ p.focus();p.flush();
+ assert.equal(p.w.document.activeElement,moveOn?voice:p.task,moveOn?'new owner input still wins':'a passive open cannot erase New Agent focus');
+}finally{p.close();}}
 p=fixture();try {
  p.api.open();const other=p.w.document.createElement('input');p.w.document.body.append(other);other.focus();
  p.focus();p.flush();assert.equal(p.w.document.activeElement,other,'later field selection wins over pending passive focus');

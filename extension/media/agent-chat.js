@@ -14,11 +14,11 @@
     const persist = () => { if (chat && initialized) {
       const value = state();
       vscode.setState({ ...(vscode.getState() || {}), agentChat: value });
-      vscode.postMessage({ type: 'agentChatState', state: value });
+      vscode.postMessage({ type: 'agentChatState', runId, state: value });
     } };
-    chat = new global.OverseerChat(root, { mode: 'panel', idPrefix: 'agent-chat-', post: message => vscode.postMessage({ type: 'agentChatAction', message }), onState: persist });
+    const post = message => vscode.postMessage({ type: 'agentChatAction', runId, message });
+    chat = new global.OverseerChat(root, { mode: 'panel', restored, idPrefix: 'agent-chat-', post, onState: persist });
     chat.reset(runId);
-    if (restored?.draft) { chat.prompt.value = restored.draft; chat.grow(); }
     if (restored?.view === 'log') chat.show('log');
     if (chat.reviewBtn) chat.reviewBtn.hidden = true; // Diffs is already a sibling tab.
     // Standalone: the chat's one window button, Pop out in the Agent view, Send back in its own window.
@@ -48,7 +48,7 @@
       if (message.type === 'run' && message.run?.id === runId) chat.setRun(message);
       else if (message.type === 'history' && message.root === runId) {
         historyReady = false;
-        chat.history(message.events, message.truncated, { ...restored, ...position });
+        chat.history(message.events, message.truncated, position);
         historyReady = true; activate();
       }
       else if (message.type === 'events') chat.events(message.items.filter(item => item.root === runId));
@@ -60,13 +60,14 @@
       else if (message.type === 'changes' && message.runId === runId) chat.changes(message.changes);
       else if (message.type === 'mentionFiles') chat.mentionFiles(message);
       else if (message.type === 'slashCommands') chat.slashCommands(message);
+      else if (message.type === 'sendResult') chat.sendResult(message);
       else if (message.type === 'chatModel') chat.chatModel(message);
       else if (message.type === 'runMode') chat.runMode(message);
       else if (message.type === 'accountAllowed') chat.accountAllowed(message);
       else if (message.type === 'proposalStatus') chat.proposalStatus(message.id, message.text);
       focusRequest();
     };
-    vscode.postMessage({ type: 'agentChatAction', message: { type: 'ready' } });
+    post({ type: 'ready' });
     const showWindowButton = shown => { if (windowButton) windowButton.hidden = !shown; };
     /** The keyboard goes to the composer (the open Chat tab activated again), when there is one to type in. */
     const focusComposer = () => {

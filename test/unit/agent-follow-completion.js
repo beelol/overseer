@@ -41,5 +41,27 @@ const { Review } = require('../../extension/src/review'); Module._load = load;
   await review.onEvent(actualComplete);assert.equal(shown.length,observed+2,'duplicate metadata-free completion cannot refresh twice');
   for(let i=0;i<300;i++)await review.onEvent({kind:'tool',run_id:'child',payload:{id:'bounded-'+i,name:'Write',summary:'{"file_path":"changed.txt"}'}});
   assert.equal(review.followEditTools.size,256,'missing completions cannot accumulate unbounded tool state');
+  // An edit announcement can arrive before approval. The first read sees
+  // the old text, then the completed write must wake it without a timer tick.
+  const file = 'changed.txt';
+  const abs = require('node:path').join(review.model.workspace('w').path, file);
+  const old = 'first\nsecond\n';
+  let content = old, reads = 0;
+  Object.assign(review, { observed: new Map([[abs, old]]), lastReveal: new Map(),
+    followNotes: new Map(), follow: new Map(), readText: async () => { reads++; return content; } });
+  const announced = review.onEvent({kind:'file_activity',run_id:'child',payload:{paths:[file]}});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(reads, 1);
+  await review.onEvent(completed({is_error:true}));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(reads, 1, 'a failed tool did not wake the read');
+  content = 'first\nchanged\n';
+  const prior = shown.length;
+  await review.onEvent(completed());
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(reads, 2, 'completed write wakes the pending read immediately');
+  await announced;
+  assert.deepEqual(shown.slice(prior).map(x => [x.id, x.value.line]), [['parent',2],['child',2]]);
+  assert.equal(review.activityPending.size, 0);
   console.log('Successful exact-file completions refresh Follow without polling or changing authority/manual intent PASS');
 })().catch(error=>{console.error(error);process.exitCode=1});

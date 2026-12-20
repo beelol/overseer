@@ -288,6 +288,15 @@ pub struct TurnOpts {
 }
 
 impl TurnOpts {
+    /// On a follow-up, omission inherits the current setting. An explicit empty choice asks for the default.
+    pub(crate) fn from_message(p: &Value) -> Result<Self> {
+        Ok(Self {
+            clear_model: p["model"] == "",
+            clear_effort: p["effort"] == "",
+            ..Self::from_params(p)?
+        })
+    }
+
     pub fn from_params(p: &Value) -> Result<Self> {
         let text = |k: &str| p[k].as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
         let mut images = Vec::new();
@@ -2735,9 +2744,9 @@ impl Daemon {
                 generic_meta["sandbox"] = json!("read-only");
             }
         }
-        if opts.clear_effort && run.effort.is_some() {
-            self.store.lock().unwrap().conn.execute("UPDATE runs SET effort=NULL WHERE id=?1", [run_id])?;
-            run.effort = None;
+        if (opts.clear_effort || effort.is_some()) && run.effort != effort {
+            self.store.lock().unwrap().conn.execute("UPDATE runs SET effort=?2 WHERE id=?1", rusqlite::params![run_id, effort])?;
+            run.effort = effort.clone();
         }
         if opts.clear_model {
             if opts.model.is_some() { bail!("a default model cannot also name an explicit model"); }
@@ -4101,6 +4110,20 @@ impl Daemon {
                 // The finished words replace what streamed in (Overseer's own run).
                 if role == "assistant" { state.partial.finished(&run.id); }
                 ev("output", "harness", "exact", json!({"role": role, "text": text}), None)?
+            }
+            // Plan view: the agent's own plan as its harness reports it, kept per run; each change
+            // is one `plan` event carrying the whole plan, so a client needs only the latest.
+            Norm::Plan(op) => {
+                if state.plan.is_none() {
+                    let last: Option<String> = store.conn.query_row(
+                        "SELECT payload FROM events WHERE run_id=?1 AND kind='plan' ORDER BY seq DESC LIMIT 1",
+                        rusqlite::params![run.id], |r| r.get(0)).ok();
+                    state.plan = Some(last.and_then(|p| serde_json::from_str(&p).ok()).map(|p| crate::plan::Plan::from_payload(&p)).unwrap_or_default());
+                }
+                let plan = state.plan.as_mut().expect("plan loaded");
+                if plan.apply(op) {
+                    ev("plan", "harness", "exact", plan.payload(), None)?
+                }
             }
             // The harness refused a request by itself (it cannot ask in this transport): the
             // owner hears of it in the agent's chat and in the Overseer chat (AC-337).
@@ -5870,11 +5893,13 @@ struct TailState {
     stall: crate::stall::Watch,
     /// Whether Codex still answers while the turn is being started.
     setup: crate::setup_deadline::Watch,
+    /// The run's current plan (plan view), loaded from its latest `plan` event.
+    plan: Option<crate::plan::Plan>,
 }
 
 impl Default for TailState {
     fn default() -> Self {
-        Self { session: None, turn_done: None, last_error: None, last_display_error: None, limit_resets_ms: None, since_prune: 0, store_polled: std::time::Instant::now(), store_row: 0, store_end: 0, store_prune: Default::default(), close_stdin: false, sends: Vec::new(), background: 0, expected_turns: 1, unread_notices: 0, between_turns: false, backgrounded: Default::default(), context_used: None, partial: Default::default(), steer_queued: 0, stall: Default::default(), setup: Default::default() }
+        Self { session: None, turn_done: None, last_error: None, last_display_error: None, limit_resets_ms: None, since_prune: 0, store_polled: std::time::Instant::now(), store_row: 0, store_end: 0, store_prune: Default::default(), close_stdin: false, sends: Vec::new(), background: 0, expected_turns: 1, unread_notices: 0, between_turns: false, backgrounded: Default::default(), context_used: None, partial: Default::default(), steer_queued: 0, stall: Default::default(), plan: None, setup: Default::default() }
     }
 }
 

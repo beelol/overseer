@@ -22,6 +22,73 @@ function page(scripts, body) {
 }
 const CHAT = ['ui.js', 'plain-words.js', 'markdown.js', 'context-meter.js', 'prompt-tools.js', 'slash-menu.js', 'continuity-text.js', 'continuity.js', 'notice-model.js', 'notice-card.js', 'conversation-text.js', 'conversation.js', 'chat.js'];
 
+// The embedded Agent view restores its initial draft even if the history arrives late.
+{
+  const w = page([...CHAT, 'agent-chat.js'], '<main id="root"></main>');
+  try {
+    const run = { id: 'contacts', harness: 'claude', status: 'running' };
+    let state = { agentChat: { runId: run.id, draft: 'Add sorting' } };
+    const posted = [];
+    const view = w.OverseerAgentChat.create(w.document.querySelector('#root'), { runId: run.id,
+      vscode: { getState: () => state, setState: next => { state = next; }, postMessage: m => posted.push(m) } });
+    view.receive({ type: 'run', run, active: true, interruptSupported: true, trusted: true, followUpSupported: true });
+    const prompt = w.document.querySelector('#prompt');
+    assert.equal(prompt.value, 'Add sorting');
+    prompt.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter' }));
+    assert.equal(posted.filter(m => m.message?.type === 'steer').length, 1);
+    view.receive({ type: 'history', root: run.id, events: [] });
+    assert.equal(prompt.value, '', 'late history cannot resubmit a saved draft');
+    prompt.value = 'Filter by status';
+    prompt.dispatchEvent(new w.Event('input'));
+    prompt.setSelectionRange(2, 5);
+    view.receive({ type: 'history', root: run.id, events: [] });
+    assert.equal(prompt.value, 'Filter by status');
+    assert.deepEqual([prompt.selectionStart, prompt.selectionEnd], [2, 5]);
+    prompt.value = '';
+    prompt.dispatchEvent(new w.Event('input'));
+    view.receive({ type: 'history', root: run.id, events: [] });
+    assert.equal(prompt.value, '', 'reconnecting cannot put a cleared draft back');
+    assert.equal(state.agentChat.draft, '');
+    console.log('PASS an agent draft returns once at startup and survives late history and reconnects');
+  } finally { w.close(); }
+}
+
+// A delayed file match belongs only to the query that requested it.
+{
+  const w = page(CHAT, '<main id="root"></main>');
+  try {
+    const posted = [];
+    const chat = new w.OverseerChat(w.document.getElementById('root'), { post: m => posted.push(m), mode: 'panel' });
+    chat.setRun({ run: { id: 'contacts', harness: 'claude', status: 'completed' }, workspace: { id: 'contacts' }, trusted: true, followUpSupported: true });
+    const type = text => { chat.prompt.value = text; chat.prompt.dispatchEvent(new w.Event('input')); return posted.at(-1).seq; };
+    const key = opts => {
+      const event = new w.KeyboardEvent('keydown', { key: 'Enter', cancelable: true, ...opts });
+      chat.prompt.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    const pop = w.document.querySelector('.mention-pop');
+    const first = type('Edit @le');
+    chat.mentionFiles({ seq: first, files: ['leads.js'] });
+    assert.equal(pop.hidden, false);
+    assert.equal(key({ isComposing: true }), false, 'an IME confirmation cannot insert a file');
+    assert.equal(chat.prompt.value, 'Edit @le');
+    assert.equal(key({ shiftKey: true }), false, 'Shift+Enter inserts a line');
+    const next = type('Edit @ledger');
+    assert.equal(pop.hidden, true, 'a changed query hides the previous results');
+    chat.mentionFiles({ seq: first, files: ['leads.js'] });
+    assert.equal(pop.hidden, true);
+    chat.mentionFiles({ seq: next, files: ['ledger.js'] });
+    assert.equal(key({}), true);
+    assert.equal(chat.prompt.value, 'Edit @ledger.js ');
+    const pending = type('Check @le');
+    chat.send('steer');
+    chat.mentionFiles({ seq: pending, files: ['leads.js'] });
+    assert.equal(pop.hidden, true, 'a query finishing after send cannot intercept the next Enter');
+    assert.equal(chat.prompt.value, '');
+    console.log('PASS file matches respect input composition and expire on later edits and sends');
+  } finally { w.close(); }
+}
+
 // ---------- The keys and the words.
 {
   const w = page(CHAT, '<main id="root"></main>');
@@ -66,6 +133,16 @@ const CHAT = ['ui.js', 'plain-words.js', 'markdown.js', 'context-meter.js', 'pro
     const busy = { run, active: true, interruptSupported: true, trusted: true, followUpSupported: true, prompt: 'work' };
     chat.setRun(busy);
     assert.match(chat.prompt.placeholder, /Steer it now/, 'the reply box says what Enter does');
+    const attachment = { mime: 'image/png', name: 'board.png', url: 'data:image/png;base64,YQ==', bytes: 1 };
+    chat.tools.state.images.push(attachment);
+    chat.tools.refresh();
+    assert.equal(send.dataset.mode, 'send', 'attaching an image must never leave Stop under the pointer');
+    send.click();
+    const imageMessage = posted.pop();
+    assert.equal(imageMessage.type, 'steer');
+    assert.equal(imageMessage.options.images[0].name, attachment.name);
+    assert.equal(imageMessage.text, '[Attached image]');
+    assert.equal(send.dataset.mode, 'stop');
     const type = (text, mods = {}) => {
       chat.prompt.value = text; chat.prompt.dispatchEvent(new w.Event('input'));
       chat.prompt.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...mods }));
@@ -90,9 +167,19 @@ const CHAT = ['ui.js', 'plain-words.js', 'markdown.js', 'context-meter.js', 'pro
     assert.equal(click({ ctrlKey: true }).how, 'queue');
     assert.equal(click({ altKey: true }).how, 'interrupt');
 
+    chat.tools.setModel('haiku');
+    chat.tools.setEffort('low');
+    chat.prompt.value = 'keep working';
+    chat.prompt.dispatchEvent(new w.Event('input'));
+    assert.equal(send.getAttribute('aria-label'), 'Queue message', 'a new model needs a new turn');
+    assert.match(send.title, /with these settings after this turn/);
+
     // An agent that cannot take messages mid-turn: Enter still sends (the daemon queues it), and
     // the words say it waits for the turn's end.
     chat.setRun({ ...busy, run: { ...run, harness: 'codex', capabilities: { steer: "unsupported (this agent can't take messages mid-turn): queued for after the turn" } } });
+    assert.equal(chat.prompt.value, 'keep working');
+    assert.equal(chat.tools.state.model, undefined, 'a different harness must not inherit the first model');
+    assert.equal(chat.tools.state.effort, undefined);
     chat.prompt.value = 'x'; chat.prompt.dispatchEvent(new w.Event('input'));
     assert.equal(send.getAttribute('aria-label'), 'Queue message');
     assert.match(send.title, /can't take messages mid-turn/);
@@ -106,6 +193,21 @@ const CHAT = ['ui.js', 'plain-words.js', 'markdown.js', 'context-meter.js', 'pro
     assert.match(rows[0].textContent, /Queued · will be sent after this turn/);
     assert.equal(rows[0].querySelector('.muted').title, "Will be sent after this turn: this agent can't take messages mid-turn");
     assert.match(rows[1].textContent, /^Queued2\. plain queued/);
+
+    // A growing queue must not interrupt an in-progress edit.
+    chat.prompt.focus();
+    chat.prompt.value = 'keep typing';
+    chat.prompt.dispatchEvent(new w.Event('input'));
+    chat.prompt.setSelectionRange(2, 5);
+    const backlog = [];
+    for (let id = 1; id <= 40; id++) {
+      backlog.push({ id, text: 'Direction ' + id });
+      chat.setRun({ ...busy, queued: { messages: backlog.slice() } });
+      assert.equal(w.document.activeElement, chat.prompt);
+      assert.equal(chat.prompt.value, 'keep typing');
+      assert.deepEqual([chat.prompt.selectionStart, chat.prompt.selectionEnd], [2, 5]);
+    }
+    assert.equal(w.document.querySelectorAll('#queued .queued-row').length, backlog.length);
 
     // A changing queue preserves the same focused message even if its row number changes.
     const messages = Array.from({ length: 7 }, (_, i) => ({ id: i + 1, text: 'Direction ' + (i + 1) }));
@@ -123,6 +225,21 @@ const CHAT = ['ui.js', 'plain-words.js', 'markdown.js', 'context-meter.js', 'pro
     assert.equal(w.document.activeElement, queue(), 'removing the focused row does not focus a different Remove button');
     chat.setRun({ ...busy, run: { ...run, id: 'r-2' }, queued: { paused: true, messages: remaining } });
     assert.equal(queue().scrollTop, 0, 'a new agent opens its own queue at the top');
+
+    // Switching back to a busy chat keeps the original edit and selection.
+    chat.setRun({ ...busy, queued: { paused: true, messages: remaining } });
+    assert.equal(chat.prompt.value, 'keep typing');
+    assert.deepEqual([chat.prompt.selectionStart, chat.prompt.selectionEnd], [2, 5]);
+    assert.match(send.title, /paused queue/);
+    assert.equal(send.getAttribute('aria-label'), 'Queue message');
+    chat.setRun({ ...busy, run: { ...run, status: 'interrupted' }, active: false, queued: { paused: true, messages: remaining } });
+    assert.match(send.title, /paused queue/, 'an idle agent with a paused backlog also queues');
+    chat.setRun({ ...busy, run: { ...run, status: 'waiting_for_connection' } });
+    assert.equal(send.getAttribute('aria-label'), 'Queue message', 'offline agents cannot be steered live');
+    assert.match(send.title, /when it continues/);
+    chat.setRun({ ...busy, run: { ...run, status: 'waiting_for_user', pending_requests: [{ family: 'questions', lifecycle: 'pending' }] } });
+    assert.equal(send.getAttribute('aria-label'), 'Answer question');
+    assert.match(chat.prompt.placeholder, /Answer its question/);
 
     // Idle: Enter is a normal follow-up.
     chat.setRun({ ...busy, run: { ...run, status: 'completed' }, active: false });
@@ -166,15 +283,161 @@ const CHAT = ['ui.js', 'plain-words.js', 'markdown.js', 'context-meter.js', 'pro
   const model = { run: () => undefined, emitter: { fire() {} }, scheduleRefresh() {} };
   const env = { client, model, steering: new Steering(client, model) };
   await handleRunMessage(env, 'a', { type: 'steer', text: 'now', how: 'steer', options: { effort: 'high' } }, () => {});
-  await handleRunMessage(env, 'a', { type: 'steer', text: 'later', how: 'queue' }, () => {});
-  await handleRunMessage(env, 'a', { type: 'steer', text: 'instead', how: 'interrupt' }, () => {});
+  await handleRunMessage(env, 'a', { type: 'steer', text: 'later', how: 'queue', options: { model: 'haiku', effort: 'low' } }, () => {});
+  await handleRunMessage(env, 'a', { type: 'steer', text: 'instead', how: 'interrupt', options: { model: '', effort: '' } }, () => {});
   const sent = calls.filter(c => c.method !== 'run.queued').map(c => [c.method, c.params.text]);
   assert.deepStrictEqual(sent, [['run.steer', 'now'], ['run.queue', 'later'], ['run.redirect', 'instead']]);
   assert.deepStrictEqual(calls.find(c => c.method === 'run.steer').params.options, { effort: 'high' });
+  assert.deepStrictEqual(calls.find(c => c.method === 'run.queue').params.options, { model: 'haiku', effort: 'low' });
+  assert.deepStrictEqual(calls.find(c => c.method === 'run.redirect').params.options, { model: '', effort: '' });
   const before = calls.filter(c => c.method === 'run.queued').length;
   client.emit('event', { kind: 'steered', run_id: 'a' });
   await new Promise(r => setImmediate(r));
   assert.equal(calls.filter(c => c.method === 'run.queued').length, before + 1, 'a steer refreshes the queue view');
+  // The state event handler already coalesces changes into one read for all visible agents.
+  const events = new EventEmitter();
+  const { changesState } = require('../../extension/src/state-events');
+  const ids = ['editing', 'waiting', 'working'];
+  let redundant = 0, redraws = 0;
+  events.request = async () => { redundant++; return { queued: [] }; };
+  const active = new Steering(events, { run: id => ids.includes(id) && { queue: { paused: false, messages: [] } }, emitter: { fire: () => redraws++ } });
+  for (let i = 0; i < 120; i++) {
+    const event = { kind: ['queued', 'queue_changed', 'steered', 'turn_started', 'redirect'][i % 5], run_id: ids[i % ids.length] };
+    assert.ok(changesState(event), 'the regular state refresh covers this event');
+    events.emit('event', event);
+  }
+  await new Promise(r => setImmediate(r));
+  assert.equal(redundant, 0, 'no individual queue reads for agents already in state');
+  assert.equal(redraws, 0, 'no extra redraws during a burst from other agents');
+  assert.equal(active.queued('editing'), undefined);
+  const w = page(CHAT, '<main id="root"></main>');
+  try {
+    const posted = [], results = [];
+    const chat = new w.OverseerChat(w.document.getElementById('root'), { post: m => posted.push(m), mode: 'dashboard' });
+    const open = (id, active = false) => chat.setRun({ run: { id, title: id, harness: 'claude', status: active ? 'running' : 'completed' }, active, interruptSupported: true, trusted: true, followUpSupported: true });
+    const enter = text => { chat.prompt.value = text; chat.prompt.dispatchEvent(new w.Event('input')); };
+    const send = () => { chat.send('steer'); return posted.pop(); };
+    const reply = m => { results.push(m); chat.sendResult(m); };
+    const reject = async m => {
+      client.request = async method => { if (method === 'run.queued') return { queued: [] }; throw new Error('held'); };
+      await assert.rejects(handleRunMessage(env, 'a', m, reply), /held/);
+    };
+    open('a');
+    enter('Review @contacts.js');
+    chat.tools.state.mentions.add('contacts.js');
+    const image = { name: 'example.png', mime: 'image/png', url: 'data:image/png;base64,YQ==', bytes: 1 };
+    chat.tools.state.images.push(image);
+    let completeRead;
+    w.FileReader = class {
+      readAsDataURL() { completeRead = () => { this.result = image.url; this.onload(); }; }
+    };
+    const paste = new w.Event('paste', { cancelable: true });
+    Object.defineProperty(paste, 'clipboardData', { value: { files: [new w.File(['a'], 'delayed.png', { type: image.mime })] } });
+    chat.prompt.dispatchEvent(paste);
+    chat.tools.setModel('example-model');
+    open('b');
+    completeRead();
+    chat.chatModel({ runId: 'a', model: 'late-model' });
+    assert.equal(chat.tools.state.images.length, 0, 'another agent cannot receive this image');
+    assert.equal(chat.tools.state.mentions.size, 0);
+    assert.ok(!chat.tools.state.model, 'another agent cannot inherit this model');
+    open('a');
+    assert.equal(chat.tools.state.model, 'example-model');
+    const first = send();
+    assert.equal(first.options.images[0].name, image.name);
+    assert.equal(first.options.images[1].name, 'delayed.png');
+    await reject(first);
+    assert.equal(chat.prompt.value, 'Review @contacts.js');
+    assert.equal(chat.tools.state.images[0].name, image.name);
+    assert.ok(chat.tools.state.mentions.has('contacts.js'));
+    const retry = send();
+    assert.equal(retry.text, first.text, 'a retry has exactly one mention expansion');
+    open('b');
+    enter('other draft');
+    await reject(retry);
+    assert.equal(chat.prompt.value, 'other draft', 'reply stays with its agent');
+    assert.equal(chat.tools.state.images.length, 0);
+    open('a', true);
+    assert.equal(chat.prompt.value, 'Review @contacts.js');
+    assert.equal(chat.tools.state.images[0].name, image.name);
+    const steer = send();
+    enter('keep this newer draft');
+    await reject(steer);
+    assert.equal(chat.prompt.value, 'keep this newer draft');
+    assert.equal(chat.tools.state.images.length, 0, 'do not attach a failed image to new text');
+    assert.equal(results.length, 3);
+    const old = send();
+    enter('already sent');
+    const accepted = send();
+    client.request = async method => method === 'run.queued' ? { queued: [] } : { delivery: 'queued' };
+    await handleRunMessage(env, 'a', accepted, reply);
+    await reject(old);
+    assert.equal(chat.prompt.value, '', 'an old failure cannot resurrect a draft after a newer send');
+    const restore = w.document.querySelector('#restore-chat-draft');
+    assert.ok(restore && !restore.hidden, 'a failed send displaced by later edits stays recoverable');
+    open('b');
+    assert.ok(restore.hidden, 'unrelated agents never receive the restore action');
+    open('a');
+    restore.click();
+    assert.equal(chat.prompt.value, 'Review @contacts.js');
+    assert.equal(chat.tools.state.images.length, 2);
+    assert.ok(chat.tools.state.mentions.has('contacts.js'));
+    const restored = send();
+    client.request = async () => ({ delivery: 'queued' });
+    await handleRunMessage(env, 'a', restored, reply);
+    restore.click();
+    assert.equal(chat.prompt.value, 'keep this newer draft', 'out of order failures remain available');
+    await handleRunMessage(env, 'a', send(), reply);
+
+    const permission = { kind: 'permission', request_id: 'request-1', tool: 'Write' };
+    chat.setRun({ run: { id: 'a', harness: 'claude', status: 'waiting_for_user', attention: permission },
+      active: true, trusted: true, interruptSupported: true, followUpSupported: true });
+    enter('Please use the existing component.');
+    const denial = send();
+    assert.equal(denial.type, 'permission');
+    await reject(denial);
+    assert.equal(chat.prompt.value, 'Please use the existing component.', 'a refused permission answer keeps the note');
+
+    open('a');
+    enter('Keep this edit');
+    chat.prompt.focus(); chat.prompt.setSelectionRange(3, 7);
+    const rewound = { run: { id: 'a', harness: 'claude', status: 'completed' }, trusted: true,
+      followUpSupported: true, draft: { id: 'rewind-1', text: 'Change the button' } };
+    chat.setRun(rewound);
+    assert.equal(chat.prompt.value, 'Keep this edit', 'a late rewind leaves current edits alone');
+    assert.deepEqual([chat.prompt.selectionStart, chat.prompt.selectionEnd], [3, 7]);
+    assert.ok(!restore.hidden && restore.disabled);
+    enter(''); restore.click();
+    assert.equal(chat.prompt.value, 'Change the button');
+    chat.setRun(rewound);
+    assert.ok(restore.hidden, 'the same rewind does not repeat');
+    enter('Older contacts');
+    chat.tools.state.images.push(image);
+    const earlier = send();
+    enter('Latest contacts');
+    const later = send();
+    open('b');
+    enter('Keep the billing draft');
+    await reject(later);
+    await reject(earlier);
+    assert.equal(chat.prompt.value, 'Keep the billing draft');
+    assert.equal(chat.tools.state.images.length, 0);
+    assert.ok(restore.hidden);
+    open('a');
+    assert.equal(chat.prompt.value, 'Latest contacts');
+    assert.equal(chat.tools.state.images.length, 0);
+    assert.ok(!restore.hidden && restore.disabled);
+    enter(''); restore.click();
+    assert.equal(chat.prompt.value, 'Older contacts');
+    assert.equal(chat.tools.state.images[0].name, image.name);
+    assert.ok(restore.hidden);
+    open('b');
+    assert.equal(chat.prompt.value, 'Keep the billing draft');
+    assert.equal(chat.tools.state.images.length, 0);
+    assert.ok(!JSON.stringify(chat.state()).includes('data:image'), 'attachment bytes remain local to their draft');
+    console.log('PASS competing drafts, permission denials and delayed rewind preserve the active edit');
+    console.log('PASS failed sends recover text, images and mentions without overwriting a later draft or switching agents');
+  } finally { w.close(); }
   console.log('PASS host: steer to run.steer, queue to run.queue, stop and send to run.redirect');
 })().catch(e => { console.error(e); process.exitCode = 1; });
 
@@ -186,6 +449,15 @@ const CHAT = ['ui.js', 'plain-words.js', 'markdown.js', 'context-meter.js', 'pro
     const task = w.document.getElementById('task'), start = w.document.getElementById('start');
     const base = { id: 'os-1', run_id: 'r-ov', level: 'ask_first', proposals: [], cards: [], messages: [] };
     home.session({ ...base, run_status: 'running' });
+    const attached = w.document.createElement('span');
+    attached.className = 'attach-chip';
+    task.before(attached);
+    task.dispatchEvent(new w.Event('input'));
+    assert.equal(start.hidden, false, 'an image-only message still has a Send button');
+    assert.equal(w.document.querySelector('#home-stop').hidden, true);
+    attached.remove();
+    task.dispatchEvent(new w.Event('input'));
+    assert.equal(start.hidden, true);
     assert.match(task.placeholder, /Overseer is answering · ⏎ adds this to its answer/, 'while Overseer answers, the box says what Enter does');
     assert.match(start.title, /Add to Overseer's answer now \(Enter\)/);
     assert.match(start.title, /after it finishes/);

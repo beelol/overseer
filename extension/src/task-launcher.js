@@ -145,13 +145,16 @@ class TaskLauncher {
   async data() {
     const harnesses = (await this.client.request('harness.list')).map(h => ({ harness: h.harness, installed: h.installed, version: h.version, ...ToolInstall.shown(h), hints: hints(h.capabilities || {}), install_url: INSTALL[h.harness] }));
     await this.refreshAccounts();
-    const accounts = await Promise.all(this.accounts().map(async a => ({ ...a, modelCatalog: await this.modelDiscovery.read(a) })));
+    // Discovery populates the catalog cache. A profile can be renamed or
+    // removed while it runs, so take the picker snapshot after the last await.
+    await Promise.all(this.accounts().map(a => this.modelDiscovery.read(a)));
     const taskMode = (await this.client.request('permission.task_mode', {}).catch(() => ({ mode: 'auto' }))).mode || 'auto';
-    return { repos: await this.repos(), harnesses, accounts, trusted: vscode.workspace.isTrusted, defaults: this.defaults(), sharedManual: this.model.clientPreferences?.agentManual, taskMode,
+    return { repos: await this.repos(), harnesses, trusted: vscode.workspace.isTrusted, defaults: this.defaults(), sharedManual: this.model.clientPreferences?.agentManual, taskMode,
       showAppServer: vscode.workspace.getConfiguration('overseer').get('showCodexAppServer', false),
       autoRouting: features.enabled(vscode, 'autoRouting'),
       autoEnabled: (await this.client.request('auto.mode.get')).enabled === true,
       autoExcludedProfiles: (await this.client.request('settings.get')).settings.excludedProfiles || [],
+      accounts: this.accounts(),
       continuity: this.continuity ? this.continuity() : undefined };
   }
 

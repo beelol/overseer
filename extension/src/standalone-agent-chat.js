@@ -9,7 +9,6 @@ const { page, localRoots } = require('./webview-html');
 const { standalonePresentationOwner } = require('./standalone');
 const Plain = require('../media/plain-words.js');
 const VIEW_TYPE = 'overseer.agentChat';
-const safeId = id => String(id || '').replace(/[^A-Za-z0-9_-]/g, '');
 
 class AgentChatWindow {
   constructor({ context, outputs, model, log = () => {} }) {
@@ -52,7 +51,10 @@ class AgentChatWindow {
     panel.iconPath = vscode.Uri.joinPath(this.context.extensionUri, 'media', 'overseer-logo.png');
     panel.webview.options = { enableScripts: true, localResourceRoots: localRoots(this.context.extensionUri) };
     const subscriptions = [
-      panel.webview.onDidReceiveMessage(message => this.receive(panel, message).catch(error => { this.log?.('agent chat: ' + error.message); return panel.webview.postMessage({ type: 'agentChatData', runId: this.runId, message: { type: 'notice', message: Plain.failure(error) } }); })),
+      panel.webview.onDidReceiveMessage(message => this.receive(panel, message).catch(error => {
+        this.log?.('agent chat: ' + error.message);
+        if (this.isCurrent(panel, message)) return panel.webview.postMessage({ type: 'agentChatData', runId: this.runId, pageId: this.pageId, message: { type: 'notice', message: Plain.failure(error) } });
+      })),
       panel.onDidChangeViewState(event => { if (!event.webviewPanel.visible) this.identityReady = false; }),
     ];
     panel.onDidDispose(() => {
@@ -69,27 +71,30 @@ class AgentChatWindow {
     if (this.runId === runId && this.channel) return;
     this.channel?.dispose(); this.channel = undefined; this.identityReady = false;
     this.runId = runId; this.context.workspaceState.update('overseer.standalone.windows.chat', runId).then(undefined, () => {});
+    this.pageId = (this.pageId || 0) + 1;
     panel.title = this.title(runId);
     const owner = standalonePresentationOwner(this.context);
     panel.webview.html = page(panel.webview, this.context.extensionUri, { title: 'Overseer Agent chat', chat: true,
       js: ['agent-chat.js', 'agent-chat-window.js'], css: ['run-panel.css'], body: '<main id="app"></main>',
-      bodyAttrs: `data-standalone-owner="${owner}" data-agent-chat-window="1" data-run-id="${safeId(runId)}" data-agent-chat-state="${escapeAttribute(JSON.stringify(this.outputs.chatState?.(runId) || {}))}"` });
+      bodyAttrs: `data-standalone-owner="${owner}" data-agent-chat-window="1" data-run-id="${escapeAttribute(runId)}" data-chat-page="${this.pageId}" data-agent-chat-state="${escapeAttribute(JSON.stringify(this.outputs.chatState?.(runId) || {}))}"` });
+  }
+  // A page can still post its final draft or a click after the window has switched A → B → A.
+  isCurrent(panel, message) {
+    return this.panel === panel && message?.runId === this.runId && message?.pageId === this.pageId;
   }
   async receive(panel, message) {
-    if (this.panel !== panel || !message || typeof message !== 'object') return;
-    const runId = this.runId;
+    if (!this.isCurrent(panel, message)) return;
+    const { runId, pageId } = this;
     if (message.type === 'ready') {
-      if (safeId(message.runId) !== safeId(runId)) return; // A page of the previous Agent, still unloading.
       this.channel?.dispose();
-      const channel = this.channel = this.outputs.bindEmbedded(runId, value => { if (this.channel === channel && this.panel === panel) panel.webview.postMessage({ type: 'agentChatData', runId, message: value }).then(undefined, () => {}); });
+      const channel = this.channel = this.outputs.bindEmbedded(runId, value => { if (this.channel === channel && this.panel === panel) panel.webview.postMessage({ type: 'agentChatData', runId, pageId, message: value }).then(undefined, () => {}); });
       this.identityReady = true; this.onNativeIdentityReady?.();
       return;
     }
     if (message.type === 'ownerInput') { this.outputs.onOwnerInput?.(message.at); return; }
     if (message.type === 'overseerWindow') { await vscode.commands.executeCommand('overseer.windows.sendBack', 'agentchat'); return; }
-    if (message.runId !== undefined && safeId(message.runId) !== safeId(runId)) return;
     if (message.type === 'agentChatAction') { await this.channel?.receive(message.message); return; }
-    if (message.type === 'agentChatState') { await this.outputs.rememberChat?.(runId, message.state); return; }
+    if (message.type === 'agentChatState' && message.state?.runId === runId) await this.outputs.rememberChat?.(runId, message.state);
   }
   dispose() { this.channel?.dispose(); }
 }

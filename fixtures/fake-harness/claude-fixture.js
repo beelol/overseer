@@ -669,6 +669,15 @@ async function mcpClient(requestTimeoutMs = 0) {
     }
     assistant([{ type: 'text', text: 'finished: ' + text }]);
     result(false, 'finished');
+  } else if (mode === 'limits-weekly') {
+    // The weekly-only rate_limit_event shape in the recorded work account's second turn.
+    const resetsAt = Math.floor(Date.now() / 1000) + 501526;
+    out({ type: 'rate_limit_event', rate_limit_info: {
+      status: 'allowed', resetsAt, rateLimitType: 'seven_day',
+      unifiedWindows: { seven_day: { utilization: 0.39, resetsAt, status: 'allowed' } },
+    }, uuid: 'fixture', session_id: sid });
+    assistant([{ type: 'text', text: 'done' }]);
+    result(false, 'done');
   } else if (mode === 'limits' || mode === 'limits-low') {
     // Claude's rate_limit_event (shape as streamed by Claude Code 2.1.x): near or far from the 5-hour limit.
     const used = mode === 'limits' ? 0.95 : 0.12;

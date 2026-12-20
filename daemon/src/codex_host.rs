@@ -29,7 +29,7 @@ use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
-use std::io::{BufRead, Write};
+use std::io::{BufRead, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -117,11 +117,11 @@ fn default_home(codex_home: Option<&str>) -> Option<PathBuf> {
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".codex")))
 }
 
-fn lock_file(dir: &Path) -> Result<std::fs::File> {
+fn lock_file(dir: &Path, operation: libc::c_int) -> Result<std::fs::File> {
     let file = std::fs::OpenOptions::new().create(true).read(true).write(true).truncate(false)
         .open(dir.join("start.lock"))?;
     use std::os::unix::io::AsRawFd;
-    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } != 0 {
+    if unsafe { libc::flock(file.as_raw_fd(), operation) } != 0 {
         bail!("could not lock the Codex host folder: {}", std::io::Error::last_os_error());
     }
     Ok(file)
@@ -153,13 +153,7 @@ pub fn lease(spec: &HostSpec) -> Result<Lease> {
     let dir = host_dir(&key);
     crate::paths::ensure_private_dir(&hosts_root())?;
     crate::paths::ensure_private_dir(&dir)?;
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut file = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600)
-            .open(dir.join("spec.json"))?;
-        file.write_all(&serde_json::to_vec(spec)?)?;
-    }
-    let _lock = lock_file(&dir)?;
+    let _lock = lock_file(&dir, libc::LOCK_EX)?;
     if let Ok(mut socket) = std::os::unix::net::UnixStream::connect(lease_socket(&key)) {
         let mut line = String::new();
         let mut reader = std::io::BufReader::new(socket.try_clone()?);
@@ -169,6 +163,8 @@ pub fn lease(spec: &HostSpec) -> Result<Lease> {
         }
         // A host that is stopping (it closed the lease before answering): start another.
     }
+    // Only the starter may publish a spec. Hold start.lock through the host's read and ready signal.
+    crate::paths::write_bytes_atomic(&dir.join("spec.json"), &serde_json::to_vec(spec)?, 0o600)?;
     let log = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("host.log"))?;
     let mut command = std::process::Command::new(std::env::current_exe()?);
     command.arg("codex-host").arg(&dir)
@@ -249,11 +245,17 @@ async fn host(dir: PathBuf) -> Result<()> {
         .stderr(codex_log)
         .kill_on_drop(true)
         .spawn().with_context(|| format!("starting {}", spec.program))?;
-    // Codex creates the socket once its listener is bound (unix_socket.rs bind_private_daemon_socket).
+    // bind() creates the path before listen(). Probe only the transport, without starting a session.
     let started = std::time::Instant::now();
-    while !app.exists() {
+    loop {
         if let Some(status) = child.try_wait()? {
+            let _ = std::fs::remove_file(&app);
             bail!("codex app-server exited ({status}) before listening: {}", log_tail(&dir.join("codex.log")));
+        }
+        match tokio::net::UnixStream::connect(&app).await {
+            Ok(_) => break,
+            Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) => {}
+            Err(error) => return Err(error).context("checking the Codex app-server listener"),
         }
         if started.elapsed() > std::time::Duration::from_secs(120) {
             let _ = child.start_kill();
@@ -314,7 +316,7 @@ async fn host(dir: PathBuf) -> Result<()> {
                 if leases.load(Ordering::SeqCst) == 0 && !locking {
                     locking = true;
                     let (lock_dir, tx) = (dir.clone(), lock_tx.clone());
-                    tokio::task::spawn_blocking(move || { let _ = tx.blocking_send(lock_file(&lock_dir)); });
+                    tokio::task::spawn_blocking(move || { let _ = tx.blocking_send(lock_file(&lock_dir, libc::LOCK_EX)); });
                 }
             }
             Some(lock) = lock_rx.recv() => {
@@ -335,12 +337,16 @@ async fn host(dir: PathBuf) -> Result<()> {
             }
         }
     };
+    let (_guard, result) = match outcome {
+        Ok(lock) => (lock, Ok(())),
+        Err(error) => {
+            // A competing starter owns stale socket cleanup. Waiting here could unlink its new sockets.
+            let Ok(lock) = lock_file(&dir, libc::LOCK_EX | libc::LOCK_NB) else { return Err(error) };
+            (lock, Err(error))
+        }
+    };
     drop(listener);
     let _ = std::fs::remove_file(&lease_path);
-    let lock = match &outcome {
-        Ok(_) => None,
-        Err(_) => { let lock_dir = dir.clone(); tokio::task::spawn_blocking(move || lock_file(&lock_dir)).await.ok().and_then(Result::ok) }
-    };
     if let Some(pid) = child.id() {
         unsafe { libc::kill(pid as i32, libc::SIGTERM); }
         if tokio::time::timeout(std::time::Duration::from_secs(10), child.wait()).await.is_err() {
@@ -349,8 +355,7 @@ async fn host(dir: PathBuf) -> Result<()> {
         }
     }
     let _ = std::fs::remove_file(&app);
-    drop(lock);
-    outcome.map(drop)
+    result
 }
 
 /// Which threads this connection's agent owns. Codex subscribes every connection to every

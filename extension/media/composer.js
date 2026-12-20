@@ -67,7 +67,8 @@
       if (allowed.includes(active)) task.focus();
     }
     function requestFocus(explicit = false) {
-      pendingFocus = { explicit, previous: document.activeElement };
+      // A repeated layout update must not downgrade a pending New Agent command.
+      if (explicit || !pendingFocus?.explicit) pendingFocus = { explicit, previous: document.activeElement };
       requestAnimationFrame(finishFocus);
     }
     window.addEventListener('focus', () => { if (pendingFocus) requestAnimationFrame(finishFocus); });
@@ -117,7 +118,7 @@
       setFollowOverseerAgents(on);
       post({ type: 'followOverseerAgents', on });
     });
-    let groupsState = [], accountsState = [], overseerHarness = 'claude';
+    let groupsState = [], accountsState = [], overseerHarness = 'claude', overseer;
     const toggleUse = ({ group, account }) => {
       const on = groupsState.filter(g => g.enabled);
       let groups = on.filter(g => g.overseer_use).map(g => g.id);
@@ -174,11 +175,32 @@
     function updateOverseerSend() {
       start.disabled = !task.value.trim() && !tools.state?.images?.length;
     }
+    const overseerCatalog = () => (overseer?.overseerAccounts || overseer?.accounts || [])
+      .find(a => a.id === overseer?.overseerAccount?.id)?.modelCatalog;
+    function overseerModels() {
+      const account = overseer?.overseerAccount?.id;
+      if (!toOverseer() || !account) return;
+      const pick = choice => post({ type: 'overseerModel', account, ...choice });
+      return window.OverseerPromptTools.modelItems(overseerCatalog(), overseer.overseerModel?.id || '',
+        model => pick({ model }), () => pick({ other: true }));
+    }
     const tools = window.OverseerPromptTools.create(task, toolsBar, tray, { post, noModel: true, harness: () => toOverseer() ? overseerHarness : form.routing === 'auto' ? 'auto' : form.harness,
-      // The chosen account's own model list and the model picked in the agent menu, for the efforts it offers.
-      catalog: () => data && data.accounts.find(a => a.id === form.account)?.modelCatalog, model: () => form.model || '', setModel: model => { form.model = model; save(); }, target: () => form.repo ? { repo: form.repo } : null, notice: t => { note.className = 'composer-note error'; note.replaceChildren(ui.icon('warning', 'sm'), el('span', null, t)); }, onChange: () => queueMicrotask(() => {
+      // The agent menu already names its model. Overseer uses the conversation's own settings.
+      agentPickers: () => !toOverseer() || !!overseer?.overseerAccount,
+      modelPicker: toOverseer,
+      pickModel: overseerModels,
+      effort: () => toOverseer() ? overseer?.overseerEffort?.chosen || '' : undefined,
+      setEffort: effort => {
+        if (!toOverseer()) return false;
+        post({ type: 'overseerEffort', effort });
+        return true;
+      },
+      hideOptions: toOverseer,
+      catalog: () => toOverseer() ? overseerCatalog() : data?.accounts.find(a => a.id === form.account)?.modelCatalog,
+      model: () => toOverseer() ? overseer?.overseerModel?.id || '' : form.model || '', target: () => !toOverseer() && form.repo ? { repo: form.repo } : null, notice: t => { note.className = 'composer-note error'; note.replaceChildren(ui.icon('warning', 'sm'), el('span', null, t)); }, onChange: () => queueMicrotask(() => {
         // A tray refresh can follow a failed send. Only update the attachment-dependent button.
         if (toOverseer()) updateOverseerSend();
+        updateRestore();
       }) });
     // G3: "/" offers the same menu as an agent's reply box, for the chosen harness: Claude Code's
     // commands (described by the harness in the chosen repository for the chosen account), or Codex's
@@ -186,6 +208,15 @@
     const slash = !window.OverseerSlash ? { setDescribed() {} } : window.OverseerSlash.create(task, { idPrefix: 'composer-', harness: () => window.OverseerSlash.composerHarness(target, form),
       runId: () => `${form.account}\n${form.repo}`, post: m => post({ ...m, scope: 'composer', profile_id: form.account, harness: form.harness, repo: form.repo }) });
     const note = el('div', 'composer-note'); note.setAttribute('role', 'status');
+    const sending = new Map(), unsent = [];
+    let sendSequence = 0, draftRevision = 0;
+    const restore = el('button', 'link', 'Restore unsent draft');
+    restore.id = 'restore-unsent'; restore.type = 'button'; restore.hidden = true;
+    restore.addEventListener('click', () => {
+      if (!unsent.length || !emptyDraft() || starting) return;
+      putBack(unsent.shift());
+      task.focus();
+    });
     const accountError = el('div', 'composer-note error');
     accountError.setAttribute('role', 'status');
     function chooseAutomaticAccount(choice) {
@@ -197,7 +228,7 @@
     // The account the new agent will run on, in full (AC-235): provider and plan, the shortened email, whose login.
     const runsOn = el('span', 'composer-account ellipsis'); runsOn.id = 'composer-account';
     foot.append(runsOn);
-    hero.append(mark, h, hint, box, chips, note, foot);
+    hero.append(mark, h, hint, box, chips, note, restore, foot);
     wrap.append(hero);
     host.append(wrap);
 
@@ -299,6 +330,7 @@
     }
     /** Where Enter sends: Overseer, or straight to a new agent. `remember` makes it the owner's default. */
     function setTarget(t, { remember = false } = {}) {
+      ++draftRevision;
       targetInitialized = true;
       target = t === 'agent' ? 'agent' : 'overseer';
       if (target === 'overseer') task.value = task.value.replace(/^@overseer\s*/i, '');
@@ -432,6 +464,7 @@
       return {};
     }
     function validate() {
+      updateRestore();
       const needsRepo = !!data && !toOverseer() && !form.repo;
       repoChip.classList.toggle('danger', needsRepo);
       if (needsRepo) repoChip.setAttribute('aria-invalid', 'true'); else repoChip.removeAttribute('aria-invalid');
@@ -650,19 +683,28 @@
     targetChip.addEventListener('click', menuTarget);
     box.append(mentions);
     task.addEventListener('keydown', e => {
-      if (mentions.hidden) return;
+      if (mentions.hidden || e.isComposing) return;
       const n = mentions.children.length;
       if (e.key === 'ArrowDown') { mentionIndex = (mentionIndex + 1) % n; renderMentions(); e.preventDefault(); }
       else if (e.key === 'ArrowUp') { mentionIndex = (mentionIndex + n - 1) % n; renderMentions(); e.preventDefault(); }
-      else if (e.key === 'Enter' || e.key === 'Tab') { const b = mentions.children[mentionIndex]; if (b) { insertMention(b.dataset.title); e.preventDefault(); e.stopImmediatePropagation(); } }
+      else if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') { const b = mentions.children[mentionIndex]; if (b) { insertMention(b.dataset.title); e.preventDefault(); e.stopImmediatePropagation(); } }
       else if (e.key === 'Escape') { mentions.hidden = true; mentionAt = -1; e.preventDefault(); e.stopImmediatePropagation(); }
     }, true);
-    task.addEventListener('blur', () => setTimeout(() => { mentions.hidden = true; }, 150));
+    task.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== task) mentions.hidden = true; }, 150));
     repoChip.addEventListener('click', () => openRepoPicker());
     more.addEventListener('click', () => data && menuMore());
     full.addEventListener('click', () => post({ type: 'command', command: 'overseer.newTask' }));
     const grow = () => { task.style.height = 'auto'; task.style.height = Math.min(320, Math.max(66, task.scrollHeight)) + 'px'; onDraft(task.value); };
-    task.addEventListener('input', () => { targetInitialized = true; accountError.remove(); info = ''; if (sent && sent.phase === 'started' && task.value) endSent(); grow(); renderTarget(); renderMentions(); validate(); });
+    task.addEventListener('input', () => {
+      targetInitialized = true;
+      accountError.remove();
+      info = '';
+      if (sent && sent.phase === 'started' && task.value) endSent();
+      grow();
+      if ((targetChip.dataset.target === 'overseer') !== toOverseer()) render();
+      renderMentions();
+      validate();
+    });
     program.addEventListener('input', validate);
     // To Overseer while it answers: Enter adds the words to that answer (steer), Ctrl+Enter (⌘Enter on
     // a Mac) keeps them for when it finishes (queue). A new agent starts either way.
@@ -674,25 +716,63 @@
     function save() { render(); }
     /** Another repository: its own last Local/Worktree choice, from its HEAD. */
     function chooseRepo(repo) { form.repo = repo; form.mode = WS.forRepo(data && data.defaults, repo); form.ref = ''; }
+    function sameChoice(a, b) {
+      return a === b || (!!a && !!b && a.account === b.account && a.harness === b.harness && a.model === b.model);
+    }
+    function destination(toChat) {
+      return toChat ? { account: overseer?.overseerAccount?.id } : { account: form.account, repo: form.repo, harness: form.harness };
+    }
+    function draftForSend() {
+      const toChat = toOverseer();
+      return { text: task.value, target, explicit, images: tools.state?.images, mentions: tools.state?.mentions,
+        revision: ++draftRevision, toChat, destination: destination(toChat) };
+    }
+    function sameDestination(draft) {
+      if (!draft.destination) return true;
+      const current = destination(draft.toChat);
+      return draft.destination.account === current.account && draft.destination.repo === current.repo && draft.destination.harness === current.harness;
+    }
+    function emptyDraft() { return !task.value && !tools.state?.images?.length && !tools.state?.mentions?.size; }
+    function updateRestore() {
+      restore.hidden = !unsent.length;
+      restore.disabled = starting || !emptyDraft();
+      if (unsent.length) restore.textContent = sameDestination(unsent[0]) ? 'Restore unsent draft' : 'Restore draft from another destination';
+      restore.title = restore.disabled ? 'Finish the current draft before restoring the previous one.' : 'Restore the unsent text and attachments.';
+    }
+    function putBack(draft) {
+      target = draft.target; explicit = draft.explicit; targetInitialized = true;
+      task.value = draft.text;
+      if (tools.state) Object.assign(tools.state, { images: draft.images, mentions: draft.mentions });
+      tools.refresh(); grow(); render(); validate();
+    }
+    function recover(draft) {
+      if (!starting && emptyDraft() && draft.revision === draftRevision && sameDestination(draft)) putBack(draft);
+      else { unsent.push(draft); updateRestore(); }
+    }
     function go(sendHow = 'steer') {
+      mentions.hidden = true; mentionAt = -1;
       accountError.remove();
       info = '';
       if (toOverseer()) {
         const text = forOverseer(task.value.trim());
         if (!text && !tools.state?.images?.length) return;
+        const sendId = ++sendSequence;
+        sending.set(sendId, draftForSend());
         const { options } = tools.take();
-        post({ type: 'overseerSend', text, ...(options.images ? { images: options.images } : {}), how: sendHow });
+        post({ type: 'overseerSend', text, sendId, ...(options.images ? { images: options.images } : {}), how: sendHow });
         task.value = ''; target = remembered; explicit = false; grow(); render();
         return;
       }
       if (!validate() || starting) return;
       starting = true; start.disabled = true;
+      const draft = draftForSend();
       const { prompt, options } = tools.take();
       // AC-259: the field clears the instant the task is sent, and says so until the agent starts
       // (the words come back if it cannot start).
       const text = task.value;
       task.value = ''; grow();
       showSent('sending', text);
+      sent.draft = draft;
       if (data) data.defaults = { ...(data.defaults || {}), modeByRepo: WS.remember(data.defaults && data.defaults.modeByRepo, form.repo, form.mode) };
       post({ type: 'start', form: { ...form, prompt, options: { effort: options.effort, permission_mode: options.permission_mode || taskMode, images: options.images }, program: program.value.trim(), args: args.value.trim() || '[]' } });
     }
@@ -735,6 +815,9 @@
       /** The stored "Follow Overseer's agents" state (changed here or in another window). */
       setFollowOverseerAgents,
       data(d) {
+        // Discovery and reconnects republish the same saved default while a draft is being edited.
+        const keepChoice = data && sameChoice(data.sharedManual, d.sharedManual)
+          && d.accounts.some(a => a.id === form.account && a.harnesses?.includes(form.harness));
         data = d;
         if (d.taskMode) { taskMode = d.taskMode; renderPermission(); }
         if (typeof d.followOverseerAgents === 'boolean') setFollowOverseerAgents(d.followOverseerAgents);
@@ -743,7 +826,7 @@
           onChange: chooseAutomaticAccount,
           onAdd: () => post({ type: 'command', command: 'overseer.addProfile' }) });
         const def = d.defaults || {};
-        if (d.sendTo) { remembered = d.sendTo === 'agent' ? 'agent' : 'overseer'; if (!targetInitialized || (!explicit && !task.value)) target = remembered; targetInitialized = true; }
+        if (d.sendTo) { remembered = d.sendTo === 'agent' ? 'agent' : 'overseer'; if (!targetInitialized || (!explicit && emptyDraft())) target = remembered; targetInitialized = true; }
         form = { repo: form.repo || def.repo || d.repos[0]?.path, routing: d.autoRouting && d.autoEnabled === true ? (form.routing || def.routing || 'manual') : 'manual', preferredHarness: form.preferredHarness ?? def.preferredHarness ?? '', harness: form.harness || def.harness, account: form.account || def.account, model: form.model ?? def.model ?? '', mode: form.mode || WS.forRepo(def, form.repo || def.repo || d.repos[0]?.path), approval: form.approval || def.approval, ref: form.ref || '' };
         if (form.repo && !d.repos.some(r => r.path === form.repo)) chooseRepo(d.repos[0]?.path);
         // No remembered agent: prefer an installed harness with a signed-in account.
@@ -753,7 +836,7 @@
         }
         const compatible = d.accounts.filter(a => (a.harnesses || []).includes(form.harness));
         if (!compatible.some(a => a.id === form.account)) form.account = (compatible.find(a => a.signedIn) || compatible[0] || {}).id;
-        if (d.sharedManual !== undefined && form.routing !== 'auto' && form.harness !== 'generic') {
+        if (!keepChoice && d.sharedManual !== undefined && form.routing !== 'auto' && form.harness !== 'generic') {
           Object.assign(form, d.sharedManual || { account: '', harness: '', model: '' });
         }
         if (d.branches) data.branches = d.branches;
@@ -761,9 +844,19 @@
         render(); grow();
       },
       notice(m) {
+        if (m.kind === 'overseerDelivery') {
+          const draft = sending.get(m.sendId);
+          sending.delete(m.sendId);
+          if (m.ok || (m.sendId && !draft)) return;
+          if (draft) recover(draft);
+          info = m.message; infoError = true; showInfo();
+          return;
+        }
         // The field was cleared when the task was sent; anything typed since stays (AC-259).
         if (m.kind === 'started') {
-          starting = false; program.value = ''; target = remembered; explicit = false; showSent('started');
+          starting = false;
+          if (!emptyDraft() || (sent?.draft && sent.draft.revision !== draftRevision)) { endSent(); validate(); return; }
+          program.value = ''; target = remembered; explicit = false; showSent('started');
           return;
         }
         if (m.kind === 'repo') { if (data) data.repos = [m.repo, ...data.repos.filter(r => r.path !== m.repo.path)]; chooseRepo(m.repo.path); if (picker) closeRepoPicker({ focus: 'task' }); save(); return; }
@@ -783,24 +876,25 @@
           note.after(accountError);
           return;
         }
-        const failedStart = starting && sent;
-        if (failedStart && !task.value) { task.value = sent.text; grow(); }
-        if (failedStart) { clearTimeout(sentTimer); sent = null; delete box.dataset.sent; render(); }
-        starting = false; validate();
+        if (m.kind === 'startFailed' && starting) {
+          const draft = sent?.draft;
+          starting = false;
+          endSent();
+          if (draft) recover(draft);
+        }
+        validate();
         info = m.message;
         infoError = m.kind !== 'info';
         showInfo();
       },
       onState(s) {
-        const nextHarness = s?.overseerAccount?.harness || 'claude';
-        if (nextHarness !== overseerHarness) {
-          overseerHarness = nextHarness;
-          tools.refresh();
-        }
+        overseer = s;
+        overseerHarness = s?.overseerAccount?.harness || 'claude';
+        if (!data || !s?.accounts) tools.refresh();
         if (s && Array.isArray(s.accountGroups) && JSON.stringify([s.accountGroups, s.accounts]) !== JSON.stringify([groupsState, accountsState])) { groupsState = s.accountGroups; accountsState = (s.accounts || []).map(a => ({ id: a.id, name: a.name, account: a.account, usable: a.usable, unusable: a.unusable, signedIn: a.signedIn, signedInKnown: a.signedInKnown, installed: a.installed })); renderUse(); refreshUseMenu(); }
         if (data && s.accounts) {
         data.accounts = s.accounts;
-        if (JSON.stringify(data.sharedManual) !== JSON.stringify(s.sharedManual)) {
+        if (!sameChoice(data.sharedManual, s.sharedManual)) {
           data.sharedManual = s.sharedManual;
           if (form.routing !== 'auto' && s.sharedManual !== undefined) {
             form.account = s.sharedManual?.account || '';
@@ -817,7 +911,18 @@
       setTarget(t) { explicit = true; setTarget(t); requestFocus(); },
       /** Puts words back in the composer for Overseer (after an agent was started by mistake).
        *  `focus: false` when the request came too late: a later view has the keyboard (AC-79). */
-      askOverseer(text, { focus = true } = {}) { endSent(); targetInitialized = true; target = 'overseer'; if (text) task.value = text; grow(); render(); if (focus) task.focus(); },
+      askOverseer(text, { focus = true } = {}) {
+        ++draftRevision;
+        if (text && (!emptyDraft() || starting)) {
+          if (!toOverseer() || text !== task.value) recover({ text, target: 'overseer', explicit: true, images: [], mentions: new Set() });
+          return;
+        }
+        if (!starting) endSent();
+        targetInitialized = true; target = 'overseer';
+        if (text) task.value = text;
+        grow(); render();
+        if (focus) task.focus();
+      },
     };
   }
   window.OverseerComposer = { create, fuzzy };

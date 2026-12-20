@@ -621,6 +621,11 @@ impl Store {
             CREATE TABLE IF NOT EXISTS queued_messages(
               run_id TEXT NOT NULL, ts INTEGER NOT NULL, source TEXT NOT NULL, text TEXT NOT NULL, detail TEXT,
               delivered_ms INTEGER, turn_id TEXT);
+            CREATE TRIGGER IF NOT EXISTS queued_messages_retire_id AFTER DELETE ON queued_messages
+              BEGIN
+                INSERT INTO meta(key,value) VALUES('queue.last_removed_id', OLD.rowid)
+                ON CONFLICT(key) DO UPDATE SET value=OLD.rowid WHERE CAST(value AS INTEGER)<OLD.rowid;
+              END;
             CREATE TABLE IF NOT EXISTS agent_goals(run_id TEXT PRIMARY KEY,revision INTEGER NOT NULL,content TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS agent_goal_queue(queue_row INTEGER PRIMARY KEY,run_id TEXT NOT NULL,revision INTEGER NOT NULL,role TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS agent_goal_turns(turn_id TEXT PRIMARY KEY,run_id TEXT NOT NULL,revision INTEGER NOT NULL,role TEXT NOT NULL,accepted INTEGER NOT NULL,native_turn TEXT,generation INTEGER);
@@ -1875,6 +1880,18 @@ impl Store {
     }
 
     // ---- turns
+    /// A stale Remove from another window must never match a newer message.
+    pub fn insert_queued_message(&self, run: &str, source: &str, text: &str, detail: &Value) -> Result<i64> {
+        self.conn.execute(
+            "INSERT INTO queued_messages(rowid,run_id,ts,source,text,detail)
+             VALUES(MAX(COALESCE((SELECT MAX(rowid) FROM queued_messages),0),
+                        COALESCE((SELECT CAST(value AS INTEGER) FROM meta WHERE key='queue.last_removed_id'),0))+1,
+                    ?1,?2,?3,?4,?5)",
+            params![run, crate::daemon::now(), source, text, detail.to_string()],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
     pub fn insert_turn(&self, t: &Turn) -> Result<()> {
         self.conn.execute(
             "INSERT INTO turns(id,run_id,n,prompt,snapshot_id,started_ms,ended_ms,status) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",

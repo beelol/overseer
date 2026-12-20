@@ -42,14 +42,14 @@ const ACTIVE = new Set(['queued', 'starting', 'running', 'waiting_for_connection
 /**
  * Steering a working agent (AC-60): a message into the running turn (steer, Enter), queued for
  * when the turn ends (queue, Ctrl+Enter), or "stop and send" (interrupt, then send once the run
- * has stopped). One pending message per run; any window.
+ * has stopped). Every window sees the same queue.
  */
 class Steering {
   // Since Gate S (AC-188) the queue lives in the daemon: a queued message survives this window and
   // is delivered by the daemon when the agent's turn ends; stop-then-send is the daemon's redirect.
   // This class only mirrors what the daemon holds, so the chat can show it.
   constructor(client, model) {
-    this.client = client; this.model = model; this.pending = new Map(); // run id -> { text, how, id }
+    this.client = client; this.model = model; this.pending = new Map(); this.reads = new Map();
     client.on('event', ev => { if (['queued', 'queue_changed', 'turn_started', 'redirect', 'steered'].includes(ev.kind) && ev.run_id) this.refresh(ev.run_id); });
   }
   queued(runId) {
@@ -61,13 +61,31 @@ class Steering {
     return messages.length || q.paused ? { ...messages[0], messages, paused: !!q.paused } : undefined;
   }
   async refresh(runId) {
+    // State already includes each loaded agent's queue and coalesces event bursts across agents.
+    if (this.model.run(runId)?.queue) {
+      this.pending.delete(runId);
+      return;
+    }
+    const inFlight = this.reads.get(runId);
+    if (inFlight) { inFlight.changed = true; return; }
+
+    // A just-started agent can precede its first state snapshot.
+    const read = {};
+    this.reads.set(runId, read);
     try {
-      const r = await this.client.request('run.queued', { run_id: runId });
-      const queue = this.mirror(r);
-      if (queue) this.pending.set(runId, queue);
-      else this.pending.delete(runId);
-    } catch { this.pending.delete(runId); }
-    this.model.emitter.fire();
+      do {
+        read.changed = false;
+        const result = await this.client.request('run.queued', { run_id: runId });
+        if (this.model.run(runId)?.queue) return;
+        if (read.changed) continue;
+        const queue = this.mirror(result);
+        if (queue) this.pending.set(runId, queue);
+        else this.pending.delete(runId);
+        this.model.emitter.fire();
+      } while (read.changed);
+    } catch {
+      // A disconnect is not an empty queue. The next state update is authoritative.
+    } finally { this.reads.delete(runId); }
   }
   async set(runId, text, options, how, id) {
     if (how === 'resume' || how === 'clear') {
@@ -75,16 +93,16 @@ class Steering {
       await this.refresh(runId); this.model.scheduleRefresh(); return;
     }
     if (how === 'cancel') {
-      const p = this.pending.get(runId);
-      if (id ?? p?.id) await this.client.request('run.unqueue', { run_id: runId, id: id ?? p.id });
-      await this.refresh(runId);
+      if (!Number.isSafeInteger(id)) return;
+      await this.client.request('run.unqueue', { run_id: runId, id });
+      await this.refresh(runId); this.model.scheduleRefresh();
       return;
     }
     try {
-      if (how === 'interrupt') await this.client.request('run.redirect', { run_id: runId, text, source: 'owner' });
-      // Enter: into the running turn where the harness takes it (else the daemon queues it, saying why).
-      else if (how === 'steer') await this.client.request('run.steer', { run_id: runId, text, source: 'owner', ...(options && Object.keys(options).length ? { options } : {}) });
-      else await this.client.request('run.queue', { run_id: runId, text, source: 'owner' });
+      const method = how === 'interrupt' ? 'run.redirect' : how === 'steer' ? 'run.steer' : 'run.queue';
+      const params = { run_id: runId, text, source: 'owner' };
+      if (options && Object.values(options).some(v => v !== undefined)) params.options = options;
+      await this.client.request(method, params);
     } finally { await this.refresh(runId); this.model.scheduleRefresh(); }
   }
 }
@@ -106,9 +124,13 @@ async function allowAccount(client, runId, { kind, id, allowed }) {
 /** Handles one chat message for runId. reply(msg) answers the webview. Returns true if handled. */
 async function handleRunMessage({ client, model, steering }, runId, message, reply) {
   if (!message || typeof message !== 'object') return false;
+  const sendResult = ok => {
+    if (Number.isSafeInteger(message.sendId)) reply({ type: 'sendResult', runId, sendId: message.sendId, ok });
+  };
   const nativeStatus = delivery => reply({ type: 'nativeAnswerStatus', run_id: runId, request_key: message.request_key, revision: message.revision, delivery });
   if (!vscode.workspace.isTrusted && CONTROL.includes(message.type)) {
     if (message.type === 'nativeAnswer') nativeStatus('not_sent');
+    sendResult(false);
     throw new Error('Controlling agents requires a trusted workspace.');
   }
   switch (message.type) {
@@ -132,15 +154,24 @@ async function handleRunMessage({ client, model, steering }, runId, message, rep
       await vscode.commands.executeCommand('overseer.selectRun', made.run.id);
       return true;
     }
-    case 'followUp': {
-      const text = String(message.text || '').trim();
-      if (!text) return true;
-      drafts.drop(runId);
-      await client.request('run.follow_up', { ...(message.options || {}), run_id: runId, prompt: text });
-      model.scheduleRefresh();
+    case 'followUp':
+    case 'steer': {
+      const text = String(message.text || '');
+      try {
+        if (message.type === 'steer') {
+          await steering.set(runId, text, message.options, String(message.how || 'queue'), message.id);
+        } else if (text.trim()) {
+          await client.request('run.follow_up', { ...(message.options || {}), run_id: runId, prompt: text.trim() });
+          model.scheduleRefresh();
+        }
+      } catch (error) {
+        sendResult(false);
+        throw error;
+      }
+      if (text.trim()) drafts.drop(runId);
+      sendResult(true);
       return true;
     }
-    case 'steer': if (message.text) drafts.drop(runId); await steering.set(runId, String(message.text || ''), message.options, String(message.how || 'queue'), message.id); return true;
     case 'mentionFiles': {
       const run = model.run(runId);
       const params = message.workspace_id ? { workspace_id: String(message.workspace_id) } : message.repo ? { repo: String(message.repo) } : run ? { workspace_id: run.workspace_id } : undefined;
@@ -216,7 +247,7 @@ async function handleRunMessage({ client, model, steering }, runId, message, rep
     // G9: "Other model…" in the agent chat's model list, as in the composer.
     case 'chatModel': {
       const chosen = await vscode.window.showInputBox({ title: 'Model', prompt: 'Any model name this harness accepts. Leave empty for the default.', value: String(message.current || '') });
-      if (chosen !== undefined) reply({ type: 'chatModel', model: chosen.trim() });
+      if (chosen !== undefined) reply({ type: 'chatModel', runId, model: chosen.trim() });
       return true;
     }
     case 'setGoal': {
@@ -324,10 +355,16 @@ async function handleRunMessage({ client, model, steering }, runId, message, rep
       return true;
     }
     case 'permission':
-      if (model.run(runId)?.attention?.typed_native) throw Object.assign(new Error('a typed native request takes its own card\'s answer'), { plain: 'Answer this request on its own card.' });
-      // Allow once, Allow for this session (the harness's rule) or Deny with a note (AC-241).
-      await client.request('run.permission', { run_id: runId, request_id: String(message.request_id), allow: !!message.allow || !!message.always,
-        ...(message.always ? { always: true } : {}), ...(!message.allow && message.message ? { message: String(message.message).slice(0, 4000) } : {}) });
+      try {
+        if (model.run(runId)?.attention?.typed_native) throw Object.assign(new Error('a typed native request takes its own card\'s answer'), { plain: 'Answer this request on its own card.' });
+        // Allow once, Allow for this session (the harness's rule) or Deny with a note (AC-241).
+        await client.request('run.permission', { run_id: runId, request_id: String(message.request_id), allow: !!message.allow || !!message.always,
+          ...(message.always ? { always: true } : {}), ...(!message.allow && message.message ? { message: String(message.message).slice(0, 4000) } : {}) });
+      } catch (error) {
+        sendResult(false);
+        throw error;
+      }
+      sendResult(true);
       model.scheduleRefresh();
       return true;
     case 'raw': reply({ type: 'raw', raw: await client.request('run.raw_output', { run_id: runId, max_bytes: 512 * 1024 }) }); return true;

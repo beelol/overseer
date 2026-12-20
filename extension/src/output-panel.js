@@ -58,7 +58,7 @@ class OutputPanels {
   /** The same chat stream/actions inside an Agent surface, with no second editor. */
   chatState(runId) { return this.chatStates.get(runId); }
   async rememberChat(runId, state) {
-    if (!this.model.run(runId) || !state || typeof state !== 'object') return;
+    if (!this.model.run(runId) || state?.runId !== runId) return;
     this.chatStates.delete(runId);
     this.chatStates.set(runId, { runId, draft: String(state.draft || ''), view: state.view === 'log' ? 'log' : 'conv',
       scrollTop: Number.isFinite(state.scrollTop) ? Math.max(0, state.scrollTop) : 0, stick: state.stick !== false });

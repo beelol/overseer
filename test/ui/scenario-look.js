@@ -74,8 +74,8 @@ async function terminalPage() {
     await s.openOverseerView();
     const dash=await s.editorView();
     const setTheme = async t => { const cur = JSON.parse(fs.readFileSync(settingsFile, 'utf8')); cur['workbench.colorTheme'] = t; fs.writeFileSync(settingsFile, JSON.stringify(cur, null, 2)); await delay(2000); };
-    const rowLogos = () => cdp.evalWorkbench(`(() => { const pane = [...document.querySelectorAll('.pane')].find(p => /^(Agents|Hierarchy)/.test(p.querySelector('.pane-header')?.textContent.trim() || ''));
-      return [...pane.querySelectorAll('.monaco-list-row')].filter(r => r.offsetParent && r.getAttribute('aria-level') === '2').map(r => (r.querySelector('.custom-view-tree-node-item-icon')?.className.match(/codicon-(hubot|terminal)/) || [])[1] || '').filter(Boolean); })()`);
+    const rowLogos = async () => (await s.hierarchy()).eval(`[...document.querySelectorAll('.alist-row[aria-level="2"] > .alist-line > .alist-logo')].map(e =>
+      (e.className.match(/codicon-([a-z-]+)/) || [])[1] || '').filter(Boolean)`);
 
     // Tools show plain icons in the required current locations. Native Agent account identity is tested separately.
     const logos = { rows: await rowLogos() };

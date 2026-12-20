@@ -58,8 +58,6 @@ const { Session, makeRepo, latestVsix, until } = require('./harness');
       const side = document.querySelector('.part.sidebar'), sb = side.getBoundingClientRect(), slot = side.parentElement.getBoundingClientRect();
       const bg = getComputedStyle(side).backgroundColor;
       const title = [...side.querySelectorAll('.pane-header h3.title')].find(vis), header = title?.closest('.pane-header');
-      const twisty = [...side.querySelectorAll('.monaco-list-row[aria-level="1"] .monaco-tl-twistie')].find(vis);
-      const indent = twisty ? twisty.getBoundingClientRect().left + parseFloat(getComputedStyle(twisty).paddingLeft) - sb.left : null;
       const actions = header ? [...header.querySelectorAll('.action-label')].filter(vis).map(a => a.getBoundingClientRect().right) : [];
       const stray = [];
       for (const dy of [2, 12, 24, 34]) for (const fx of [0.1, 0.5, 0.9]) {
@@ -68,8 +66,13 @@ const { Session, makeRepo, latestVsix, until } = require('./harness');
         const colour = painted && getComputedStyle(painted).backgroundColor;
         if (colour !== bg) stray.push({ x: Math.round(x), y: Math.round(y), colour, el: painted && (painted.tagName + '.' + String(painted.className)).slice(0, 120) });
       }
-      return { bg, indent, titleInset: title ? title.getBoundingClientRect().left - sb.left : null, actionsInset: actions.length ? sb.right - Math.max(...actions) : null, sideBottom: sb.bottom, slotBottom: slot.bottom, stray };
-    })()`), c => c && c.indent !== null && c.titleInset !== null, 30000, 250);
+      return { bg, sideLeft: sb.left, titleInset: title ? title.getBoundingClientRect().left - sb.left : null, actionsInset: actions.length ? sb.right - Math.max(...actions) : null, sideBottom: sb.bottom, slotBottom: slot.bottom, stray };
+    })()`).then(async c => {
+      // The Hierarchy is Overseer's own list (a webview view): its top rows' chevrons, from its page.
+      const twisty = await s.hierarchy(5000).then(f => f.eval(`(() => { const t = document.querySelector('.alist-row[aria-level="1"] .alist-twistie'); if (!t) return null; return t.getBoundingClientRect().left + parseFloat(getComputedStyle(t).paddingLeft); })()`)).catch(() => null);
+      const at = twisty === null ? null : await s.hierarchyOrigin().catch(() => null);
+      return c && { ...c, indent: at ? at.x + twisty - c.sideLeft : null };
+    }), c => c && c.indent !== null && c.titleInset !== null, 30000, 250);
     check('the "Hierarchy" header is inset at least as far as the tree rows, on both sides', chrome.titleInset >= chrome.indent && chrome.actionsInset >= chrome.indent, chrome);
     check('nothing at the side bar\'s bottom shows a colour other than the side bar\'s', Math.abs(chrome.sideBottom - chrome.slotBottom) < 1 && !chrome.stray.length, chrome);
   } catch (error) { result.error = error.message; s.note('ERROR ' + error.stack); try { await s.screenshot('failure'); } catch {} }

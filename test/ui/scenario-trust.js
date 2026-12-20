@@ -40,8 +40,8 @@ const { Session, makeRepo, latestVsix, delay } = require('./harness');
       const icon = await cdp.waitFor(`(() => { const a = [...document.querySelectorAll('.activitybar .action-item a, .activitybar .action-label')].find(a => /^Overseer/.test(a.getAttribute('aria-label') || '')); if (!a) return null; const b = a.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; })()`, 20000);
       await cdp.click(icon.x, icon.y);
     }
-    await delay(1500);
-    const welcome = await cdp.evalWorkbench(`document.body.innerText.includes('Launching agents requires a trusted workspace')`);
+    const list = await s.hierarchy();
+    const welcome = await list.waitFor(`document.body.innerText.includes('Launching agents requires a trusted workspace')`, 15000);
     check('view explains that launching requires trust', welcome);
     const tasks = s.ctl('state').tasks;
     check('no task or harness launched', tasks.length === 0, tasks.length);

@@ -594,7 +594,7 @@ fn daemon_created_watcher_reads_only_its_actual_subject() {
     let t = tmp();
     let repo = repo(&t.path().join("repo"));
     let mode = t.path().join("mode");
-    std::fs::write(&mode, "slow").unwrap();
+    std::fs::write(&mode, "gated-slow").unwrap();
     let fixture = repo_root().join("fixtures/fake-harness/claude-fixture.js");
     let d = Daemon::start(&[
         ("OVERSEER_TEST_AUTO_DISABLED", "1"),
@@ -610,7 +610,20 @@ fn daemon_created_watcher_reads_only_its_actual_subject() {
     // Use the established local Claude fixture's genuine completion event.
     let created = d.call("task.create", json!({"repo":repo,"harness":"claude","prompt":"Synthetic watched turn.","title":"Actual watched subject"}));
     let subject = run_id(&created);
-    d.wait_status(&subject, |status| status == "running", 20);
+    // Wait until the subject has read its mode before switching the shared fixture to the watcher.
+    d.wait_status(
+        &subject,
+        |status| {
+            status == "running"
+                && d.events(&subject).iter().any(|event| {
+                    event["kind"] == "output"
+                        && event["payload"]["text"]
+                            .as_str()
+                            .is_some_and(|text| text.starts_with("working on: "))
+                })
+        },
+        20,
+    );
     let version = install_local(
         &d,
         &t.path().join("subject-source"),
@@ -624,7 +637,8 @@ fn daemon_created_watcher_reads_only_its_actual_subject() {
         "the daemon creates the watcher on the genuine first wake"
     );
     std::fs::write(&mode, "watcher").unwrap();
-    d.wait_done(&subject, 20);
+    gate::release(&mode.with_extension("slow.gate"));
+    assert_eq!(d.wait_done(&subject, 20)["status"], "completed");
     let deadline = Instant::now() + Duration::from_secs(30);
     let watcher = loop {
         let saved = d.call("watch.list", json!({"run_id":subject}));

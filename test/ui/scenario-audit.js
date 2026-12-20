@@ -194,9 +194,15 @@ const HEIGHT = 860;
       // Gate M (AC-100): the chat has no Files pane; the review's navigator lists the files.
       const tagged = await cdp.evalWorkbench(`(() => { const pane = [...document.querySelectorAll('.pane')].find(p => /^(Agents|Hierarchy)/.test(p.querySelector('.pane-header')?.textContent.trim() || '')); if (!pane) return false; pane.dataset.audit = 'agents'; return true; })()`);
       views.dashboard = { frame: dash, opts: { root: 'body', waitForComposer: true } };
-      // The header's count (AC-254, added after Gate J) is measured on its own; the counts row (AC-255) was removed by the owner.
-      // The To review group at the top (AC-254) lists agents the repositories already show: left out too.
-      views.agents = tagged ? { frame: null, opts: { root: '[data-audit="agents"]', nativeHover: true, exclude: ['[data-audit="agents"] .monaco-list-row[aria-label^="Agents: "]', '[data-audit="agents"] .monaco-list-row[aria-label^="To review"]', '[data-audit="agents"] .pane-header .description'] } } : undefined;
+      // The header's count (AC-254, added after Gate J) is measured on its own; the counts row (AC-255) was removed by the owner on 2026-11-25.
+      // The To review group at the top (AC-254, the owner's request of 2026-11-28) lists agents the repositories already show: left out too.
+      // The Hierarchy is Overseer's own list (a webview view): measured in its page, To review left out.
+      // Count visible summaries. Only the account and its usage are measured separately.
+      const hierarchy = await s.hierarchy(20000).catch(() => null);
+      const reviewGroup = ['#agents .alist-section.tone-review', '#agents .alist-section.tone-review + .alist-group'];
+      const detail = ['#agents .alist-account', '#agents .alist-usage'];
+      views.agents = hierarchy ? { frame: hierarchy, opts: { root: '#agents', exclude: [...reviewGroup, ...detail] } } : undefined;
+      if (hierarchy) views['agents-detail'] = { frame: hierarchy, opts: { root: '#agents', exclude: [...reviewGroup, '#agents .alist-line', '#agents .alist-sub', '#agents .alist-message', '#agents .alist-empty'] } };
       // VS Code's managed hover really shows the name of a title action (checked once by pointer).
       const actionPoint = () => cdp.evalWorkbench(`(() => { const a = document.querySelector('[data-audit="agents"] .pane-header .action-label[aria-label^="Search Agents"]'); if (!a) return null; const r = a.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
       // VS Code shows a managed hover after its hover delay, measured from the pointer's last move;

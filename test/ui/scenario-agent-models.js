@@ -296,12 +296,12 @@ const Q = sel => `document.querySelector('.view-composer:not([hidden]) ${sel}')`
     await cdp.command('Overseer: Open Overseer View'); await delay(1200);
     view = await s.editorView(`!!document.querySelector('#home-account')`);
     await view.waitFor(`document.querySelector('#home-account')?.checkVisibility()`, 15000).catch(() => {});
-    // The chip names the model Overseer's own turns use, by its catalog name, before the account.
-    const headChip = () => view.eval(`(() => { const b = document.querySelector('#home-account'); return { text: b.innerText.replace(/\\s+/g, ' ').trim(), title: b.title }; })()`);
+    // The model and account are separate pickers in the same header.
+    const headChip = () => view.eval(`(() => { const b = document.querySelector('#home-account'); return { model: document.querySelector('#home-model').innerText.trim(), text: b.innerText.replace(/\\s+/g, ' ').trim(), title: b.title }; })()`);
     s.ctl('client.preferences.set', { manual: { account: 'system-claude', harness: 'claude', model: 'haiku' } });
-    await view.waitFor(`document.querySelector('#home-account')?.innerText.trim().startsWith('Haiku · ')`, 15000).catch(() => {});
+    await view.waitFor(`document.querySelector('#home-model')?.innerText.trim() === 'Haiku'`, 15000).catch(() => {});
     const pinned = await headChip();
-    check('Overseer\'s chip names its pinned model, then its account (Haiku on this computer\'s sign-in)', /^Haiku · Claude /.test(pinned.text) && pinned.title.endsWith(`${SYS}, model Haiku. Click to change account.`), pinned);
+    check('Overseer\'s header names its pinned model, then its account (Haiku on this computer\'s sign-in)', pinned.model === 'Haiku' && /^Claude /.test(pinned.text) && pinned.title.endsWith(`${SYS}, model Haiku. Click to change account.`), pinned);
     for (const theme of THEMES) {
       await setTheme(theme);
       await s.screenshot('overseer-account-' + theme.toLowerCase().replace(/ /g, '-'));

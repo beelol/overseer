@@ -312,6 +312,53 @@ fn an_agents_question_is_relayed_and_answered_for_the_owner() {
     let _ = lab.d.try_call("run.interrupt", json!({"run_id": run}));
 }
 
+#[test]
+fn only_an_intended_message_can_answer_an_agents_question() {
+    let lab = lab();
+    let gate = lab.root.path().join("ask");
+    let mut steps = vec![json!({"mark": "WORKING"}), json!({"gate": gate})];
+    steps.extend(question("1"));
+    steps.extend(question("2"));
+    let run = lab.start(steps, "Build");
+    lab.wait_output(&run, "WORKING", 20);
+
+    // The agent is still working when the briefing, report request and owner message arrive.
+    let queue = || lab.d.call("run.queued", json!({"run_id": run}))["queued"].clone();
+    lab.d.call(
+        "run.queue",
+        json!({"run_id": run, "text": "Another agent is working on contacts.", "source": "briefing"}),
+    );
+    let report = lab.d.call(
+        "overseer.propose",
+        json!({"actions": [{"action": "report", "agent": run}], "source": "test"}),
+    );
+    if report["state"] == "open" {
+        lab.d
+            .call("overseer.answer", json!({"id": report["proposal"], "yes": true}));
+    }
+    let automated = queue();
+    assert_eq!(automated.as_array().unwrap().len(), 2, "{automated}");
+    assert_eq!(automated[1]["source"], "overseer");
+    lab.d
+        .call("run.queue", json!({"run_id": run, "text": "Skip the build"}));
+    std::fs::write(&gate, "go").unwrap();
+
+    let answer = lab.wait_output(&run, "ANSWER-1:", 20);
+    assert_eq!(answer, format!("ANSWER-1:{}", json!({Q: "Skip the build"})));
+    // Only the two automatic messages remain when the next question opens.
+    lab.wait_output(&run, "ASKED-2", 20);
+    lab.wait_question(&run);
+    lab.d.call("run.resume_queue", json!({"run_id": run}));
+    assert_eq!(queue(), automated, "background work must stay queued");
+    lab.d.call("run.steer", json!({"run_id": run, "text": "option 1"}));
+    assert_eq!(
+        lab.wait_output(&run, "ANSWER-2:", 20),
+        format!("ANSWER-2:{}", json!({Q: "Build in foreground"}))
+    );
+    assert_eq!(queue(), automated);
+    let _ = lab.d.try_call("run.interrupt", json!({"run_id": run}));
+}
+
 /// Several options named: the owner is asked once which, and nothing is sent until they say.
 #[test]
 fn an_ambiguous_answer_asks_the_owner_once() {

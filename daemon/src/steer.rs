@@ -83,7 +83,7 @@ enum Delivery<'a> {
 impl Daemon {
     /// `run.steer`: the message goes into the running turn where the harness allows it, else to the
     /// queue (said so); an agent that is not working gets it as a normal follow-up.
-    pub fn steer_message(self: &Arc<Self>, run_id: &str, text: &str, source: &str, options: Value) -> Result<Value> {
+    pub fn steer_message(self: &Arc<Self>, run_id: &str, text: &str, source: &str, detail: Value) -> Result<Value> {
         let text = text.trim();
         if text.is_empty() { bail!("a message needs words"); }
         let owner = self.queue_owner(run_id);
@@ -92,8 +92,6 @@ impl Daemon {
         if run.parent_run_id.is_some() {
             bail!("{} is a native child; it is steered through its parent", run.title);
         }
-        let mut detail = json!({});
-        if options.is_object() && options.as_object().is_some_and(|o| !o.is_empty()) { detail["options"] = options; }
         let queue = |why: Option<&str>| -> Result<Value> {
             let mut detail = detail.clone();
             if let Some(why) = why { detail["steer_fallback"] = json!(why); }
@@ -106,6 +104,14 @@ impl Daemon {
         let paused = self.queued_messages(&owner)?["paused"] == true;
         if !ACTIVE.contains(&run.status.as_str()) || self.open_question(&owner).is_some() || self.hold_of(&owner).is_some() || paused {
             return queue(None);
+        }
+        // Native mid-turn input carries text only and cannot change the running model.
+        let options = &detail["options"];
+        let changed = |key: &str, current: Option<&str>| options[key].as_str().is_some_and(|v| v != current.unwrap_or_default());
+        if changed("model", run.model.as_deref()) || changed("effort", run.effort.as_deref())
+            || options["permission_mode"].is_string() || options["images"].as_array().is_some_and(|images| !images.is_empty())
+        {
+            return queue(Some("these message settings need the next turn"));
         }
         match self.steer_into(&run, text, source)? {
             Ok(id) => Ok(json!({"delivery": "steered", "native": true, "id": id})),
@@ -270,8 +276,7 @@ fn requeue(store: &Store, run: &Run, p: &Pending, why: &str, out: &mut Vec<Reque
     }
     let owner: String = store.conn.query_row("SELECT owner_id FROM queue_owners WHERE run_id=?1", [&run.id], |r| r.get(0)).unwrap_or_else(|_| run.id.clone());
     let detail = json!({"steer_fallback": why});
-    store.conn.execute("INSERT INTO queued_messages(run_id, ts, source, text, detail) VALUES(?1, ?2, ?3, ?4, ?5)",
-        rusqlite::params![owner, now(), p.source, p.text, detail.to_string()])?;
+    store.insert_queued_message(&owner, &p.source, &p.text, &detail)?;
     let shown = p.text.strip_prefix(crate::overseer::session::FROM_OVERSEER).unwrap_or(&p.text);
     out.push((p.source.clone(), owner, json!({"text": shown, "detail": detail})));
     Ok(())

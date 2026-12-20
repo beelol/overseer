@@ -5,6 +5,7 @@
   const ui = window.OverseerUI, el = ui.el;
   const post = m => vscode.postMessage(m);
   ui.ownerInput?.(post);
+  ui.agentDrops?.(post);
   const saved = vscode.getState() || {};
   const gridOnly = document.body.dataset.gridOnly === '1';
   if (!gridOnly) post({ type: 'primaryInitializing' });
@@ -27,7 +28,7 @@
   const body = el('div', 'dash'); body.append(main);
   document.body.append(body);
 
-  const chat = new window.OverseerChat(chatHost, { post: m => post({ ...m, runId: m.runId || selected, scope: 'chat' }), mode: 'dashboard', onState: persist });
+  const chat = new window.OverseerChat(chatHost, { post: m => post({ ...m, runId: m.runId || selected, scope: 'chat' }), mode: 'dashboard', restored: saved.chat, onState: persist });
   if (!gridOnly) {
     // A narrow chat head shows the icon alone (chat.css), so the name is also its label and tooltip.
     const chatGrid = el('button', 'btn sm home-grid'); chatGrid.type = 'button'; chatGrid.id = 'chat-agent-grid';
@@ -173,11 +174,12 @@
       case 'activity': home.activity(m.runs); break;
       case 'headAgent': home.headAgent(m.agent); break;
       case 'aside': setAside(false); if (m.on && m.runId) selectRun(m.runId); break;
-      case 'overseerNotice': if (m.id) home.proposalStatus(m.id, m.message); else composer.notice({ message: m.message }); break;
+      case 'overseerNotice': if (m.id) home.proposalStatus(m.id, m.message); else composer.notice(m); break;
       case 'composerTarget': setMode('composer'); composer.setTarget(m.target); post({ type: 'composerTargetSeen' }); break;
       case 'askOverseer': setMode('composer'); composer.askOverseer(m.text || '', { focus: !(m.focusBy < Date.now()) }); post({ type: 'askOverseerSeen' }); break;
       case 'mentionFiles': if (m.scope === 'composer') composer.mentionFiles(m); else chat.mentionFiles(m); break;
       case 'slashCommands': if (m.scope === 'composer') composer.slashCommands(m); else chat.slashCommands(m); break;
+      case 'sendResult': chat.sendResult(m); break;
       case 'chatModel': chat.chatModel(m); break;
       case 'runMode': chat.runMode(m); break;
       case 'accountAllowed': chat.accountAllowed(m); break;

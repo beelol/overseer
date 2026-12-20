@@ -2,7 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const cp = require('child_process');
-const { Session, makeRepo, latestVsix } = require('./harness');
+const { Session, makeRepo, latestVsix, until } = require('./harness');
 
 function settleFixtureUsage(home, runId, attemptId, observedMs) {
   const code = `import sqlite3, sys
@@ -116,11 +116,8 @@ print(json.dumps({'account_generation':1,'quota_event_seq':seq,'upper_draw_milli
     check('an estimated provider reading stays explicitly estimated',
       observe(at + 1500, 400, 'estimated').reason === 'estimated_quota_requires_permission');
     await cdp.command('Overseer: Refresh');
-    await cdp.waitFor(`(() => {
-      const row = [...document.querySelectorAll('.monaco-list-row')].find(r => r.offsetParent &&
-        r.querySelector('.label-name')?.textContent.trim() === 'pool-a · week');
-      return row && /estimated 0\.4 points/.test(row.querySelector('.label-description')?.textContent || '');
-    })()`, 10000, 'estimated allowance row');
+    // The Hierarchy is Overseer's own list: its rows from its page.
+    await until(() => s.agentRows(), rows => rows.some(r => r.label === 'pool-a · week' && /estimated 0\.4 points/.test(r.description)), 10000, 200);
     const estimated = await s.agentRows();
     check('Capacity visibly labels an estimated allowance',
       estimated.some(row => /pool-a · week/.test(row.label) && /estimated 0\.4 points/.test(row.description)), estimated);
@@ -128,11 +125,7 @@ print(json.dumps({'account_generation':1,'quota_event_seq':seq,'upper_draw_milli
     check('an expired provider reading is retained as stale evidence',
       observe(at + 2000, 300, 'exact', 1).reason === 'finishing_reserve');
     await cdp.command('Overseer: Refresh');
-    await cdp.waitFor(`(() => {
-      const row = [...document.querySelectorAll('.monaco-list-row')].find(r => r.offsetParent &&
-        /^pool-a · week/.test(r.querySelector('.label-name')?.textContent.trim() || ''));
-      return row && /expired/.test(row.querySelector('.label-name')?.textContent || '');
-    })()`, 10000, 'expired allowance row').catch(error => { const g = s.ctl('swarm.get', { id: made.id }); s.note('availability when the row was not expired', { now: Date.now(), availability: g.availability || g.run?.availability || null }); return s.agentRows().then(rows => { s.note('rows when the row was not expired', rows.map(r => [r.label, r.description])); throw error; }); });
+    await until(() => s.agentRows(), rows => rows.some(r => /^pool-a · week/.test(r.label || '') && /expired/.test(r.label || '')), 10000, 200).then(rows => { if (!rows.some(r => /^pool-a · week/.test(r.label || '') && /expired/.test(r.label || ''))) throw new Error('Timed out waiting for expired allowance row'); }).catch(error => { const g = s.ctl('swarm.get', { id: made.id }); s.note('availability when the row was not expired', { now: Date.now(), availability: g.availability || g.run?.availability || null }); return s.agentRows().then(rows => { s.note('rows when the row was not expired', rows.map(r => [r.label, r.description])); throw error; }); });
     const stale = await s.agentRows();
     check('Capacity visibly marks a stale allowance expired',
       stale.some(row => /pool-a · week.*expired/.test(row.label)), stale);
@@ -140,11 +133,7 @@ print(json.dumps({'account_generation':1,'quota_event_seq':seq,'upper_draw_milli
     check('an unknown later balance remains unknown',
       observe(at + 3000, null, 'unknown').reason === 'unknown_quota');
     await cdp.command('Overseer: Refresh');
-    await cdp.waitFor(`(() => {
-      const row = [...document.querySelectorAll('.monaco-list-row')].find(r => r.offsetParent &&
-        r.querySelector('.label-name')?.textContent.trim() === 'pool-a · week');
-      return row && /unknown/.test(row.querySelector('.label-description')?.textContent || '');
-    })()`, 10000, 'updated allowance row');
+    await until(() => s.agentRows(), rows => rows.some(r => r.label === 'pool-a · week' && /unknown/.test(r.description)), 10000, 200);
     const unknown = await s.agentRows();
     check('Capacity shows unknown instead of zero or a fabricated change',
       unknown.some(row => /pool-a · week/.test(row.label) &&

@@ -93,7 +93,8 @@ const G = 2 ** 30;
       check(`local fallback model list scrolls inside its popover in ${theme}`, audits.every(a => a.listScrollable), audits.map(a => [a.wanted, a.listScrollable]));
     };
     const connectionItem = async () => (await statusItems()).find(i => /^Connection:/.test(i.aria));
-    const sideMessage = () => cdp.evalWorkbench(`[...document.querySelectorAll('.pane')].filter(p => /^(Agents|Hierarchy)/.test(p.querySelector('.pane-header')?.textContent.trim() || '')).map(p => p.querySelector('.message')?.textContent.trim() || '')[0] ?? null`);
+    // The Hierarchy is Overseer's own list: its message line, from its page.
+    const sideMessage = async () => { const f = await s.hierarchy(5000).catch(() => null); return f ? f.eval(`document.querySelector('.alist-message')?.textContent.trim() || ''`).catch(() => null) : null; };
     const waitConn = async (re, ms = 20000) => { for (let t = 0; t < ms; t += 300) { const c = await connectionItem(); if (c && re.test(c.aria)) return c; await delay(300); } return connectionItem(); };
     const newAgent = async () => {
       await cdp.command('Overseer: New Agent');

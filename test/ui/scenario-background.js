@@ -5,7 +5,7 @@
 const fs = require('fs');
 const path = require('path');
 const cp = require('child_process');
-const { Session, makeRepo, latestVsix, delay } = require('./harness');
+const { Session, makeRepo, latestVsix, delay, until } = require('./harness');
 
 const PROMPT = 'Use the Bash tool to run exactly this command in the foreground: for i in $(seq 1 24); do echo tick $i; sleep 5; done. Then reply exactly: done';
 
@@ -68,7 +68,9 @@ const PROMPT = 'Use the Bash tool to run exactly this command in the foreground:
     const message = await s.windowLine('/kept working while this window was closed/');
     check('reopening says which agents kept working, on the window\'s own line', message && /tick loop/.test(message), message);
     await s.openOverseerView();
-    const row = await cdp.waitFor(`[...document.querySelectorAll('.monaco-list-row')].map(r => r.textContent).find(t => /claude/.test(t) && /running/.test(t)) || null`, 20000).catch(() => null);
+    // The Hierarchy is Overseer's own list: its rows' words from its page.
+    const runningRow = rows => rows.map(r => `${r.label || ''} ${r.description || ''} ${r.aria || ''}`).find(t => /claude/.test(t) && /running/i.test(t)) || null;
+    const row = runningRow(await until(() => s.agentRows(), rows => !!runningRow(rows), 20000, 200));
     check('reopened Agents view shows the running agent', !!row, row);
     await s.screenshot('reopened');
 

@@ -4,6 +4,21 @@
   const ui = {};
   ui.home = window.__overseerHome || '';
 
+  // A drop inside a webview can bypass the workbench's resource handler.
+  // Only handle the Hierarchy's format. Leave files and plain text alone.
+  ui.agentDrops = post => {
+    const type = 'application/x-overseer-agent';
+    function accept(e) {
+      if (!e.isTrusted || !e.dataTransfer?.types.includes(type)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.dataTransfer.dropEffect = 'copy';
+      if (e.type === 'drop') post({ type: 'agentDrop', key: e.dataTransfer.getData(type) });
+    }
+    document.addEventListener('dragover', accept, true);
+    document.addEventListener('drop', accept, true);
+  };
+
   ui.el = (tag, cls, text) => {
     const e = document.createElement(tag);
     if (cls) e.className = cls;

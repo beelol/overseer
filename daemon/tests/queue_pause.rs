@@ -21,6 +21,40 @@ fn start(d: &Daemon, repo: &std::path::Path, title: &str) -> String {
     run
 }
 
+/// A second window can still show Remove for a message another window just removed.
+#[test]
+fn stale_remove_never_cancels_a_later_direction() {
+    let r = tmp();
+    let repo = repo(&r.path().join("repo"));
+    let mut d = Daemon::start(&[
+        ("OVERSEER_CLAUDE_PATH", &fixture()),
+        ("CLAUDE_FIXTURE_MODE", "slow"),
+        ("FIXTURE_SLOW_MS", "18000"),
+        ("OVERSEER_HARNESS_ENV_PASSTHROUGH", "CLAUDE_FIXTURE_MODE,FIXTURE_SLOW_MS"),
+    ]);
+    let run = start(&d, &repo, "Contact list");
+    d.call("run.queue", json!({"run_id":run,"text":"Sort by company"}));
+    d.call("run.interrupt", json!({"run_id":run}));
+    d.wait_done(&run, 20);
+    let stale = queued(&d, &run)["queued"][0]["id"].clone();
+    let remove = |d: &Daemon| d.call("run.unqueue", json!({"run_id":run,"id":stale}))["removed"].clone();
+    assert_eq!(remove(&d), 1);
+    d.kill9();
+    d.spawn();
+    d.call("run.queue", json!({"run_id":run,"text":"Keep recently edited contacts first"}));
+    assert_eq!(remove(&d), 0, "a stale Remove must never address a new message");
+    let remaining = queued(&d, &run);
+    assert_eq!(remaining["paused"], true);
+    assert_eq!(remaining["queued"][0]["text"], "Keep recently edited contacts first");
+
+    // The same guarantee covers Clear followed by a redirect.
+    let previous = remaining["queued"][0]["id"].clone();
+    d.call("run.clear_queue", json!({"run_id":run}));
+    d.call("run.redirect", json!({"run_id":run,"text":"Add a notes field"}));
+    assert_eq!(d.call("run.unqueue", json!({"run_id":run,"id":previous}))["removed"], 0);
+    assert_eq!(queued(&d, &run)["queued"][0]["text"], "Add a notes field");
+}
+
 #[test]
 fn ac265_stop_keeps_typed_and_spoken_messages_paused_then_resumes_in_order() {
     let r = tmp(); let repo = repo(&r.path().join("repo")); let mode = r.path().join("mode");

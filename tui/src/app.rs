@@ -7,7 +7,7 @@ use crate::feed::Feed;
 use crate::model::{Run, State};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use serde_json::{json, Value};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -510,10 +510,11 @@ pub struct App {
     /// The focused agent (a top-level run id); focus follows the agent, not the slot.
     pub focus: Option<String>,
     pub page: usize,
-    pub queue_cursor: usize,
+    queue_message: Option<i64>,
     pub filter: Filter,
     pub mode: Mode,
     pub drafts: HashMap<String, String>,
+    saved_drafts: HashMap<String, VecDeque<String>>,
     pub form: NewAgentForm,
     pub mods: ModsView,
     pub notice: Option<(String, Instant, bool)>,
@@ -649,10 +650,11 @@ impl App {
             feeds: HashMap::new(),
             focus: None,
             page: 0,
-            queue_cursor: 0,
+            queue_message: None,
             filter: Filter::All,
             mode: Mode::Grid,
             drafts: HashMap::new(),
+            saved_drafts: HashMap::new(),
             form: NewAgentForm::default(),
             mods: ModsView::default(),
             notice: None,
@@ -1463,12 +1465,13 @@ impl App {
                 self.state_due = Some(Instant::now() + Duration::from_millis(60));
             }
             (Pending::FollowUp { run, text }, Err(e)) => {
-                // Keep what was typed.
-                let d = self.drafts.entry(run).or_default();
-                if d.is_empty() {
-                    *d = text;
+                if self.drafts.get(&run).is_some_and(|draft| !draft.is_empty()) {
+                    self.saved_drafts.entry(run).or_default().push_back(text);
+                    self.say(format!("Not sent. Draft saved · ctrl+r in the reply box · {e}"), true);
+                } else {
+                    self.drafts.insert(run, text);
+                    self.say(format!("Not sent: {e}"), true);
                 }
-                self.say(format!("Not sent: {e}"), true);
             }
             (Pending::Permission { allow, session }, Ok(_)) => {
                 self.say(if session { "Allowed for this session" } else if allow { "Allowed once" } else { "Denied" }, false);
@@ -1920,7 +1923,8 @@ impl App {
             self.mode = if matches!(self.mode, Mode::Compose) { Mode::Grid } else { self.mode.clone() };
             return;
         }
-        let queued = run.queue["paused"] == true || (run.active() && run.harness != "generic");
+        // For an idle agent, run.follow_up checks the live backlog before lifting an empty pause.
+        let queued = run.active() && run.harness != "generic";
         let params = if queued { json!({"run_id":run.id,"text":text,"source":"owner"}) } else { json!({"run_id":run.id,"prompt":text}) };
         self.request(if queued { "run.queue" } else { "run.follow_up" }, params, Pending::FollowUp { run: run.id.clone(), text: text.clone() });
         self.mode = if matches!(self.mode, Mode::Compose) { Mode::Grid } else { self.mode.clone() };
@@ -2788,8 +2792,10 @@ impl App {
             return;
         }
         if k.code == KeyCode::Char('Q') && matches!(self.mode, Mode::Grid | Mode::Zoom { .. } | Mode::Changes) {
-            if self.focused().is_some() {
-                self.queue_cursor = 0; self.mode = Mode::Queue; self.notice = None;
+            if let Some(run) = self.focused() {
+                self.queue_message = run.queue["messages"][0]["id"].as_i64();
+                self.mode = Mode::Queue;
+                self.notice = None;
             }
             return;
         }
@@ -2925,7 +2931,8 @@ impl App {
     }
 
     fn try_quit(&mut self) {
-        if self.drafts.values().any(|d| !d.trim().is_empty()) && self.mode != Mode::Confirm(Confirm::Quit) {
+        let unsent = !self.saved_drafts.is_empty() || self.drafts.values().any(|d| !d.trim().is_empty());
+        if unsent && self.mode != Mode::Confirm(Confirm::Quit) {
             self.mode = Mode::Confirm(Confirm::Quit);
         } else {
             self.leave();
@@ -3082,18 +3089,29 @@ impl App {
         }
     }
 
+    /// Selection follows the message, even if another window has removed an earlier row.
+    pub fn selected_queue_index(&self, messages: &[Value]) -> Option<usize> {
+        let selected = self.queue_message?;
+        messages.iter().position(|m| m["id"].as_i64() == Some(selected))
+    }
+
     fn queue_key(&mut self, k: KeyEvent) {
         let Some(run) = self.focused().cloned() else { self.mode = Mode::Grid; return };
         let messages = run.queue["messages"].as_array().cloned().unwrap_or_default();
-        self.queue_cursor = self.queue_cursor.min(messages.len().saturating_sub(1));
+        let cursor = self.selected_queue_index(&messages);
+        let id_at = |index: usize| messages.get(index).and_then(|m| m["id"].as_i64());
         match k.code {
             KeyCode::Esc | KeyCode::Char('Q') | KeyCode::Char('q') => self.mode = Mode::Grid,
-            KeyCode::Down | KeyCode::Char('j') => self.queue_cursor = (self.queue_cursor + 1).min(messages.len().saturating_sub(1)),
-            KeyCode::Up | KeyCode::Char('k') => self.queue_cursor = self.queue_cursor.saturating_sub(1),
+            KeyCode::Down | KeyCode::Char('j') => {
+                self.queue_message = id_at(cursor.map_or(0, |i| i + 1).min(messages.len().saturating_sub(1)));
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                self.queue_message = id_at(cursor.unwrap_or(0).saturating_sub(1));
+            }
             KeyCode::Char('s') => self.request("run.resume_queue", json!({"run_id":run.id}), Pending::QueueAction),
             KeyCode::Char('c') => self.request("run.clear_queue", json!({"run_id":run.id}), Pending::QueueAction),
             KeyCode::Char('d') => {
-                if let Some(m) = messages.get(self.queue_cursor) {
+                if let Some(m) = cursor.and_then(|i| messages.get(i)) {
                     self.request("run.unqueue", json!({"run_id":run.id,"id":m["id"]}), Pending::QueueAction);
                 }
             }
@@ -3152,6 +3170,23 @@ impl App {
         }
     }
 
+    pub fn saved_draft_count(&self, run: &str) -> usize {
+        self.saved_drafts.get(run).map_or(0, VecDeque::len)
+    }
+
+    /// Rotate the focused agent's unsent drafts without submitting or combining them.
+    fn switch_draft(&mut self, run: String) {
+        let Some(saved) = self.saved_drafts.get_mut(&run) else { return };
+        let Some(next) = saved.pop_front() else { return };
+        if let Some(current) = self.drafts.remove(&run).filter(|text| !text.is_empty()) {
+            saved.push_back(current);
+        }
+        if saved.is_empty() {
+            self.saved_drafts.remove(&run);
+        }
+        self.drafts.insert(run, next);
+    }
+
     fn compose_key(&mut self, k: KeyEvent) {
         let Some(id) = self.focus.clone() else {
             self.mode = Mode::Grid;
@@ -3170,6 +3205,7 @@ impl App {
             KeyCode::Backspace => {
                 self.drafts.entry(id).or_default().pop();
             }
+            KeyCode::Char('r') if k.modifiers.contains(KeyModifiers::CONTROL) => self.switch_draft(id),
             KeyCode::Char('u') if k.modifiers.contains(KeyModifiers::CONTROL) => {
                 self.drafts.remove(&id);
             }

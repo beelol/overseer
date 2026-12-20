@@ -214,8 +214,10 @@ pre.code.error { color: var(--ov-failed); }
 .working-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ov-running); animation: blink 1.2s ease-in-out infinite; }
 
 /* ---- Bottom: needs-you bar, changes bar, composer ---- */
-.chat-bottom { position: relative; flex: none; padding: 0 var(--ov-chat-gutter) var(--ov-space-4); }
-.chat-bottom-inner { max-width: var(--ov-chat-column); margin: 0 auto; display: flex; flex-direction: column; gap: var(--ov-space-2); }
+/* Keep part of the conversation in view even with a long plan, queue and draft.
+   The plan yields space first. On very short tiles the other controls can still scroll. */
+.chat-bottom { position: relative; display: flex; flex-direction: column; flex: none; max-height: max(60%, 100% - 96px); padding: 0 var(--ov-chat-gutter) var(--ov-space-4); }
+.chat-bottom-inner { width: 100%; overflow-y: auto; max-width: var(--ov-chat-column); margin: 0 auto; display: flex; flex-direction: column; gap: var(--ov-space-2); }
 .needs-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ov-space-2); padding: var(--ov-space-2) var(--ov-space-2) var(--ov-space-2) var(--ov-space-3); border-radius: var(--ov-radius-card); border: 1px solid var(--ov-waiting); background: var(--ov-raised); }
 .needs-bar .codicon { color: var(--ov-waiting); }
 /* The question keeps a readable width (two lines at most); the answers wrap below it when narrow. */
@@ -244,6 +246,7 @@ pre.code.error { color: var(--ov-failed); }
 .composer-row .chips:empty { display: none; }
 .composer.inline { flex-direction: row; align-items: flex-end; gap: 8px; }
 .composer.inline textarea { flex: 1; padding: 5px 0; }
+.chat-bottom .composer.inline textarea { max-height: min(240px, 20vh); }
 .composer.inline .composer-row { flex: none; }
 .composer .send { width: 30px; height: 30px; }
 .composer .send .codicon { font-size: 16px; }
@@ -265,6 +268,8 @@ pre.code.error { color: var(--ov-failed); }
 .composer-tools { display: flex; align-items: center; gap: 0; flex: none; margin-left: -6px; }
 .composer.inline .composer-tools { align-self: flex-end; }
 .composer-tray { display: flex; flex-wrap: wrap; gap: 6px; }
+.composer-tray .agent-picker { min-width: 0; max-width: 100%; }
+.composer-tray .agent-picker[data-action="agent-model"] { max-width: min(55%, 32ch); }
 .attach-chip { padding-left: 3px; height: 30px; }
 .attach-chip img { width: 22px; height: 22px; border-radius: 4px; object-fit: cover; }
 .opt-chip .chip-label { color: var(--ov-text); }
@@ -394,6 +399,45 @@ pre.code.error { color: var(--ov-failed); }
 .limit-choice-copy { display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto; }
 .limit-choice-label { font-weight: var(--ov-weight-medium); }
 .limit-choice-hint { color: var(--ov-muted); font-size: var(--ov-font-sm); overflow-wrap: anywhere; }
+
+/* ---- Plan view: the agent's own plan (its checklist, and the plan it proposed) above the composer ---- */
+.plan-slot:empty, .plan-slot:has(> .plan-panel[hidden]), .plan-panel[hidden] { display: none; }
+.plan-slot { min-height: 34px; max-height: 40vh; overflow-y: auto; overflow-wrap: anywhere; }
+.plan-slot .plan-panel { margin: 0; }
+.plan-slot .plan-fold > summary { position: sticky; top: 0; z-index: 1; background: var(--ov-raised); }
+.plan-slot .plan-fold > summary:hover { background: var(--ov-hover); }
+.plan-slot .plan-items, .plan-slot .plan-proposal-text { max-height: none; overflow: visible; }
+.plan-panel { margin: 0 0 var(--ov-space-2); border: 1px solid var(--ov-border); border-radius: var(--ov-radius-card); background: var(--ov-raised); font-size: var(--ov-font-sm); }
+.plan-fold > summary { list-style: none; display: flex; align-items: center; gap: var(--ov-space-2); min-height: 32px; padding: 0 var(--ov-space-3); cursor: pointer; color: var(--ov-text); border-radius: var(--ov-radius-card); }
+.plan-fold > summary::-webkit-details-marker, .plan-proposal > summary::-webkit-details-marker { display: none; }
+.plan-fold > summary:hover { background: var(--ov-hover); }
+.plan-fold > summary:focus-visible, .plan-proposal > summary:focus-visible { outline: 1px solid var(--ov-focus); outline-offset: -1px; }
+.plan-icon { color: var(--ov-running); }
+.plan-icon.codicon-pass-filled, .plan-item.completed .plan-mark { color: var(--ov-done); }
+.plan-title { font-weight: var(--ov-weight-semibold); white-space: nowrap; }
+.plan-count { color: var(--ov-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.plan-bar { flex: none; width: 72px; height: 4px; border-radius: var(--ov-radius-pill); background: var(--ov-border-strong); overflow: hidden; }
+.plan-fill { display: block; height: 100%; border-radius: inherit; background: var(--ov-done); transition: width .3s ease; }
+.plan-now { flex: 1; min-width: 0; color: var(--ov-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plan-fold[open] > summary .plan-now { display: none; }
+.plan-items { margin: 0; padding: 0 var(--ov-space-3) var(--ov-space-2); list-style: none; max-height: 40vh; overflow-y: auto; }
+.plan-item { display: flex; align-items: flex-start; gap: var(--ov-space-2); padding: 3px 0; color: var(--ov-text); line-height: 1.4; }
+.plan-mark { flex: none; width: 16px; height: 16px; margin-top: 1px; display: inline-flex; align-items: center; justify-content: center; }
+.plan-dot::before { content: ''; width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid var(--ov-muted); box-sizing: border-box; }
+.plan-item.in_progress .plan-dot::before { border-color: var(--ov-running); background: var(--ov-running); animation: blink 1.2s ease-in-out infinite; }
+.plan-item.in_progress .plan-text { font-weight: var(--ov-weight-semibold); }
+.plan-item.completed .plan-text { color: var(--ov-muted); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--ov-muted) 60%, transparent); }
+.plan-item.cancelled { color: var(--ov-muted); }
+.plan-item.cancelled .plan-text { text-decoration: line-through; color: var(--ov-muted); }
+.plan-explanation { padding: 0 var(--ov-space-3) var(--ov-space-2); color: var(--ov-muted); }
+.plan-proposal { margin: 0 var(--ov-space-3) var(--ov-space-2); border-top: 1px solid var(--ov-border); }
+.plan-proposal > summary { list-style: none; display: flex; align-items: center; gap: var(--ov-space-1); min-height: 28px; cursor: pointer; color: var(--ov-muted); }
+.plan-proposal > summary:hover { color: var(--ov-text); }
+.plan-chevron { transition: transform .15s ease; }
+.plan-proposal[open] .plan-chevron { transform: rotate(90deg); }
+.plan-proposal-text { max-height: 40vh; overflow-y: auto; padding: 0 var(--ov-space-3) var(--ov-space-2); color: var(--ov-text); }
+.plan-proposal .plan-proposal-text { padding: 0 0 var(--ov-space-2); }
+@media (prefers-reduced-motion: reduce) { .plan-item.in_progress .plan-dot::before { animation: none; } .plan-fill, .plan-chevron { transition: none; } }
 
 /* Notices: everything an agent tells the owner is one kind of card
    (media/notice-card.js), drawn in the Continuity switch card's style (.sys.switch-card above, left

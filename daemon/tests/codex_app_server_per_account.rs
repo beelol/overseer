@@ -49,6 +49,77 @@ fn agent(d: &Daemon, repo: &Path, profile: &str, title: &str) -> (String, Value)
     (run, created)
 }
 
+fn synthetic_host(home: &Path, dir: &Path, after_bind: &str) -> std::process::Command {
+    std::fs::create_dir_all(dir).unwrap();
+    let script = format!(r#"import socket, sys
+s = socket.socket(socket.AF_UNIX)
+path = sys.argv[-1].split("unix://", 1)[1]
+s.bind(path)
+{after_bind}"#);
+    let spec = json!({
+        "program": "/usr/bin/python3",
+        "args": ["-I", "-S", "-c", script, dir],
+        "env": {"HOME": home}
+    });
+    std::fs::write(dir.join("spec.json"), spec.to_string()).unwrap();
+    let mut command = std::process::Command::new(BIN);
+    command.arg("codex-host").arg(dir);
+    command.env_clear().env("OVERSEER_HOME", home).env("HOME", home);
+    command
+}
+
+#[test]
+fn a_bound_socket_without_a_listener_never_makes_the_host_ready() {
+    let home = tmp();
+    let dir = home.path().join("codex-hosts/test");
+    // Simulate a server that dies between bind() and listen(), leaving the socket path behind.
+    let output = synthetic_host(home.path(), &dir, "sys.exit(27)").output().unwrap();
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(output.stdout.is_empty(), "the host announced a dead socket");
+    assert!(!output.status.success());
+    assert!(error.contains("27") && error.contains("before listening"), "{error}");
+}
+
+#[test]
+fn a_crashed_server_preserves_the_replacement_socket() {
+    use std::io::BufRead;
+    use std::os::fd::AsRawFd;
+    use std::os::unix::net::UnixListener;
+    use std::process::Stdio;
+
+    let home = tmp();
+    let dir = home.path().join("codex-hosts/test");
+    let server = r#"import pathlib, time
+folder = pathlib.Path(sys.argv[1])
+(folder / "app-path").write_text(path)
+s.listen()
+end = time.monotonic() + 30
+while not (folder / "exit").exists() and time.monotonic() < end:
+    time.sleep(0.01)
+sys.exit(29)"#;
+    let mut command = synthetic_host(home.path(), &dir, server);
+    command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut host = command.spawn().unwrap();
+    let mut ready = String::new();
+    std::io::BufReader::new(host.stdout.take().unwrap()).read_line(&mut ready).unwrap();
+    assert_eq!(ready.trim(), "ready");
+
+    // A replacement owns the startup lock while this host learns that its child has exited.
+    let lock = std::fs::File::create(dir.join("start.lock")).unwrap();
+    assert_eq!(unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) }, 0);
+    std::fs::write(dir.join("exit"), "").unwrap();
+    until("host records the exit", 10, || dir.join("codex-exit").exists());
+    let app = std::fs::read_to_string(dir.join("app-path")).unwrap();
+    std::fs::remove_file(&app).unwrap();
+    let _replacement = UnixListener::bind(&app).unwrap();
+    drop(host.stdin.take());
+    until("host exits without waiting for the replacement", 10, || host.try_wait().unwrap().is_some());
+    drop(lock);
+    assert_eq!(host.wait().unwrap().code(), Some(1));
+    assert_eq!(std::fs::read_to_string(dir.join("codex-exit")).unwrap(), "29");
+    assert!(Path::new(&app).exists(), "the exiting host unlinked the replacement");
+}
+
 #[test]
 fn agents_on_one_account_share_one_server_and_another_account_gets_its_own() {
     let r = tmp();
@@ -64,7 +135,14 @@ fn agents_on_one_account_share_one_server_and_another_account_gets_its_own() {
     assert!(running(&trace).is_empty(), "a server started before any agent: {:?}", servers(&trace));
 
     let (one, one_task) = agent(&d, &repo, &a, "one");
+    // Mark the published JSON with harmless whitespace to detect a joining agent rewriting it.
+    let hosts = d.home.path().join("codex-hosts");
+    let spec = std::fs::read_dir(&hosts).unwrap().next().unwrap().unwrap().path().join("spec.json");
+    let mut published = std::fs::read(&spec).unwrap();
+    published.push(b'\n');
+    std::fs::write(&spec, &published).unwrap();
     let (two, two_task) = agent(&d, &repo, &a, "two");
+    assert!(std::fs::read(&spec).unwrap() == published, "a second lease rewrote the host's spec");
     let (three, _) = agent(&d, &repo, &b, "three");
     let (started, _) = servers(&trace);
     let on = |who: &str| started.iter().filter(|(_, w)| w.as_str() == who).count();

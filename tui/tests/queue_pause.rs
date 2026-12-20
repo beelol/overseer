@@ -30,6 +30,10 @@ fn ac265_tui_shows_ordered_paused_queue_and_owner_keys_remove_clear_resume() {
     ui.key(KeyCode::Char('j')); ui.key(KeyCode::Char('d'));
     ui.until(10, |_| d.ctl("run.queued", json!({"run_id":run}))["queued"].as_array().unwrap().len() == 1);
     assert_eq!(d.ctl("run.queued", json!({"run_id":run}))["queued"][0]["text"], "typed direction");
+    ui.until(10, |app| app.focused().is_some_and(|run| run.queue["messages"].as_array().is_some_and(|m| m.len() == 1)));
+    ui.key(KeyCode::Char('d'));
+    ui.pump(300);
+    assert_eq!(d.ctl("run.queued", json!({"run_id":run}))["queued"][0]["text"], "typed direction", "Remove cannot jump to a different row after a refresh");
     ui.key(KeyCode::Char('c'));
     ui.until_screen(10, "No queued messages");
     assert_eq!(d.ctl("run.queued", json!({"run_id":run}))["paused"], true);
@@ -41,5 +45,17 @@ fn ac265_tui_shows_ordered_paused_queue_and_owner_keys_remove_clear_resume() {
     ui.key(KeyCode::Char('s'));
     ui.until(20, |_| d.ctl("run.turns", json!({"run_id":run})).as_array().unwrap().len() == 2);
     assert_eq!(d.ctl("run.turns", json!({"run_id":run}))[1]["prompt"], "send only on s");
+    assert_eq!(d.wait_status(&run, |s| s == "completed", 20), "completed");
+
+    // A late Stop pauses an empty queue. The next typed follow-up can go immediately.
+    d.ctl("run.interrupt", json!({"run_id":run}));
+    ui.until(10, |app| app.focused().is_some_and(|r| !r.active() && r.queue["paused"] == true));
+    ui.key(KeyCode::Esc);
+    ui.key(KeyCode::Char('i'));
+    ui.type_text("Add lead status");
+    ui.key(KeyCode::Enter);
+    ui.until(10, |_| d.ctl("run.turns", json!({"run_id":run})).as_array().unwrap().len() == 3
+        || !d.ctl("run.queued", json!({"run_id":run}))["queued"].as_array().unwrap().is_empty());
+    assert_eq!(d.ctl("run.turns", json!({"run_id":run}))[2]["prompt"], "Add lead status");
     assert_eq!(d.wait_status(&run, |s| s == "completed", 20), "completed");
 }

@@ -37,15 +37,8 @@ const { Session, makeRepo, latestVsix, delay, until } = require('./harness');
     const chatSlot = async () => (await s.editorSlots()).find(slot => slot.some(label => /^\*?Overseer$/.test(label)));
     const before = await chatSlot();
 
-    // ---------- Right-click the agent's row, Open to the Side (a menu drawn in the window).
-    const ITEMS = `(() => { const out = []; const walk = root => { for (const e of root.querySelectorAll('*')) { if (e.classList && e.classList.contains('action-label') && e.closest('.monaco-menu') && e.getBoundingClientRect().width > 0) out.push(e); if (e.shadowRoot) walk(e.shadowRoot); } }; walk(document); return out; })()`;
-    const openToSide = async title => {
-      const pt = await cdp.waitFor(`(() => { const r = [...document.querySelectorAll('.monaco-list-row')].filter(r => r.offsetParent && r.querySelector('.label-name')?.textContent.trim() === ${JSON.stringify(title)}).pop(); if (!r) return null; const b = r.getBoundingClientRect(); return { x: b.left + 60, y: b.top + b.height / 2 }; })()`, 10000, 'row');
-      await cdp.click(pt.x, pt.y, { button: 'right' });
-      const item = await cdp.waitFor(`(() => { const a = ${ITEMS}.find(a => /^Open to the Side/.test(a.getAttribute('aria-label') || a.textContent.trim())); if (!a) return null; const r = a.getBoundingClientRect(); return { x: r.left + 20, y: r.top + r.height / 2 }; })()`, 8000, 'Open to the Side');
-      await cdp.move(item.x, item.y); await delay(250); await cdp.click(item.x, item.y); await delay(400);
-      if (await cdp.evalWorkbench(`${ITEMS}.length > 0`)) await cdp.key('Enter');
-    };
+    // ---------- Right-click the agent's row, Open to the Side (the Hierarchy is Overseer's own list: its menu is drawn in its page).
+    const openToSide = title => s.agentRowMenu(title, 'Open to the Side');
     await openToSide('Site header');
     // The agent's chat opens somewhere: its own view, showing that agent.
     const chat = await cdp.webview(`document.body.dataset.runId === ${JSON.stringify(id)} && /says hello/.test(document.body.innerText)`, 30000).then(() => true, () => false);

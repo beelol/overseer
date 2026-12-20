@@ -41,21 +41,24 @@ const { Session, makeRepo, latestVsix, delay, until } = require('./harness');
     const inGroup = (v, group) => v.filter(r => r.group === group && r.level === 2).map(r => r.label);
     const shown = await until(rows, v => !!v && inGroup(v, 'site').length === 4 && inGroup(v, 'To review').length === 1, 30000, 250);
     // The middle one of the three at work, as the list shows them.
-    const target = inGroup(shown, 'site').filter(t => t !== 'Site docs')[1];
-    const pane = `[...document.querySelectorAll('.pane')].find(p => /^(Agents|Hierarchy)/.test(p.querySelector('.pane-header')?.textContent.trim() || ''))`;
-    const rowAt = (label, group) => cdp.waitFor(`(() => { const p = ${pane}; let g = ''; for (const r of p.querySelectorAll('.monaco-list-row')) { if (!r.offsetParent) continue; const n = r.querySelector('.label-name')?.textContent.trim(); if (r.getAttribute('aria-level') === '1') { g = n; continue; }
-      if (g === ${JSON.stringify(group)} && n === ${JSON.stringify(label)}) { const b = r.getBoundingClientRect(); return { x: b.left + 60, y: b.top + b.height / 2 }; } } return null; })()`, 10000, 'row ' + label);
-    const buttonOf = async (label, group, title) => {
-      const row = await rowAt(label, group);
-      await cdp.move(row.x, row.y); await delay(400);
-      return cdp.waitFor(`(() => { const e = document.elementFromPoint(${row.x}, ${row.y}); const r = e && e.closest('.monaco-list-row');
-        const a = r && [...r.querySelectorAll('.actions .action-label')].find(a => (a.getAttribute('aria-label') || a.title || '').startsWith(${JSON.stringify(title)}));
-        if (!a) return null; const b = a.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; })()`, 8000, `${title} on ${label}`);
-    };
+    const active = inGroup(shown, 'site').filter(t => t !== 'Site docs');
+    const target = active[1];
+    // The selected row shows its summary, matching the height of the new
+    // To review row. This puts another Stop button directly under the pointer.
+    await s.selectRun(ids[active[0]]);
+    const selected = await until(rows, rs => rs.some(r => r.label === active[0] && r.selected), 15000, 150);
+    check('the working row above the target is selected', selected.some(r => r.label === active[0] && r.selected));
+    // The Hierarchy is Overseer's own list (a webview view): a row's point and its buttons (shown while
+    // the pointer rests on the row) from its page.
+    const buttonOf = (label, group, title) => s.agentRowPoint(label, { group, part: 'button:' + title });
     // The row and the button under a point. The pointer stirs by 1 px and back, as a resting hand does
     // (within the guard's 4 px), so the row under it shows its buttons as it would on screen.
-    const under = async pt => { await cdp.move(pt.x - 1, pt.y); await cdp.move(pt.x, pt.y); await delay(400); return cdp.evalWorkbench(`(() => { const e = document.elementFromPoint(${pt.x}, ${pt.y}); const r = e && e.closest('.monaco-list-row'); const a = e && e.closest('.action-label');
-      return { row: r?.querySelector('.label-name')?.textContent.trim(), button: a ? (a.getAttribute('aria-label') || a.title || '') : '' }; })()`); };
+    const under = async pt => {
+      await cdp.move(pt.x - 1, pt.y); await cdp.move(pt.x, pt.y); await delay(400);
+      const at = await s.hierarchyOrigin();
+      return (await s.hierarchy()).eval(`(() => { const e = document.elementFromPoint(${pt.x} - ${at.x}, ${pt.y} - ${at.y}); const r = e && e.closest('.alist-row'); const a = e && e.closest('.alist-action');
+        return { row: r?.dataset.label, button: a ? (a.getAttribute('aria-label') || a.title || '') : '', held: Number(document.body.dataset.heldClicks || 0) }; })()`);
+    };
 
     // ---------- Stop it with its row's Stop button.
     const button = await buttonOf(target, 'site', 'Stop');

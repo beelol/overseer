@@ -102,6 +102,7 @@ class Review {
       followNote: runId => this.followNotes.get(runId),
       setFollow: (runId, state) => this.setFollow(runId, state),
       pauseFollow: (runId, reason) => this.pauseFollow(runId, reason),
+      agentDrop: key => this.onAgentDrop?.(key),
       ownerInput: at => this.onOwnerInput?.(at),
       followReady: runId => { const last = this.lastReveal.get(runId); if (last && this.follow.get(runId) === 'following') this.manager.reveal(runId, last); },
       restore: state => this.restore(state),
@@ -131,6 +132,7 @@ class Review {
       // AC-243: the review's Merge / Open PR / Cancel merge buttons, the same as the chat's.
       land: runId => (runId ? this.model.landing?.summary(runId) : undefined),
       land_action: (runId, type) => this.landAction(runId, type),
+      refreshLanding: runId => this.model.landing?.refresh(runId, { force: true }),
     });
     const accountUpdates = model.onDidChange?.(() => { this.refreshAccountLabels(); this.trackTurns(); });
     if (accountUpdates) context.subscriptions.push(accountUpdates);
@@ -711,7 +713,11 @@ class Review {
       for (const target of new Set([root.id, run.id])) (this.announcedFiles ||= new Map()).set(target, {runId:run.id,path:rel.split(path.sep).join('/')});
       const abs = path.join(ws.path, rel);
       const pending = this.activityPending ||= new Map();
-      pending.set(abs, (pending.get(abs) || 0) + 1);
+      const key = JSON.stringify([run.id, abs]);
+      const reads = pending.get(key) || new Set();
+      const read = { completed: false };
+      reads.add(read);
+      pending.set(key, reads);
       try {
         // Tool-input events can precede the write; retry briefly for the new content.
         let before = this.observed.get(abs);
@@ -736,7 +742,14 @@ class Review {
         }
         let text;
         for (const delay of [0, 250, 750, 1500]) {
-          if (delay) await new Promise(r => setTimeout(r, delay));
+          // A successful write can arrive during either a read or its retry
+          // delay. Keep this read responsible for finding the changed lines.
+          if (delay && !read.completed) await new Promise(resolve => {
+            const timer = setTimeout(resolve, delay);
+            read.wake = () => { clearTimeout(timer); resolve(); };
+          });
+          read.wake = undefined;
+          read.completed = false;
           text = await this.readText(abs);
           if (text !== undefined && text !== before) break;
         }
@@ -762,7 +775,10 @@ class Review {
         // Follow (AC-264): the review shows the file the agent is in.
         this.followAgent(root.id, { path: rel, line, end: range.end, attribution: message.attribution, repeat });
         if (run.id !== root.id) this.followAgent(run.id, { path: rel, line, end: range.end, attribution: message.attribution, repeat });
-      } finally { const left = (pending.get(abs) || 1) - 1; if (left) pending.set(abs, left); else pending.delete(abs); }
+      } finally {
+        reads.delete(read);
+        if (!reads.size) pending.delete(key);
+      }
     }
   }
 
@@ -779,7 +795,11 @@ class Review {
     if (!rel || rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel)) return;
     const normalized = rel.split(path.sep).join('/');
     // Its file activity is still being read: that read shows the edit at its own lines.
-    if (this.activityPending?.get(path.join(ws.path, rel))) return;
+    const reads = this.activityPending?.get(JSON.stringify([run.id, path.join(ws.path, rel)]));
+    if (reads) {
+      for (const read of reads) { read.completed = true; read.wake?.(); }
+      return;
+    }
     for (const target of new Set([root.id, run.id])) {
       const latest = this.announcedFiles?.get(target);
       if (latest && (latest.runId !== run.id || latest.path !== normalized)) continue;
@@ -1067,6 +1087,12 @@ class Review {
     if (!inside || inside.startsWith('..') || path.isAbsolute(inside)) return;
     const seq = ++this.followSeq;
     this.followLatest.set(runId, seq);
+    // Picking the file already on screen takes control of scrolling now.
+    // A same-file edit during the read below should refresh the user's view.
+    const shown = found.session.followShown;
+    if (source === 'user' && !refresh && shown?.runId === runId && shown.path === rel) {
+      found.session.followShown = { ...shown, source, line, end, attribution, inferred, paused, off: paused && off };
+    }
     let text, problem, mtimeMs = -1;
     try {
       const [realRoot, realFile] = await Promise.all([fs.realpath(root), fs.realpath(abs)]);

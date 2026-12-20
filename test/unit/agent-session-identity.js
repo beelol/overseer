@@ -20,10 +20,17 @@ function panel(){const value={onDidChangeViewState:()=>({dispose(){}}),onDidDisp
  assert.equal(a.overseer.runId,'predecessor','selecting successor cannot mutate predecessor binding');
  assert.strictEqual(manager.sessionFor(target('predecessor')),a,'same actor still reuses its own comparison');
  const pa=panel(),pb=panel();await manager.attach(a,pa);await manager.attach(b,pb);
- await pa.receive({type:'agentChatAction',message:{type:'ready'}});await pb.receive({type:'agentChatAction',message:{type:'ready'}});
+ await pa.receive({type:'agentChatAction',runId:'predecessor',message:{type:'ready'}});await pb.receive({type:'agentChatAction',runId:'successor',message:{type:'ready'}});
+ for (const runId of [undefined, 'predecessor']) await pb.receive({type:'agentChatAction',runId,message:{type:'interrupt'}});
+ const saved=[];
+ manager.host.rememberChat=(id,state)=>saved.push([id,state.draft]);
+ for (const [runId,from] of [['predecessor','predecessor'],['successor','predecessor'],['successor','successor']]) {
+   await pb.receive({type:'agentChatState',runId,state:{runId:from,draft:from}});
+ }
+ assert.deepEqual(saved,[['successor','successor']]);
  assert.deepEqual(received.map(x=>x.id),['predecessor','successor']);
  const late=pa.receive;pa.closed();assert.equal(a.disposed,1,'closing a native Agent disposes its comparison watchers');assert.equal(manager.sessions.size,1);assert.equal(unsubscribed,2);
- await late({type:'agentChatAction',message:{type:'interrupt'}});assert.equal(received.length,2,'disposed actor cannot receive a late command');
+ await late({type:'agentChatAction',runId:'predecessor',message:{type:'interrupt'}});assert.equal(received.length,2,'disposed actor cannot receive a late command');
  assert(channels[0].closed);assert(!channels[1].closed);
  manager.releaseSession('predecessor');assert.equal(disposed,1,'repeat cleanup does not double-dispose');
  pb.closed();assert.equal(disposed,2);assert.equal(manager.sessions.size,0);assert.equal(manager.sessionSubscriptions.size,0);

@@ -24,7 +24,7 @@ function normalize(raw) {
     const efforts = Array.isArray(m.efforts) ? m.efforts.filter(e => typeof e === 'string' && /^[a-z]{1,16}$/.test(e)).slice(0, 16) : [];
     return [{ id: value === 'default' ? '' : value, label: typeof m.displayName === 'string' ? m.displayName.slice(0, 120) : value,
       resolved: valid(m.resolvedModel) ? m.resolvedModel : undefined, isDefault: value === 'default' || m.isDefault === true || m.is_default === true,
-      ...(efforts.length ? { efforts } : {}) }];
+      ...(efforts.length ? { efforts } : {}), ...(efforts.includes(m.default_effort) ? { defaultEffort: m.default_effort } : {}) }];
   }).sort((a,b) => Number(b.isDefault) - Number(a.isDefault));
 }
 // opts.cwd: run there (a worktree, for its own commands) and keep it; opts.pick(response) chooses
@@ -80,16 +80,42 @@ function readCLI(program, harness, extraEnv = {}, timeout = 10000, opts = {}) {
 }
 class ModelDiscovery {
   constructor(client,now=Date.now) {this.client=client;this.now=now;this.cache=new Map();this.pending=new Map();}
+  forget(id) {
+    this.cache.delete(id);
+    this.pending.delete(id);
+  }
+  statusChanged(id, before, now) {
+    if (!before || now.deferred) return;
+    // A desktop login can switch accounts while still reporting signed in.
+    const identity = status => status.identity?.account_fingerprint || status.identity?.fingerprint;
+    if (before.logged_in !== now.logged_in || before.installed !== now.installed || before.off !== now.off ||
+        identity(before) !== identity(now) || before.identity?.plan !== now.identity?.plan) this.forget(id);
+  }
   read(account) {
-    if(this.pending.has(account.id)) return this.pending.get(account.id);
-    const now=this.now(), cached=this.cache.get(account.id);
+    const { id } = account;
+    const empty = () => ({ models: [], checked: this.now(), stale: true });
+    if (account.unusable || account.usable === false) {
+      this.forget(id);
+      return Promise.resolve(empty());
+    }
+    if (this.pending.has(id)) return this.pending.get(id);
+    const now = this.now(), cached = this.cache.get(id);
     // An Antigravity account with no list yet (agy had not answered the account check) is asked
     // again soon: its list is one call to the daemon, never a process.
-    const keep=cached && cached.stale && !cached.models.length && account.harnesses?.includes('antigravity') ? 5000 : 300000;
-    if(cached && now>=cached.checked && now-cached.checked<keep) return Promise.resolve(cached);
-    const task=this.collect(account).then(models=>({models,checked:this.now(),stale:false}),()=>({models:cached?.models || [],checked:this.now(),stale:true}))
-      .then(result=>{this.cache.set(account.id,result);return result}).finally(()=>this.pending.delete(account.id));
-    this.pending.set(account.id,task);return task;
+    const keep = cached?.stale && !cached.models.length && account.harnesses?.includes('antigravity') ? 5000 : 300000;
+    if (cached && now >= cached.checked && now - cached.checked < keep) return Promise.resolve(cached);
+    const task = this.collect(account).then(
+      models => ({ models, checked: this.now(), stale: false }),
+      () => ({ models: cached?.models || [], checked: this.now(), stale: true }),
+    ).then(result => {
+      // A newer sign-in owns the cache and its own pending request.
+      if (this.pending.get(id) !== task) return this.cache.get(id) || empty();
+      this.cache.set(id, result);
+      this.pending.delete(id);
+      return result;
+    });
+    this.pending.set(id, task);
+    return task;
   }
   async collect(account) {
     if(!account.installed) throw Error('Harness not installed');

@@ -333,6 +333,87 @@ fn trouble_card(d: &Daemon, agent: &str) -> Value {
     wait_message(d, "a trouble card", 30, |m| m["card"]["kind"] == "trouble" && m["card"]["agent"] == agent)
 }
 
+/// AC-239: a warning and pending messages are not answers from the agent.
+#[test]
+fn silence_waits_for_real_progress_before_warning_again() {
+    let _one = heavy();
+    let r = tmp();
+    let checkout = repo(&r.path().join("repo"));
+    let mode_file = r.path().join("mode");
+    let d = overseer_daemon(&mode_file, &[]);
+    let run = claude_task(&d, &checkout, &mode_file, "gated-slow", "Quiet", "think hard");
+    d.wait_status(&run, |s| s == "running", 20);
+    let warnings = || {
+        d.events(&run)
+            .iter()
+            .filter(|e| e["kind"] == "trouble" && e["payload"]["kind"] == "silent")
+            .count()
+    };
+    let db = rusqlite::Connection::open(d.home.path().join("overseer.sqlite")).unwrap();
+    let pending = || {
+        db.query_row(
+            "SELECT COUNT(*) FROM check_in_queue WHERE run_id=?1 AND reason='trouble:silent'",
+            [&run],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap()
+    };
+    let wait = |ready: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !ready() {
+            assert!(
+                Instant::now() < deadline,
+                "warnings {}, pending {}",
+                warnings(),
+                pending()
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    wait_event(&d, &run, "first agent output", 15, |e| e["kind"] == "output");
+    sql(
+        &d,
+        "INSERT OR REPLACE INTO meta(key, value) VALUES('overseer.silence_ms', '1500')",
+    );
+    wait(&|| warnings() == 1 && pending() == 1);
+    assert_eq!(
+        d.call("run.queue", json!({"run_id": run, "text": "keep this direction"}))["delivery"],
+        "queued"
+    );
+    std::thread::sleep(Duration::from_millis(3500));
+    assert_eq!(
+        warnings(),
+        1,
+        "a silent agent should get one warning across multiple intervals"
+    );
+    assert_eq!(pending(), 1);
+
+    // Progress retires only the silent check, leaving other reasons in this batch.
+    db.execute(
+        "INSERT INTO check_in_queue(run_id,reason,ts) VALUES(?1,'report:other',?2)",
+        rusqlite::params![run, now_ms()],
+    )
+    .unwrap();
+    db.execute("INSERT INTO events(ts,run_id,kind,source,confidence,payload) VALUES(?1,?2,'tool_result','harness','exact','{}')",
+        rusqlite::params![now_ms(), run]).unwrap();
+    wait(&|| pending() == 0);
+    assert!(db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM check_in_queue WHERE run_id=?1 AND reason='report:other')",
+            [&run],
+            |r| r.get::<_, bool>(0)
+        )
+        .unwrap());
+    wait(&|| warnings() == 2 && pending() == 1);
+    let queued = d.call("run.queued", json!({"run_id": run}));
+    assert_eq!(queued["queued"][0]["text"], "keep this direction");
+    std::fs::write(r.path().join("mode.slow.gate"), "").unwrap();
+    wait(&|| pending() == 0);
+    wait(&|| turns(&d, &run).len() == 2);
+    assert_eq!(turns(&d, &run)[1]["prompt"], "keep this direction");
+    d.wait_done(&run, 15);
+}
+
 /// AC-239: a limited, a failed and a silent agent each come back to Overseer as one turn and one
 /// card with a plain reason; Overseer offers the fix; "continue on the other account" goes on in
 /// the same worktree on the second profile; no surface shows an error class or an HTTP code.

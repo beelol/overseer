@@ -250,7 +250,13 @@ class StandaloneWindows {
       post(this.center?.panel, this.roles.has('overseer'));
       post(this.grid?.panel, this.roles.has('grid'));
       // An Agent's Chat tab shows that its chat is out, in the Agent Chat window, rather than a second copy.
-      for (const [session, panel] of this.review?.manager?.panels || []) post(panel, this.agentViewShows(session.overseer?.runId), { chatOut: this.chatShows(session.overseer?.runId) });
+      for (const [session, panel] of this.review?.manager?.panels || []) {
+        const id = session.overseer?.runId, chatOut = this.chatShows(id);
+        // Only the tab taking its chat back needs the popped-out window's latest draft.
+        if (chatOut) (this.detachedChats ||= new WeakSet()).add(panel);
+        const returned = !chatOut && this.detachedChats?.delete(panel) ? this.review.chatState?.(id) : undefined;
+        post(panel, this.agentViewShows(id), { chatOut, ...(returned && returned.runId === id ? { returnedChat: returned } : {}) });
+      }
     } catch {}
   }
   request(method, args = {}) {
@@ -827,7 +833,7 @@ class StandaloneWindows {
    * until main is. Sizes are given in pixels of main's current editor width (fractions gave the Agent
    * view half a pixel) and computed afresh every time, never kept from another width.
    */
-  async fixedLayout() {
+  async fixedLayout({ retry = false } = {}) {
     const slots = this.slots();
     if (slots.length < 2) { this.pendingSlots = false; this.sized = undefined; return; }
     if (!slots.some(slot => slot.group === vscode.window.tabGroups.activeTabGroup)) {
@@ -854,7 +860,10 @@ class StandaloneWindows {
       await vscode.commands.executeCommand('vscode.setEditorLayout', { orientation: 0, groups: target.map(size => ({ size })) }).then(undefined, error => this.log(`standalone windows: slot sizes refused: ${error.message}`));
       after = await this.mainLayout() || { sizes: target, width: current.width };
     }
-    this.sized = { key, width: after.width, sizes: after.sizes };
+    // Send back can leave the native split in place through both writes. Retry once if it holds still.
+    const provisional = !retry && !sameSizes(after.sizes, target, 3) ? after.sizes : undefined;
+    this.sized = { key, width: after.width, sizes: provisional ? target : after.sizes, provisional };
+    this.seenWidths = undefined;
     this.log(`standalone windows: slots ${slots.map(slot => slot.piece || 'empty').join(' | ')} sized ${after.sizes.map(Math.round).join('/')} of ${Math.round(after.width)} px`);
   }
   /**
@@ -881,7 +890,11 @@ class StandaloneWindows {
       const now = await this.mainLayout();
       if (this.busy || this.restoring || now?.sizes.length !== slots.length || !(now.width > 10)) return;
       const sized = this.sized;
-      if (sized?.key === key && Math.abs(now.width - sized.width) <= 4 && sameSizes(now.sizes, sized.sizes, 3)) { this.seenWidths = undefined; return; }
+      if (sized?.key === key && Math.abs(now.width - sized.width) <= 4 && sameSizes(now.sizes, sized.sizes, 3)) {
+        sized.provisional = undefined;
+        this.seenWidths = undefined;
+        return;
+      }
       // Something changed: acted on once it has held still (two readings alike), never mid-drag or
       // mid-resize, so a divider the owner is still dragging is never pulled from under the mouse.
       if (!sameSizes(now.sizes, this.seenWidths, 1)) { this.seenWidths = now.sizes; return; }
@@ -890,6 +903,10 @@ class StandaloneWindows {
       if (!sized || sized.key !== key || Math.abs(now.width - sized.width) > 4) {
         if (!sized || sized.key !== key || !sameSizes(now.sizes, fitWidths(pieces, this.widths(), now.width), Math.max(3, now.width * 0.01))) await this.enqueue(() => this.fixedLayout());
         else this.sized = { key, width: now.width, sizes: now.sizes };
+        return;
+      }
+      if (sameSizes(now.sizes, sized.provisional, 3)) {
+        await this.enqueue(() => this.fixedLayout({ retry: true }));
         return;
       }
       // A divider moved: the owner's widths.

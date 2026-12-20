@@ -155,6 +155,77 @@ fn steering_an_idle_agent_is_a_normal_follow_up() {
 }
 
 #[test]
+fn message_options_survive_steer_queue_redirect_and_follow_up() {
+    let _one = one();
+    let c = Claude::start("steer", Some("2.1.311"), &[]);
+    let run = c.task("original work");
+    until("the agent can steer", 30, || !c.at("step").is_empty());
+    let message = |method: &str, text: &str, model: &str, effort: &str| {
+        c.d.call(
+            method,
+            json!({"run_id": run, "text": text, "options": {"model": model, "effort": effort}}),
+        )
+    };
+    c.d.call("run.queue", json!({"run_id": run, "text": "older direction"}));
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    let image = c.d.call(
+        "run.steer",
+        json!({"run_id": run, "text": "describe the image",
+        "options": {"images": [{"mime": "image/png", "data": png}]}}),
+    );
+    assert_eq!(image["delivery"], "queued", "a text-only steer would lose the image");
+    let queued_event = c.d.events(&run).into_iter()
+        .find(|e| e["kind"] == "queued" && e["payload"]["text"] == "describe the image")
+        .expect("the queued message was announced");
+    assert!(!queued_event.to_string().contains(png), "queue updates must not broadcast the image");
+    let sent = message("run.steer", "first", "haiku", "low");
+    assert_eq!(sent["delivery"], "queued", "a different model needs a new turn");
+    assert!(sent["why"].as_str().unwrap().contains("next turn"));
+    assert_eq!(message("run.queue", "second", "sonnet", "medium")["delivery"], "queued");
+    std::fs::write(&c.mode, "echo").unwrap();
+    c.release();
+
+    let expected = |n: usize, model: &str, effort: &str| {
+        until("the requested message finishes", 30, || {
+            turns(&c.d, &run).len() == n && c.d.run(&run)["status"] == "completed" && queued(&c.d, &run).is_empty()
+        });
+        let current = c.d.run(&run);
+        assert_eq!(current["model"], model);
+        assert_eq!(current["effort"], effort);
+    };
+    expected(5, "sonnet", "medium");
+    let prompts = turns(&c.d, &run);
+    assert_eq!(prompts[1]["prompt"], "older direction");
+    assert_eq!(prompts[2]["prompt"], "describe the image");
+    assert_eq!(prompts[3]["prompt"], "first");
+    assert_eq!(prompts[4]["prompt"], "second");
+    let reply = |i: usize| {
+        let replies: Vec<_> = said(&c.d, &run)
+            .into_iter()
+            .filter_map(|s| serde_json::from_str::<Value>(s.strip_prefix("ECHO ")?).ok())
+            .collect();
+        replies[i].clone()
+    };
+    assert_eq!(reply(0)["kinds"], json!(["text"]));
+    assert!(reply(1)["kinds"][1].as_str().unwrap().starts_with("image:image/png:"));
+    let argv = |i| reply(i)["argv"].as_array().unwrap().clone();
+    let first = argv(2);
+    assert!(first.windows(2).any(|a| a == [json!("--model"), json!("haiku")]));
+    assert!(first.windows(2).any(|a| a == [json!("--effort"), json!("low")]));
+    message("run.redirect", "third", "haiku", "low");
+    expected(6, "haiku", "low");
+    message("run.queue", "fourth", "sonnet", "high");
+    expected(7, "sonnet", "high");
+    c.d.call(
+        "run.follow_up",
+        json!({"run_id": run, "prompt": "defaults", "model": "", "effort": ""}),
+    );
+    c.d.wait_done(&run, 30);
+    let reset = argv(6);
+    assert!(!reset.contains(&json!("--model")) && !reset.contains(&json!("--effort")));
+}
+
+#[test]
 fn claude_queue_delivers_after_the_turn() {
     let _one = one();
     let c = Claude::start("slow", None, &[]);

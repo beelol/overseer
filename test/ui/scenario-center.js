@@ -112,7 +112,8 @@ const { Session, makeRepo, latestVsix, delay, until, repoRoot } = require('./har
     // Each key waits for the focus (or the expansion) to move before the next: a loaded machine
     // redraws the list later, and a key sent before it has would act on the old row.
     const current = async () => (await s.agentRows()).find(r => r.focused) || {};
-    const focusTree = async () => { await s.hostProbe.command('overseer.agents.focus'); return cdp.evalWorkbench(`(()=>{const pane=[...document.querySelectorAll('.pane')].find(p=>/^(Agents|Hierarchy)/.test(p.querySelector('.pane-header')?.textContent.trim()||'')),list=pane?.querySelector('.monaco-list[tabindex]');return document.activeElement===list;})()`); };
+    // The Hierarchy is Overseer's own list: focused, its page has a row focused.
+    const focusTree = async () => { await s.hostProbe.command('overseer.focusHierarchy'); return !!(await until(() => s.hierarchyFocused(), Boolean, 5000, 100)); };
     const after = async (key, ok) => {
       if (!await focusTree()) throw new Error(`Agents tree lost focus before ${key}`);
       await cdp.key(key);
@@ -121,7 +122,7 @@ const { Session, makeRepo, latestVsix, delay, until, repoRoot } = require('./har
       return row;
     };
     await s.clickAgentRow('X nested agents', { settle: 500 });
-    check('keyboard navigation starts with the native Agents tree focused', await focusTree());
+    check('keyboard navigation starts with the Hierarchy focused', await focusTree());
     const task = row => row.label === 'X nested agents';
     const start = await until(current, task, 15000, 100);
     if (!task(start)) throw new Error(`Nested agent did not receive focus: ${JSON.stringify(start)}`);

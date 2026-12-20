@@ -24,40 +24,37 @@ const { Session, makeRepo, latestVsix, delay, until } = require('./harness');
     // Reviewed, so each agent is listed once (in its repository), not also under To review.
     s.ctl('review.seen', { marks: Object.fromEntries(s.ctl('state').runs.map(r => [r.id, Date.now()])) });
     await s.openOverseerView();
-    const rowPoint = title => cdp.waitFor(`(() => { const r = [...document.querySelectorAll('.monaco-list-row')].filter(r => r.offsetParent && r.querySelector('.label-name')?.textContent.trim() === ${JSON.stringify(title)}).pop(); if (!r) return null; const b = r.getBoundingClientRect(); return { x: b.left + 70, y: b.top + b.height / 2 }; })()`, 15000, title);
+    // The Hierarchy is Overseer's own list (a webview view): a row's point from its page.
+    const rowPoint = title => s.agentRowPoint(title);
     const editorPoint = () => cdp.evalWorkbench(`(() => { const e = document.querySelector('.part.editor') .getBoundingClientRect(); return { x: e.left + e.width / 2, y: e.top + e.height / 2 }; })()`);
 
-    // The standalone app has fixed slots and no editor tabs (STANDALONE-AC-03): the dropped agent opens
-    // in the Agent view slot and the slots (count and order) stay as they were. The Agent view slot
-    // shows only while an agent is open (AC-66), so another agent is opened first.
+    // Open to the Side from the context menu. Before the drag below: the harness's drag is intercepted
+    // (CDP), and after it the page the drag started in, the Hierarchy's, ignored the mouse (2026-11-30:
+    // a right-click drew no menu), where a real drag ends with dragend in that page.
+    await s.agentRowMenu('Open me beside', 'Open to the Side');
+    const beside = await cdp.webview(`document.body.dataset.runId === ${JSON.stringify(b.run.id)} && /says hello/.test(document.body.innerText)`, 30000).then(() => true, () => false);
+    check('Open to the Side (context menu) opens the agent\'s chat beside', beside);
+
+    // Open to the Side uses another window. Open the Agent view in the main window
+    // before measuring its fixed slots and dragging a different agent into it.
     await s.selectRun(b.run.id);
     // Drag "Drag me" into the editor area, once its row has stopped moving (the list draws its rows
     // as they arrive; two equal readings 200 ms apart).
     let lastFrom = null;
     const from = await until(async () => { const p = await rowPoint('Drag me'); const same = lastFrom && p.x === lastFrom.x && p.y === lastFrom.y; lastFrom = p; return same && p; }, Boolean, 15000, 200) || lastFrom;
+    // The standalone app has fixed slots and no editor tabs (STANDALONE-AC-03): the dropped agent opens
+    // in the Agent view slot and the slots (count and order) stay as they were.
     const slots = () => cdp.evalWorkbench(`[...document.querySelectorAll('.part.editor .editor-group-container')].filter(e => e.getBoundingClientRect().width > 0).map(e => Math.round(e.getBoundingClientRect().x)).sort((a, b) => a - b).length`);
     const slotsBefore = await slots();
     const data = await cdp.drag(from, await editorPoint());
+    // The drag ends where it started too, as a real drag's dragend does, so the Hierarchy's page takes
+    // the mouse again for the row buttons below.
+    if (data) await cdp.call('Input.dispatchDragEvent', { type: 'dragCancel', x: from.x, y: from.y, data }, cdp.workbench).catch(error => s.note('drag end at its start', error.message));
     const opened = await cdp.webview(`document.body.dataset.runId === ${JSON.stringify(a.run.id)} && /says hello/.test(document.body.innerText)`, 30000).then(() => true, () => false);
     const slotsAfter = await slots();
     await s.screenshot('dragged-into-editor');
     check('dragging an agent from the side bar into the editor area opens it in the Agent view, fixed slots unchanged', !!data && opened && slotsAfter === slotsBefore,
       { dragTypes: data?.items?.map(i => i.mimeType), opened, slotsBefore, slotsAfter });
-
-    // Open to the Side from the context menu.
-    const pt = await rowPoint('Open me beside');
-    await cdp.click(pt.x, pt.y, { button: 'right' });
-    const item = await cdp.waitFor(`(() => { const a = [...document.querySelectorAll('.monaco-menu .action-item .action-label')].find(a => /^Open to the Side/.test(a.getAttribute('aria-label') || a.textContent.trim())); if (!a) return null; const r = a.getBoundingClientRect(); return { x: r.left + 20, y: r.top + r.height / 2 }; })()`, 15000, 'menu item');
-    // VS Code's menu ignores a click that comes too soon after it opened: click until the menu has
-    // taken it (it closes), noting each extra click.
-    const menuOpen = () => cdp.evalWorkbench(`!!document.querySelector('.monaco-menu .action-item')`);
-    for (let i = 0; i < 5; i++) {
-      await cdp.click(item.x, item.y);
-      if (!(await until(menuOpen, open => !open, 3000, 100))) break;
-      s.note('the menu did not take the click; clicking Open to the Side again');
-    }
-    const beside = await cdp.webview(`document.body.dataset.runId === ${JSON.stringify(b.run.id)} && /says hello/.test(document.body.innerText)`, 30000).then(() => true, () => false);
-    check('Open to the Side (context menu) opens the agent\'s chat beside', beside);
 
     await cdp.command('Overseer: Toggle Agent Grid');
     let grid=await s.editorView(`document.body.dataset.gridOnly==='1' && !!document.querySelector('.agent-grid-board')`);
@@ -67,7 +64,7 @@ const { Session, makeRepo, latestVsix, delay, until } = require('./harness');
     // Pin to Grid from the row action.
     // The row's action once the hover has drawn it; the grid once it shows the pinned tile.
     const pp = await rowPoint('Pin me'); await cdp.move(pp.x, pp.y);
-    const pin = await cdp.waitFor(`(() => { const r = [...document.querySelectorAll('.monaco-list-row')].filter(r => r.offsetParent && r.querySelector('.label-name')?.textContent.trim() === 'Pin me').pop(); const a = r && [...r.querySelectorAll('.actions .action-label')].find(a => a.offsetParent && /^Pin to Grid/.test(a.getAttribute('aria-label') || '')); if (!a) return null; const b = a.getBoundingClientRect(); return { x: b.left + 8, y: b.top + 8 }; })()`, 15000, 'Pin to Grid action');
+    const pin = await s.agentRowPoint('Pin me', { part: 'button:Pin to Grid' });
     await cdp.click(pin.x, pin.y);
     const selector=`[data-run="${c.run.id}"] .agent-grid-pin`;
     const pinned=await grid.waitFor(`document.querySelector(${JSON.stringify(selector)})?.getAttribute('aria-pressed')==='true' && document.querySelector('.agent-grid-tile[data-run="${c.run.id}"]').style.order==='0'`,20000).then(()=>true,()=>false);
@@ -93,7 +90,7 @@ const { Session, makeRepo, latestVsix, delay, until } = require('./harness');
     await grid.waitFor(`!document.querySelector('.agent-grid-tile[data-run="${c.run.id}"]') && document.querySelectorAll('iframe.agent-surface').length===9`,15000);
     } catch(error) {result.unpinDiagnostics=await grid.eval(`({tiles:[...document.querySelectorAll('.agent-grid-tile')].map(t=>({id:t.dataset.run,title:t.querySelector('strong')?.textContent,pinned:t.querySelector('.agent-grid-pin')?.getAttribute('aria-pressed')})),frames:document.querySelectorAll('iframe.agent-surface').length,matches:[...document.querySelectorAll('[data-run="${c.run.id}"]')].map(e=>({tag:e.tagName,cls:e.className}))})`);s.note('Unpin diagnostics',result.unpinDiagnostics);throw error;}
     const row=await rowPoint('Pin me');await cdp.move(row.x,row.y);
-    const rowOff=await cdp.waitFor(`(()=>{const r=[...document.querySelectorAll('.monaco-list-row')].filter(r=>r.querySelector('.label-name')?.textContent.trim()==='Pin me').pop();return !!r&&[...r.querySelectorAll('.actions .action-label')].some(a=>/^Pin to Grid/.test(a.getAttribute('aria-label')||''));})()`,15000,'sidebar unpinned state');
+    const rowOff=await s.agentRowPoint('Pin me',{part:'button:Pin to Grid',ms:15000}).then(()=>true,()=>false);
     check('keyboard grid Unpin updates the sidebar and returns the older agent to its ordinary page',rowOff);
   } catch (error) {
     s.note('ERROR ' + (error.stack || error.message)); result.error = error.message;

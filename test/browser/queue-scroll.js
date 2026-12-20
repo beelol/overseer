@@ -82,6 +82,34 @@ module.exports = async function queueScroll(browser, root) {
         assert.deepEqual(await page.evaluate(() => window.posts), [{ type: 'steer', how: 'resume' }, { type: 'steer', how: 'clear' }]);
       }
     }
+    // In a short split, a queue and a long expanded plan used to push the reply box off screen.
+    await page.setViewportSize({ width: 360, height: 480 });
+    for (const file of ['logos.js', 'notice-model.js', 'notice-card.js', 'conversation-text.js', 'conversation.js']) await page.addScriptTag({ path: media(file) });
+    const layout = await page.evaluate(() => {
+      const chat = document.querySelector('.chat'), inner = document.querySelector('.chat-bottom-inner');
+      chat.insertAdjacentHTML('afterbegin', '<header class="chat-head"></header><div class="chat-scroll" id="messages"></div>');
+      document.querySelector('#after').remove();
+      inner.insertAdjacentHTML('beforeend', '<div class="plan-slot"></div><div class="composer-tray"><button>Default model</button><button>Effort</button></div><div class="composer inline"><textarea rows="1"></textarea><button>Send</button></div>');
+      const conversation = new window.OverseerConversation(document.querySelector('#messages'), { post() {} });
+      document.querySelector('.plan-slot').append(conversation.planEl);
+      const plan = { items: Array.from({ length: 20 }, (_, i) => ({ text: 'Check total ' + i, status: 'pending' })), total: 20, proposal: 'Detailed proposal. '.repeat(100) };
+      conversation.renderPlan(plan);
+      const proposal = document.querySelector('.plan-proposal');
+      proposal.open = true;
+      const scroller = document.querySelector('.plan-slot');
+      scroller.scrollTop = 64;
+      proposal.querySelector('summary').focus({ preventScroll: true });
+      conversation.renderPlan({ ...plan, done: 1 });
+      return {
+        bottom: document.querySelector('.composer').getBoundingClientRect().bottom,
+        viewport: innerHeight, messages: document.querySelector('#messages').clientHeight,
+        plan: document.querySelector('.plan-slot').clientHeight, scroll: document.querySelector('.plan-slot').scrollTop,
+        focus: document.activeElement === document.querySelector('.plan-proposal > summary'),
+      };
+    });
+    assert.ok(layout.bottom <= layout.viewport && layout.messages >= 48 && layout.plan >= 32, 'plan, messages and reply stay reachable ' + JSON.stringify(layout));
+    assert.equal(layout.scroll, 64, 'progress keeps the reader’s checklist position');
+    assert.equal(layout.focus, true, 'progress preserves keyboard focus on the proposal');
     await render(0);
     assert.equal(await page.locator('#queued').isHidden(), true, 'empty queue disappears');
     console.log('Queue scrolling PASS (1/2/3/6 items, long text, 360/720px, Agent view/grid, Tab/Enter, pixel wheel snapping, actions)');

@@ -39,11 +39,11 @@ const { Session, makeRepo, latestVsix, delay, until, repoRoot } = require('./har
     await cdp.command('Overseer: Open Overseer View'); await delay(1800);
     const view = await s.editorView(`!!document.querySelector('#home-account')`);
     await view.waitFor(`document.querySelector('#home-account')?.checkVisibility()`, 20000);
-    const before = await view.eval(`({ text: document.querySelector('#home-account').innerText.trim(), title: document.querySelector('#home-account').title, titled: !!document.querySelector('#home .home-title, #home .home-head .overseer-mark') })`);
+    const before = await view.eval(`({ model: document.querySelector('#home-model').innerText.trim(), text: document.querySelector('#home-account').innerText.trim(), title: document.querySelector('#home-account').title, titled: !!document.querySelector('#home .home-title, #home .home-head .overseer-mark') })`);
     // This computer's Claude Code sign-in (owner@example.test) is named by its shortened email.
     const SYS = 'own…@example.test';
     check('the current exact account is visible beside Overseer', /Claude/.test(before.title) && before.title.includes(SYS), before);
-    check('the chip names Overseer\'s model, then its account, with no repeated "Overseer" title', /^Default model · Claude /.test(before.text) && before.title.endsWith(`${SYS}, the default model. Click to change account.`) && !before.titled, before);
+    check('the header names Overseer\'s model, then its account, with no repeated "Overseer" title', before.model === 'Default model' && /^Claude /.test(before.text) && before.title.endsWith(`${SYS}, the default model. Click to change account.`) && !before.titled, before);
 
     await view.eval(`document.querySelector('#home-account').click()`); await delay(300);
     const groups = await view.eval(`[...document.querySelectorAll('.menu-group-toggle .menu-label')].map(e => e.textContent)`);

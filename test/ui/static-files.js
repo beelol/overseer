@@ -9,5 +9,10 @@ const server = http.createServer((req, res) => {
   res.writeHead(200, { 'Content-Length': fs.statSync(file).size });
   fs.createReadStream(file).pipe(res);
 });
-server.listen(0, '127.0.0.1', () => fs.writeFileSync(portFile, String(server.address().port)));
+server.listen(0, '127.0.0.1', () => {
+  // mod-catalog.js treats the existence of this file as readiness.
+  const pending = portFile + '.tmp';
+  fs.writeFileSync(pending, String(server.address().port));
+  fs.renameSync(pending, portFile);
+});
 setInterval(() => { try { process.kill(process.ppid, 0); } catch { process.exit(0); } }, 1000);

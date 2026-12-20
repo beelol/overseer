@@ -1,0 +1,2 @@
+{"dir":"out","line":"{\"method\":\"turn/started\",\"params\":{\"threadId\":\"thread-example\",\"turn\":{\"id\":\"turn-example\",\"items\":[],\"status\":\"inProgress\",\"error\":null}}}"}
+{"dir":"out","line":"{\"method\":\"turn/completed\",\"params\":{\"threadId\":\"thread-example\",\"turn\":{\"id\":\"turn-example\",\"items\":[],\"status\":\"completed\",\"error\":null}}}"}

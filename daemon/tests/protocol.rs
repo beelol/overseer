@@ -56,7 +56,7 @@ fn opencode_profile_probe_fixture(root: &Path, hold_probe: bool, hold_run: bool)
     std::fs::write(&program, format!(r#"#!/bin/sh
 fixture_root="{root}"
 if [ "$1" = "--version" ]; then
-  if [ -f "$fixture_root/hang-version" ]; then touch "$fixture_root/hang-entered"; sleep 8; fi
+  if [ -f "$fixture_root/hang-version" ]; then echo hit >> "$fixture_root/hang-entered"; sleep 8; fi
   if [ -f "$fixture_root/slow-both" ]; then touch "$fixture_root/hang-entered"; sleep 3; fi
   echo '0.0.0-fixture'; exit 0
 fi
@@ -96,6 +96,37 @@ exit 0
 "#, root = root.display(), hold_probe = u8::from(hold_probe), hold_run = u8::from(hold_run))).unwrap();
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
     program
+}
+
+#[test]
+fn a_stalled_version_probe_does_not_block_the_agent_picker() {
+    let slow = tmp();
+    let fast = tmp();
+    let stalled = opencode_profile_probe_fixture(slow.path(), false, false);
+    let healthy = opencode_profile_probe_fixture(fast.path(), false, false);
+    let d = Daemon::start(&[
+        ("OVERSEER_TEST_AUTO_DISABLED", "1"),
+        ("OVERSEER_OPENCODE_PATH", stalled.to_str().unwrap()),
+        ("OVERSEER_GEMINI_PATH", healthy.to_str().unwrap()),
+    ]);
+    std::fs::write(slow.path().join("hang-version"), "hang").unwrap();
+    let start = Instant::now();
+    let list = d.call("harness.list", json!({}));
+    let elapsed = start.elapsed();
+    let row = |name: &str| list.as_array().unwrap().iter().find(|r| r["harness"] == name).unwrap();
+    assert!(elapsed < Duration::from_secs(7), "the picker waited {elapsed:?} for a stalled executable");
+    assert_eq!(std::fs::read_to_string(slow.path().join("hang-entered")).unwrap(), "hit\n",
+        "the two transports need only one probe per request, even on timeout");
+    for name in ["opencode", "opencode-serve"] {
+        assert_eq!(row(name)["installed"], true);
+        assert_eq!(row(name)["version"], serde_json::Value::Null);
+    }
+    assert_eq!(row("gemini")["version"], "0.0.0-fixture", "other providers remain available");
+    std::fs::remove_file(slow.path().join("hang-version")).unwrap();
+    let next = d.call("harness.list", json!({}));
+    let recovered: Vec<_> = next.as_array().unwrap().iter().filter(|r| r["harness"].as_str().unwrap().starts_with("opencode")).collect();
+    assert_eq!(recovered.len(), 2);
+    assert!(recovered.iter().all(|r| r["version"] == "0.0.0-fixture"));
 }
 
 #[test]

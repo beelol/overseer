@@ -117,8 +117,16 @@ const ACTIVE = ['queued', 'starting', 'running', 'waiting_for_user', 'waiting_fo
     const recovery = await accountButton();
     check('a visible account picker offers recovery', recovery?.visible && recovery.title === 'Choose the account Overseer will use.', recovery);
     const messages = s.ctl('overseer.session').messages.length;
-    await send('This must not start anything.');
-    await delay(1500);
+    const draft = 'Show the customers who need a follow-up.';
+    await view.eval(`(() => {
+      const input = document.querySelector('#task');
+      input.value = ${JSON.stringify(draft)};
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('#start').click();
+    })()`);
+    await view.waitFor(`document.querySelector('.composer-note.error')?.textContent.includes('Choose an available account')`, 10000);
+    const restored = await view.eval(`document.querySelector('#task').value`);
+    check('the refused message stays editable in the composer', restored === draft, restored);
     check('a message with no account launches nothing and is not sent', runs().length === count && s.ctl('overseer.session').messages.length === messages && prefs().manual === null,
       { runs: runs().length, before: count, messages: s.ctl('overseer.session').messages.length });
 

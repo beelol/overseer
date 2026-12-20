@@ -24,6 +24,37 @@ const scheme = name => `${BASE_SCHEME}-${name}`;
 const run = (cmd, args, opts = {}) => cp.spawnSync(cmd, args, { encoding: 'utf8', ...opts });
 const real = p => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
 
+// Electron can drop an empty GIT_CONFIG_VALUE_n. Git then rejects even a read-only status.
+// Git reads the numbered settings first, then its quoted inherited parameters, then -c.
+// Keep the prefix numbered and move the entire suffix starting at the first empty value
+// ahead of inherited parameters, so a reset never changes position relative to later values.
+function preserveEmptyGitValues(env) {
+  if (!/^\d+$/.test(env.GIT_CONFIG_COUNT)) return;
+  const count = Number(env.GIT_CONFIG_COUNT);
+  if (count > Object.keys(env).length) return;
+  const quote = s => "'" + s.replace(/'/g, "'\\''") + "'";
+  const suffix = [];
+  for (let i = 0; i < count; i++) {
+    const key = env['GIT_CONFIG_KEY_' + i], value = env['GIT_CONFIG_VALUE_' + i];
+    if (!key || typeof value !== 'string') return; // Let Git diagnose incomplete configuration.
+    if (value === '' || suffix.length) suffix.push(quote(key) + '=' + quote(value));
+  }
+  if (!suffix.length) return;
+  env.GIT_CONFIG_COUNT = String(count - suffix.length);
+  if (env.GIT_CONFIG_PARAMETERS) suffix.push(env.GIT_CONFIG_PARAMETERS);
+  env.GIT_CONFIG_PARAMETERS = suffix.join(' ');
+}
+
+/** Give only this app the checkout's daemon pin, also used by its terminals. */
+function appEnv({ id, socket, home, daemon }, source = process.env) {
+  const env = Object.fromEntries(Object.entries(source).filter(([k]) => !k.startsWith('OVERSEER_') && k !== 'OVERSEERD'));
+  preserveEmptyGitValues(env);
+  return Object.assign(env, {
+    OVERSEER_DEV_APP_SOCKET: socket, OVERSEER_DEV_APP_INSTANCE: id, OVERSEER_DEV_APP_DAEMON: daemon,
+    OVERSEER_INSTANCE: id, OVERSEER_HOME: home, OVERSEER_SOCKET: socket, OVERSEERD: daemon,
+  });
+}
+
 /** The checkout's dev daemon name: `live` for the live worktree (its data stays), `main` for the main
  * checkout, else the worktree's folder name (its parent's when the folder is just "overseer"). */
 function nameFor(repo, common) {
@@ -129,4 +160,4 @@ function unregister(dir) {
   for (const name of fs.readdirSync(home)) if (name.endsWith('.app')) run(LSREGISTER, ['-u', path.join(home, name)]);
 }
 
-module.exports = { nameFor, appPids, instanceApp, prepareExtension, unregister, label, scheme, bundleId };
+module.exports = { nameFor, appEnv, appPids, instanceApp, prepareExtension, unregister, label, scheme, bundleId };

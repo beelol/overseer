@@ -77,24 +77,9 @@ print(json.loads((pathlib.Path(run_dir) / 'launch.json').read_text())['env']['OV
       return frame;
     };
     const chooseControl = async title => {
-      const pt = await cdp.waitFor(`(() => {
-        const row = [...document.querySelectorAll('.monaco-list-row')].find(r => r.offsetParent &&
-          r.querySelector('.label-name')?.textContent.trim() === 'Large backend audit');
-        if (!row) return null;
-        const b = row.getBoundingClientRect(); return { x: b.left + 130, y: b.top + b.height / 2 };
-      })()`, 10000, 'Swarm row');
-      await cdp.click(pt.x, pt.y, { button: 'right' });
-      await delay(400);
-      s.note('Swarm context menu', await cdp.evalWorkbench(`[...document.querySelectorAll('.monaco-menu .action-item .action-label')]
-        .map(a => a.getAttribute('aria-label') || a.textContent.trim()).filter(Boolean)`));
-      const action = await cdp.waitFor(`(() => {
-        const label = [...document.querySelectorAll('.monaco-menu .action-item .action-label')]
-          .find(a => (a.getAttribute('aria-label') || a.textContent.trim()) === ${JSON.stringify(title)});
-        if (!label) return null;
-        const b = label.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 };
-      })()`, 10000, title);
+      s.note('Swarm context menu', await s.agentRowMenuItems('Large backend audit'));
       const started = Date.now();
-      await cdp.click(action.x, action.y);
+      await s.agentRowMenu('Large backend audit', title);
       return started;
     };
     const waitStatus = async states => {
@@ -215,11 +200,7 @@ print(json.loads((pathlib.Path(run_dir) / 'launch.json').read_text())['env']['OV
     await cdp.waitQuickTitle('Show Swarm jobs');
     await cdp.type('Blocked');
     await cdp.key('Enter');
-    const blockedRows = await cdp.waitFor(`(() => {
-      const rows = [...document.querySelectorAll('.monaco-list-row')].filter(r => r.offsetParent);
-      const labels = rows.map(r => r.querySelector('.label-name')?.textContent.trim()).filter(Boolean);
-      return labels.includes('Inspect route 32') ? labels : null;
-    })()`, 10000, 'blocked Swarm jobs');
+    const blockedRows = (await until(() => s.agentRows(), rs => rs.some(r => r.label === 'Inspect route 32'), 10000, 200)).map(r => r.label).filter(Boolean);
     check('packaged state filter shows four blocked jobs and no ready or reserved job rows',
       ['Inspect route 32', 'Inspect route 33', 'Inspect route 34', 'Inspect route 35'].every(label => blockedRows.includes(label)) &&
       !blockedRows.includes('Inspect route 0') && !blockedRows.includes('Inspect route 36'), blockedRows);
@@ -228,9 +209,7 @@ print(json.loads((pathlib.Path(run_dir) / 'launch.json').read_text())['env']['OV
     await cdp.waitQuickTitle('Show Swarm jobs');
     await cdp.type('All jobs');
     await cdp.key('Enter');
-    await cdp.waitFor(`[...document.querySelectorAll('.monaco-list-row')].some(r =>
-      r.offsetParent && r.querySelector('.label-name')?.textContent.trim() === 'Inspect route 0')`,
-      10000, 'all Swarm jobs restored');
+    await until(() => s.agentRows(), rs => rs.some(r => r.label === 'Inspect route 0'), 10000, 200);
     await s.clickAgentRow('Capacity', { twisty: true });
     const capacityRows = await s.agentRows();
     check('expanded capacity names target, reserve, estimate, worker limit, latest hold and planning decision',
@@ -328,12 +307,7 @@ print(json.loads((pathlib.Path(run_dir) / 'launch.json').read_text())['env']['OV
       stopping.capacity?.windows?.[0]?.outstanding_estimate_milli >= 100,
       { unconfirmed_exit_count: stopping.unconfirmed_exit_count, capacity: stopping.capacity });
     await cdp.command('Overseer: Refresh');
-    const unconfirmedRows = await cdp.waitFor(`(() => {
-      const rows = [...document.querySelectorAll('.monaco-list-row')].filter(r => r.offsetParent);
-      const found = rows.find(r => /\\d+ exits? unconfirmed/.test(r.querySelector('.label-name')?.textContent.trim() || ''));
-      return found && rows.map(r => ({ label: r.querySelector('.label-name')?.textContent.trim(),
-        description: r.querySelector('.label-description')?.textContent.trim() || '' }));
-    })()`, 5000, 'unconfirmed exits row');
+    const unconfirmedRows = (await until(() => s.agentRows(), rs => rs.some(r => /\d+ exits? unconfirmed/.test(r.label || '')), 5000, 200)).map(r => ({ label: r.label, description: r.description }));
     check('sidebar shows unconfirmed exits separately while Stop is pending',
       unconfirmedRows.some(row => /\d+ exits? unconfirmed/.test(row.label)),
       unconfirmedRows.slice(0, 9));

@@ -1,7 +1,7 @@
 // Exercise the shipped asynchronous sidebar callback without opening any editor or model turn.
 const assert=require('assert'),fs=require('fs');
 const source=fs.readFileSync(require.resolve('../../extension/src/extension.js'),'utf8');
-const begin=source.indexOf('  function revealInTree('),end=source.indexOf('  /** Dragging an agent row',begin);
+const begin=source.indexOf('  function revealInTree('),end=source.indexOf('  /** The task an agent row (or run id) stands for. */',begin);
 assert(begin>=0&&end>begin);
 const pending=[],revealed=[],said=[],loadListeners=new Set();
 // The list: resolves rows on request, holds a paced redraw until told, and announces the view's loads.

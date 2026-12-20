@@ -56,9 +56,14 @@ const { Session, makeRepo, latestVsix, delay, until, repoRoot } = require('./har
     await cdp.command('Overseer: Toggle Agent Grid');
     const grid = await s.editorView("document.body.dataset.gridOnly === '1'");
     const tileDocument = `document.querySelector(${JSON.stringify(`[data-run="${run}"] iframe.agent-surface`)})?.contentDocument`;
-    await grid.waitFor(`!!(${tileDocument})?.querySelector('#view-mode [data-view="chat"]')`, 20000);
+    // The static tab strip can paint before the tile's scripts install their click handlers.
+    await grid.waitFor(`(() => {
+      const doc = ${tileDocument};
+      return doc?.body?.dataset.rendererState === 'ready' && doc.body.dataset.runId === ${JSON.stringify(run)}
+        && !!doc.querySelector('#view-mode [data-view="chat"]:enabled');
+    })()`, 20000);
     await grid.eval(`(${tileDocument}).querySelector('#view-mode [data-view="chat"]').click()`);
-    await grid.waitFor(`(${tileDocument})?.querySelector('#queued')?.dataset.paused === 'true' && (${tileDocument}).querySelectorAll('#queued .queued-row').length === 2`, 10000);
+    await grid.waitFor(`(${tileDocument})?.body?.dataset.view === 'chat' && (${tileDocument}).querySelector('#queued')?.dataset.paused === 'true' && (${tileDocument}).querySelectorAll('#queued .queued-row').length === 2`, 10000);
     const tile = await grid.eval(`(${tileDocument}).querySelector('#queued').textContent`);
     check('stopped agent stays in grid with both paused messages in order', /Queue paused/.test(tile) && tile.indexOf('typed direction') < tile.indexOf('spoken direction'), tile);
     await s.screenshot('grid-paused-dark');

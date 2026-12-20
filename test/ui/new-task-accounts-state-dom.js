@@ -35,7 +35,7 @@ const { TaskLauncher } = require('../../extension/src/task-launcher'); Module._l
   w.Element.prototype.matches = function (s) { return s === ':popover-open' ? false : matches.call(this, s); };
   w.HTMLElement.prototype.hidePopover = function () {};
   w.acquireVsCodeApi = () => ({ getState: () => ({ repo: '/fixture', harness: 'codex', account: 'a', prompt: 'Keep this task' }), setState() {}, postMessage: m => messages.push(m) });
-  for (const file of ['ui.js', 'logos.js', 'automatic-accounts.js', 'workspace-choice.js', 'continuity-text.js', 'continuity.js', 'new-task.js'])
+  for (const file of ['ui.js', 'logos.js', 'automatic-accounts.js', 'workspace-choice.js', 'continuity-text.js', 'continuity.js', 'prompt-tools.js', 'new-task.js'])
     w.eval(fs.readFileSync(path.join(root, 'extension/media', file), 'utf8'));
   await host.receive({ type: 'ready' });
   const checks = () => [...w.document.querySelectorAll('#continuity-settings .auto-accounts input[type=checkbox]')];

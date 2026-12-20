@@ -32,18 +32,17 @@ const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
     const agent = (repo, title, wait = 0) => s.ctl('task.create', { repo, harness: 'generic', workspace_mode: 'worktree', program: '/bin/sh', args: ['-c', `sleep ${wait}; echo "${title}" >> a.txt`], prompt: '', title }).run.id;
 
     await cdp.command('View: Show Overseer'); await delay(2000);
-    const rows = () => cdp.evalWorkbench(`(() => {
-      const pane = [...document.querySelectorAll('.pane')].find(p => /^(Agents|Hierarchy)/.test(p.querySelector('.pane-header')?.textContent.trim() || ''));
-      if (!pane) return { header: '', rows: [] };
-      // Each row's group: the top-level row above it (a repository, Needs you or To review).
-      let group = '';
-      const list = [...pane.querySelectorAll('.monaco-list-row')].filter(r => r.offsetParent).map(r => ({ label: r.querySelector('.label-name')?.textContent.trim(), description: r.querySelector('.label-description')?.textContent.trim() || '', level: Number(r.getAttribute('aria-level')), aria: r.getAttribute('aria-label'),
-        group: r.getAttribute('aria-level') === '1' ? (group = r.querySelector('.label-name')?.textContent.trim(), '') : group,
-        badge: (() => { for (const e of [r.querySelector('.monaco-icon-label'), r.querySelector('.label-name'), r.querySelector('.monaco-icon-label-container')]) { const c = e && getComputedStyle(e, '::after').content; if (c && c !== 'none' && c !== 'normal') return c.replace(/^"|"$/g, ''); } return ''; })() }));
-      // The view's own description (the "to review" count beside its title). The standalone app's chrome
-      // hides it; VS Code shows it. It is read from the pane header either way.
-      return { header: pane.querySelector('.pane-header .description')?.textContent.trim() || '', rows: list };
-    })()`);
+    // The Hierarchy is Overseer's own list: each row's words, level, group (the top row above it) and
+    // its mark (the dot at its front, ✦ for done work to review), from its page; the view's description
+    // (the "to review" count beside its title) from the pane header, as before.
+    const rows = async () => {
+      const header = await cdp.evalWorkbench(`[...document.querySelectorAll('.pane')].find(p => /^(Agents|Hierarchy)/.test(p.querySelector('.pane-header')?.textContent.trim() || ''))?.querySelector('.pane-header .description')?.textContent.trim() || ''`);
+      const frame = await s.hierarchy(15000).catch(() => null);
+      if (!frame) return { header, rows: [] };
+      const list = await frame.eval(`[...document.querySelectorAll('.alist-row')].map(r => ({ label: r.dataset.label, description: r.dataset.desc || '', level: Number(r.getAttribute('aria-level')), aria: r.getAttribute('aria-label'),
+        group: r.dataset.group || '', badge: r.querySelector(':scope > .alist-line > .alist-dot')?.textContent.trim() || '' }))`).catch(() => []);
+      return { header, rows: list };
+    };
     const repoRow = (v, name) => v.rows.find(r => r.level === 1 && r.label === name);
     // An agent's own row, in its repository (the To review group at the top lists it too, AC-254).
     const agentRow = (v, title) => v.rows.filter(r => r.label === title && r.group !== 'To review').pop();
@@ -145,7 +144,8 @@ const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
     await s.screenshot('t26-before-terminal-review');
     const sentAt = Date.now();
     s.ctl('review.seen', { marks: { [tags]: sentAt } });
-    v = await settle(x => agentRow(x, 'Notes tags')?.badge === '✓' && x.rows.filter(r => r.badge === '✦' && r.group !== 'To review').length === 6);
+    // The rows and the view's header (its count, paced on its own) both, as the check reads both.
+    v = await settle(x => agentRow(x, 'Notes tags')?.badge === '✓' && x.rows.filter(r => r.badge === '✦' && r.group !== 'To review').length === 6 && /6 to review/.test(x.header));
     const tookMs = Date.now() - sentAt;
     const afterTui = { badge: agentRow(v, 'Notes tags')?.badge, others: v.rows.filter(r => r.badge === '✦' && r.group !== 'To review').length, header: v.header, tookMs };
     check('T-26: a review opened in the terminal (review.seen through the daemon) clears only that mark in the side bar within 2 s', beforeTui.badge === '✦' && afterTui.badge === '✓' && afterTui.others === 6 && /6 to review/.test(afterTui.header) && tookMs <= 2000, { beforeTui, afterTui });

@@ -43,17 +43,20 @@ const BUDGET = 238;
     await waitStatus(runs.watch.run.id, /running/);
 
     await cdp.command('View: Show Overseer');
-    // Rows of the Agents view, in order.
-    const agentRows = () => cdp.evalWorkbench(`(() => {
-      const pane = [...document.querySelectorAll('.pane')].find(p => /^(Agents|Hierarchy)/.test(p.querySelector('.pane-header')?.textContent.trim() || ''));
-      if (!pane) return null;
-      return [...pane.querySelectorAll('.monaco-list-row')].filter(r => r.offsetParent).map(r => {
-        const icon = r.querySelector('.custom-view-tree-node-item-icon');
-        return { aria: r.getAttribute('aria-label'), level: Number(r.getAttribute('aria-level')), label: r.querySelector('.label-name')?.textContent.trim(), description: r.querySelector('.label-description')?.textContent.trim() || '',
-          badge: (() => { for (const e of [r.querySelector('.monaco-icon-label'), r.querySelector('.label-name'), r.querySelector('.monaco-icon-label-container')]) { const c = e && getComputedStyle(e, '::after').content; if (c && c !== 'none' && c !== 'normal') return c.replace(/^"|"$/g, ''); } return ''; })(),
-          codicon: (icon?.className.match(/codicon-([a-z-]+)/) || [])[1] || '', expanded: r.getAttribute('aria-expanded') };
-      });
-    })()`);
+    // Rows of the Hierarchy (Overseer's own list, a webview view), in order, from its page: each row's
+    // mark (the dot at its front: ✦ done to review, ! needs you, ✕ failed, ● working), its tool
+    // as a plain icon in the theme's colour.
+    const agentRows = async () => {
+      const frame = await s.hierarchy(15000).catch(() => null);
+      if (!frame) return null;
+      return frame.eval(`[...document.querySelectorAll('.alist-row')].map(r => {
+        const dot = r.querySelector(':scope > .alist-line > .alist-dot');
+        const icon = r.querySelector(':scope > .alist-line > .alist-logo.codicon, :scope > .alist-line > .alist-icon');
+        return { aria: r.getAttribute('aria-label'), level: Number(r.getAttribute('aria-level')), label: r.dataset.label, description: r.dataset.desc || '', group: r.dataset.group || '',
+          badge: dot ? (dot.textContent.trim() || (dot.querySelector('.alist-pulse') ? '●' : '')) : '',
+          iconColor: icon ? getComputedStyle(icon).color : '',
+          codicon: (icon?.className.match(/codicon-([a-z-]+)/) || [])[1] || '', expanded: r.getAttribute('aria-expanded') }; })`).catch(() => null);
+    };
     // The list once it has drawn every agent the checks below read, with its badge (30 s; the
     // checks then report what was there).
     const badged = (rs, label) => rs.filter(r => r.label === label).some(r => r.badge);
@@ -84,12 +87,13 @@ const BUDGET = 238;
     // already show, so its rows are left out of the Gate J measure like the accounts.
     const accounts = [...new Set((s.ctl('state').profiles || []).flatMap(p => p.account ? [[p.account.plan, p.account.email].filter(Boolean).join(' · '), p.account.short, p.account.name] : []).concat(['Not signed in']))]
       .map(t => t.replace(/\s+/g, '')).filter(Boolean).sort((a, b) => b.length - a.length);
-    const text = await cdp.evalWorkbench(`(() => { const pane = [...document.querySelectorAll('.pane')].find(p => /^(Agents|Hierarchy)/.test(p.querySelector('.pane-header')?.textContent.trim() || ''));
-      const drop = ${JSON.stringify(accounts)};
-      let group = '';
-      const inReview = r => { if (r.getAttribute('aria-level') === '1') group = r.querySelector('.label-name')?.textContent.trim(); return group === 'To review'; };
-      return [...pane.querySelectorAll('.monaco-list-row')].filter(r => r.offsetParent && !inReview(r) && !/^Agents: /.test(r.getAttribute('aria-label') || '')).map(r => drop.reduce((t, d) => t.split('·' + d).join('').split(d).join(''), r.innerText.replace(/\\s+/g, ''))).join('').length; })()`);
-    check(`the Agents view's visible text stays within the Gate J agents budget (${BUDGET} characters)`, text <= BUDGET, { chars: text });
+    // Include visible summaries as well as titles. Account details are measured separately.
+    const measured = await (await s.hierarchy()).eval(`(() => { const drop = ${JSON.stringify(accounts)};
+      const rows = [...document.querySelectorAll('.alist-row')].filter(r => r.dataset.group !== 'To review' && !(r.getAttribute('aria-level') === '1' && r.dataset.label === 'To review'));
+      const words = e => !e?.getClientRects().length ? '' : drop.reduce((t, d) => t.split('·' + d).join('').split(d).join(''), (e?.innerText || '').replace(/\\s+/g, ''));
+      return { first: rows.map(r => words(r.querySelector(':scope > .alist-line'))).join('').length, second: rows.map(r => words(r.querySelector(':scope > .alist-sub'))).join('').length }; })()`);
+    const text = measured.first + measured.second;
+    check(`the Agents view's visible text stays within the Gate J agents budget (${BUDGET} characters)`, text <= BUDGET, { chars: text, secondLine: measured.second });
 
     // Logos and badges.
     check('rows carry plain icons for tools and programs; status shows as a row badge',
@@ -106,14 +110,19 @@ const BUDGET = 238;
     const vsix = cp.execFileSync('unzip', ['-l', latestVsix()], { encoding: 'utf8' });
     check('the VSIX ships the notices and no folder of company logos', vsix.includes('NOTICE.md') && !vsix.includes('media/logos/'));
     const theme = async name => { const cur = JSON.parse(fs.readFileSync(settingsFile, 'utf8')); cur['workbench.colorTheme'] = name; fs.writeFileSync(settingsFile, JSON.stringify(cur, null, 2)); };
+    // Wait for the themed icon to redraw, then compare its resolved foreground.
     const shots = [];
+    let before = '';
     for (const t of ['Overseer Dark', 'Overseer Light', 'Default High Contrast']) {
-      await theme(t); rows = await until(agentRows, rs => !!rs && find('Refresh sessions once', rs)?.codicon === 'hubot', 15000, 200);
-      shots.push({ theme: t, codicon: find('Refresh sessions once', rows)?.codicon });
+      await theme(t); rows = await until(agentRows, rs => !!rs && !!find('Refresh sessions once', rs)?.iconColor && find('Refresh sessions once', rs).iconColor !== before, 15000, 200);
+      shots.push({ theme: t, icon: find('Refresh sessions once', rows)?.codicon, color: find('Refresh sessions once', rows)?.iconColor });
+      before = shots[shots.length - 1].color;
       await s.screenshot('sidebar-' + t.toLowerCase().replace(/ /g, '-'));
     }
-    check('the plain icons stay in every theme', shots.every(shot => shot.codicon === 'hubot'), shots);
+    check('the agent icon follows each theme',
+      shots.every(x => x.icon === 'hubot') && shots[0].color !== shots[1].color && shots[1].color !== shots[2].color, shots);
     await theme('Overseer Dark');
+    await until(agentRows, rs => !!rs && find('Refresh sessions once', rs)?.iconColor === shots[0].color, 15000, 200);
 
     // The standalone app has no activity bar (STANDALONE-AC-03): its Needs-you count is the bell count in
     // the Overseer status bar item (read once both have drawn the same count, or after 15 s).
@@ -124,11 +133,12 @@ const BUDGET = 238;
 
     // Hover actions: stop on a working agent, archive and pin on a finished one; all named.
     const hover = async label => {
-      const pt = await cdp.waitFor(`(() => { const r = [...document.querySelectorAll('.monaco-list-row')].filter(r => r.offsetParent && r.querySelector('.label-name')?.textContent.trim() === ${JSON.stringify(label)} && r.getAttribute('aria-level') === '2').pop(); if (!r) return null; const b = r.getBoundingClientRect(); return { x: b.left + 80, y: b.top + b.height / 2 }; })()`, 10000, label);
+      const pt = await s.agentRowPoint(label);
       await cdp.move(pt.x, pt.y);
-      // The row's actions once the hover has drawn them.
-      return until(() => cdp.evalWorkbench(`(() => { const r = [...document.querySelectorAll('.monaco-list-row')].filter(r => r.offsetParent && r.querySelector('.label-name')?.textContent.trim() === ${JSON.stringify(label)} && r.getAttribute('aria-level') === '2').pop();
-        return [...r.querySelectorAll('.actions .action-label')].filter(a => a.offsetParent).map(a => ({ name: a.getAttribute('aria-label') || a.title, x: a.getBoundingClientRect().left + 8, y: a.getBoundingClientRect().top + 8 })); })()`), acts => acts?.length > 0, 10000, 100);
+      // The row's buttons once the hover has drawn them, each with its name and its place in the window.
+      const at = await s.hierarchyOrigin();
+      return until(async () => (await (await s.hierarchy()).eval(`(() => { const r = [...document.querySelectorAll('.alist-row')].filter(r => r.dataset.label === ${JSON.stringify(label)} && r.getAttribute('aria-level') === '2').pop();
+        return r ? [...r.querySelectorAll('.alist-action')].filter(a => a.offsetParent).map(a => ({ name: a.getAttribute('aria-label') || a.title, x: a.getBoundingClientRect().left + 8, y: a.getBoundingClientRect().top + 8 })) : []; })()`)).map(a => ({ ...a, x: a.x + at.x, y: a.y + at.y })), acts => acts?.length > 0, 10000, 100);
     };
     const onWatch = await hover('Watch the build');
     const onDone = await hover('Refresh sessions once');
@@ -141,35 +151,22 @@ const BUDGET = 238;
     // Archive by keyboard: focus the row, Delete (⌘⌫ on macOS). The key goes to the row once
     // the Agents view has keyboard focus on it, not after a fixed time.
     // The agent's own row, in its repository (the last one: To review at the top lists it too, AC-254).
-    const rowPt = await cdp.evalWorkbench(`(() => { const r = [...document.querySelectorAll('.monaco-list-row')].filter(r => r.offsetParent && r.querySelector('.label-name')?.textContent.trim() === 'Split the payment service').pop(); const b = r.getBoundingClientRect(); return { x: b.left + 120, y: b.top + b.height / 2 }; })()`);
+    const rowPt = await s.agentRowPoint('Split the payment service');
     await cdp.click(rowPt.x, rowPt.y);
-    await until(() => cdp.evalWorkbench(`[...document.querySelectorAll('.monaco-list-row.selected')].some(r => r.offsetParent && r.querySelector('.label-name')?.textContent.trim() === 'Split the payment service')`), Boolean, 15000);
-    // Agent selection can transfer focus into Audit. Give the native list focus so the
+    await until(async () => (await s.agentRows()).some(r => r.selected && r.label === 'Split the payment service'), Boolean, 15000);
+    // Agent selection can transfer focus into Audit. Give the Hierarchy the keyboard on that row so the
     // keyboard assertion exercises the Agents view's keybinding, independent of the palette.
-    await cdp.evalWorkbench(`(() => {
-      const row = [...document.querySelectorAll('.monaco-list-row.selected')].find(r => r.offsetParent && r.querySelector('.label-name')?.textContent.trim() === 'Split the payment service');
-      row?.closest('.monaco-list')?.focus();
-    })()`);
-    const keyTarget = await until(() => cdp.evalWorkbench(`document.activeElement?.querySelector('.monaco-list-row.focused .label-name')?.textContent.trim() === 'Split the payment service'`), Boolean, 5000);
+    await s.agentView(runs.nested.run.id);
+    await s.hostProbe.command('overseer.focusHierarchy');
+    const keyTarget = await until(async () => (await s.hierarchyFocused()) && (await s.agentRows()).some(r => r.focused && r.label === 'Split the payment service'), Boolean, 5000);
     if (!keyTarget) throw new Error('The selected Agents row did not receive keyboard focus');
     s.note('archive key goes to the focused Agents row', keyTarget);
     await cdp.key('Backspace', { meta: true });
     const archived = await until(() => s.ctl('state').tasks.find(t => t.id === runs.nested.task.id).archived_ms, Boolean, 20000);
     // The archive refresh rebuilds rows. Wait for it before clicking another row.
-    await cdp.waitFor(`![...document.querySelectorAll('.monaco-list-row .label-name')].some(e => e.offsetParent && e.textContent.trim() === 'Split the payment service')`, 15000);
+    await until(async () => !(await s.agentRows()).some(r => r.label === 'Split the payment service'), Boolean, 15000, 100);
     // The context menu offers the rest.
-    const ctx = await cdp.waitFor(`(() => {
-      const label = [...document.querySelectorAll('.monaco-list-row .label-name')]
-        .filter(e => e.checkVisibility() && e.textContent.trim() === 'Refresh sessions once').pop();
-      if (!label) return null;
-      const bounds = label.getBoundingClientRect();
-      const x = bounds.left + Math.min(bounds.width / 2, 20);
-      const y = bounds.top + bounds.height / 2;
-      return label.contains(document.elementFromPoint(x, y)) ? { x, y } : null;
-    })()`, 15000, 'a hittable label for the pinned agent context menu');
-    await cdp.click(ctx.x, ctx.y, { button: 'right' });
-    const menu = await until(() => cdp.evalWorkbench(`[...document.querySelectorAll('.monaco-menu .action-item .action-label')].map(a => a.getAttribute('aria-label') || a.textContent.trim()).filter(Boolean)`), m => m.some(x => x.startsWith('Archive')), 15000);
-    await cdp.key('Escape');
+    const menu = await s.agentRowMenuItems('Refresh sessions once', { group: 'web-app' }).catch(() => s.agentRowMenuItems('Refresh sessions once'));
     check('pin by mouse, archive by keyboard (⌘⌫ in the Agents view), and the context menu offers Open to the Side, Open Review, Merge Back and the rest',
       pinnedAfter && !!archived && ['Open to the Side', 'Open Review', 'Merge Back…', 'Unpin from Grid', 'Archive'].every(x => menu.some(m => m.startsWith(x.replace('…', '')))), { pinnedAfter, archived: !!archived, menu });
     // The right-clicked row's Agent opens (and takes the keyboard) a moment later; let it land
