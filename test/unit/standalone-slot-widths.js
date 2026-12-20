@@ -4,7 +4,7 @@
 // a group Code OSS kept at its old size is sized again. Fake editor API only.
 const assert = require('assert'), Module = require('module');
 const tab = viewType => ({ label: viewType, input: { viewType: `mainThreadWebview-${viewType}` } });
-let groups = [], active, sizes = [], sets = [], sticky = false;
+let groups = [], active, sizes = [], sets = [], sticky = false, ignored = 0;
 const vscode = {
   ViewColumn: { One: 1, Two: 2, Beside: -2 },
   window: { tabGroups: { get all() { return groups; }, get activeTabGroup() { return active; }, onDidChangeTabs: () => ({ dispose() {} }), onDidChangeTabGroups: () => ({ dispose() {} }) } },
@@ -12,6 +12,7 @@ const vscode = {
     if (command === 'vscode.getEditorLayout') return { orientation: 0, groups: sizes.map(size => ({ size })) };
     if (command === 'vscode.setEditorLayout') {
       sets.push(arg.groups.map(g => Math.round(g.size)));
+      if (ignored > 0) { ignored--; return; }
       const want = arg.groups.map(g => g.size);
       // Code OSS keeps a group last laid out at its minimum width at its old size, once.
       if (sticky) { sticky = false; const keep = sizes[sizes.length - 1], rest = want.slice(0, -1), share = (want.reduce((a, b) => a + b, 0) - keep) / rest.reduce((a, b) => a + b, 0); sizes = [...rest.map(s => s * share), keep]; }
@@ -41,6 +42,40 @@ const tick = async w => { await w.checkWidths(); await w.checkWidths(); await w.
   assert.deepStrictEqual(round(fitWidths(['agentView', 'grid', 'chat'], {}, 1400)), [660, 400, 340]);
   assert.deepStrictEqual(round(fitWidths(['agentView', 'chat'], { agentView: 0.97, chat: 0.03 }, 1200)), [1200 - MIN_WIDTH.chat, MIN_WIDTH.chat]);
   assert.deepStrictEqual(round(fitWidths(['agentView', 'grid', 'chat'], { agentView: 0.02, grid: 1, chat: 1 }, 1000)), [MIN_WIDTH.agentView, 320, 320]);
+
+  // Send back can leave the just-created slots at their temporary sizes through both layout writes.
+  slots('overseer.review', 'overseer.grid', 'overseer.center');
+  const returned = windows();
+  sizes = [243, 437, 220]; ignored = 2;
+  await returned.fixedLayout();
+  assert.deepStrictEqual(sizes, [243, 437, 220]);
+  await tick(returned);
+  assert.deepStrictEqual(round(sizes), [352, 274, 274], 'the next stable sample restores the fitted split');
+  assert.strictEqual(store.size, 0, 'a provisional split is not a user preference');
+
+  // The layout can also land late. Do not save the fitted minimums as the owner's proportions.
+  sizes = [243, 437, 220]; ignored = 2; sets = [];
+  await returned.fixedLayout();
+  sizes = [352, 274, 274];
+  await tick(returned);
+  assert.strictEqual(sets.length, 2);
+  assert.strictEqual(store.size, 0);
+
+  // A different stable split is the owner's choice, even after a refused layout.
+  sizes = [700, 450, 250]; ignored = 2;
+  await returned.fixedLayout();
+  sizes = [500, 540, 360];
+  await tick(returned);
+  assert.deepStrictEqual(round(sizes), [500, 540, 360]);
+  assert.ok(store.has('overseer.standalone.windows.widths'));
+  await returned.forgetWidths();
+
+  // A part that refuses every write must not be resized forever.
+  sizes = [243, 437, 220]; ignored = Infinity; sets = [];
+  await returned.fixedLayout();
+  await tick(returned); await tick(returned); await tick(returned);
+  assert.strictEqual(sets.length, 4, 'only one deferred layout pass');
+  ignored = 0;
 
   // The first look after launch: whatever Code OSS restored (one big, one small) gets the defaults.
   slots('overseer.review', 'overseer.center'); sizes = [1300, 220]; sets = [];

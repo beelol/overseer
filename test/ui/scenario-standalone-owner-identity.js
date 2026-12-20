@@ -6,9 +6,11 @@
 // be closed), and stays closed across a restart.
 //
 //   OVERSEER_STANDALONE_TEST_BUILD=/private/tmp/.../standalone-x OVERSEER_TEST_PRIVATE_RUNTIME=1 OVERSEER_UI_REQUIRE_HIDDEN=1 HOME=/var/empty node test/ui/scenario-standalone-owner-identity.js
-const fs = require('fs'), path = require('path');
+const fs = require('fs'), path = require('path'), Module = require('module');
 const { Session, makeRepo, latestVsix, until } = require('./harness');
 const { nativeLists } = require('../standalone/startup-support');
+const load = Module._load; Module._load = function (name, ...args) { return name === 'vscode' ? {} : load.call(this, name, ...args); };
+const { fitWidths } = require('../../extension/src/standalone-windows'); Module._load = load;
 (async () => {
   const s = new Session('standalone-owner-identity'), result = { checks: [] };
   if (!process.env.OVERSEER_STANDALONE_TEST_BUILD) {
@@ -110,7 +112,13 @@ const { nativeLists } = require('../standalone/startup-support');
     // Overseer chat; opening it again puts it back in the middle slot; it stays closed across a restart.
     if (process.env.OWNERID_SKIP_CLOSE !== '1') {
       check('the grid is open in the middle', !!(await untilOk(tabs, t => column(t, 'overseer\\.grid') === 2, 15000, 200)), await tabs());
-      const withGrid = await untilOk(sizes, x => x.length === 3, 10000, 200);
+      // The window disappears before Send back finishes fitting the new group.
+      const withGrid = await untilOk(sizes, widths => {
+        if (widths.length !== 3) return false;
+        const fitted = fitWidths(['agentView', 'grid', 'chat'], {}, widths.reduce((sum, w) => sum + w, 0));
+        return widths.every((w, i) => Math.abs(w - fitted[i]) <= 12);
+      }, 10000, 200);
+      check('Send back restores the three fitted widths before the grid closes', !!withGrid, withGrid || await sizes());
       grid = await s.editorView(`document.body.dataset.gridOnly === '1'`);
       await grid.waitFor(`(() => { const b = document.getElementById('grid-close'); return b && !b.hidden && b.getClientRects().length ? true : null; })()`, 20000);
       await grid.eval(`document.getElementById('grid-close').click()`);
