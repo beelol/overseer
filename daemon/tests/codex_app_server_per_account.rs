@@ -64,7 +64,14 @@ fn agents_on_one_account_share_one_server_and_another_account_gets_its_own() {
     assert!(running(&trace).is_empty(), "a server started before any agent: {:?}", servers(&trace));
 
     let (one, one_task) = agent(&d, &repo, &a, "one");
+    // Mark the published JSON with harmless whitespace to detect a joining agent rewriting it.
+    let hosts = d.home.path().join("codex-hosts");
+    let spec = std::fs::read_dir(&hosts).unwrap().next().unwrap().unwrap().path().join("spec.json");
+    let mut published = std::fs::read(&spec).unwrap();
+    published.push(b'\n');
+    std::fs::write(&spec, &published).unwrap();
     let (two, two_task) = agent(&d, &repo, &a, "two");
+    assert!(std::fs::read(&spec).unwrap() == published, "a second lease rewrote the host's spec");
     let (three, _) = agent(&d, &repo, &b, "three");
     let (started, _) = servers(&trace);
     let on = |who: &str| started.iter().filter(|(_, w)| w.as_str() == who).count();

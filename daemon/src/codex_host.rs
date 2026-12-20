@@ -153,12 +153,6 @@ pub fn lease(spec: &HostSpec) -> Result<Lease> {
     let dir = host_dir(&key);
     crate::paths::ensure_private_dir(&hosts_root())?;
     crate::paths::ensure_private_dir(&dir)?;
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut file = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600)
-            .open(dir.join("spec.json"))?;
-        file.write_all(&serde_json::to_vec(spec)?)?;
-    }
     let _lock = lock_file(&dir)?;
     if let Ok(mut socket) = std::os::unix::net::UnixStream::connect(lease_socket(&key)) {
         let mut line = String::new();
@@ -169,6 +163,8 @@ pub fn lease(spec: &HostSpec) -> Result<Lease> {
         }
         // A host that is stopping (it closed the lease before answering): start another.
     }
+    // Only the starter may publish a spec. Hold start.lock through the host's read and ready signal.
+    crate::paths::write_bytes_atomic(&dir.join("spec.json"), &serde_json::to_vec(spec)?, 0o600)?;
     let log = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("host.log"))?;
     let mut command = std::process::Command::new(std::env::current_exe()?);
     command.arg("codex-host").arg(&dir)
