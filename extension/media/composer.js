@@ -67,7 +67,8 @@
       if (allowed.includes(active)) task.focus();
     }
     function requestFocus(explicit = false) {
-      pendingFocus = { explicit, previous: document.activeElement };
+      // A repeated layout update must not downgrade a pending New Agent command.
+      if (explicit || !pendingFocus?.explicit) pendingFocus = { explicit, previous: document.activeElement };
       requestAnimationFrame(finishFocus);
     }
     window.addEventListener('focus', () => { if (pendingFocus) requestAnimationFrame(finishFocus); });
