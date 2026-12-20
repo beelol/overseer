@@ -117,11 +117,11 @@ fn default_home(codex_home: Option<&str>) -> Option<PathBuf> {
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".codex")))
 }
 
-fn lock_file(dir: &Path) -> Result<std::fs::File> {
+fn lock_file(dir: &Path, operation: libc::c_int) -> Result<std::fs::File> {
     let file = std::fs::OpenOptions::new().create(true).read(true).write(true).truncate(false)
         .open(dir.join("start.lock"))?;
     use std::os::unix::io::AsRawFd;
-    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } != 0 {
+    if unsafe { libc::flock(file.as_raw_fd(), operation) } != 0 {
         bail!("could not lock the Codex host folder: {}", std::io::Error::last_os_error());
     }
     Ok(file)
@@ -153,7 +153,7 @@ pub fn lease(spec: &HostSpec) -> Result<Lease> {
     let dir = host_dir(&key);
     crate::paths::ensure_private_dir(&hosts_root())?;
     crate::paths::ensure_private_dir(&dir)?;
-    let _lock = lock_file(&dir)?;
+    let _lock = lock_file(&dir, libc::LOCK_EX)?;
     if let Ok(mut socket) = std::os::unix::net::UnixStream::connect(lease_socket(&key)) {
         let mut line = String::new();
         let mut reader = std::io::BufReader::new(socket.try_clone()?);
@@ -316,7 +316,7 @@ async fn host(dir: PathBuf) -> Result<()> {
                 if leases.load(Ordering::SeqCst) == 0 && !locking {
                     locking = true;
                     let (lock_dir, tx) = (dir.clone(), lock_tx.clone());
-                    tokio::task::spawn_blocking(move || { let _ = tx.blocking_send(lock_file(&lock_dir)); });
+                    tokio::task::spawn_blocking(move || { let _ = tx.blocking_send(lock_file(&lock_dir, libc::LOCK_EX)); });
                 }
             }
             Some(lock) = lock_rx.recv() => {
@@ -337,12 +337,16 @@ async fn host(dir: PathBuf) -> Result<()> {
             }
         }
     };
+    let (_guard, result) = match outcome {
+        Ok(lock) => (lock, Ok(())),
+        Err(error) => {
+            // A competing starter owns stale socket cleanup. Waiting here could unlink its new sockets.
+            let Ok(lock) = lock_file(&dir, libc::LOCK_EX | libc::LOCK_NB) else { return Err(error) };
+            (lock, Err(error))
+        }
+    };
     drop(listener);
     let _ = std::fs::remove_file(&lease_path);
-    let lock = match &outcome {
-        Ok(_) => None,
-        Err(_) => { let lock_dir = dir.clone(); tokio::task::spawn_blocking(move || lock_file(&lock_dir)).await.ok().and_then(Result::ok) }
-    };
     if let Some(pid) = child.id() {
         unsafe { libc::kill(pid as i32, libc::SIGTERM); }
         if tokio::time::timeout(std::time::Duration::from_secs(10), child.wait()).await.is_err() {
@@ -351,8 +355,7 @@ async fn host(dir: PathBuf) -> Result<()> {
         }
     }
     let _ = std::fs::remove_file(&app);
-    drop(lock);
-    outcome.map(drop)
+    result
 }
 
 /// Which threads this connection's agent owns. Codex subscribes every connection to every
