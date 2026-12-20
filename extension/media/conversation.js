@@ -1208,8 +1208,27 @@
       }
     }
 
+    // Codex's total is for the entire thread. Its last update counts a single
+    // model call. Sum the calls in this turn, ignoring repeated snapshots.
+    codexUsage(p) {
+      const turn = this.turn();
+      const usage = turn.codexUsage ||= { inputTokens: 0, outputTokens: 0 };
+      const snapshot = p.turnId + ':' + p.total.totalTokens;
+      if (usage.snapshot !== snapshot) {
+        usage.snapshot = snapshot;
+        for (const field of ['inputTokens', 'outputTokens', 'cachedInputTokens']) {
+          const value = p.last[field];
+          if (Number.isSafeInteger(value) && value >= 0) usage[field] = (usage[field] || 0) + value;
+        }
+      }
+      return usage;
+    }
+
     usage_(ev, p, child) {
-      const u = p.usage || p.total || p.tokens || p;
+      const codex = !child && p.turnId && Number.isSafeInteger(p.total?.totalTokens) &&
+        Number.isSafeInteger(p.last?.inputTokens) && Number.isSafeInteger(p.last?.outputTokens) &&
+        p.last.inputTokens >= 0 && p.last.outputTokens >= 0;
+      const u = codex ? this.codexUsage(p) : p.usage || p.total || p.tokens || p;
       const pick = (...keys) => keys.map(k => u && u[k]).find(v => typeof v === 'number');
       const input = pick('input_tokens', 'inputTokens', 'input'), output = pick('output_tokens', 'outputTokens', 'output');
       if (child) {
@@ -1232,6 +1251,7 @@
       if (input === undefined && output === undefined && cost === undefined) { if (p.rate_limits) t.limits = p.rate_limits; return; }
       const parts = [];
       if (input !== undefined || output !== undefined) parts.push(`${ui.compact((input || 0) + (output || 0))} tokens`);
+      if (codex && cached) parts.push(`${ui.compact(cached)} cached`);
       if (cost) parts.push(`$${cost < 0.01 ? cost.toFixed(4) : cost.toFixed(2)}`);
       t.usage.textContent = parts.join(' · ');
       t.usage.title = [input !== undefined && `${input.toLocaleString()} in`, output !== undefined && `${output.toLocaleString()} out`, cached !== undefined && `${cached.toLocaleString()} cached`, cost !== undefined && `$${cost.toFixed(4)}`].filter(Boolean).join(' · ');
