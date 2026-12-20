@@ -29,7 +29,7 @@ use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
-use std::io::{BufRead, Write};
+use std::io::{BufRead, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -245,11 +245,17 @@ async fn host(dir: PathBuf) -> Result<()> {
         .stderr(codex_log)
         .kill_on_drop(true)
         .spawn().with_context(|| format!("starting {}", spec.program))?;
-    // Codex creates the socket once its listener is bound (unix_socket.rs bind_private_daemon_socket).
+    // bind() creates the path before listen(). Probe only the transport, without starting a session.
     let started = std::time::Instant::now();
-    while !app.exists() {
+    loop {
         if let Some(status) = child.try_wait()? {
+            let _ = std::fs::remove_file(&app);
             bail!("codex app-server exited ({status}) before listening: {}", log_tail(&dir.join("codex.log")));
+        }
+        match tokio::net::UnixStream::connect(&app).await {
+            Ok(_) => break,
+            Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) => {}
+            Err(error) => return Err(error).context("checking the Codex app-server listener"),
         }
         if started.elapsed() > std::time::Duration::from_secs(120) {
             let _ = child.start_kill();

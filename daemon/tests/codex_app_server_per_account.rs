@@ -50,6 +50,36 @@ fn agent(d: &Daemon, repo: &Path, profile: &str, title: &str) -> (String, Value)
 }
 
 #[test]
+fn a_bound_socket_without_a_listener_never_makes_the_host_ready() {
+    let home = tmp();
+    let dir = home.path().join("codex-hosts/test");
+    std::fs::create_dir_all(&dir).unwrap();
+    // Simulate a server that dies between bind() and listen(), leaving the socket path behind.
+    let script = r#"import socket, sys
+s = socket.socket(socket.AF_UNIX)
+s.bind(sys.argv[-1].split("unix://", 1)[1])
+sys.exit(27)"#;
+    let spec = json!({
+        "program": "/usr/bin/python3",
+        "args": ["-I", "-S", "-c", script],
+        "env": {"HOME": home.path()}
+    });
+    std::fs::write(dir.join("spec.json"), spec.to_string()).unwrap();
+    let output = std::process::Command::new(BIN)
+        .arg("codex-host")
+        .arg(&dir)
+        .env_clear()
+        .env("OVERSEER_HOME", home.path())
+        .env("HOME", home.path())
+        .output()
+        .unwrap();
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(output.stdout.is_empty(), "the host announced a dead socket");
+    assert!(!output.status.success());
+    assert!(error.contains("27") && error.contains("before listening"), "{error}");
+}
+
+#[test]
 fn agents_on_one_account_share_one_server_and_another_account_gets_its_own() {
     let r = tmp();
     let repo = repo(&r.path().join("repo"));
