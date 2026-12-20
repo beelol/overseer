@@ -2008,6 +2008,8 @@ window.addEventListener('pagehide', () => {
   disposeMonaco?.();
   clearTimeout(persistTimer); clearTimeout(progressTimer); cancelAnimationFrame(frame); cancelAnimationFrame(resizeFrame); cancelAnimationFrame(renderFrame);
 });
+// The static toolbar can paint before its module and the chat scripts have loaded.
+for (const seg of document.querySelectorAll('#view-mode .seg')) seg.disabled = false;
 initialized = true; document.body.dataset.rendererState = 'ready';
 document.body.dataset.shellReady = String(performance.now());
 const cached = saved.hierarchy;

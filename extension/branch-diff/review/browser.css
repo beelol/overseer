@@ -248,7 +248,8 @@ button.base { height: 28px; padding: 0 var(--ov-space-2); color: var(--ov-text);
 .file.ignored .file-name { opacity: .7; }
 #view-mode { border-radius: var(--ov-radius-control); background: var(--ov-input-bg); border-color: var(--ov-border); }
 #view-mode .seg { border-radius: calc(var(--ov-radius-control) - 2px); font-size: var(--ov-font-sm); color: var(--ov-muted); }
-#view-mode .seg:hover:not(.on) { background: var(--ov-hover); color: var(--ov-text); }
+#view-mode .seg:disabled { opacity: .5; cursor: progress; }
+#view-mode .seg:hover:not(.on):not(:disabled) { background: var(--ov-hover); color: var(--ov-text); }
 #view-mode .seg.on { background: var(--ov-accent-soft); color: var(--ov-accent); font-weight: var(--ov-weight-semibold); }
 #follow-head { background: var(--ov-raised); border-bottom-color: var(--ov-border); }
 #follow-path { font-family: var(--ov-mono); font-size: var(--ov-font-sm); color: var(--ov-text); }
