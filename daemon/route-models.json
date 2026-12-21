@@ -7,10 +7,10 @@
     "frontier": "Demanding work: a difficult diagnosis across services, long research."
   },
   "codex": {
-    "pinned": "0.177.4",
+    "pinned": "0.179.0",
     "sources": {
-      "catalog": "https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/models-manager/models.json",
-      "model_list": "https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/app-server/src/models.rs",
+      "catalog": "https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/models-manager/models.json",
+      "model_list": "https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/app-server/src/models.rs",
       "models": "https://learn.chatgpt.com/docs/models",
       "rates": "https://learn.chatgpt.com/docs/pricing"
     },

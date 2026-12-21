@@ -15,10 +15,16 @@ the `TurnError` with `TurnError::from(ErrorEvent)`, the same fields the 0.165 ha
 adds is new `CodexErrorInfo` values; the API spend limits among them are a new form of
 `codex-app-server/spend_cap_or_credits.jsonl` (lines 10 to 15, cited there). Every other Codex line is what
 0.174 builds too, so its 0.165 references stand.
-The pin is now 0.177.4 (openai/codex `rust-v0.177.4`, commit `50c90d2e9294930c2a5ee77eb106498f1e2a096e`; npm
+The pin moved to 0.177.4 (openai/codex `rust-v0.177.4`, commit `50c90d2e9294930c2a5ee77eb106498f1e2a096e`; npm
 `@openai/codex@0.177.4-darwin-arm64`, integrity `sha512-3oTLmYi96o82dAFaxdxj0k1csY1Jw4if54aIrYUB1rE5UWNPv/mLzCQW9R4HjsVkuAOn4PUltYc41IJMDBh/9Q==`).
 Its schema has the same `CodexErrorInfo`, `TurnError` and `ErrorNotification` as 0.174.0, and the limit
 texts are unchanged in its source (three more workspace plans join the Team wording), so every line stands.
+The pin is now 0.179.0 (openai/codex `rust-v0.179.0`, commit `def35dcf1e9d26e96d542cbe87d9db15d088cb6b`; npm
+`@openai/codex@0.179.0-darwin-arm64`, integrity `sha512-JOzMa/uSwC1HH4qnyNtWF9Mr5cwjF1ZEyC+JlahIja13aBw8K1rEKdSJhYSUddG2aprUwlaIPHAtjs8QSQjnMg==`).
+Its schema adds one `CodexErrorInfo` value, `gatewaySpendLimitExceeded`: a 429 `usage_limit_reached` whose code
+is `spend_limit_reached`, which 0.177.4 sent as `usageLimitExceeded`. `spend_cap_or_credits.jsonl` lines 16 and 17
+are that limit as the real 0.179.0 app server sent it, recorded by `record-codex-gateway-limit.py` (a localhost
+mock answering every model request with that 429; empty `CODEX_HOME`, no login). Every other line stands.
 
 `cases.json` names each file and what every line is: `error:<class>` (the class Overseer reads from
 the line's typed fields), `retry:<HTTP status|null>` (the harness's own retry notice; the turn goes
@@ -73,7 +79,7 @@ Source:
 
 ## `codex-app-server/spend_cap_or_credits.jsonl` — spend cap or credits depleted
 
-Typed signal: codexErrorInfo == "usageLimitExceeded" for every form. Which kind it is is typed only for form 1, in account/rateLimits/updated → rateLimits.rateLimitReachedType (snake_case values: rate_limit_reached, workspace_owner_credits_depleted, workspace_member_credits_depleted, workspace_owner_usage_limit_reached, workspace_member_usage_limit_reached). Forms 2 and 3 are told apart only by their words. Codex 0.174.0 adds form 4, an API key's, project's or organization's spend limit (lines 10 to 15): codexErrorInfo == "apiKeySpendLimitExceeded", "projectSpendLimitExceeded" or "organizationSpendLimitExceeded" (0.165 sent these as "usageLimitExceeded"), never retried (willRetry false).
+Typed signal: codexErrorInfo == "usageLimitExceeded" for every form. Which kind it is is typed only for form 1, in account/rateLimits/updated → rateLimits.rateLimitReachedType (snake_case values: rate_limit_reached, workspace_owner_credits_depleted, workspace_member_credits_depleted, workspace_owner_usage_limit_reached, workspace_member_usage_limit_reached). Forms 2 and 3 are told apart only by their words. Codex 0.174.0 adds form 4, an API key's, project's or organization's spend limit (lines 10 to 15): codexErrorInfo == "apiKeySpendLimitExceeded", "projectSpendLimitExceeded" or "organizationSpendLimitExceeded" (0.165 sent these as "usageLimitExceeded"), never retried (willRetry false). Codex 0.179.0 adds form 5, a gateway spend limit (lines 16 and 17, recorded from the real 0.179.0 app server by `record-codex-gateway-limit.py`; 0.177.4 sent the same reply as "usageLimitExceeded"): codexErrorInfo == "gatewaySpendLimitExceeded", never retried (willRetry false).
 
 Source:
 - https://github.com/openai/codex/blob/720fec862a608ae1e5878d1eecb04fb93192e93c/codex-rs/codex-api/src/rate_limits.rs#L181-L193

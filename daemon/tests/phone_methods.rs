@@ -778,7 +778,7 @@ async fn the_phone_reads_an_accounts_own_model_list() {
         ("OVERSEER_HARNESS_ENV_PASSTHROUGH", "FIXTURE_MODE,FIXTURE_MODEL_CATALOGS_DIR"), ("FIXTURE_MODE", "metadata-models"),
         ("FIXTURE_MODEL_CATALOGS_DIR", catalogs.to_str().unwrap()), ("OVERSEER_GATEWAY_MDNS", "off")]);
     phone::enable(&d);
-    let pinned: Value = serde_json::from_str(include_str!("../../fixtures/codex-models/model-list-0.177.4.json")).unwrap();
+    let pinned: Value = serde_json::from_str(include_str!("../../fixtures/codex-models/model-list-0.179.0.json")).unwrap();
     let work = d.call("profile.create", json!({"name": "Work", "harness": "codex"}))["id"].as_str().unwrap().to_string();
     std::fs::write(catalogs.join(&work), pinned["data"].to_string()).unwrap();
     let vectors: Value = serde_json::from_str(include_str!("../../protocol/vectors/models.json")).unwrap();

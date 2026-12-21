@@ -919,7 +919,7 @@ mod tests {
         let pins = parse(PINS_JSON).unwrap();
         assert_eq!(pins.tools.keys().collect::<Vec<_>>(), vec!["antigravity", "claude", "codex", "opencode"]);
         assert_eq!(pins.tools["antigravity"].version, "1.5.21");
-        assert_eq!(pins.tools["codex"].version, "0.177.4");
+        assert_eq!(pins.tools["codex"].version, "0.179.0");
         assert_eq!(pins.tools["claude"].version, "2.1.332");
         assert_eq!(pins.tools["opencode"].version, "1.19.6");
         for tool in pins.tools.values() {
