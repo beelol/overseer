@@ -1,10 +1,11 @@
 // LIVE scenario for AC-43 (tiny prompts: Claude Haiku, Codex gpt-6-luna): Codex exec,
 // Codex app-server and Claude Code runs, each with a native child and a file edit; permission
-// requests (Claude, app-server) are answered from the conversation's inline buttons. Checks the
+// requests (Claude, app-server) are answered using the visible chat controls. Checks the
 // conversation structure, the child nested under its spawning tool call, and that clicking the
 // file edit opens that run's worktree review at the hunk. One attempt per harness, no retries.
 const fs = require('fs');
 const path = require('path');
+const allowOnce = require('./conversation-permission');
 const { Session, makeRepo, latestVsix, delay } = require('./harness');
 
 const LUNA = process.env.CODEX_MODEL || 'gpt-6-luna';
@@ -41,8 +42,8 @@ const SPECS = [
       for (let i = 0; i < 480; i++) {
         const r = runState(run);
         if (!ACTIVE.includes(r.status)) break;
-        const pending = await panel.eval(`(() => { const b = [...document.querySelectorAll('#conv .perm-card.pending button')].find(b => b.textContent === 'Allow once'); if (!b) return null; b.id = 'inline-allow'; b.scrollIntoView({ block: 'center' }); return b.closest('.perm-card').querySelector('.perm-head').textContent; })()`).catch(() => null);
-        if (pending) { decisions.push(pending); await s.screenshot(`${spec.harness}-permission`); await clickIn(panel, '#inline-allow'); await delay(1500); continue; }
+        const pending = await panel.eval(`(() => { const b = ${allowOnce}; if (!b) return null; b.id = 'allow-once'; b.scrollIntoView({ block: 'center' }); return document.querySelector('#conv .perm-card.pending .perm-head').textContent; })()`).catch(() => null);
+        if (pending) { decisions.push(pending); await s.screenshot(`${spec.harness}-permission`); await clickIn(panel, '#allow-once'); await delay(1500); continue; }
         await delay(500);
       }
       const done = runState(run);
@@ -63,7 +64,7 @@ const SPECS = [
       check(`${spec.harness}: run completed`, done.status === 'completed', { status: done.status, reason: done.exit_reason });
       check(`${spec.harness}: conversation has the prompt, agent reply, tool calls and per-turn usage`, conv.turns >= 1 && conv.prompt && conv.agent && conv.tools.length >= 1 && /completed|Done/.test(conv.done || '') && !!conv.usage, conv);
       check(`${spec.harness}: native child nested under the tool call that spawned it, with its own output`, conv.nested.length >= 1 && conv.nested.every(c => /Agent|Task|spawn/.test(c.spawnedBy || '')) && conv.nested.some(c => c.replies.some(t => /^hi\.?$/i.test(t))), { nested: conv.nested, loose: conv.loose });
-      if (spec.harness !== 'codex') check(`${spec.harness}: permission request answered inline and recorded`, decisions.length >= 1 && conv.perms.some(p => /Allowed/.test(p)), { decisions, perms: conv.perms });
+      if (spec.harness !== 'codex') check(`${spec.harness}: permission request answered in chat and recorded inline`, decisions.length >= 1 && conv.perms.some(p => /Allowed/.test(p)), { decisions, perms: conv.perms });
       // Expand the first tool call and collapse it again.
       const picked = await panel.eval(`(() => { const s = [...document.querySelectorAll('#conv details.tool > summary')].find(x => x.getBoundingClientRect().height > 0); s.id = 'first-tool'; s.scrollIntoView({ block: 'center' }); return s.textContent; })()`);
       await delay(400);

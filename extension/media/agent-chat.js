@@ -60,6 +60,7 @@
       else if (message.type === 'changes' && message.runId === runId) chat.changes(message.changes);
       else if (message.type === 'mentionFiles') chat.mentionFiles(message);
       else if (message.type === 'slashCommands') chat.slashCommands(message);
+      else if (message.type === 'queueEditResult') global.OverseerUI.queueEditResult(message);
       else if (message.type === 'sendResult') chat.sendResult(message);
       else if (message.type === 'chatModel') chat.chatModel(message);
       else if (message.type === 'runMode') chat.runMode(message);

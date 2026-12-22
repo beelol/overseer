@@ -113,6 +113,45 @@ const without = (list, id) => list.map(r => ({ ...r, children: r.children && wit
   p.close();
 }
 
+// A refresh can move Archive to the next agent without adding, removing
+// or reordering any IDs. Simulate hit testing only (jsdom has no layout).
+{
+  const p = page(), doc = p.w.document;
+  const draw = conflicts => p.send({ type: 'rows', rows: ['a', 'b', 'c', 'd'].map((id, index) =>
+    agent(id, id, { marks: conflicts && index < 2 ? ['1 conflict'] : [],
+      actions: [{ id: 'archive', label: 'Archive', icon: 'archive' }] })) });
+  doc.elementFromPoint = (_x, y) => {
+    for (const row of doc.querySelectorAll('.alist-row')) {
+      if (y >= 5 && y < 25) return row.querySelector('.alist-action');
+      const height = row.querySelector('.alist-sub.with-marks') ? 44 : 29;
+      if (y < height) return row;
+      y -= height;
+    }
+    return null;
+  };
+  const move = x => doc.elementFromPoint(x, 102).dispatchEvent(
+    new p.w.MouseEvent('pointermove', { bubbles: true, clientX: x, clientY: 102 }));
+  const actions = () => p.posted.filter(m => m.type === 'run').map(m => m.id).join(',');
+  draw(true);
+  move(100);
+  draw(true);
+  doc.elementFromPoint(100, 102).click();
+  check(actions() === 'c', 'a stationary pointer on an unchanged row still works');
+  draw(false);
+  move(101);
+  const next = doc.elementFromPoint(101, 102);
+  check(next === p.row('d').querySelector('.alist-action'), 'Archive now belongs to a different agent');
+  next.click();
+  check(actions() === 'c', 'removing badges alone cannot archive a second agent');
+  move(104);
+  next.click();
+  check(actions() === 'c', 'the four-pixel guard still applies');
+  move(105);
+  next.click();
+  check(actions() === 'c,d', 'intentional movement re-enables Archive');
+  p.close();
+}
+
 // A native editor drop and a normal URI drop identify the same agent.
 {
   const p = page(), uri = 'overseer-chat:/sample/Example.overseer-chat';

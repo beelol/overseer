@@ -72,7 +72,18 @@ pub fn carried_mode(from_harness: &str, mode: Option<&str>) -> &'static str {
 /// loopback with the given models, and nothing else enabled, so a local run can never reach an
 /// online model, not even to name a session.
 pub fn config_for(provider: &str, name: &str, tags: &[String], model: &str, url: &str) -> Value {
-    let models: serde_json::Map<String, Value> = tags.iter().map(|t| (t.clone(), json!({"name": t, "tool_call": true}))).collect();
+    let models: serde_json::Map<String, Value> = tags.iter().map(|tag| {
+        let mut entry = json!({"name": tag, "tool_call": true});
+        // Qwen3.5 4B can spend the whole response thinking after a tool runs.
+        // OpenCode maps reasoningEffort to Ollama's reasoning_effort option.
+        let managed = tag.strip_prefix("overseer/qwen3.5-4b:")
+            .map(|s| s.split_once('-').map_or(s, |(ctx, _)| ctx))
+            .and_then(|s| s.strip_suffix('k')).is_some_and(|n| n.parse::<u32>().is_ok());
+        if provider == PROVIDER && (tag == "qwen3.5:4b" || managed) {
+            entry["options"] = json!({"reasoningEffort":"none"});
+        }
+        (tag.clone(), entry)
+    }).collect();
     json!({
         "$schema": "https://opencode.ai/config.json",
         "provider": {provider: {"npm": "@ai-sdk/openai-compatible", "name": name, "options": {"baseURL": format!("{url}/v1")}, "models": models}},
@@ -403,6 +414,8 @@ impl Turn {
                         }
                         if child.is_none() && done {
                             self.tools_called += 1;
+                            // A preamble before a tool is not the final answer.
+                            self.last_reply.clear();
                         }
                         let mut line = json!({"b": "tool", "id": id, "name": part["tool"], "status": status, "input": state["input"], "output": state["output"], "error": state["error"], "title": state["title"]});
                         // The skill tool's folder: a use of the skill served there.
@@ -758,12 +771,34 @@ fn turn(server: &mut Server, rx: &mpsc::Receiver<Msg>, tx: mpsc::Sender<Msg>, st
             say(&json!({"b": "turn_done", "ok": false, "summary": "the model wrote its tool call as text"}));
             return Ok(());
         }
+        if state.last_reply.trim().is_empty() {
+            if state.tools_called == 0 {
+                let message = "The local model stopped without a reply. Ask a shorter question or choose another model.";
+                say(&json!({"b": "error", "class": "empty_response", "message": message}));
+                say(&json!({"b": "turn_done", "ok": false, "summary": message}));
+                return Ok(());
+            }
+            let note = "The local model stopped after using tools without a final reply. Review its changes or ask for a summary.";
+            say(&json!({"b": "note", "text": note}));
+        }
         say(&json!({"b": "turn_done", "ok": true, "summary": Value::Null}));
         return Ok(());
     }
 }
 
 // ------------------------------------------------------------------ what the daemon does before a local turn
+
+/// Keep per-project settings from overriding the isolated provider, including
+/// the secondary model OpenCode uses for titles. Applies to both transports.
+pub fn isolate_provider(env: &mut std::collections::BTreeMap<String, String>) {
+    for key in [
+        "OPENCODE_DISABLE_PROJECT_CONFIG",
+        "OPENCODE_DISABLE_MODELS_FETCH",
+        "OPENCODE_DISABLE_DEFAULT_PLUGINS",
+    ] {
+        env.insert(key.to_string(), "true".to_string());
+    }
+}
 
 /// Overseer's own OpenCode profile for local models, made on first use. Local runs never use the
 /// user's own OpenCode configuration or sessions.
@@ -954,6 +989,20 @@ mod tests {
         assert_eq!(carried_mode("codex", Some("read-only")), "plan");
         assert_eq!(carried_mode("codex", Some("workspace-write")), "acceptEdits");
         assert_eq!(carried_mode("codex", None), "acceptEdits");
+    }
+
+    #[test]
+    fn small_hybrid_qwen_gets_a_visible_answer_without_extended_thinking() {
+        let tags: Vec<String> = ["qwen3.5:4b", "overseer/qwen3.5-4b:32k", "qwen3-coder:30b", "qwen3.5:4b-custom"]
+            .iter().map(|s| s.to_string()).collect();
+        let c = config(&tags, &tags[0], "http://127.0.0.1:11434");
+        let models = &c["provider"]["ollama"]["models"];
+        for tag in &tags[..2] {
+            assert_eq!(models[tag]["options"]["reasoningEffort"], "none");
+        }
+        for tag in &tags[2..] {
+            assert!(models[tag].get("options").is_none());
+        }
     }
 
     #[test]

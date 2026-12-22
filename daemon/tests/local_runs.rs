@@ -5,6 +5,8 @@
 //! test/local/opencode-serve-live.js.
 
 mod common;
+#[path = "local_runs/transfer.rs"]
+mod transfer;
 #[path = "common/ollama.rs"]
 mod ollama;
 #[path = "common/world.rs"]
@@ -80,6 +82,81 @@ impl Local {
 
 fn rule(rules: &Value, permission: &str) -> String {
     rules.as_array().unwrap().iter().find(|r| r["permission"] == permission).map(|r| r["action"].as_str().unwrap().to_string()).unwrap_or_else(|| "agent default".into())
+}
+
+#[test]
+fn local_cli_cannot_mix_its_provider_with_an_automatic_delegate() {
+    let l = local();
+    l.d.call("client.preferences.set", json!({"agent_manual":{
+        "account":"local-ollama","harness":"opencode-serve","model":"ollama/qwen3-coder:30b"
+    }}));
+    l.d.call("auto.mode.set", json!({"enabled":true}));
+    let mixed = l.d.try_call("task.create", json!({
+        "repo":l.repo, "harness":"opencode", "profile_id":"local-ollama",
+        "model":"ollama/qwen3-coder:30b", "prompt":"say test", "auto_routing":true,
+        "auto_allowed_profiles":["local-ollama","system-codex"]
+    }));
+    assert!(mixed.is_err_and(|error| error.contains("local profile cannot delegate through Auto")));
+    assert!(l.d.runs().is_empty());
+    assert!(l.o.asked("/api/generate").is_empty());
+}
+
+#[test]
+fn resuming_a_legacy_local_cli_run_cannot_reactivate_automatic_delegation() {
+    let l = local();
+    l.d.call("client.preferences.set", json!({"agent_manual":{
+        "account":"local-ollama","harness":"opencode-serve","model":"ollama/qwen3-coder:30b"
+    }}));
+    l.d.call("auto.mode.set", json!({"enabled":true}));
+    let run = run_id(&l.d.call("task.create", json!({
+        "repo":l.repo, "harness":"opencode", "profile_id":"local-ollama",
+        "model":"ollama/qwen3-coder:30b", "prompt":"say done"
+    })));
+    assert_eq!(l.done(&run)["status"], "completed");
+    let db = rusqlite::Connection::open(l.d.home.path().join("overseer.sqlite")).unwrap();
+    db.execute("UPDATE runs SET launch=json_set(launch, '$.generic.auto_routing',json('true'))
+        WHERE id=?1", [&run]).unwrap();
+    let resumed = l.d.try_call("run.follow_up", json!({"run_id":run, "prompt":"say test"}));
+    assert!(resumed.is_err_and(|error| error.contains("local profile cannot delegate through Auto")));
+    assert_eq!(l.kinds(&run,"turn_started").len(), 1);
+}
+
+/// A separate OpenCode profile may have credentials or provider settings of
+/// its own. The local bridge must never write its config there, even on resume.
+fn other_profile(d: &Daemon) -> (Value, PathBuf) {
+    let profile = d.call("profile.create", json!({"name": "Other profile", "harness": "opencode"}));
+    let dir = PathBuf::from(profile["home"].as_str().unwrap()).join("config/opencode");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("opencode.json");
+    std::fs::write(&file, "{}").unwrap();
+    (profile["id"].clone(), file)
+}
+
+#[test]
+fn local_bridge_refuses_a_different_profile_before_task_creation() {
+    let l = local();
+    let (profile, file) = other_profile(&l.d);
+    let created = l.d.try_call("task.create", json!({
+        "repo": l.repo, "harness": "opencode-serve", "profile_id": profile,
+        "model": "ollama/qwen3-coder:30b-64k", "prompt": "say test"
+    }));
+    assert_eq!(std::fs::read_to_string(file).unwrap(), "{}");
+    assert!(created.unwrap_err().contains("isolated local profile"));
+    assert!(l.d.call("state", json!({}))["runs"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn local_bridge_refuses_a_different_profile_on_legacy_resume() {
+    let l = local();
+    let run = run_id(&l.start("say ready", None));
+    assert_eq!(l.done(&run)["status"], "completed");
+    let (profile, file) = other_profile(&l.d);
+    let db = rusqlite::Connection::open(l.d.home.path().join("overseer.sqlite")).unwrap();
+    db.execute("UPDATE runs SET profile_id=?1 WHERE id=?2",
+        [profile.as_str().unwrap(), &run]).unwrap();
+    let resumed = l.d.try_call("run.follow_up", json!({"run_id": run, "prompt": "say test"}));
+    assert_eq!(std::fs::read_to_string(file).unwrap(), "{}");
+    assert!(resumed.unwrap_err().contains("isolated local profile"));
 }
 
 // ---------------------------------------------------------------- AC-138
@@ -169,10 +246,14 @@ fn ac138_permission_modes_through_opencode() {
     }
     let replies: Vec<&str> = asked.iter().filter(|r| r["path"].as_str().is_some_and(|p| p.starts_with("/permission/"))).map(|r| r["body"]["reply"].as_str().unwrap()).collect();
     assert_eq!(replies, ["once", "once", "reject", "once"], "only once and reject are ever sent (the unnamed mode is Auto, which asks nothing)");
+    for r in asked.iter().filter(|r| r["body"]["reply"] == "once") {
+        assert_eq!(r["body"]["message"], "", "an approval must never send a denial");
+    }
     let starts: Vec<&Value> = asked.iter().filter(|r| r["start"] == true).collect();
     assert_eq!(starts.len(), 6, "one server per turn");
     for s in starts {
         assert_eq!(s["password"], true);
+        assert_eq!(s["isolated"], true);
         assert_eq!(s["config"]["enabled_providers"], json!(["ollama"]));
         assert_eq!((s["config"]["model"].as_str(), s["config"]["small_model"].as_str()), (Some("ollama/qwen3-coder:30b-64k"), Some("ollama/qwen3-coder:30b-64k")));
         assert!(s["config"].get("permission").is_none());
@@ -298,7 +379,9 @@ fn ac140_a_local_run_passes_the_guard_before_it_starts() {
     refused(task(json!({"model": "ollama/qwen2.5-coder:14b"})), "critical memory pressure; nothing may be loaded");
     l.w.memory(128.0, 115.2, "normal");
     // The user's own OpenCode profile is never used for a local run.
-    refused(task(json!({"profile_id": "system-opencode"})), "local runs use Overseer's own OpenCode profile, never your own OpenCode configuration");
+    // A non-local profile is rejected even before creating a task or reading its config.
+    let error = l.d.try_call("task.create", task(json!({"profile_id": "system-opencode"}))).unwrap_err();
+    assert!(error.contains("isolated local profile"), "{error}");
     assert!(l.o.asked("/api/generate").is_empty() && l.o.asked("/api/create").is_empty(), "nothing was loaded or created for a refused run");
     assert!(l.asked_of_opencode().is_empty(), "and OpenCode was never started");
 
@@ -440,4 +523,273 @@ fn opencode_permission_plays_one_line_and_its_denied_question_none() {
     assert_eq!(count(&lines, "agent_permission_required"), 1, "{lines:?}");
     assert_eq!(count(&lines, "agent_reply_required"), 0, "a denied question never waits on the owner: {lines:?}");
     drop(d);
+}
+
+#[test]
+fn local_overseer_is_a_first_choice_and_keeps_its_workers_local() {
+    let l = local();
+    let d = &l.d;
+    let choice = json!({
+        "account": "local-ollama",
+        "harness": "opencode-serve",
+        "model": "ollama/qwen3-coder:30b",
+    });
+    d.call("client.preferences.set", json!({"manual": choice}));
+    assert_eq!(d.call("client.preferences.get", json!({}))["manual"], choice);
+    d.call("repo.add", json!({"path": l.repo}));
+    let (id, projects) = ask_for_projects(&l);
+    assert_eq!(projects.len(), 1);
+    assert_eq!(projects[0]["path"], json!(l.repo));
+    assert_eq!(projects[0]["state"], "ready");
+    let tool_for = |role: &str| {
+        let token = d.call("overseer.token", json!({"run_id":id, "role":role}))["token"].clone();
+        let tools = d.call("overseer.tools", json!({"token":token}));
+        tools["tools"].as_array().unwrap().iter().find(|t| t["name"]=="start_agent").cloned()
+    };
+    let schema = tool_for("overseer").expect("flat delegation for small local models");
+    assert_eq!(schema["inputSchema"]["required"], json!(["repo", "title", "prompt"]));
+    assert!(tool_for("agent").is_none());
+    d.call("auto.mode.set", json!({"enabled": true}));
+    let ask = |route: Value| {
+        let mut action = json!({
+            "action":"start", "title":"Totals", "repo":l.repo,
+            "prompt":"Read the deals from the example and report the total.; say ready;"
+        });
+        action.as_object_mut().unwrap().extend(route.as_object().unwrap().clone());
+        d.try_call("overseer.propose", json!({"source":"ctl","actions":[action]}))
+    };
+    assert!(ask(json!({"harness":"claude"})).is_err());
+    let proposed = ask(json!({"repo":"repo"})).unwrap();
+    let session = d.call("overseer.session", json!({}));
+    let action = &session["proposals"][0]["actions"][0];
+    assert_eq!(action["repo"], json!(l.repo));
+    assert_eq!(action["project"], projects[0]["id"]);
+    assert_eq!(action["harness"], "opencode-serve", "{proposed}");
+    assert_eq!(action["model"], choice["model"]);
+    assert_eq!(action["permission_mode"], "manual");
+    assert_eq!(action["profile_id"], "local-ollama");
+    let answered = d.call("overseer.answer", json!({"id": proposed["proposal"], "yes":true}));
+    let state = d.call("state", json!({}));
+    let worker = &state["runs"][0];
+    let prompt = state["tasks"].as_array().unwrap().iter().find(|t| t["id"] == worker["task_id"]).unwrap()["prompt"].as_str().unwrap();
+    assert!(prompt.contains("current worktree"), "{prompt}");
+    assert!(prompt.contains(r#"filePath="a.txt""#), "{prompt}");
+    assert!(!prompt.contains("./a.txt"), "{prompt}");
+    assert_eq!(worker["profile_id"], "local-ollama", "{answered}");
+    assert_eq!(worker["harness"], "opencode-serve");
+    let worker_id = worker["id"].as_str().unwrap();
+    assert_eq!(l.done(worker_id)["status"], "completed");
+    assert_eq!(l.kinds(worker_id, "local_model")[0]["base"], "qwen3-coder:30b");
+}
+
+fn ask_for_projects(l: &Local) -> (String, Vec<Value>) {
+    let (id, prompt) = local_chat_prompt(l, "What projects can you see? Check file repo/a.txt; say hello;");
+    let (_, rows) = prompt.split_once("Repositories (JSON):\n").expect("chat repository list");
+    (id, serde_json::from_str(rows.lines().next().unwrap()).unwrap())
+}
+
+fn local_chat_prompt(l: &Local, text: &str) -> (String, String) {
+    let d = &l.d;
+    let message = d.call("overseer.send", json!({"surface":"ctl","text":text}));
+    let id = message["run_id"].as_str().expect("local chat starts");
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let session = d.call("overseer.session", json!({}));
+        if session["run_status"] == "completed" {
+            assert_eq!(session["run_id"], id);
+            break;
+        }
+        assert!(Instant::now() < deadline, "{session}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(l.kinds(id, "usage")[0]["local"], true);
+
+    let requests = l.asked_of_opencode();
+    let turn = requests.iter().rev().find(|r| r["path"].as_str().is_some_and(|p| p.ends_with("/prompt_async"))).unwrap();
+    let prompt = turn["body"]["parts"][0]["text"].as_str().unwrap();
+    (id.to_owned(), prompt.to_owned())
+}
+
+#[test]
+fn local_overseer_distinguishes_a_swarm_request_from_a_single_worker() {
+    let l = local();
+    l.d.call("client.preferences.set", json!({"manual":{
+        "account":"local-ollama", "harness":"opencode-serve", "model":"ollama/qwen3-coder:30b"
+    }}));
+    let text = "Start a local Swarm in Atlas. Update the board and run tests.; say ready;";
+    let (_, prompt) = local_chat_prompt(&l, text);
+    assert!(prompt.contains("Use overseer_start_swarm for this request"));
+    assert!(!prompt.contains("call overseer_start_agent directly"));
+    assert!(prompt.contains(text), "keep the owner's full instruction");
+}
+
+#[test]
+fn local_overseer_keeps_its_delegation_guide_when_chat_context_is_compacted() {
+    let l = local();
+    l.d.call("client.preferences.set", json!({"manual":{
+        "account":"local-ollama", "harness":"opencode-serve", "model":"ollama/qwen3-coder:30b"
+    }}));
+    let text = format!("{}; say hello;", "Sample notes. ".repeat(2400));
+    let (_, prompt) = local_chat_prompt(&l, &text);
+    assert!(prompt.contains(&text));
+    for tool in ["overseer_start_agent", "overseer_start_swarm"] {
+        assert!(prompt.contains(tool), "missing {tool}");
+    }
+}
+
+#[test]
+fn local_overseer_does_not_guess_between_projects_with_the_same_name() {
+    let l = local();
+    let d = &l.d;
+    let first = repo(&l._r.path().join("first/Studio"));
+    let second = repo(&l._r.path().join("second/Studio"));
+    let _unrelated = repo(&l._r.path().join("NeverAdded"));
+    let worker = run_id(&l.start("say ready", None));
+    assert_eq!(l.done(&worker)["status"], "completed");
+    for path in [&l.repo, &first, &second] {
+        d.call("repo.add", json!({"path":path}));
+    }
+    d.call("client.preferences.set", json!({"manual":{
+        "account":"local-ollama", "harness":"opencode-serve", "model":"ollama/qwen3-coder:30b-64k"
+    }}));
+    let (_, rows) = ask_for_projects(&l);
+    let paths: Vec<_> = rows.iter().map(|p| p["path"].clone()).collect();
+    assert_eq!(paths, [json!(l.repo), json!(second), json!(first)]);
+    let propose = |project: &Path| d.try_call("overseer.propose", json!({"source":"ctl","actions":[{
+        "action":"start", "title":"Totals", "repo":project, "prompt":"Report the total; say ready;"
+    }]}));
+    let refusal = propose(Path::new("Studio")).unwrap_err();
+    assert!(refusal.contains("which project"));
+    assert!(refusal.contains(first.to_str().unwrap()) && refusal.contains(second.to_str().unwrap()));
+    assert!(!refusal.contains(l.repo.to_str().unwrap()));
+    assert_eq!(d.call("overseer.session", json!({}))["proposals"], json!([]));
+    assert_eq!(propose(&first).unwrap()["state"], "open");
+    let session = d.call("overseer.session", json!({}));
+    assert_eq!(session["proposals"][0]["actions"][0]["repo"], json!(first));
+}
+
+#[test]
+fn local_qwen_hybrid_uses_declared_attention_layers_when_metadata_is_sparse() {
+    let l = local();
+    let (tag, mut info) = ollama::model("qwen3.5:4b", "", 3973305013, "qwen3_5", 32, json!(4), 256, 4538986496, 262144, None, &["completion", "tools"]);
+    info["model_info"] = json!({
+        "general.architecture": "qwen3_5", "general.parameter_count": 4538986496_u64,
+        "qwen3_5.block_count":32, "qwen3_5.context_length":262144, "qwen3_5.embedding_length":2560
+    });
+    l.o.install((tag, info));
+    let fit = l.d.call("local.approve", json!({"tag":"qwen3.5:4b","context":16384}));
+    let kv = 8 * 4 * 256 * 2 * 2 * 16384u64;
+    assert_eq!(fit["bytes"], 3973305013u64 + kv + ollama::GIB);
+}
+
+#[test]
+fn local_silent_turn_gives_an_honest_recovery_hint() {
+    let l = local();
+    let c = l.start("write sample.txt hello", Some("acceptEdits"));
+    let run = run_id(&c);
+    assert_eq!(l.done(&run)["status"], "completed");
+    assert!(l.kinds(&run,"output").iter().any(|p| p["role"] == "system"
+        && p["text"].as_str().unwrap_or("").contains("without a final reply")));
+    assert!(l.kinds(&run,"output").iter().all(|p| p["role"] != "assistant"));
+}
+
+#[test]
+fn local_agent_choice_before_the_first_run_bootstraps_only_the_local_profile() {
+    let l = local();
+    let d = &l.d;
+    let pick = json!({"account":"local-ollama","harness":"opencode-serve","model":"ollama/qwen3.5:4b"});
+    assert!(d.try_call("client.preferences.set",json!({"agent_manual":{"account":"system-opencode","harness":"opencode-serve","model":"ollama/test"}})).is_err());
+    assert!(d.try_call("client.preferences.set",json!({"agent_manual":{"account":"local-ollama","harness":"opencode-serve","model":"cloud/test"}})).is_err());
+    let defaults = d.call("client.preferences.set",json!({"agent_manual":pick}));
+    assert_eq!(defaults["agent_manual"], pick);
+    assert!(defaults["manual"].is_null());
+}
+
+#[test]
+fn local_empty_response_with_no_work_is_not_a_success() {
+    let l = local();
+    let c = l.start("say", Some("manual"));
+    let run = run_id(&c);
+    assert_eq!(l.done(&run)["status"], "failed");
+    assert!(l.kinds(&run, "error").iter().any(|p|
+        p["message"].as_str().is_some_and(|m|m.contains("without a reply"))));
+}
+
+#[test]
+fn failed_first_local_chat_cannot_be_retried_on_another_account() {
+    let o = Ollama::start();
+    o.install(ollama::qwen3_coder_30b());
+    let w = World::new();
+    let fixtures = repo_root().join("fixtures/fake-harness");
+    let mut d = w.start(&o.url(), &[
+        ("OVERSEER_OPENCODE_PATH", fixtures.join("opencode-serve-fixture.js").to_str().unwrap()),
+        ("OVERSEER_CLAUDE_PATH", fixtures.join("claude-fixture.js").to_str().unwrap()),
+        ("OVERSEER_TEST_AUTO_DISABLED", "1"),
+    ]);
+    let account = d.call("profile.create", json!({"name":"Alternate fixture","harness":"claude"}));
+    let other = json!({"account":account["id"],"harness":"claude","model":""});
+    let local = json!({"account":"local-ollama","harness":"opencode-serve","model":"ollama/qwen3-coder:30b"});
+    let text = "Local draft 482; say restored;";
+    d.call("client.preferences.set", json!({"manual":local}));
+    w.memory(128.0, 100.0, "critical");
+    let refused = d.try_call("overseer.send", json!({"text":text,"surface":"vscode","expected_route":local}));
+    assert!(refused.unwrap_err().contains("critical memory pressure"));
+    let session = d.call("overseer.session", json!({}));
+    assert!(session["run_id"].is_null());
+    let message = session["messages"].as_array().unwrap().iter().find(|m| m["text"]==text).unwrap();
+    assert_eq!(message["source"], "owner");
+    let retry = json!({"message_id":message["id"]});
+    let db = rusqlite::Connection::open_with_flags(d.home.path().join("overseer.sqlite"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    let run_count = || db.query_row("SELECT count(*) FROM runs", [], |r| r.get::<_, i64>(0)).unwrap();
+    let original = run_count();
+    d.call("client.preferences.set", json!({"manual":other}));
+    d.kill9();
+    // An older daemon left unbound local attempts as ordinary owner messages.
+    rusqlite::Connection::open(d.home.path().join("overseer.sqlite")).unwrap()
+        .execute("INSERT INTO overseer_messages(id,session_id,ts,source,text)
+            VALUES('legacy',?1,?2,'owner','Earlier private draft')",
+            rusqlite::params![session["id"].as_str(),message["ts"].as_i64()]).unwrap();
+    w.memory(128.0, 115.2, "normal");
+    d.spawn();
+    for manual in [other.clone(), Value::Null] {
+        d.call("client.preferences.set", json!({"manual":manual}));
+        for id in [message["id"].clone(), json!("legacy")] {
+            let rejected = d.try_call("overseer.retry", json!({"message_id":id}));
+            assert!(rejected.unwrap_err().contains("local model"));
+        }
+        assert_eq!(run_count(), original);
+        assert!(d.call("overseer.session", json!({}))["messages"].as_array().unwrap()
+            .iter().any(|m| m["id"]==message["id"] && m["text"]==text));
+    }
+    let wait = |run: &str| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let session = d.call("overseer.session", json!({}));
+            assert_eq!(session["run_id"], run);
+            if session["run_status"] == "completed" { break; }
+            assert!(Instant::now() < deadline, "{session}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    // A different, deliberate send must not carry the local draft along.
+    d.call("client.preferences.set", json!({"manual":other}));
+    let cloud = d.call("overseer.send", json!({"surface":"vscode","expected_route":other,"text":"Separate question"}));
+    wait(cloud["run_id"].as_str().unwrap());
+    let cloud_turns = d.call("run.turns", json!({"run_id":cloud["run_id"]}));
+    assert!(!cloud_turns.to_string().contains(text));
+    assert!(!cloud_turns.to_string().contains("Earlier private draft"));
+    d.call("client.preferences.set", json!({"manual":local}));
+    let sent = d.call("overseer.retry", retry);
+    let run = sent["run_id"].as_str().unwrap();
+    wait(run);
+    let profile: String = db.query_row("SELECT profile_id FROM runs WHERE id=?1", [run], |r| r.get(0)).unwrap();
+    assert_eq!(profile, "local-ollama");
+    let turns = d.call("run.turns", json!({"run_id":run}));
+    assert_eq!(turns[0]["prompt"].as_str().unwrap().matches(text).count(), 1);
+    assert_eq!(run_count(), original + 2);
+    let delivered: i64 = db.query_row(
+        "SELECT COUNT(*) FROM overseer_messages WHERE id=?1 AND source='owner'",
+        [message["id"].as_str().unwrap()], |r| r.get(0)).unwrap();
+    assert_eq!(delivered, 1);
 }

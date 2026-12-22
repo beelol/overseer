@@ -486,7 +486,11 @@ pub(super) fn launch_worker_locked(d: &Arc<Daemon>, p: &Value) -> Result<Value> 
         super::dependency_source::validate(&store.conn, run, job, attempt, &source, true)?;
         source_commit = source["commit"].as_str().map(str::to_string);
         let brief = super::worker_brief(&store, p)?;
-        assigned_prompt = assigned_worker_prompt(prompt, &brief);
+        assigned_prompt = if profile_id.as_deref() == Some(crate::opencode_bridge::LOCAL_PROFILE) {
+            super::local::worker_prompt(prompt, brief)
+        } else {
+            assigned_worker_prompt(prompt, &brief)
+        };
         if assigned_prompt.len() > 32 * 1024 {
             bail!("scripted worker prompt exceeds inline context limit");
         }
@@ -512,11 +516,14 @@ pub(super) fn launch_worker_locked(d: &Arc<Daemon>, p: &Value) -> Result<Value> 
         Some(super::audit::permission_mode(harness)
             .ok_or_else(|| anyhow!("audit source boundary is unqualified for native worker {harness}"))?)
     } else { None };
+    // A default route carries no explicit reasoning override, just as on
+    // the director's launch. OpenCode rejects an explicit effort per turn.
+    let effort = assigned_route.2.filter(|value| harness != "opencode" || value != "default");
     let task = d.create_task_for_swarm(
         &json!({
             "repo":repo,"harness":harness,"workspace_mode":"worktree",
             "target_ref":source_commit,
-            "profile_id":assigned_route.0,"model":assigned_route.1,"effort":assigned_route.2,
+            "profile_id":assigned_route.0,"model":assigned_route.1,"effort":effort,
             "program":program_override,"args":args,"prompt":assigned_prompt,"title":title,
             "resume_native_id":reused.as_ref().map(|(_, native)| native.clone()),
             "audit_read_only":audit_read_only,
@@ -754,6 +761,38 @@ pub fn retry_targeted_interrupts(d: &Arc<Daemon>) -> Result<Value> {
     Ok(json!({"interrupt_requested":requested,"unconfirmed":unconfirmed}))
 }
 
+/// Termination and task success are different facts. A clean process exit
+/// without a final turn leaves the work unknown. Require the daemon's matching
+/// reason and the current generation's supervisor receipt before releasing it.
+pub(super) fn director_exited(conn: &rusqlite::Connection, process: &str, status: &str) -> Result<bool> {
+    match status {
+        "completed" | "failed" | "interrupted" => return Ok(true),
+        "unknown" => {}
+        _ => return Ok(false),
+    }
+    let row: Option<(String,i64,i64,i64)> = conn.query_row(
+        "SELECT run_dir,process_generation,created_ms,ended_ms FROM runs
+         WHERE id=?1 AND parent_run_id IS NULL AND status='unknown' AND exit_reason=?2
+         AND run_dir IS NOT NULL AND ended_ms IS NOT NULL",
+        params![process, crate::daemon::EXIT_WITHOUT_TURN],
+        |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)),
+    ).optional()?;
+    let Some((dir,generation,created,ended)) = row else { return Ok(false) };
+    let expected = crate::paths::runs_dir().join(process).join(format!("p{generation}"));
+    if generation < 1 || std::path::Path::new(&dir) != expected {
+        return Ok(false);
+    }
+    let receipt = expected.join("exit.json");
+    if !receipt.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() <= 8192) {
+        return Ok(false);
+    }
+    let info = std::fs::read(receipt).ok()
+        .and_then(|bytes| serde_json::from_slice::<crate::shim::ExitInfo>(&bytes).ok());
+    Ok(info.is_some_and(|exit| exit.code == Some(0) && exit.signal.is_none()
+        && exit.spawn_error.is_none()
+        && i64::try_from(exit.ended_ms).is_ok_and(|at| (created..=ended).contains(&at))))
+}
+
 /// Known native descendants lacking a confirmed terminal receipt, and confirmed
 /// failures among them. This walks grandchildren as well as direct children.
 pub(super) fn descendant_receipts(conn: &rusqlite::Connection, root: &str) -> Result<(i64,i64)> {
@@ -976,19 +1015,20 @@ pub fn reconcile_stopping_runs(d: &Arc<Daemon>) -> Result<usize> {
     }
     let self_attempts = {
         let mut stmt = store.conn.prepare(
-            "SELECT a.id,a.run_id,a.job_id,a.executor_run_id FROM swarm_attempts a
+            "SELECT a.id,a.run_id,a.job_id,a.executor_run_id,r.status FROM swarm_attempts a
              JOIN swarm_runs s ON s.id=a.run_id AND s.status='stopping'
              JOIN runs r ON r.id=a.executor_run_id
              WHERE a.status='registered' AND a.executor='director'
-               AND r.ended_ms IS NOT NULL AND r.status IN ('completed','failed','interrupted')
+               AND r.ended_ms IS NOT NULL AND r.status IN ('completed','failed','interrupted','unknown')
              ORDER BY r.ended_ms LIMIT 100",
         )?;
         let rows = stmt.query_map([], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,
-            r.get::<_,String>(2)?,r.get::<_,String>(3)?)))?
+            r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?)))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         rows
     };
-    for (attempt,run,job,process) in self_attempts {
+    for (attempt,run,job,process,status) in self_attempts {
+        if !director_exited(&store.conn,&process,&status)? { continue; }
         if descendant_receipts(&store.conn,&process)?.0 > 0 { continue; }
         let now = crate::daemon::now();
         let tx = store.conn.transaction()?;

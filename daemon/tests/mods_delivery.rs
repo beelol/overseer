@@ -862,6 +862,22 @@ fn prepared_snapshot_without_transport_acceptance_is_pending_after_restart() {
     );
 }
 
+// Model a saved local run with no OpenCode folder. It passes the provider
+// boundary so these tests reach mod admission, but cannot load an inventory.
+fn local_without_home(db: &rusqlite::Connection, id: &str) {
+    db.execute(
+        "INSERT INTO profiles(id,name,harness,home,is_system,created_ms)
+         VALUES('local-ollama','Local fixture','opencode',NULL,0,1)
+         ON CONFLICT(id) DO UPDATE SET home=NULL, is_system=0",
+        [],
+    ).unwrap();
+    assert_eq!(db.execute(
+        "UPDATE runs SET harness='opencode-serve',profile_id='local-ollama',
+         model='ollama/previous',native_id='local-fixture',harness_version=NULL WHERE id=?1",
+        [id],
+    ).unwrap(), 1);
+}
+
 #[test]
 fn dynamic_local_model_selection_is_explicitly_unsupported_before_local_effects() {
     let d = Daemon::start(&[("OVERSEER_TEST_AUTO_DISABLED", "1")]);
@@ -874,7 +890,7 @@ fn dynamic_local_model_selection_is_explicitly_unsupported_before_local_effects(
     let scoped = bind(&d, &version, "all_agents", None, true);
     let db = rusqlite::Connection::open(d.home.path().join("overseer.sqlite")).unwrap();
     // Private state observation only. No local server, provider, account or model is invoked.
-    db.execute("UPDATE runs SET harness='opencode-serve',model='ollama/previous',native_id='local-fixture',harness_version=NULL WHERE id=?1",[&id]).unwrap();
+    local_without_home(&db, &id);
     let why = d.call("mods.why", json!({"run_id":id}));
     let selected = why["desired"]["decisions"]
         .as_array()
@@ -891,7 +907,7 @@ fn dynamic_local_model_selection_is_explicitly_unsupported_before_local_effects(
         .as_str()
         .unwrap()
         .contains("local model selection"));
-    // With no private local profile, the unchanged local guard refuses before
+    // Without a private folder, the local guard refuses before
     // reading inventory. The admitted optional snapshot must already be a bypass.
     let refused = d
         .try_call(
@@ -1045,7 +1061,7 @@ fn required_future_local_model_is_unqualified_without_inventory_or_admission() {
     done(&d, &id);
     let version = install(&d);
     let db = rusqlite::Connection::open(d.home.path().join("overseer.sqlite")).unwrap();
-    db.execute("UPDATE runs SET harness='opencode-serve',model='ollama/previous',native_id='local-fixture',harness_version=NULL WHERE id=?1",[&id]).unwrap();
+    local_without_home(&db, &id);
     let mut input = json!({"mod_id":version["id"],"version":version["version"],"fingerprint":version["fingerprint"],
         "scope":{"kind":"all_agents"},"enabled":true,"required":true,"locked":true,
         "filters":{"harnesses":["opencode-serve"],"models":["ollama/future"],"accounts":[]}});
@@ -1105,7 +1121,7 @@ fn unknown_future_local_model_preserves_required_and_owner_off_precedence() {
     done(&d, &id);
     let version = install(&d);
     let db = rusqlite::Connection::open(d.home.path().join("overseer.sqlite")).unwrap();
-    db.execute("UPDATE runs SET harness='opencode-serve',model='ollama/previous',native_id='local-fixture' WHERE id=?1",[&id]).unwrap();
+    local_without_home(&db, &id);
     let parent = json!({"mod_id":version["id"],"version":version["version"],"fingerprint":version["fingerprint"],"scope":{"kind":"all_agents"},"enabled":true,"required":true});
     d.call(
         "mods.bind",
@@ -1197,7 +1213,7 @@ fn future_local_candidate_bound_refuses_required_uncertainty_actionably() {
     done(&d, &id);
     let version = install(&d);
     let db = rusqlite::Connection::open(d.home.path().join("overseer.sqlite")).unwrap();
-    db.execute("UPDATE runs SET harness='opencode-serve',model='ollama/previous',native_id='local-fixture' WHERE id=?1",[&id]).unwrap();
+    local_without_home(&db, &id);
     let repo_key = d.call("mods.why", json!({"run_id":id}))["context"]["repo_key"].clone();
     for (scope, enabled, required, models) in [
         (

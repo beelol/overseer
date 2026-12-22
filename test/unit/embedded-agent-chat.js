@@ -26,12 +26,18 @@ Module._load = original;
   assert.strictEqual(sent.effort, 'low');
   await outputs.rememberChat('bound', { runId: 'other', draft: 'A delayed draft from another agent' });
   assert.strictEqual(outputs.chatState('bound'), undefined, 'a mismatched draft must never be reassigned');
-  await outputs.rememberChat('bound', { runId: 'bound', draft: 'Keep this agent draft', view: 'conv', scrollTop: 42, stick: false });
+  await outputs.rememberChat('bound', { runId: 'bound', draft: 'Keep this agent draft', draftFor: 'permission:edit', view: 'conv', scrollTop: 42, stick: false });
   assert.strictEqual(outputs.chatState('bound').runId, 'bound');
   assert.strictEqual(outputs.chatState('other'), undefined);
   const reopened = new OutputPanels(context, client, model);
+  assert.strictEqual(reopened.chatState('bound').draftFor, 'permission:edit');
+  const recovery = { runId: 'recover', text: 'Review this', profile: 'local', draftFor: 'permission:edit' };
+  await outputs.rememberChat('recover', { runId: 'recover', recovery: [
+    { ...recovery, images: ['private bytes'], document: 'private details' }, { ...recovery, runId: 'other' },
+  ] });
   assert.strictEqual(reopened.chatState('bound').draft, 'Keep this agent draft', 'closing/recreating an Agent view retains its bound draft');
   for (let n = 0; n < 310; n++) await outputs.rememberChat('empty-' + n, { runId: 'empty-' + n, draft: '' });
+  assert.deepStrictEqual(outputs.chatState('recover')?.recovery, [recovery], 'only this run’s text and destination survive eviction');
   assert.strictEqual(outputs.chatState('bound')?.draft, 'Keep this agent draft', 'recent-view cleanup must not discard an unsent draft');
   channel.dispose();
   const count = messages.length;

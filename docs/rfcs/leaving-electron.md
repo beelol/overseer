@@ -17,9 +17,7 @@ repository.
   against.** About 13,400 lines of Overseer's own code call that API, every UI scenario drives the app
   through Chromium's DevTools protocol, and the Code tab's language features come from VS Code
   extensions rather than from Overseer.
-- **Electron and the workbench are most of the cost.** Measured today, the app idles at 1,813 MiB against 1,449 MiB for
-  stock VSCodium; Overseer's own daemon is 25 MiB of that. The app is 630 MB on disk, 276 MB of it
-  Electron's framework. Start-up matches stock (about 1.06 s to the first surface).
+- Include the editor, its helpers and the daemon when comparing alternatives.
 - **Recommendation: stay on VSCodium for now, and make leaving cheap.** Move logic out of the
   extension host into the daemon and the web views (phase 1), then build a measured Tauri spike
   (phase 2) and decide on its numbers. If the spike earns it, the target is a Tauri 2 shell: Rust
@@ -50,44 +48,14 @@ Two things follow from the table. The parts the owner asked about (the editor an
 servers) are the most portable. The extension host, with the workbench conveniences Overseer leans
 on (tab groups, quick picks, the command palette, Workspace Trust), is where the work is.
 
-## Today's app, measured
+## Comparing desktop shells
 
-Measured with `test/standalone/scenario-benchmark.js` (the STANDALONE-AC-10
-benchmark) on a hidden isolated test build of main `7864da51f` (built from a branch whose app sources
-are identical), against stock VSCodium 1.143.17183 from the same archive. Each app started 5 times
-after one warm-up, alternately, in a fresh profile with no agents; memory is the summed resident
-memory of every process the app owns after 20 s idle (shared pages count in each process, so the
-sum overstates what the Mac loses). Apple M5 Max, 18 cores, 128 GB, load average about 7.5 from
-other work on the Mac. Full record: summary (`docs/verification/evidence/leaving-electron/baseline-7864da51f/summary.md`),
-result.json (`docs/verification/evidence/leaving-electron/baseline-7864da51f/result.json`).
+Use the same workspace, extensions and visible windows for each candidate.
+Compare the experience of opening the workspace, starting an agent, switching
+between agents and closing a window. Check that input stays responsive while
+agents work and that closing a window releases its resources.
 
-| Measure (median of 5) | Overseer | Stock VSCodium | Overseer / stock |
-| --- | --- | --- | --- |
-| Start-up: launch to the first usable surface | 1060 ms | 1077 ms | 98% |
-| Start-up p95 | 1106 ms | 1168 ms | 95% |
-| Launch to Overseer's real home view ready | 1654 ms | (none) | 154% of stock's start-up |
-| Idle memory, all processes | 1813 MiB | 1449 MiB | 125% |
-
-Where Overseer's idle memory goes (median run):
-
-| Process | Count | Memory | What it is |
-| --- | --- | --- | --- |
-| Renderers | 3 | 850 MiB | The workbench window's renderer and two more holding Overseer's web views (stock has 1 renderer, 547 MiB) |
-| Node services | 3 | 433 MiB | The extension host running Overseer's code and two VS Code background services (stock: 415 MiB) |
-| Main process | 1 | 286 MiB | Electron's main process with Overseer's window coordinator |
-| GPU process | 1 | 99 MiB | Chromium's drawing process |
-| Others | 2 | 120 MiB | Chromium's network service and one helper |
-| The daemon, `overseerd` | 1 | 25 MiB | Overseer's Rust daemon, which runs the agents |
-
-On disk the app is 630 MB: Electron's framework 276 MB, VS Code's workbench code and modules
-about 150 MB, VSCodium's other built-in extensions (about 95) with their shared modules 107 MB,
-and Overseer's extension 47 MB (of which the daemon is 27 MB and its three Mac helper apps 12 MB).
-
-Two findings stand out. Overseer's own daemon is 25 MiB of the 1,813; nearly all the rest is
-Chromium, Node and the workbench. And idle memory is now 125% of stock, over the 120% rule of
-STANDALONE-AC-10 (it was 117%), mostly from the two extra web view renderers.
-Start-up is on par with stock because the early first surface paints before the workbench is done;
-the real home view is ready about 0.6 s later.
+Related criteria include AC-10.
 
 ## The options
 
@@ -106,8 +74,8 @@ Keep the current app and keep trimming it (STANDALONE-AC-03 already removed most
   account for most of the gap to stock, so fewer always-open web views would help. Everything keeps
   working, including Open VSX extensions ([Open VSX](https://github.com/eclipse/openvsx)) and the
   whole UI test suite.
-- **Breaks:** nothing. The cost stays as measured above: a full Chromium per app, plus the extension
-  host, the shared process and the workbench Overseer mostly hides.
+- Compare the full process tree for each shell, including background helpers
+  and shared services.
 
 ### B. Tauri 2: the system web view with a Rust core
 

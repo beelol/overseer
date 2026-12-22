@@ -11,6 +11,11 @@
   "types": {
     "RunStatus": "'queued'|'starting'|'running'|'waiting_for_user'|'completed'|'failed'|'interrupted'|'disconnected'|'unknown'",
     "Scope": "'full'|'watch'",
+    "ChatDestination": {
+      "account": "string",
+      "harness": "string",
+      "model": "string"
+    },
     "Task": {
       "id": "string",
       "title": "string",
@@ -1003,7 +1008,13 @@
       "message": "json",
       "turn": "VoiceCapturedTurn?"
     },
+    "overseer_queue_changed": {
+      "session": "string",
+      "message_id": "string",
+      "action": "'edit'|'remove'"
+    },
     "queue_changed": {
+      "edited": "number?",
       "paused": "boolean?",
       "removed": "number?",
       "id": "number?",
@@ -1174,7 +1185,8 @@
       "params": {
         "manual": "ClientManualSelection?",
         "agent_manual": "ClientManualSelection?",
-        "pin": "ClientPinChange?"
+        "pin": "ClientPinChange?",
+        "confirm_pending_transfer": "string?"
       },
       "result": "ClientPreferences"
     },
@@ -1764,6 +1776,7 @@
       "params": {
         "run_id": "string",
         "prompt": "string",
+        "expected_route": "ChatDestination?",
         "model": "string?",
         "effort": "string?",
         "permission_mode": "string?",
@@ -2976,6 +2989,19 @@
       "params": "json",
       "result": "json"
     },
+    "run.queue_edit": {
+      "class": "mac_only",
+      "summary": "Edit a queued message for an agent",
+      "phone": "mac_only",
+      "reason": "Only the desktop owner may edit queued messages",
+      "params": {
+        "run_id": "string",
+        "id": "number",
+        "original": "string",
+        "text": "string"
+      },
+      "result": { "ok": "boolean" }
+    },
     "run.unqueue": {
       "class": "mac_only",
       "summary": "Remove a queued message",
@@ -3074,6 +3100,20 @@
       "params": {},
       "result": "json"
     },
+    "overseer.queue_change": {
+      "class": "mac_only",
+      "summary": "Edit or remove an undelivered message to Overseer",
+      "phone": "mac_only",
+      "reason": "Only the desktop owner may change the desktop queue",
+      "params": {
+        "session_id": "string",
+        "message_id": "string",
+        "original": "string",
+        "action": "'edit'|'remove'",
+        "text": "string?"
+      },
+      "result": { "ok": "boolean" }
+    },
     "overseer.messages": {
       "class": "read",
       "summary": "The conversation with Overseer",
@@ -3089,7 +3129,8 @@
       "summary": "Say something to Overseer",
       "phone": "available",
       "params": {
-        "text": "string"
+        "text": "string",
+        "expected_route": "ChatDestination?"
       },
       "result": "json"
     },

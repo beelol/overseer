@@ -4,10 +4,14 @@ const { randomUUID } = require('crypto');
 
 const QUOTA = { measured: 'measured', stale: 'reading stale', unknown: 'usage unknown',
   allowance_unknown: 'allowance unknown', exhausted: 'exhausted', fixture: 'fixture allowance' };
+const LOCAL = 'local-ollama';
 const HARNESS = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode' };
 
 /** Build the Swarm director route only from launcher defaults. Chat settings are deliberately absent. */
 function directorFromLauncherDefaults(defaults) {
+  if (defaults.account === LOCAL) {
+    return { harness: 'opencode', profile_id: LOCAL, model: defaults.model };
+  }
   const selectedHarness = defaults.routing === 'auto' ? defaults.preferredHarness : defaults.harness;
   return selectedHarness ? {
     harness: selectedHarness === 'codex-app' ? 'codex' : selectedHarness,
@@ -18,22 +22,43 @@ function directorFromLauncherDefaults(defaults) {
   } : undefined;
 }
 
+// Swarm has its own scope confirmation. It can use an installed local model
+// without changing what the owner's other agents use.
+function localSwarmChoices(inventory) {
+  const choices = [];
+  for (const model of inventory.models || []) {
+    if (!model.installed || !model.tools || model.fit?.status !== 'fits') continue;
+    const size = (model.fit.bytes / 2 ** 30).toFixed(1);
+    const memory = model.fit.measured ? 'measured' : 'estimated';
+    const director = directorFromLauncherDefaults({ account: LOCAL, model: 'ollama/' + model.tag });
+    choices.push({ label: model.tag, description: `${size} GiB ${memory}`, director });
+  }
+  return choices;
+}
+
 /** The daemon's S0 read-back as the few lines the owner confirms. */
 function describeReadback(readback) {
   const pool = readback.account_pool || {};
   const accounts = (pool.accounts || []).map(a => `${a.label || a.target} (${QUOTA[a.quota] || a.quota})`).join(', ');
   const allocation = readback.allocation || {};
   const director = readback.director || {};
+  const local = director.profile_id === LOCAL;
   return [
     `Source changes: ${readback.source_change_permission === 'isolated'
       ? 'allowed in isolated worktrees' : 'review only'}`,
     ...((readback.backlog || []).length ? [`Backlog: ${readback.backlog.length} supplied item${readback.backlog.length === 1 ? '' : 's'}`] : []),
-    `Accounts: ${accounts || 'none approved'}`,
-    `Allocation: up to ${allocation.run_allocation_percent}% of each account's remaining allowance per window, ${allocation.finishing_reserve_percent}% of that kept for finishing`,
-    `Ceiling: up to ${readback.ceiling?.workers} workers (of ${readback.ceiling?.agents_max_active} agents)`,
+    ...(local ? [
+      'Local only · the director and worker share one Ollama model',
+      'The worker uses file tools. The director runs checks on the combined changes.',
+      'Overseer checks memory before launch. No cloud fallback.'
+    ] : [
+      `Accounts: ${accounts || 'none approved'}`,
+      `Allocation: up to ${allocation.run_allocation_percent}% of each account's remaining allowance per window, ${allocation.finishing_reserve_percent}% of that kept for finishing`
+    ]),
+    `Ceiling: up to ${readback.ceiling?.workers} ${readback.ceiling?.workers === 1 ? 'worker' : 'workers'} (of ${readback.ceiling?.agents_max_active} agents)`,
     `Deadline: ${Math.round((readback.deadline_ms || 0) / 60000)} min`,
     `Director: ${director.state === 'qualified'
-      ? [HARNESS[director.harness] || director.harness, director.model, director.effort, director.permission_mode].filter(Boolean).join(' · ')
+      ? [HARNESS[director.harness] || director.harness, director.model, local ? undefined : director.effort, director.permission_mode].filter(Boolean).join(' · ')
       : `blocked (${director.reason})`}`,
   ].join('\n');
 }
@@ -100,22 +125,38 @@ class SwarmControls {
   async start({ category, objective, backlog = [], repositories, director, source_change_permission = 'none' }, ui) {
     if (!['none', 'isolated'].includes(source_change_permission)) throw new Error('Choose review only or isolated source changes.');
     const base = { category, objective, backlog, repositories, source_change_permission, ...(director ? { director } : {}) };
+    if (director?.profile_id === LOCAL) {
+      if (source_change_permission !== 'isolated') {
+        throw new Error('Local Swarm requires isolated worktrees. Review-only mode is unavailable with OpenCode.');
+      }
+      base.allowed_targets = [LOCAL];
+    }
     let params = base;
     let back = await this.client.request('swarm.start', params);
-    if (back.readback.account_pool.needs_account_selection) {
+    if (back.readback.account_pool.needs_account_selection && director?.profile_id !== LOCAL) {
       const targets = await ui.pickAccounts(back.readback);
       if (!targets || !targets.length) return { status: 'cancelled' };
       params = { ...base, allowed_targets: targets };
       back = await this.client.request('swarm.start', params);
     }
-    if (back.readback.director.state !== 'qualified') return { status: 'blocked', reason: back.readback.director.reason, readback: back.readback };
     const requestId = randomUUID();
     for (let shown = 0; shown < 2; shown++) {
+      if (back.readback.director.state !== 'qualified') {
+        const reason = back.readback.director.reason;
+        return { status: 'blocked', readback: back.readback,
+          reason: reason === 'local_worker_slot_unavailable' ? back.readback.summary : reason };
+      }
       if (!await ui.confirm(back.readback, describeReadback(back.readback))) return { status: 'cancelled' };
       const result = await this.client.request('swarm.start', { ...params, request_id: requestId,
         confirm_readback_sha256: back.readback_sha256 });
       if (result.status !== 'readback_changed') {
         await this.refresh();
+        if (result.status === 'blocked' && result.reason === 'local_worker_slot_unavailable') {
+          return { ...result, reason: result.readback.summary };
+        }
+        if (result.status === 'started' && result.director && result.director.status !== 'launched') {
+          return { ...result, status: 'blocked', reason: result.director.reason || result.director.status };
+        }
         return result;
       }
       back = result; // What changed is shown again before anything starts.
@@ -131,4 +172,4 @@ class SwarmControls {
   }
 }
 
-module.exports = { SwarmControls, describeReadback, directorFromLauncherDefaults };
+module.exports = { SwarmControls, describeReadback, directorFromLauncherDefaults, localSwarmChoices };

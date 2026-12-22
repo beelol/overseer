@@ -53,6 +53,12 @@ try {
   for (const name of ['ui.js', 'logos.js', 'plain-words.js', 'markdown.js', 'account-groups-text.js', 'account-tree.js', 'notice-model.js', 'notice-card.js', 'conversation-text.js', 'continuity-text.js', 'continuity.js', 'conversation.js']) window.eval(media(name));
   const { QUIET } = window.OverseerConversationText;
   const { KNOWN, CONTINUITY } = window.OverseerConversation;
+  // OpenCode sends a human-readable request title alongside its internal call id.
+  for (const [permission, title] of [['edit', 'edit: contacts.txt'], ['bash', 'command: npm test']]) {
+    const input = { call: 'internal-call', permission, patterns: ['contacts.txt'] };
+    const d = window.OverseerConversation.describe(title, input);
+    assert.equal([d.pending || d.verb, d.target].filter(Boolean).join(' '), title);
+  }
   // Every kind has a rule.
   const none = [...kinds].filter(([k]) => !QUIET.has(k) && !KNOWN.has(k) && !CONTINUITY.has(k)).map(([k, f]) => `${k} (${f})`);
   assert.deepEqual(none, [], `event kinds with no chat rule: give each a plain-words line (KNOWN) or hide it (QUIET in conversation-text.js)`);

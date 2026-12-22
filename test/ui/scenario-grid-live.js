@@ -173,7 +173,15 @@ function metrics(){
   check('paging retains separate drafts and nonzero Follow reading position',await grid.eval(doc(A.run.id)+".querySelector('#prompt').value==="+JSON.stringify('Draft '+A.run.id)+"&&"+doc(B.run.id)+".querySelector('#prompt')?.value==="+JSON.stringify('Draft '+B.run.id))&&result.followAfter.viewState.viewState.firstPosition.lineNumber===result.followBefore.viewState.viewState.firstPosition.lineNumber,result.followAfter);
   for(const [item,name] of [[A,'A'],[B,'B']]){
    await grid.eval(doc(item.run.id)+".querySelector('[data-view=\"chat\"]').click()");
-   await grid.waitFor(doc(item.run.id)+".querySelector('#send:not(:disabled)')",15000);
+   // Each draft was typed for a permission that has since closed. Paging must
+   // retain that purpose until the user explicitly changes it to a message.
+   const tile=doc(item.run.id);
+   const useAsMessage=`[...${tile}.querySelectorAll('.composer-note[role="status"] button')].find(b=>b.checkVisibility()&&b.textContent==='Use as message')`;
+   await grid.waitFor(`!!(${useAsMessage})`,15000);
+   check('closed permission holds the draft in tile '+name,await grid.eval(`${tile}.querySelector('#send').disabled`));
+   await grid.eval(`${useAsMessage}.click()`);
+   await grid.waitFor(`${tile}.querySelector('#send:not(:disabled)')`,15000);
+   check('choosing Use as message keeps the draft unsent in tile '+name,await grid.eval(`${tile}.querySelector('#prompt').value===${JSON.stringify('Draft '+item.run.id)}`));
    await grid.eval("(()=>{const d="+doc(item.run.id)+",p=d.querySelector('#prompt');p.value="+JSON.stringify('Grid reply '+name)+";p.dispatchEvent(new Event('input',{bubbles:true}));d.querySelector('#send').click();})()");
    const answer='Grid reply '+name+' acknowledged@'+path.basename(item.workspace.path);
    await grid.waitFor(doc(item.run.id)+".querySelector('#conv').textContent.includes("+JSON.stringify(answer)+")",15000);

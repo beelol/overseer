@@ -618,6 +618,23 @@ fn no_failed_proposal_line(l: &Lab) {
 }
 
 #[test]
+fn adding_a_project_without_a_task_does_not_expand_cloud_chat_context() {
+    let l = codex_lab();
+    let root = tmp();
+    let path = repo(&root.path().join("AddedOnly"));
+    l.d.call("repo.add", json!({"path":path}));
+    let run = l.ask("Reply OK");
+    l.ask("And now?");
+    let turns = l.d.call("run.turns", json!({"run_id":run}));
+    assert_eq!(turns.as_array().unwrap().len(), 2);
+    for turn in turns.as_array().unwrap() {
+        let prompt = turn["prompt"].as_str().unwrap();
+        assert!(prompt.contains("Repositories (JSON):\n[]\n"));
+        assert!(!prompt.contains("AddedOnly"));
+    }
+}
+
+#[test]
 fn a_codex_chat_shows_its_model_overseers_tools_on_its_first_and_resumed_turns() {
     let l = codex_lab();
     let run = l.ask("Reply OK");

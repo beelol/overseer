@@ -135,12 +135,14 @@ mod tests {
             let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(file);
             let text = std::fs::read_to_string(&path).unwrap_or_else(|_| panic!("{file}"));
             let re = regex::Regex::new(r#"(?m)^\s*"([a-z_]+(?:\.[a-z_]+)*)"\s*(?:\|\s*"[a-z_.]+"\s*)*=>"#).unwrap();
-            for cap in re.captures_iter(&text) {
-                names.push(cap[1].to_string());
-            }
-            let alt = regex::Regex::new(r#"\|\s*"([a-z_]+(?:\.[a-z_]+)+)"\s*(?:=>|\|)"#).unwrap();
-            for cap in alt.captures_iter(&text) {
-                names.push(cap[1].to_string());
+            // Split the entire matched arm. Matching each alternative with
+            // both separators consumes the next separator and skips every
+            // other name (for example run.redirect after queue and steer).
+            for arm in re.find_iter(&text) {
+                let alternatives = arm.as_str().trim_end_matches("=>");
+                for name in alternatives.split('|') {
+                    names.push(name.trim().trim_matches('"').to_string());
+                }
             }
         }
         // Continuity's methods are dispatched in their own modules (a match arm is a method only

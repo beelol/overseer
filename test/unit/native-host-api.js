@@ -32,8 +32,20 @@ const {install,client}=require('../ui/host-api'),{start}=require('../ui/host-pro
   await second.ready;assert.equal((await api.tabs()).length,1,'the first window still answers');await second.dispose();
   assert.equal((await api.tabs()).length,1,'an idle probe leaves the owner socket alone when disposed');
   await probe.dispose();probe=undefined;fs.writeFileSync(config.socket,'');
-  probe=start({extensions,commands:{executeCommand(){}},window:{tabGroups:{all:[]}}},config);await probe.ready;api.reset();
+  let reloads=0;
+  probe=start({extensions,commands:{executeCommand(id){if(id==='workbench.action.reloadWindow')reloads++}},window:{tabGroups:{all:[]}}},config);
+  await probe.ready;api.reset();
   assert.deepEqual(await api.tabs(),[],'a stale socket file is reclaimed by the next host');
+  // Reload starts a replacement host before the old one has finished shutting down.
+  const old=probe;
+  await api.begin('workbench.action.reloadWindow');
+  assert.equal(reloads,1);
+  probe=start({extensions,window:{tabGroups:{all:[{tabs:[{label:'Agent grid'}]}]}}},config);
+  try{
+   await probe.ready;api.reset();
+   assert.equal((await api.tabs())[0]?.label,'Agent grid','the reloaded window owns the probe immediately');
+  }finally{await old.dispose()}
+  assert.equal((await api.tabs())[0]?.label,'Agent grid','late shutdown leaves the new listener intact');
   console.log('Native host API: private install/auth, real completion, no replay, exact tab identity, palette command table and one owner per socket PASS');
  }finally{if(probe)await probe.dispose();fs.rmSync(root,{recursive:true,force:true})}
 })().catch(error=>{console.error(error);process.exitCode=1});

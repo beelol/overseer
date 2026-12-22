@@ -133,6 +133,29 @@ fn ac226_overseer_shows_the_agent_its_work_and_the_file_it_made() {
     assert_eq!(d.run(&draft)["status"], "completed");
 }
 
+#[test]
+fn guarded_home_commands_check_the_destination_before_answering_a_permission() {
+    let r = tmp();
+    let repo = repo(&r.path().join("repo"));
+    let mode = r.path().join("mode");
+    let d = fixture_daemon(&mode);
+    let run = agent(&d, &repo, &mode, "permission", "Writer");
+    d.wait_status(&run, |s| s == "waiting_for_user", 20);
+    let local = json!({"account":"local-ollama","harness":"opencode-serve","model":"ollama/qwen3.5:4b"});
+    d.call("client.preferences.set", json!({"manual":local}));
+    let send = |text: &str, route: &Value| {
+        d.try_call("overseer.send", json!({"surface":"vscode","text":text,"expected_route":route}))
+    };
+    assert_eq!(send("Handle what needs me", &local).unwrap()["handled"], true);
+    let stale = json!({"account":"other","harness":"claude","model":""});
+    assert!(send("allow it", &stale).unwrap_err().contains("destination changed"));
+    assert!(send("yes", &local).unwrap_err().contains("proposal buttons"));
+    assert_eq!(d.run(&run)["status"], "waiting_for_user");
+    assert_eq!(send("Tell it yes.", &local).unwrap()["handled"], true);
+    assert_eq!(d.wait_done(&run, 20)["status"], "completed");
+    assert!(session(&d)["run_id"].is_null());
+}
+
 /// AC-227: "handle what needs me" asks the one question the waiting permission needs, and the
 /// owner's "yes" answers it; "tell it yes" answers the next one at once. No model turn is used.
 #[test]

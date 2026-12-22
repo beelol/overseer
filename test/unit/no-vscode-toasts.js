@@ -39,6 +39,8 @@ const WARNINGS = {
   'extension/src/account-groups.js showWarningMessage modal': 1,
   'extension/src/accounts-view.js showWarningMessage modal': 1,
   'extension/src/auto-usage.js showWarningMessage modal': 1,
+  // Only after the owner chooses another account, before queued words or images can move.
+  'extension/src/command-center.js showWarningMessage modal': 1,
   'extension/src/continuity.js showWarningMessage modal': 1,
   'extension/src/extension.js showWarningMessage': 1,
   'extension/src/extension.js showWarningMessage modal': 8,

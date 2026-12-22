@@ -90,7 +90,12 @@ pub fn observe(store: &mut Store, p: &Value) -> Result<Value> {
         Sha256::digest(stable_request.to_string().as_bytes())
     );
     let snapshot_sha256 = format!("{:x}", Sha256::digest(p["snapshot"].to_string().as_bytes()));
-    let preview = policy::preview(&json!({"snapshot":p["snapshot"],"request":request}))?;
+    let input = json!({"snapshot":p["snapshot"],"request":request});
+    let preview = if super::local::confirmed_model(&current).is_some() {
+        policy::preview_without_subscription(&input)?
+    } else {
+        policy::preview(&input)?
+    };
     let observed = p["snapshot"]["observed_ms"]
         .as_i64()
         .ok_or_else(|| anyhow!("missing snapshot observation time"))?;

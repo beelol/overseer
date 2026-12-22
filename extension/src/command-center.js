@@ -7,7 +7,8 @@ const { RunFeed, runMessage } = require('./run-feed');
 const { handleRunMessage, changesFetcher, removeAgent } = require('./run-actions');
 const { page, localRoots } = require('./webview-html');
 const { ACTIVE, accountLabel, accountShort } = require('./views');
-const { resolveOverseerAccount } = require('./overseer-account');
+const LocalChat = require('./local-chat');
+const { resolveOverseerAccount, chatDestination, chatRoute } = require('./overseer-account');
 const Plain = require('../media/plain-words.js');
 const settingsWrites = require('./settings-writes');
 const { PrimaryEditor } = require('./primary-editor');
@@ -18,7 +19,7 @@ const { center: noticeCenter } = require('./notice-center');
 // whatever the webview shows. Routes that already check trust themselves (start, the composer's
 // Auto settings, run control in run-actions.js) are not repeated here.
 const NEEDS_TRUST = new Set([
-  'overseerSend', 'overseerAccount', 'overseerModel', 'overseerEffort', 'overseerAnswer', 'answerQuestion', 'goalNeedAnswer', 'conflictAction',
+  'overseerSend', 'overseerQueue', 'overseerAccount', 'overseerModel', 'overseerEffort', 'overseerAnswer', 'answerQuestion', 'goalNeedAnswer', 'conflictAction',
   'overseerStop', 'overseerPermission', 'overseerRetry', 'overseerSignIn', 'overseerLevel', 'overseerChatTools', 'overseerFresh',
   'overseerUndoStart', 'composerSendTo', 'composerDefaults', 'composerAddRepo', 'pin', 'archive', 'removeAgent',
   'cleanupArchived', 'voiceMute', 'voiceToggle', 'voiceTarget', 'voiceCancel', 'voiceAnswer', 'voiceSet', 'voicePreview',
@@ -26,6 +27,19 @@ const NEEDS_TRUST = new Set([
 const restricted = () => vscode.workspace?.isTrusted === false;
 const primaryHarness = h => ({ 'codex-app': 'codex', 'opencode-serve': 'opencode' })[h] || h;
 
+
+// A successful RPC can still mean the account refused the turn or that the message is waiting.
+function deliveryReceipt(result) {
+  if (result?.refused) return { ok: false, delivery: 'refused', message: Plain.plain(result.refused.message, 300) };
+  if (result?.moved_to) return { ok: true, delivery: 'moved', message: 'Overseer switched to ' + Plain.plain(result.moved_to, 120) };
+  if (result?.queued) {
+    const why = result.retrying || result.why;
+    const message = why ? 'Queued · ' + Plain.plain(why, 180) : 'Queued for the next turn';
+    return { ok: true, delivery: 'queued', message };
+  }
+  if (result?.steered) return { ok: true, delivery: 'steered', message: 'Added to the current turn' };
+  return { ok: true, delivery: result?.handled ? 'handled' : 'started' };
+}
 
 class CommandCenter {
   constructor(context, model, handlers) {
@@ -39,7 +53,10 @@ class CommandCenter {
     model.onDidChange(() => this.push({ changed: true }));
     this.client.on('event', event => {
       this.noteActivity(event);
-      if (event.kind === 'task_mode' && event.payload?.mode) this.taskMode = String(event.payload.mode);
+      if (event.kind === 'task_mode' && event.payload?.mode) {
+        this.pendingTaskMode = undefined;
+        this.taskMode = String(event.payload.mode);
+      }
       if (!this.panel) return;
       // A pinned tool was installed (or could not be): the composer's agents follow.
       if (event.kind === 'harness_install') {
@@ -48,10 +65,10 @@ class CommandCenter {
       }
       // The permission mode is one, saved in the daemon (AC-328): a change made in any composer
       // (or on the phone) shows in every other one at once.
-      if (event.kind === 'task_mode' && event.payload?.mode) { this.taskMode = String(event.payload.mode); this.panel.webview.postMessage({ type: 'taskMode', mode: this.taskMode }); }
+      if (event.kind === 'task_mode' && event.payload?.mode) this.panel.webview.postMessage({ type: 'taskMode', mode: this.taskMode });
       if (['file_activity', 'turn_done', 'status'].includes(event.kind) && this.chatRun && this.chatFeed?.roots.get(this.chatRun)?.has(event.run_id)) this.pushChanges();
       // Home's conversation (AC-182): what the daemon's session gained.
-      if (['overseer_message', 'proposal', 'proposal_answered', 'overseer_level', 'overseer_chat_tools', 'overseer_session', 'client_preferences'].includes(event.kind)) this.pushOverseer();
+      if (['overseer_message', 'overseer_queue_changed', 'proposal', 'proposal_answered', 'overseer_level', 'overseer_chat_tools', 'overseer_session', 'client_preferences'].includes(event.kind)) this.pushOverseer();
       // A card's rows advance on its agents' turns, and a request's stage on their status (AC-228).
       // A trouble card's offers are made again when the accounts change (`trouble`).
       else if (['turn_started', 'turn_done', 'queued', 'status', 'permission', 'permission_answered', 'task_created', 'pending_request', 'pending_request_changed', 'trouble'].includes(event.kind)) this.pushOverseerSoon();
@@ -81,14 +98,16 @@ class CommandCenter {
   // A restored panel can ask before hello finishes. Defer that read to the
   // connection event; never queue task starts or repeatedly probe model catalogs.
   /** The daemon's one permission mode, read and shown in every composer of this panel. */
-  readTaskMode() {
-    if (typeof this.client.request !== 'function') return Promise.resolve();
-    return Promise.resolve().then(() => this.client.request('permission.task_mode', {})).then(answer => {
-      const mode = answer && typeof answer.mode === 'string' ? answer.mode : '';
-      if (!mode || this.taskMode === mode) return;
-      this.taskMode = mode;
-      this.panel?.webview.postMessage({ type: 'taskMode', mode });
-    }, () => undefined);
+  async readTaskMode() {
+    if (typeof this.client.request !== 'function') return;
+    const pending = this.pendingTaskMode = {};
+    let reply;
+    try { reply = await this.client.request('permission.task_mode', {}); } catch { /* Ask first until confirmed. */ }
+    if (this.pendingTaskMode !== pending) return; // A change or a newer connection won.
+    this.pendingTaskMode = undefined;
+    // A temporary fallback must not override a later successful composer refresh.
+    this.taskMode = ['auto', 'acceptEdits', 'manual'].includes(reply?.mode) ? reply.mode : undefined;
+    this.panel?.webview.postMessage({ type: 'taskMode', mode: this.taskMode || 'manual' });
   }
 
   /** "Follow Overseer's agents" changed (here or in another window): the eye shows it. */
@@ -217,7 +236,7 @@ class CommandCenter {
     if (!this.gridOnly) vscode.commands.executeCommand('setContext', 'overseer.dashboardOpen', true);
     panel.webview.onDidReceiveMessage(message => this.receive(message).catch(error => {
       if (message?.type === 'overseerSend') post({ type: 'overseerNotice', kind: 'overseerDelivery', sendId: message.sendId, ok: false, message: Plain.failure(error) });
-      else if (['start', 'composerData', 'composerAutoRouting', 'composerAutoAccount'].includes(message?.type)) post({ type: 'notice', scope: 'composer', message: Plain.failure(error), ...(message.type === 'start' ? { kind: 'startFailed' } : {}), ...(message.type === 'composerAutoAccount' ? { id: message.id } : {}) });
+      else if (['start', 'composerData', 'composerAutoRouting', 'composerAutoAccount'].includes(message?.type)) post({ type: 'notice', scope: 'composer', message: Plain.failure(error), ...(message.type === 'start' ? { kind: 'startFailed', sendId: message.sendId } : {}), ...(message.type === 'composerAutoAccount' ? { id: message.id } : {}) });
       else post({ type: 'notice', message: Plain.failure(error) });
     }));
   }
@@ -228,8 +247,12 @@ class CommandCenter {
     if (!m || typeof m !== 'object') return;
     if (m.type === 'agentDrop') return this.handlers.agentDrop?.(m.key);
     if (m.type === 'ownerInput') { this.handlers.ownerInput?.(m.at); return; }
-    if (NEEDS_TRUST.has(m.type) && restricted()) throw new Error('Trust this workspace to control Overseer and its agents.');
     const post = x => this.panel?.webview.postMessage(x);
+    if (NEEDS_TRUST.has(m.type) && restricted()) {
+      if (m.type === 'overseerSend') post({ type: 'overseerNotice', kind: 'overseerDelivery', sendId: m.sendId, ok: false, message: 'Trust this workspace to send messages.' });
+      if (m.type === 'overseerQueue' && m.editId) post({ type: 'queueEditResult', editId: m.editId, ok: false, message: 'Trust this workspace to edit queued messages.' });
+      throw new Error('Trust this workspace to control Overseer and its agents.');
+    }
     if (this.gridOnly) {
       // Moving a native webview to another window creates a fresh document on the same panel.
       // Its old embedded frames are gone even though the host panel identity has not changed.
@@ -288,6 +311,21 @@ class CommandCenter {
         return;
       }
       // A card, a stage or a Needs-you item opens its agent or its work (AC-226, AC-227).
+      case 'swarmReview': {
+        const { id, commit } = m;
+        const target = this.panel;
+        const reply = result => {
+          if (target === this.panel) post({ type: 'swarmReview', id, commit, ...result });
+        };
+        if (restricted()) return reply({ error: 'Trust the workspace to review changes.' });
+        try {
+          const result = await require('./swarm-review').review(this.client, id, commit);
+          if (!restricted()) return reply(result);
+        } catch {
+          // Never forward raw Git errors or local paths to the conversation.
+        }
+        return reply({ error: 'Could not read the checked changes. Check the Swarm status and project folder.' });
+      }
       case 'openAgent': if (typeof m.runId === 'string' && m.runId) await this.handlers.openAgent?.(m.runId, { work: !!m.work, from: m.from }); return;
       // A bubbled notice's answer (Allow once, an option): the agent's own card's path (notice-center.js answer).
       case 'noticeAction': {
@@ -300,6 +338,19 @@ class CommandCenter {
       case 'aside': this.aside = !!m.on; if (!m.on) post({ type: 'aside', on: false }); return;
       case 'asideShown': this.aside = !!m.on; return;
       // Home (AC-182): the one conversation with Overseer, from the daemon.
+      case 'overseerQueue': {
+        const { sessionId, id, original, action, text, editId } = m;
+        try {
+          await this.client.request('overseer.queue_change', { session_id: sessionId, message_id: id, original, action, text });
+          if (editId) post({ type: 'queueEditResult', editId, ok: true });
+        } catch (error) {
+          const message = Plain.failure(error);
+          if (editId) post({ type: 'queueEditResult', editId, ok: false, message });
+          else post({ type: 'overseerNotice', kind: 'error', message });
+        }
+        await this.pushOverseer();
+        return;
+      }
       case 'overseerSend': {
         const text = String(m.text || '').trim(); if (!text && !m.images?.length) return;
         try {
@@ -308,10 +359,11 @@ class CommandCenter {
           const account = this.overseerAccount();
           const manual = this.model.clientPreferences?.manual;
           if (manual === null || (manual && !account)) throw new Error('Choose an available account before sending to Overseer.');
-          if (manual === undefined && account) await this.model.clientPreferences?.choose({ account: account.id, harness: cfg.get('chat.harness', 'claude'), model: cfg.get('chat.model', '') });
+          const route = chatRoute(chatDestination(manual, account, cfg), m.expectedRoute);
+          if (manual === undefined && account) await this.model.clientPreferences?.choose(route.expected_route);
           // Enter while Overseer answers goes into that answer (steer); Ctrl+Enter waits for its end.
-          await this.client.request('overseer.send', { text, ...(m.images?.length ? { images: m.images } : {}), surface: 'vscode', harness: manual?.harness || cfg.get('chat.harness', 'claude'), ...(account ? { profile_id: account.id } : {}), ...((manual?.model ?? cfg.get('chat.model', '')) ? { model: manual?.model ?? cfg.get('chat.model', '') } : {}), ...(m.how === 'queue' ? {} : { steer: true }) });
-          if (m.sendId) post({ type: 'overseerNotice', kind: 'overseerDelivery', sendId: m.sendId, ok: true });
+          const result = await this.client.request('overseer.send', { text, ...(m.images?.length ? { images: m.images } : {}), surface: 'vscode', ...route, ...(m.how === 'queue' ? {} : { steer: true }) });
+          if (m.sendId) post({ type: 'overseerNotice', kind: 'overseerDelivery', sendId: m.sendId, ...deliveryReceipt(result) });
         } catch (error) {
           post({ type: 'overseerNotice', kind: 'overseerDelivery', sendId: m.sendId, ok: false, message: Plain.plain(error.message, 300) });
         }
@@ -329,7 +381,7 @@ class CommandCenter {
         const saving = Promise.resolve(this.overseerChoiceSaving).then(() => this.saveOverseerChoice(m));
         this.overseerChoiceSaving = saving;
         try { await saving; }
-        catch (error) { post({ type: 'overseerNotice', message: Plain.plain(error.message, 300) }); }
+        catch (error) { post({ type: 'overseerNotice', kind: 'overseerChoiceFailed', message: Plain.plain(error.message, 300) }); }
         finally { if (this.overseerChoiceSaving === saving) this.overseerChoiceSaving = undefined; }
         await this.model.refresh(); await this.push(); await this.pushOverseer(); return;
       }
@@ -473,8 +525,8 @@ class CommandCenter {
       }
       case 'start': {
         const runId = await this.handlers.launcher.start(m.form || {});
-        if (!runId) { post({ type: 'notice', scope: 'composer', kind: 'startFailed', message: 'Not started.' }); return; }
-        post({ type: 'notice', scope: 'composer', kind: 'started', runId });
+        if (!runId) { post({ type: 'notice', scope: 'composer', kind: 'startFailed', sendId: m.sendId, message: 'Not started.' }); return; }
+        post({ type: 'notice', scope: 'composer', kind: 'started', sendId: m.sendId, runId });
         // The owner started it: its own Agent view opens, and Overseer chat stays Overseer's.
         await this.handlers.select(runId, { follow: vscode.workspace.getConfiguration('overseer').get('followNewRuns', true) });
         return;
@@ -600,13 +652,19 @@ class CommandCenter {
     // Overseer's own run is in no list; its account is named in home's head (AC-235).
     const ovRun = this.model.state.overseer?.run_id && this.model.run(this.model.state.overseer.run_id);
     const ovProfile = ovRun?.profile_id && this.model.profile(ovRun.profile_id);
-    const choices = this.handlers.launcher.accounts();
+    const choices = this.overseerAccounts();
     const selected = this.overseerAccount(choices);
     const shown = this.model.clientPreferences?.manual !== undefined ? selected : ovProfile ? { ...ovProfile, label: accountLabel(ovProfile), short: accountShort(ovProfile) } : selected;
     const overseerAccount = shown ? { id: shown.id, harness: shown.harness, harnesses: shown.harnesses, label: shown.label || accountLabel(shown), short: shown.short || accountShort(shown), signedIn: shown.signedIn !== false } : undefined;
     const overseerModel = this.overseerModel(shown, ovRun, choices);
     const overseerEffort = this.overseerEffort(ovRun);
     const state = { loaded: this.model.loaded !== false, tasks, runs: this.gridOnly ? runs.map(run => ({ ...run, last_activity_ms: Math.max(Number(run.updated_ms || run.ended_ms || run.created_ms || 0), Number(this.activity[run.id]?.at || 0)) })) : runs, workspaces, profiles, overseerAccount, overseerModel, overseerEffort, overseerSelectedAccount: selected?.id, overseerAccounts: choices, accountGroups: this.model.state.account_groups || [], oversight: this.model.state.oversight || {}, overseer: this.model.state.overseer || {}, landings: this.model.state.landings || {}, accounts: choices, attention: this.handlers.attention(), rollup: this.handlers.rollup?.(), pinned: this.handlers.pinned(), sharedManual: this.model.clientPreferences?.agentManual,
+      // Show what reached the combined worktree independently of the director's prose.
+      swarms: (this.model.swarms || []).map(s => s.unavailable ? { id: s.id, status: 'unavailable' }
+        : { id: s.id, status: s.status, director: s.director?.overseer_run_id,
+          integrated: s.completion?.valid ? s.completion.integrated : undefined,
+          reviewCommit: s.completion?.valid ? s.completion.review?.commit : undefined }),
+      overseerDestination: chatDestination(this.model.clientPreferences?.manual, selected, vscode.workspace.getConfiguration('overseer')),
       archived: this.handlers.archived() };
     const before = this.sent?.panel === this.panel ? this.sent : { messages: new Map() };
     const sent = { panel: this.panel, messages: new Map() };
@@ -627,9 +685,13 @@ class CommandCenter {
     if (m.type === 'overseerEffort') return this.chooseOverseerEffort(String(m.effort || ''));
     if (m.type === 'overseerModel') return this.chooseOverseerModel(m);
 
-    const account = this.handlers.launcher.accounts().find(a => a.id === String(m.id || ''));
+    const account = this.overseerAccounts().find(a => a.id === String(m.id || ''));
     const harness = String(m.harness || '');
     if (!account) throw new Error('That account is no longer available.');
+    if (account.id === LocalChat.PROFILE && harness === LocalChat.HARNESS) {
+      const model = LocalChat.requireModel(account, m.model);
+      return this.chooseOverseerAccount(account, harness, model);
+    }
     if (!['claude', 'codex', 'opencode'].includes(harness) || !(account.harness === harness || account.harnesses?.includes(harness))) throw new Error('That account does not support this harness.');
     if (!account.signedIn) throw new Error(`Sign in to ${account.label || account.name} first.`);
     const old = await this.chooseOverseerAccount(account, harness);
@@ -657,6 +719,7 @@ class CommandCenter {
     const account = this.overseerAccount();
     if (!account || account.id !== m.account) throw new Error('The account changed. Choose a model for the current account.');
     const prefs = this.model.clientPreferences;
+    if (account.id === LocalChat.PROFILE) LocalChat.requireModel(account, model);
     if (prefs?.supported) return prefs.choose({ ...this.overseerChoice(), model });
     const cfg = vscode.workspace.getConfiguration('overseer');
     await settingsWrites.serial(() => cfg.update('chat.model', model, vscode.ConfigurationTarget.Global));
@@ -666,12 +729,27 @@ class CommandCenter {
    * one authority: the choice is not copied into this host's Settings, because that copy's change
    * event would choose it again (reconcileOverseerRoute) after another client's later choice. Only
    * a daemon without the shared store keeps the choice in Settings. Returns the previous account. */
-  async chooseOverseerAccount(account, harness) {
+  async chooseOverseerAccount(account, harness, selectedModel) {
     const cfg = vscode.workspace.getConfiguration('overseer');
     const old = this.overseerAccount();
     const prefs = this.model.clientPreferences;
     // Effort choices are per harness and model (overseerEffort), so they stay with any account.
-    await prefs?.choose({ account: account.id, harness, model: old?.id === account.id ? (prefs?.manual?.model ?? cfg.get('chat.model', '')) : '', ...(prefs?.manual?.efforts ? { efforts: prefs.manual.efforts } : {}) });
+    const model = selectedModel ?? (old?.id === account.id ? (prefs?.manual?.model ?? cfg.get('chat.model', '')) : '');
+    const next = { account: account.id, harness, model, ...(prefs?.manual?.efforts ? { efforts: prefs.manual.efforts } : {}) };
+    try {
+      await prefs?.choose(next);
+    } catch (error) {
+      if (error.code !== 'confirm_pending_transfer' || !error.data?.confirmation) throw error;
+      const { count, confirmation } = error.data;
+      const destination = account.name || account.label || harness;
+      const action = 'Move messages and switch';
+      const title = `Move ${count} queued message${count === 1 ? '' : 's'} to ${destination}?`;
+      const detail = 'The new account will receive the queued text and attachments. Cancel to keep the current account and queue.';
+      const answer = await vscode.window.showWarningMessage(title, { modal: true, detail }, action);
+      if (answer !== action) throw new Error('Account and queued messages unchanged.');
+      if (restricted()) throw new Error('Trust this workspace to change accounts.');
+      await prefs.choose(next, confirmation);
+    }
     if (prefs?.supported) return old;
     await settingsWrites.serial(async () => {
       await cfg.update('chat.account', account.id, vscode.ConfigurationTarget.Global);
@@ -681,8 +759,13 @@ class CommandCenter {
     return old;
   }
 
+  overseerAccounts() {
+    const launcher = this.handlers.launcher;
+    return LocalChat.accounts(launcher.accounts(), launcher.continuity?.(), this.model.clientPreferences?.manual?.account);
+  }
+
   /** Resolve and remember an exact account. A removed account cannot remain a dead default. */
-  overseerAccount(accounts = this.handlers.launcher.accounts()) {
+  overseerAccount(accounts = this.overseerAccounts()) {
     const cfg = vscode.workspace.getConfiguration('overseer');
     const manual = this.model.clientPreferences?.manual;
     if (manual === null) return undefined;

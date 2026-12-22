@@ -17,8 +17,11 @@ pub mod goals;
 pub mod chat_tools;
 mod images;
 pub mod jobs;
+mod local_route;
+mod local_swarm;
 pub mod lookups;
 pub mod mcp;
+pub(crate) mod message_queue;
 pub mod modes;
 pub mod needs;
 pub mod offers;
@@ -305,6 +308,13 @@ impl Daemon {
     /// The tools a run has: its role's, and a watcher's while an agent the owner named watches.
     pub(crate) fn tools_of_run(&self, run_id: &str, role: &str) -> Vec<Value> {
         let mut tools = tool_list(role);
+        if role == "overseer" && self.run(run_id).is_ok_and(|run| {
+            run.harness == crate::opencode_bridge::HARNESS
+                && run.profile_id.as_deref() == Some(crate::opencode_bridge::LOCAL_PROFILE)
+        }) {
+            tools.push(local_route::start_tool());
+            tools.push(local_swarm::tool());
+        }
         if role == "agent" && self.is_watcher(run_id) {
             for t in tool_list("watcher") {
                 if !tools.iter().any(|x| x["name"] == t["name"]) {
@@ -317,10 +327,12 @@ impl Daemon {
 
     pub fn overseer_tools(&self, token: &str) -> Result<Value> {
         // A Swarm member's token (the proposed native path, `swarm.native_director`).
-        if let Some(holder) = crate::swarm::native::holder(&self.store.lock().unwrap(), token)? {
-            let role = match holder { crate::swarm::native::Holder::Director { .. } => crate::swarm::native::DIRECTOR_ROLE,
-                crate::swarm::native::Holder::Worker { .. } => crate::swarm::native::WORKER_ROLE };
-            return Ok(json!({"tools": crate::swarm::native::tool_list(role), "instructions": tool_instructions(role)}));
+        {
+            let store = self.store.lock().unwrap();
+            if let Some(holder) = crate::swarm::native::holder(&store, token)? {
+                return Ok(json!({"tools": holder.offered_tools(&store)?,
+                    "instructions": tool_instructions(holder.role())}));
+            }
         }
         let (run_id, role) = self.token_holder(token)?;
         Ok(json!({"tools": self.tools_of_run(&run_id, &role), "instructions": tool_instructions(&role)}))
@@ -394,7 +406,7 @@ impl Daemon {
             return crate::swarm::native::call(self, &holder, name, arguments);
         }
         let goal_read=name=="check_in" && arguments.get("goal").is_some();
-        let (run_id, role, native_origin) = if matches!(name, "propose" | "answer" | "goal_check") || goal_read {
+        let (run_id, role, native_origin) = if matches!(name, "propose" | "start_swarm" | "start_agent" | "answer" | "goal_check") || goal_read {
             // No Store guard is held while waiting for initial run binding and
             // durable turn origin publication. Resolve the token only afterward,
             // so permissions and telemetry also use the actual run, not pending.
@@ -477,7 +489,13 @@ impl Daemon {
                 Ok(r) => format!("{} (proposal {})", r["result"].as_str().unwrap_or(""), r["proposal"].as_str().unwrap_or("")),
                 Err(e) => return Ok(json!({"text": format!("refused: {e}"), "is_error": true})),
             },
-            "propose" => match native_propose(&arguments["actions"]) {
+            "propose" | "start_swarm" | "start_agent" => match if name == "start_agent" {
+                local_route::start_actions(arguments).and_then(|actions| native_propose(&actions))
+            } else if name == "start_swarm" {
+                local_swarm::actions(arguments).and_then(|actions| native_propose(&actions))
+            } else {
+                native_propose(&arguments["actions"])
+            } {
                 // A start says where it runs and why (AC-237), for the reply's one line.
                 Ok(r) => format!("{} (proposal {}){}", r["result"].as_str().unwrap_or(""), r["proposal"].as_str().unwrap_or(""), r["starts"].as_array().filter(|s| !s.is_empty()).map(|s| format!(" {}", s.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(" "))).unwrap_or_default()),
                 Err(e) => {

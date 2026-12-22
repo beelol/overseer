@@ -90,8 +90,12 @@ pub const TASK_MODE_KEY: &str = "overseer.task_mode";
 
 /// The mode new tasks start in when none is named: the owner's choice, else Auto.
 pub fn task_default(conn: &rusqlite::Connection) -> &'static str {
+    saved_task_mode(conn).unwrap_or("auto")
+}
+
+pub(super) fn saved_task_mode(conn: &rusqlite::Connection) -> Option<&'static str> {
     let saved: Option<String> = conn.query_row("SELECT value FROM meta WHERE key=?1", [TASK_MODE_KEY], |r| r.get(0)).ok();
-    saved.as_deref().and_then(normalize).unwrap_or("auto")
+    saved.as_deref().and_then(normalize)
 }
 
 /// The Overseer mode a harness's own mode name stands for: Ask first (`manual`, Claude Code's

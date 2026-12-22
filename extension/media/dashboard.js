@@ -3,7 +3,10 @@
   const vscode = acquireVsCodeApi();
   window.overseerApi = vscode; // UI tests post messages as the dashboard does
   const ui = window.OverseerUI, el = ui.el;
-  const post = m => vscode.postMessage(m);
+  const post = m => {
+    if (m.type === 'overseerAccount' || m.type === 'overseerModel') composer.choosingOverseer(m);
+    vscode.postMessage(m);
+  };
   ui.ownerInput?.(post);
   ui.agentDrops?.(post);
   const saved = vscode.getState() || {};
@@ -86,9 +89,9 @@
   }
 
   // ---------- New-agent composer (AC-59) and home's conversation with Overseer (AC-182) ----------
-  const agents = () => state.runs.filter(r => !r.parent_run_id).sort((a, b) => (ACTIVE_STATUS.has(b.status) - ACTIVE_STATUS.has(a.status)) || (b.created_ms - a.created_ms)).map(r => ({ id: r.id, title: r.title, status: r.status, harness: r.harness }));
+  const agents = () => state.runs.filter(r => !r.parent_run_id).sort((a, b) => (ACTIVE_STATUS.has(b.status) - ACTIVE_STATUS.has(a.status)) || (b.created_ms - a.created_ms)).map(r => ({ id: r.id, title: r.title, status: r.status, harness: r.harness, created: r.created_ms }));
   const ACTIVE_STATUS = new Set(['queued', 'starting', 'running', 'waiting_for_user', 'waiting_for_connection', 'waiting_for_memory']);
-  const composer = window.OverseerComposer.create(composerHost, { post, agents, draft: saved.composerDraft, targetState: saved.composerTarget, onTarget: target => vscode.setState({ ...(vscode.getState() || {}), composerTarget: target }), onDraft: draft => vscode.setState({ ...(vscode.getState() || {}), composerDraft: draft }) });
+  const composer = window.OverseerComposer.create(composerHost, { post, agents, draft: saved.composerDraft, draftAccount: saved.composerDraftAccount, agentMentions: saved.agentMentions, recovery: saved.composerRecovery, targetState: saved.composerTarget, onTarget: target => vscode.setState({ ...(vscode.getState() || {}), composerTarget: target }), onDraft: (draft, agentMentions, composerDraftAccount, composerRecovery) => vscode.setState({ ...(vscode.getState() || {}), composerDraft: draft, composerDraftAccount, agentMentions, composerRecovery }) });
   const layers = (() => { try { return JSON.parse(document.body.dataset.layers || 'null'); } catch { return null; } })();
   const home = window.OverseerHome.create(composerHost, { post: m => { if (m.type === 'aside' && !m.on) setAside(false); post(m); }, getState: () => state, layers });
 
@@ -166,6 +169,7 @@
       case 'taskMode': composer.setTaskMode(m.mode); break;
       case 'followOverseerAgents': composer.setFollowOverseerAgents(m.on); break;
       case 'overseer': home.session(m.session); break;
+      case 'swarmReview': home.swarmReview(m); break;
       case 'notices': home.notices(m.notices); break;
       case 'noticeStatus': home.noticeStatus(m.noticeId, m.message); break;
       case 'overseerPartial': home.partial(m.partial); break;
@@ -179,6 +183,7 @@
       case 'askOverseer': setMode('composer'); composer.askOverseer(m.text || '', { focus: !(m.focusBy < Date.now()) }); post({ type: 'askOverseerSeen' }); break;
       case 'mentionFiles': if (m.scope === 'composer') composer.mentionFiles(m); else chat.mentionFiles(m); break;
       case 'slashCommands': if (m.scope === 'composer') composer.slashCommands(m); else chat.slashCommands(m); break;
+      case 'queueEditResult': ui.queueEditResult(m); break;
       case 'sendResult': chat.sendResult(m); break;
       case 'chatModel': chat.chatModel(m); break;
       case 'runMode': chat.runMode(m); break;

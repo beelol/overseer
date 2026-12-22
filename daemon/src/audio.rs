@@ -77,6 +77,7 @@ enum Playback {
     /// and the live loop while the Overseer pack is the voice.
     Tone,
     Pack,
+    SwarmInitiation(String),
     SwarmCompletion(String),
     /// A preview of one added voice pack's line, whether or not it is on (AC-327).
     VoicePack(String),
@@ -94,7 +95,7 @@ impl Cue {
     fn cue_ms(&self) -> u64 {
         match &self.playback {
             Playback::Tone => 600,
-            Playback::Pack | Playback::SwarmCompletion(_) | Playback::VoicePack(_) => 3000,
+            Playback::Pack | Playback::SwarmInitiation(_) | Playback::SwarmCompletion(_) | Playback::VoicePack(_) => 3000,
         }
     }
 }
@@ -785,10 +786,9 @@ fn twelve_line_event(
             for _ in 0..600 {
                 match start_verdict(&daemon, &run_id) {
                     TerminalFailureVerdict::Play => {
-                        if swarm_live(&daemon, &swarm)
-                            && crate::audio_pack::active_folder_pack(&daemon).is_some()
-                        {
-                            let _ = enqueue("swarm_initiated", false, Playback::Pack);
+                        let live = swarm_live(&daemon.store.lock().unwrap().conn, &swarm);
+                        if live && crate::audio_pack::active_folder_pack(&daemon).is_some() {
+                            let _ = enqueue("swarm_initiated", false, Playback::SwarmInitiation(swarm));
                         }
                         break;
                     }
@@ -1289,8 +1289,8 @@ fn first_director(d: &Arc<Daemon>, run_id: &str) -> bool {
 }
 
 /// Whether a Swarm is still a live run (not stopping, stopped, completed or invalidated).
-fn swarm_live(d: &Arc<Daemon>, swarm: &str) -> bool {
-    d.store.lock().unwrap().conn.query_row(
+fn swarm_live(conn: &rusqlite::Connection, swarm: &str) -> bool {
+    conn.query_row(
         "SELECT status FROM swarm_runs WHERE id=?1",
         [swarm],
         |r| r.get::<_, String>(0),
@@ -1525,6 +1525,9 @@ fn bytes(key: &str) -> &'static [u8] {
 }
 
 fn playback_is_current(playback: &Playback, conn: &rusqlite::Connection) -> bool {
+    if let Playback::SwarmInitiation(id) = playback {
+        return swarm_live(conn, id);
+    }
     let Playback::SwarmCompletion(id) = playback else { return true };
     conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM swarm_completions c JOIN swarm_runs r ON r.id=c.run_id
@@ -1535,16 +1538,22 @@ fn playback_is_current(playback: &Playback, conn: &rusqlite::Connection) -> bool
 
 fn play(key: &str, playback: &Playback, d: &Arc<Daemon>) -> Result<()> {
     // Deterministic player-boundary fixture: reachable only with the existing capture sink,
-    // bounded, and scoped to a completion cue. It never substitutes a semantic event.
-    if key == "swarm_complete" && test_sink() {
-        if let Some(gate) = crate::test_hooks::var_os("OVERSEER_TEST_AUDIO_COMPLETION_GATE") {
+    // bounded, and scoped to Swarm cues. It never substitutes a semantic event.
+    if test_sink() {
+        let gate = match key {
+            "swarm_complete" => crate::test_hooks::var_os("OVERSEER_TEST_AUDIO_COMPLETION_GATE"),
+            "swarm_initiated" => crate::test_hooks::var_os("OVERSEER_TEST_AUDIO_INITIATION_GATE"),
+            _ => None,
+        };
+        if let Some(gate) = gate {
             let gate = PathBuf::from(gate);
             std::fs::write(gate.with_extension("waiting"), b"waiting")?;
-            let deadline = Instant::now() + Duration::from_secs(5);
+            let deadline = Instant::now() + Duration::from_secs(15);
             while !gate.exists() {
-                if Instant::now() >= deadline { return Err(anyhow!("completion playback fixture gate timed out")); }
+                if Instant::now() >= deadline { return Err(anyhow!("Swarm playback fixture gate timed out")); }
                 std::thread::sleep(Duration::from_millis(10));
             }
+            std::fs::write(gate.with_extension("released"), b"released")?;
         }
     }
     // Runs after the Voice arbiter has released the queued cue, including in the test sink.
@@ -1552,7 +1561,7 @@ fn play(key: &str, playback: &Playback, d: &Arc<Daemon>) -> Result<()> {
     // The source label the test sink records, so a fixture can tell an Overseer tone cue from a
     // twelve-line From-folder cue without a speaker.
     // A chosen voice pack that is unavailable plays nothing, and nothing plays in its place.
-    if matches!(playback, Playback::Pack | Playback::SwarmCompletion(_))
+    if matches!(playback, Playback::Pack | Playback::SwarmInitiation(_) | Playback::SwarmCompletion(_))
         && crate::audio_pack::mod_source_selected(d)
         && crate::audio_pack::active_pack(d).is_none()
     {
@@ -1570,7 +1579,7 @@ fn play(key: &str, playback: &Playback, d: &Arc<Daemon>) -> Result<()> {
     // from the pack's own clip.
     let pack = match playback {
         Playback::Tone => None,
-        Playback::Pack | Playback::SwarmCompletion(_) => crate::audio_pack::active_pack(d).map(|(id, p)| (id.unwrap_or_else(|| "folder".into()), p)),
+        Playback::Pack | Playback::SwarmInitiation(_) | Playback::SwarmCompletion(_) => crate::audio_pack::active_pack(d).map(|(id, p)| (id.unwrap_or_else(|| "folder".into()), p)),
         Playback::VoicePack(id) => crate::voice_pack::pack(d, id).map(|p| (id.clone(), p)),
     };
     let tone = pack.as_ref().is_some_and(|(_, p)| !p.covers(key));
@@ -1586,7 +1595,7 @@ fn play(key: &str, playback: &Playback, d: &Arc<Daemon>) -> Result<()> {
             let (id, words) = spoken.as_ref().unwrap();
             format!("speech:{id}:{}", &format!("{:x}", sha2::Sha256::digest(words.as_bytes()))[..12])
         }
-        Playback::Pack | Playback::SwarmCompletion(_) => match crate::audio_pack::active_pack(d) {
+        Playback::Pack | Playback::SwarmInitiation(_) | Playback::SwarmCompletion(_) => match crate::audio_pack::active_pack(d) {
             Some((Some(id), pack)) if test_sink() => voice_label(&id, Some(pack)),
             _ => "folder".to_string(),
         },
@@ -1609,7 +1618,7 @@ fn play(key: &str, playback: &Playback, d: &Arc<Daemon>) -> Result<()> {
         return play_speech(words, &selection(d)?.voice);
     }
     match playback {
-        Playback::Pack | Playback::SwarmCompletion(_) => {
+        Playback::Pack | Playback::SwarmInitiation(_) | Playback::SwarmCompletion(_) => {
             // Resolve against the currently selected pack at playback time: a source switch or
             // folder loss while the cue waited makes it unavailable, so nothing stale plays.
             let pack = crate::audio_pack::active_folder_pack(d)
@@ -1705,6 +1714,21 @@ fn cached_cue(dir: &Path, key: &str) -> Result<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn queued_swarm_initiation_requires_a_live_swarm_at_playback() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE swarm_runs(id TEXT,status TEXT);
+            INSERT INTO swarm_runs VALUES('one','planning'),('other','running');").unwrap();
+        let queued = super::Playback::SwarmInitiation("one".to_string());
+        assert!(super::playback_is_current(&queued, &conn));
+        for status in ["stopping", "stopped", "completed"] {
+            conn.execute("UPDATE swarm_runs SET status=?1 WHERE id='one'", [status]).unwrap();
+            assert!(!super::playback_is_current(&queued, &conn), "{status}");
+        }
+        conn.execute("DELETE FROM swarm_runs WHERE id='one'", []).unwrap();
+        assert!(!super::playback_is_current(&queued, &conn));
+    }
+
     #[test]
     fn queued_swarm_completion_revalidates_durable_result_at_playback() {
         let conn = rusqlite::Connection::open_in_memory().unwrap();

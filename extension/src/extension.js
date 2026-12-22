@@ -27,7 +27,7 @@ const { Steering } = require('./run-actions');
 const { PhoneAccess } = require('./phone-access');
 const { OverseerWindow } = require('./overseer-window');
 const { OverseerChat } = require('./overseer-chat');
-const { SwarmControls, directorFromLauncherDefaults } = require('./swarm-controls');
+const { SwarmControls, directorFromLauncherDefaults, localSwarmChoices } = require('./swarm-controls');
 const { Continuity } = require('./continuity');
 const { ModsPanel } = require('./mods');
 const { GenUiEditor } = require('./genui-editor');
@@ -189,7 +189,9 @@ async function activate(context) {
   let selectionOperation = Promise.resolve();
   const launcher = new TaskLauncher(context, client, model, () => refreshAccounts());
   // G9: an agent's chat lists its account's models from the composer's catalogue.
-  model.modelCatalog = profileId => launcher.modelDiscovery.cache.get(profileId);
+  const localChat = require('./local-chat');
+  model.modelCatalog = profileId => profileId === localChat.PROFILE
+    ? localChat.catalog(launcher.continuity?.()) : launcher.modelDiscovery.cache.get(profileId);
   // G3: the descriptions of the commands an agent's harness offers in its worktree ("/" menu).
   const commandDiscovery = new CommandDiscovery(client);
   model.harnessCommands = query => commandDiscovery.read(query);
@@ -1261,11 +1263,7 @@ async function activate(context) {
     }))),
     vscode.commands.registerCommand('overseer.startSwarm', guard(whenOn('swarm', async () => {
       requireTrust();
-      const folders = vscode.workspace.workspaceFolders || [];
-      const roots = [...new Set((await Promise.all(folders.map(f => gitRoot(f.uri.fsPath)))).filter(Boolean))];
-      if (!roots.length) throw new Error('Open a Git repository to start a swarm.');
-      const repo = roots.length === 1 ? roots[0] : (await vscode.window.showQuickPick(
-        roots.map(r => ({ label: path.basename(r), description: r, root: r })), { title: 'Start swarm: repository' }))?.root;
+      const repo = await launcher.swarmRepo();
       if (!repo) return;
       const category = await vscode.window.showInputBox({ title: 'Start swarm: category', placeHolder: 'Backend security' });
       if (!category) return;
@@ -1277,11 +1275,21 @@ async function activate(context) {
       const backlog = backlogText.split(';').map(item => item.trim()).filter(Boolean);
       const scope = await vscode.window.showQuickPick([
         { label: 'Review only', description: 'Inspect and test without changing application source', value: 'none' },
-        { label: 'Build in isolated worktrees', description: 'Allow source changes for review', value: 'isolated' }
+        { label: 'Build in isolated worktrees', description: 'Allow source changes for review', value: 'isolated' },
+        { label: 'Build locally with Ollama', description: 'Isolated worktrees on one local model', value: 'isolated', local: true }
       ], { title: 'What may this swarm change?', placeHolder: 'Choose the scope for this run' });
       if (!scope) return;
       const defaults = launcher.defaults();
-      const director = directorFromLauncherDefaults(defaults);
+      let director = directorFromLauncherDefaults(defaults);
+      // Best fit saves no tag. A local Swarm needs one model for the director and worker.
+      const bestFit = director?.profile_id === localChat.PROFILE && !director.model;
+      if (scope.local || (scope.value === 'isolated' && bestFit)) {
+        const choices = localSwarmChoices(await client.request('local.models'));
+        if (!choices.length) throw new Error('Start Ollama and install a model with tool calling that fits in memory.');
+        const choice = await vscode.window.showQuickPick(choices, { title: 'Local model for director and worker' });
+        if (!choice) return;
+        director = choice.director;
+      }
       const result = await swarmControls.start({ category, objective, backlog, repositories: [repo], director,
         source_change_permission: scope.value }, {
         pickAccounts: async () => {
@@ -1455,6 +1463,10 @@ async function activate(context) {
       if (e.affectsConfiguration('overseer.chat.harness') || e.affectsConfiguration('overseer.chat.account') || e.affectsConfiguration('overseer.chat.model')) center.scheduleOverseerRouteChange();
     }),
     vscode.commands.registerCommand('overseer.autoUsage', guard(() => autoUsage.show())),
+    vscode.commands.registerCommand('overseer.setupLocal', guard(async () => {
+      requireTrust();
+      return require('./local-setup').setupLocal({ client, model, launcher, center, continuity, vscode });
+    })),
     vscode.commands.registerCommand('overseer.showCapabilities', guard(async () => capabilitiesPage.show(await client.request('harness.list')))),
     vscode.commands.registerCommand('overseer.stopAll', guard(stopAll)),
     vscode.commands.registerCommand('overseer.audioMode', guard(async () => {

@@ -123,7 +123,12 @@ fn write_msg(out: &mut impl Write, msg: &Value) -> Result<()> {
 /// One request to the daemon over its socket. Bounded: the daemon answers or the call fails.
 pub fn daemon_call(socket: &Path, method: &str, params: Value) -> Result<Value> {
     let mut conn = UnixStream::connect(socket).map_err(|e| anyhow!("cannot reach overseerd at {}: {e}", socket.display()))?;
-    conn.set_read_timeout(Some(Duration::from_secs(60)))?;
+    let timeout = if method == "overseer.tool" && params["name"] == "swarm_inbox" {
+        crate::swarm::local::INBOX_TIMEOUT
+    } else {
+        Duration::from_secs(60)
+    };
+    conn.set_read_timeout(Some(timeout))?;
     conn.write_all(format!("{}\n", json!({"id": 1, "method": method, "params": params})).as_bytes())?;
     let mut line = String::new();
     BufReader::new(conn).read_line(&mut line)?;

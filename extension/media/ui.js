@@ -52,6 +52,46 @@
     return b;
   };
 
+  // A deliberate edit stays separate from the active chat draft, even while the queue refreshes.
+  let queueEdit, editSequence = 0;
+  ui.editQueued = (original, submit) => {
+    if (queueEdit) return;
+    const editId = ++editSequence;
+    const dialog = ui.el('dialog', 'queue-editor');
+    const title = ui.el('strong', null, 'Edit queued message');
+    dialog.setAttribute('aria-label', title.textContent);
+    const field = ui.el('textarea');
+    field.rows = 5; field.value = original; field.setAttribute('aria-label', 'Queued message');
+    const status = ui.el('div', 'composer-note', 'The original can still send until you save.');
+    status.setAttribute('role', 'status');
+    const actions = ui.el('div', 'queue-edit-actions');
+    const cancel = ui.el('button', 'btn', 'Cancel');
+    const save = ui.el('button', 'btn primary', 'Save changes');
+    actions.append(cancel, save);
+    dialog.append(title, field, status, actions);
+    cancel.type = save.type = 'button';
+    cancel.onclick = () => dialog.close();
+    save.disabled = true;
+    field.oninput = () => { save.disabled = !field.value.trim() || field.value.trim() === original; };
+    save.onclick = () => {
+      save.disabled = true; field.readOnly = true;
+      status.textContent = 'Saving…';
+      submit({ editId, original, text: field.value.trim() });
+    };
+    queueEdit = { editId, dialog, status, field };
+    dialog.onclose = () => { queueEdit = undefined; dialog.remove(); };
+    document.body.append(dialog);
+    dialog.showModal(); field.focus();
+  };
+  ui.queueEditResult = ({ editId, ok, message }) => {
+    if (!queueEdit || queueEdit.editId !== editId) return;
+    if (ok) { queueEdit.dialog.close(); return; }
+    queueEdit.status.classList.add('error');
+    queueEdit.status.textContent = message;
+    queueEdit.field.readOnly = false;
+    queueEdit.field.focus();
+  };
+
   const STATUS_TEXT = { queued: 'Queued', starting: 'Starting', running: 'Running', waiting_for_user: 'Needs you', completed: 'Done', failed: 'Failed', interrupted: 'Stopped', disconnected: 'Disconnected', unknown: 'Unknown' };
   ui.statusText = s => STATUS_TEXT[s] || String(s || 'unknown').replace(/_/g, ' ');
   /** Status icon: a pulsing dot while active, then check / bell / error / stop. */

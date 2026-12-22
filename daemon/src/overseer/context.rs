@@ -138,7 +138,7 @@ pub fn resolve(words: &[String], start_repo: &str, known: &[String]) -> Vec<Name
 impl Daemon {
     /// What Overseer knows that the start's prompt (`prompt`) does not already say, or empty when
     /// there is nothing.
-    pub(crate) fn start_context(&self, repo: &str, prompt: &str) -> String {
+    pub(crate) fn start_context(&self, repo: &str, prompt: &str, local: bool) -> String {
         let start_repo = canon(Path::new(repo));
         let sid = self
             .overseer_session()
@@ -247,19 +247,45 @@ impl Daemon {
                 "another repository".to_string()
             }
         };
+        // The original checkout is outside a worker's worktree. A small model
+        // can mistake the briefing's absolute filenames for instructions to use it.
+        let location = |r: &str| {
+            if local && r == start_repo {
+                ".".to_string()
+            } else {
+                r.to_string()
+            }
+        };
         let mut lines: Vec<String> = Vec::new();
+        if local {
+            lines.push(
+                "Work in your current worktree. Use the read tool with the exact relative filePath. \
+                 Never add a leading slash. Stay in this folder for edits and commands. \
+                 Finish with a short answer reporting verified results."
+                    .to_string(),
+            );
+        }
         if !files.is_empty() {
             lines.push(format!(
                 "Files named: {}.",
                 files
                     .iter()
-                    .map(|f| format!(
-                        "{}/{} ({}, {})",
-                        f.repo,
-                        f.path,
-                        base(&f.repo),
-                        this(&f.repo)
-                    ))
+                    .map(|f| {
+                        if local && f.repo == start_repo {
+                            // A small model can turn "./file" into a request for "/file".
+                            return format!(
+                                "filePath={} (this repository)",
+                                serde_json::json!(f.path)
+                            );
+                        }
+                        format!(
+                            "{}/{} ({}, {})",
+                            f.repo,
+                            f.path,
+                            base(&f.repo),
+                            this(&f.repo)
+                        )
+                    })
                     .collect::<Vec<_>>()
                     .join("; ")
             ));
@@ -269,7 +295,7 @@ impl Daemon {
                 "Repositories named: {}.",
                 repos
                     .iter()
-                    .map(|r| format!("{} at {} ({})", base(r), r, this(r)))
+                    .map(|r| format!("{} at {} ({})", base(r), location(r), this(r)))
                     .collect::<Vec<_>>()
                     .join("; ")
             ));
@@ -297,7 +323,7 @@ impl Daemon {
             work.push(format!(
                 "“{}” in {}: {}",
                 d.title,
-                d.repository,
+                location(&d.repository),
                 paths.join(", ")
             ));
         }

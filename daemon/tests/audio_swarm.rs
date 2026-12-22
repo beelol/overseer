@@ -514,35 +514,66 @@ fn a_replacement_director_does_not_initiate_the_swarm_again() {
     d.call("run.interrupt", json!({"run_id": second}));
 }
 
-/// AC-284 freshness: a Swarm stopped after its director's first turn was recorded but before its
-/// program is running (Claude Code's `--version` answers late, as Node does on a loaded Mac) is no
-/// longer live when the cue would be released: no Swarm line and no constituent start. The same
-/// Swarm left running plays its one line, so the stop is what silences it.
+/// AC-284 freshness: stopping a Swarm during the first director launch or after
+/// its cue is queued must silence the line. The same live Swarm plays it once.
 #[test]
 fn a_swarm_stopped_between_director_spawn_and_cue_release_initiates_nothing() {
-    for stop in [true, false] {
+    for (stop, wait_for_queue) in [(true, false), (true, true), (false, true)] {
+        let gate_dir = tmp();
+        let gate = gate_dir.path().join("start-cue");
         let w = native_world(&[("CLAUDE_FIXTURE_MODE", "echo"), ("CLAUDE_FIXTURE_VERSION_DELAY_MS", "3000"),
+            ("OVERSEER_TEST_AUDIO_INITIATION_GATE", gate.to_str().unwrap()),
             ("OVERSEER_HARNESS_ENV_PASSTHROUGH",
                 "CLAUDE_FIXTURE_MODE,CLAUDE_FIXTURE_VERSION,CLAUDE_FIXTURE_SWARM_SCRIPT,CLAUDE_FIXTURE_SWARM_WORKERS,CLAUDE_FIXTURE_VERSION_DELAY_MS")]);
         w.d.call("swarm.policy.set", json!({"scope": "application", "allowed_targets": ["system-claude"]}));
         fixture_account_booking(&w.d, "system-claude", "claude-account", 0.0, 1);
-        let (run, director) = start_swarm(&w, &format!("stopped-before-release-{stop}"), json!(["system-claude"]));
-        let deadline = Instant::now() + Duration::from_secs(20);
-        while !w.d.events(&director).iter().any(|e| e["kind"] == "turn_started") {
-            assert!(Instant::now() < deadline, "the director's first turn was never recorded");
-            std::thread::sleep(Duration::from_millis(10));
+        // The version probe is synchronous inside swarm.start. Observe the
+        // recorded turn concurrently, while the program has not yet started.
+        let run = std::thread::scope(|scope| {
+            let start = scope.spawn(|| start_swarm(&w, "delayed-start", json!(["system-claude"])));
+            let deadline = Instant::now() + Duration::from_secs(20);
+            let (run, director) = loop {
+                let page = w.d.call("swarm.list", json!({}));
+                let swarm = &page["runs"][0];
+                if let Some(director) = swarm["director"]["overseer_run_id"].as_str() {
+                    if w.d.events(director).iter().any(|e| e["kind"] == "turn_started") {
+                        break (swarm["id"].as_str().unwrap().to_string(), director.to_string());
+                    }
+                }
+                assert!(Instant::now() < deadline, "the director's first turn was never recorded");
+                std::thread::sleep(Duration::from_millis(10));
+            };
+            let director_now = w.d.run(&director);
+            assert_ne!(director_now["status"], "running", "the program is not running yet: {director_now}");
+            if stop && !wait_for_queue {
+                w.d.call("swarm.stop", json!({"run_id": run}));
+            }
+            assert_eq!(start.join().unwrap(), (run.clone(), director));
+            run
+        });
+        if wait_for_queue {
+            let deadline = Instant::now() + Duration::from_secs(15);
+            while !gate.with_extension("waiting").exists() {
+                assert!(Instant::now() < deadline, "no initiation cue reached the player");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert_eq!(count(&lines(&w.audio), "swarm_initiated"), 0);
+            if stop {
+                w.d.call("swarm.stop", json!({"run_id": run}));
+            }
         }
-        let director_now = w.d.run(&director);
-        assert_ne!(director_now["status"], "running", "the program is not running yet: {director_now}");
-        if stop {
-            w.d.call("swarm.stop", json!({"run_id": run}));
-        }
+        fs::write(&gate, b"release").unwrap();
         std::thread::sleep(Duration::from_millis(5000));
+        if wait_for_queue {
+            assert!(gate.with_extension("released").exists(), "the player never resumed");
+        }
         let heard = lines(&w.audio);
-        assert_eq!(count(&heard, "swarm_initiated"), usize::from(!stop), "stop={stop}: {heard:?}");
+        assert_eq!(count(&heard, "swarm_initiated"), usize::from(!stop), "stop={stop}, queued={wait_for_queue}: {heard:?}");
         assert_eq!(count(&heard, "agent_started"), 0, "stop={stop}: {heard:?}");
         assert_no_agent_needs(&heard);
-        record(if stop { "initiation.stopped_before_release" } else { "initiation.slow_director_left_running" }, &heard);
+        record(if !stop { "initiation.slow_director_left_running" }
+            else if wait_for_queue { "initiation.stopped_while_queued" }
+            else { "initiation.stopped_before_release" }, &heard);
         if !stop {
             w.d.call("swarm.stop", json!({"run_id": run}));
         }

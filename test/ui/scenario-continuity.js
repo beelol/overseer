@@ -337,8 +337,19 @@ const G = 2 ** 30;
     const resume = starts[starts.length - 1];
     check('the switch back continues in Codex with the same task and files, in its own session', backDone === 'completed' && resumed.harness === 'codex-app' && resumed.workspace_id === first.workspace_id && resumed.native_id === first.native_id && resume.method === 'thread/resume' && resume.session === first.native_id, { backDone, session: first.native_id, method: resume?.method, resumed: resume?.session?.slice(0, 3) });
     await s.screenshot('switched-back-dark');
-    // Back online, a new agent is the online one again (the last local start does not become the default).
+    // New Agent returns to the existing composer. Its unsent text must stay local.
     dash = await newAgent();
+    const held = await dash.eval(`({
+      text: document.getElementById('task').value,
+      agent: document.querySelector('[data-chip="target"]').getAttribute('aria-label')
+    })`);
+    check('reconnecting keeps the second draft on the local agent', held.text === 'Keep direct local draft' && /OpenCode/.test(held.agent));
+    await dash.eval(`(() => {
+      const field = document.getElementById('task');
+      field.value = '';
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    // Only the empty composer may return to the previous online default.
     const defaultAgent = await until(() => dash.eval(`(() => {
       const target = document.querySelector('[data-chip="target"]');
       return target?.checkVisibility() ? target.getAttribute('aria-label') : null;

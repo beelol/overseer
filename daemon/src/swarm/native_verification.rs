@@ -19,6 +19,8 @@ use std::{
 };
 use supervisor::{Journal, Spec};
 
+pub(super) const DEFAULT_TIMEOUT_MS: u64 = 120_000;
+
 pub(super) const LIMITATIONS: &str = "macOS checks in a private snapshot of at most 2 GiB and 20,000 committed files with UTF-8 paths (4 KiB paths/symlinks), bounded streaming reads and a destination storage reserve; no owner credentials or caches, .git metadata, submodules or detached services. Optional npm preparation supports package-lock v2/v3 with integrity-pinned public registry.npmjs.org HTTPS tarballs or committed local tarballs. Optional Cargo preparation supports Cargo.lock v4 crates.io SHA-256-pinned archives or committed local crate archives. Across both managers archives are capped at 128 MiB each, 512 total and 1 GiB compressed; Cargo vendor output is capped at 2 GiB expanded and 100,000 filesystem entries, with at most 100,000 physical tar headers and a bounded decompressed stream. Private registries and git dependencies are unsupported. Project check processes remain offline.";
 
 pub(super) fn required(conn: &Connection, run: &str) -> Result<bool> {
@@ -66,7 +68,7 @@ fn inputs(p: &Value) -> Result<(String, Vec<String>, String, u64, Option<depende
     }
     source::relative(&cwd, true)?;
     let timeout = if p["timeout_ms"].is_null() {
-        120_000
+        DEFAULT_TIMEOUT_MS
     } else {
         p["timeout_ms"]
             .as_u64()
@@ -113,6 +115,27 @@ fn same_request(
         && saved_cwd == cwd
         && saved_timeout_ms == timeout_ms
         && saved_dependencies == dependency_request
+}
+
+/// For a small local director, returning immediately with "running" can
+/// exhaust a turn polling for the result. Wait on the existing request only.
+/// No launch or integration lock is held between checks. Stop stays usable.
+pub(super) fn verify(d: &Arc<Daemon>, p: &Value) -> Result<Value> {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(24);
+    let mut result = launch(d, p)?;
+    let run = super::required(p, "run_id")?;
+    if result["status"] != "running" || !super::local::is_local_start(&d.store.lock().unwrap(), run)? {
+        return Ok(result);
+    }
+    let request = super::required(p, "request_id")?;
+    let duplicate = result["duplicate"] == true;
+    while result["status"] == "running" && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let store = d.store.lock().unwrap();
+        super::owner::require(&store, run, p)?;
+        result = receipt(&store.conn, run, request, duplicate)?;
+    }
+    Ok(result)
 }
 
 pub(super) fn launch(d: &Arc<Daemon>, p: &Value) -> Result<Value> {
@@ -197,6 +220,12 @@ pub(super) fn launch(d: &Arc<Daemon>, p: &Value) -> Result<Value> {
     }
     let entries = source::manifest(&common, &commit)?;
     let mut dependency_plan = dependencies::pin(&common, &entries, dependency_request.as_ref())?;
+    // Dependency preparation runs before the check's network sandbox.
+    if let Some(plan) = &dependency_plan {
+        if super::local::is_local_start(&store, run)? {
+            dependencies::require_committed_archives(plan)?;
+        }
+    }
     let operation = fs::canonicalize(paths::data_dir())?
         .join("swarm-native-checks")
         .join(uuid::Uuid::new_v4().simple().to_string());

@@ -248,9 +248,8 @@ unified memory, so RAM is the GPU memory; discrete GPUs on Linux come with AC-41
 | Loaded models and real memory | `GET /api/ps` | `size` and `size_vram` of each loaded model at its `context_length`; the measured number Overseer trusts most |
 | Disk free for downloads | `statvfs` on Ollama's models directory | a pull is refused when the model plus 10% would not fit |
 
-Calibration point (this machine): 128 GiB total, Ollama 0.34.2 running, and
-`qwen3-coder:30b-64k` loaded at 23.7 GiB for a 65,536-token context against 17.3 GiB on disk. The
-owner's "28 GB" in the request is this 128 GiB machine; nothing in the design depends on it.
+Estimate the cost for the requested model and context window. Check the current
+memory budget at launch and explain any refusal using the latest runtime data.
 
 ## Memory budget and model fit
 
@@ -269,16 +268,9 @@ budget          = min(ceiling_share, ceiling_now, ceiling_level)
 - **Why two terms.** The share protects the machine from the model; the free-memory term protects the
   model from everything else running right now. Either alone is wrong: 40% of 128 GiB is 51 GiB, but
   with Xcode and Docker holding 90 GiB the honest answer is a much smaller model.
-- **Why a third term (added, from a live run).** "Available" counts pages the system
-  could give back, and on a busy machine that overstates what a model can take. With another
-  session's 24 GiB model loaded, an emulator and two builds running, this machine read 30.5 GiB
-  available and the two terms allowed 17.7 GiB; a 14.2 GiB load then took the system to its
-  warning level (its own free level fell from 47% to 26%), and the check stopped and unloaded.
-  macOS gives its own account of free memory (`kern.memorystatus_level`), and it reported pressure
-  from about 40% down. The budget now also keeps that level at 45% or more: the same load is
-  refused with the numbers (2.6 GiB would have been left). On an idle 128 GiB machine (75% free by
-  the system's count) this term is 38.4 GiB and it decides, under the 40% share. Where the system
-  gives no level (Linux today), the two terms decide alone.
+- Check memory pressure before admitting another request. Include memory
+  already reserved for active work and avoid counting shared allocations
+  twice. Wait for pressure to ease if the request would exceed the budget.
 - **Reassessment.** The budget is computed for every new run and every new turn (OpenCode starts one
   process per turn, and the model choice is per turn), never in the middle of a turn. A working turn
   is never stopped for a tighter budget (only critical memory pressure pauses local runs, see
@@ -292,15 +284,14 @@ A model is measured or estimated at a given context length:
 ```
 estimate(model, ctx) = weights_on_disk + kv_cache(ctx) + overhead
 kv_cache(ctx)        = Σ over layers ( head_count_kv[layer] × (key_length + value_length) ) × ctx × 2 bytes   (f16 cache)
-overhead             = 1 GiB   (compute buffers; observed 0.4 GiB, kept conservative)
+overhead             = compute buffers for the selected runtime
 fits                 = size(model, ctx) ≤ budget
 ```
 
 - `head_count_kv` is a per-layer array for hybrid-attention models (Qwen 3.5 has KV heads on 10 of
   40 layers); the sum handles both shapes.
-- A **measured** size from `/api/ps` at the same tag and context replaces the estimate as soon as it
-  exists, and is recorded (`local_models_measured`) so later picks use real numbers. The estimate for
-  `qwen3-coder:30b` at 64k is 24.3 GiB against 23.7 GiB measured.
+- Use the exact model tag and context window when estimating the cost.
+  Recalculate when either changes.
 - **Context is the lever.** A model is tried at the target context (`continuity.contextTarget`,
   default 65,536, or the model's own maximum when that is smaller), then at half of it, down to the
   floor (`continuity.contextFloor`, default 16,384): 64k, 32k, 16k.
@@ -311,29 +302,11 @@ fits                 = size(model, ctx) ≤ budget
   a tier what is installed before what needs a download, then the longest context that fits, then
   the larger model.
 
-### Worked examples (40% ceiling, memory otherwise free)
+### Worked examples
 
-Machine profiles, not one machine. Estimates from the formula; disk sizes from Ollama (approximate
-for models not measured here). The order follows the ranking above: a model that fits at 32k comes
-before a larger one that only fits at 16k, because OpenCode's own instructions and tool list
-already take about 10,600 tokens (measured in the spike), which leaves little of a 16k context.
-The rows assume every model has passed its check. **They have not:** the verification passed `qwen3-coder:30b` and failed every `qwen2.5-coder` size (see
-[Model catalogue](#model-catalogue)), so on its own Overseer picks `qwen3-coder:30b` or nothing.
-A machine whose budget is under about 20 GiB (the 16 and 32 GiB rows) has no eligible model
-today: a run there waits and says why, unless the owner turns on `allowUnverifiedModels`. (Corrected while building the pick: the first version
-of this table listed the 16k fits first and gave 128k for the last row, against the rule and the
-64k target.)
+A model may fit the requested context while the editor is idle. Start another workload and recalculate the budget. If the model now exceeds it, retry at the next permitted context size and apply the ranking above. Explain the choice before starting a turn.
 
-| Total memory | Budget | Picks, in order | Not chosen |
-| --- | --- | --- | --- |
-| 16 GiB | 6.4 GiB | `qwen2.5-coder:3b` at 32k (≈3.9 GiB); `qwen2.5-coder:1.5b` at 32k; then `qwen2.5-coder:7b` at 16k (≈6.3 GiB) | `7b` at 32k (≈7.2 GiB) |
-| 32 GiB | 12.8 GiB | `qwen2.5-coder:7b` at 32k (≈7.2 GiB); `qwen2.5-coder:3b` at 32k; then `qwen2.5-coder:14b` at 16k (≈12.4 GiB) | `14b` at 32k (≈15.4 GiB) |
-| 64 GiB | 25.6 GiB | `qwen3-coder:30b` at 64k (≈24.3 GiB, measured 23.7) | `qwen2.5-coder:32b` at 32k (≈27.6 GiB) |
-| 128 GiB | 51.2 GiB | `qwen3-coder:30b` at 64k (≈24.3 GiB; at 128k, ≈30.3 GiB, when `contextTarget` is raised to 131072); `qwen2.5-coder:32b` at 32k | anything over 51 GiB, for example `qwen3.5:122b` (75.8 GiB on disk) |
-
-With 40 GiB of other work running on a 128 GiB machine, `ceiling_now` is about 75 GiB, so the share
-still decides; with 100 GiB in use it is about 15 GiB and the pick drops to a 14B-class model at 16k,
-exactly as on a 32 GiB machine.
+A smaller model may fit at the target context when the preferred model fits only below the context floor. Choose the smaller eligible model. If none fits, keep the task pending and explain why.
 
 ### Context length in Ollama
 
@@ -377,25 +350,20 @@ for automatic picks only when Ollama reports the `tools` capability *and* the ca
 verified with the local harness; `continuity.allowUnverifiedModels` widens that to any installed
 model with `tools`. Ranking within a tier is by parameter count.
 
-| Tier | Model (Ollama tag) | Disk | Result (OpenCode 1.15.13 through `opencode serve`, Ollama 0.34.2) |
-| --- | --- | --- | --- |
-| 1 | `qwen3-coder:30b` (MoE, 3B active) | 17.3 GiB | **passed**, 3 of 3, at a 64k context (23.7 GiB loaded), 22 to 28 s a turn |
-| 1 | `qwen2.5-coder:32b` | 18.5 GiB | **failed**, 0 of 3, at 32k (26.5 GiB loaded): wrote its tool calls as text |
-| 2 | `qwen2.5-coder:14b` | 8.4 GiB | **failed**, 0 of 3, at 32k: tool calls as text, or "done" with nothing written |
-| 3 | `qwen2.5-coder:7b` | 4.4 GiB | **failed**, 0 of 3, at 32k: said "done" without calling a tool |
-| 4 | `qwen2.5-coder:3b` | 1.8 GiB | **failed**, 0 of 3, at 32k: tool calls as text |
-| 4 | `qwen2.5-coder:1.5b` | 0.9 GiB | **failed**, 0 of 3, at 32k: tool calls as text |
+| Tier | Model (Ollama tag) |
+| --- | --- |
+| 1 | `qwen3-coder:30b` (MoE, 3B active) |
+| 1 | `qwen2.5-coder:32b` |
+| 2 | `qwen2.5-coder:14b` |
+| 3 | `qwen2.5-coder:7b` |
+| 4 | `qwen2.5-coder:3b` |
+| 4 | `qwen2.5-coder:1.5b` |
 
-The whole `qwen2.5-coder` family fails the same way through OpenCode: the model writes the call
-(`{"name": "write", "arguments": …}`) into its reply instead of calling the tool, so nothing runs,
-and the smaller sizes sometimes reply "done" with nothing written. Overseer's one nudge does not
-change it. They are excluded from automatic picks and shown as unverified; a user may still name
-one. What this means for small machines is said under
-[Worked examples](#worked-examples-40-ceiling-memory-otherwise-free), and a family that does call
-tools at 8 to 16 GiB is the first thing to look for next (log (`docs/verification/evidence/ac-87/opencode-serve.txt`)).
+Treat support for tool calls as a separate requirement. A model that fits
+in memory still needs to pass the tool check for the requested task. If no
+candidate qualifies, show the reason and let the user choose another model.
 
-Later candidates, added only after the Qwen coders are verified: `qwen3.5:35b-a3b` (installed here;
-tools, thinking, vision), `gpt-oss:20b` (Codex's own `--oss` default) and `gpt-oss:120b`,
+Later candidates, added only after the Qwen coders are verified: `qwen3.5:35b-a3b` (tools, thinking, vision), `gpt-oss:20b` (Codex's own `--oss` default) and `gpt-oss:120b`,
 `devstral:24b`, `qwen3:8b`.
 
 The verification check is the same for every entry: a one-turn task through the real local harness
@@ -414,11 +382,12 @@ can reorder with `continuity.preferredModels`.
 
 ### The spike comes first (AC-139)
 
-Done with OpenCode 1.15.13, Ollama 0.34.2 and `qwen3-coder:30b-64k` (23.7 GiB
-loaded, inside a budget of 42.7 GiB at the time), in an isolated OpenCode profile and two
-disposable repositories. Drivers: [`test/spike/opencode-serve.js`](../../test/spike/opencode-serve.js)
-and [`test/spike/opencode-acp.js`](../../test/spike/opencode-acp.js). Evidence:
-`docs/verification/evidence/ac-139/`.
+Use a synthetic model inventory to verify admission. Include one candidate
+that fits the requested context and one that exceeds the budget. Select
+the eligible candidate, explain why the other was excluded and check that
+neither a missing model nor a failed launch redirects a local request.
+
+See [`test/spike/opencode-serve.js`](../../test/spike/opencode-serve.js) and [`test/spike/opencode-acp.js`](../../test/spike/opencode-acp.js).
 
 **Decision: local runs use `opencode serve`.** It answers every question below. `opencode acp` is
 not used: it cannot interrupt a running turn, and a turn that delegated to a child never finished.

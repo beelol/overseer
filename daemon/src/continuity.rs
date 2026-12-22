@@ -729,7 +729,12 @@ pub fn local_models(d: &Daemon) -> Result<Value> {
             fit = json!({"status": "no_tools", "detail": "Ollama does not report tool calling for it"});
         }
         let loaded = l.inventory.loaded.iter().filter(|x| x.tag == m.tag || l.inventory.models.iter().any(|t| t.tag == x.tag && t.base == m.tag)).map(|x| json!({"tag": x.tag, "bytes": x.size, "context": x.context})).collect::<Vec<_>>();
-        out.push(json!({"tag": m.tag, "installed": true, "disk_bytes": m.size, "parameters": m.parameter_size, "tools": tools, "verified": verified, "note": note, "fit": fit, "loaded": loaded,
+        // A running agent stores the resolved tag. Keep its menu on the
+        // installed model even after that context is released from memory.
+        let context_tags: Vec<_> = l.inventory.models.iter()
+            .filter(|t| t.base == m.tag && t.tag != m.tag && t.configured_context.is_some())
+            .map(|t| &t.tag).collect();
+        out.push(json!({"tag": m.tag, "context_tags": context_tags, "installed": true, "disk_bytes": m.size, "parameters": m.parameter_size, "tools": tools, "verified": verified, "note": note, "fit": fit, "loaded": loaded,
             "eligible": tools && (verified == "passed" || settings.allow_unverified_models)}));
     }
     // Not installed: what the catalogue knows, with the size of the download.

@@ -5,6 +5,8 @@
 (function () {
   const ui = window.OverseerUI, el = ui.el;
   const WS = window.OverseerWorkspaceChoice;
+  // A file such as @overseer.js must never redirect a direct task to another account.
+  const OVERSEER_ADDRESS = /^\s*@overseer(?:\s+|$)/i;
   /**
    * The repository picker's fuzzy match (AC-260): 0 when the letters of `q` are not all in `text`
    * in order, otherwise a score that ranks a prefix, then a contiguous run, then letters at word
@@ -26,14 +28,18 @@
   }
 
 
-  function create(host, { post, agents = () => [], draft = '', onDraft = () => {}, targetState, onTarget = () => {} }) {
+  function create(host, { post, agents = () => [], draft = '', draftAccount, agentMentions = [], recovery, onDraft = () => {}, targetState, onTarget = () => {} }) {
     // AC-236: home talks to Overseer first. `remembered` is the owner's choice (overseer.home.sendTo);
     // New Agent sends one task straight to a new agent without changing it.
     let data, form = {}, starting = false, requested = false, remembered = 'overseer', target = 'overseer', explicit = false;
     // A restored draft keeps its destination; legacy drafts use the first configured default.
     let targetInitialized = !!targetState && ['agent', 'overseer'].includes(targetState.target) && typeof targetState.explicit === 'boolean';
     if (targetInitialized) { target = targetState.target; explicit = targetState.explicit; }
-    let savedTarget;
+    let savedTarget, restoredAgent;
+    if (draft && (!targetInitialized || target === 'agent')) {
+      if (targetInitialized && typeof targetState.repo === 'string') form.repo = targetState.repo;
+      restoreAgent(targetInitialized && targetState.agent);
+    }
     // AC-259: what was just sent, while the field says so ({ phase: 'sending' | 'started', text }).
     let sent = null, sentTimer = 0;
     // A one-line note from the host ("the grid has nothing to show…") stays until the owner types or sends.
@@ -98,10 +104,11 @@
     // Overseer's chat (and New Task), Auto until the owner changes it. Every task Overseer or the
     // owner starts from here runs in it, and moves keep it.
     const PERMISSIONS = [['auto', 'Auto', 'Works without asking', 'sparkle'], ['acceptEdits', 'Accept edits', 'Edits without asking, asks before commands', 'edit'], ['manual', 'Ask first', 'Asks before edits and commands', 'shield']];
-    let taskMode = 'auto';
+    let taskMode = 'manual';
     const permChip = chip('permission', 'Permission mode'); permChip.id = 'composer-permission';
     function renderPermission() {
-      const p = PERMISSIONS.find(x => x[0] === taskMode) || PERMISSIONS[0];
+      permChip.hidden = false;
+      const p = PERMISSIONS.find(x => x[0] === taskMode);
       setChip(permChip, p[3], p[1], `Permission mode: ${p[1]}. ${p[2]}. The same on every harness, and kept when a task moves.`);
     }
     permChip.addEventListener('click', () => {
@@ -172,8 +179,22 @@
     const start = ui.iconButton('arrow-up', 'Start agent', { cls: 'primary send', shortcut: 'Enter' }); start.id = 'start';
     row.append(toolsBar, el('span', 'spacer'), followOverseerAgents, more, start);
     box.append(tray, task, generic, row);
+    // Keep the account where typing started, even if another window changes the default.
+    // A deliberate picker choice here applies immediately, including Enter before discovery.
+    let pendingChoice;
+    const chatRoute = () => pendingChoice || overseer?.overseerDestination;
+    function rememberDraftAccount() {
+      if (emptyDraft()) {
+        draftAccount = undefined;
+        if (restoredAgent !== undefined) { restoredAgent = undefined; persistTarget(); }
+      }
+      else if (toOverseer() && draftAccount === undefined) draftAccount = destination(true).account;
+    }
     function updateOverseerSend() {
-      start.disabled = !task.value.trim() && !tools.state?.images?.length;
+      rememberDraftAccount();
+      const changed = draftAccount !== undefined && draftAccount !== destination(true).account;
+      start.disabled = !!changed || (!task.value.trim() && !tools.state?.images?.length);
+      return !changed;
     }
     const overseerCatalog = () => (overseer?.overseerAccounts || overseer?.accounts || [])
       .find(a => a.id === overseer?.overseerAccount?.id)?.modelCatalog;
@@ -209,7 +230,12 @@
       runId: () => `${form.account}\n${form.repo}`, post: m => post({ ...m, scope: 'composer', profile_id: form.account, harness: form.harness, repo: form.repo }) });
     const note = el('div', 'composer-note'); note.setAttribute('role', 'status');
     const sending = new Map(), unsent = [];
-    let sendSequence = 0, draftRevision = 0;
+    if (Array.isArray(recovery)) for (const d of recovery) {
+      if (typeof d?.text !== 'string' || !d.text.trim() || !d.destination || (!d.toChat && !d.agent)) continue;
+      unsent.push({ ...textOnly(d), target: d.toChat ? 'overseer' : 'agent', explicit: true,
+        uncertain: true, images: [], mentions: new Set() });
+    }
+    let sendSequence = Date.now() * 1000, draftRevision = 0;
     const restore = el('button', 'link', 'Restore unsent draft');
     restore.id = 'restore-unsent'; restore.type = 'button'; restore.hidden = true;
     restore.addEventListener('click', () => {
@@ -259,6 +285,12 @@
       };
       chips.classList.remove('compact');
       if (wraps()) chips.classList.add('compact');
+      // The compact target is an icon. A local model has no login to name below it.
+      if (!toOverseer() && form.routing === 'manual' && form.harness === 'opencode-serve') {
+        runsOn.hidden = !chips.classList.contains('compact');
+        runsOn.textContent = 'Local · ' + modelChip.querySelector('.chip-label').textContent;
+        runsOn.title = targetChip.title;
+      }
     }
     let fitWidth = 0;
     if (window.ResizeObserver) new ResizeObserver(() => { const w = hero.getBoundingClientRect().width; if (w !== fitWidth) { fitWidth = w; fitChips(); } }).observe(hero);
@@ -305,13 +337,23 @@
     autoPopover.addEventListener('toggle', () => autoChip.setAttribute('aria-expanded', String(autoPopover.matches(':popover-open'))));
     autoPopover.addEventListener('beforetoggle', event => autoChip.setAttribute('aria-expanded', String(event.newState === 'open')));
     // Let native popover dismissal handle Escape and clicks outside.
+    const selectedRepo = () => data?.repos.find(r => r.path === form.repo);
     const account = () => data && data.accounts.find(a => a.id === form.account);
     const harness = () => data && data.harnesses.find(x => x.harness === form.harness);
 
-    function toOverseer() { return target === 'overseer' || /^@overseer\b/i.test(task.value.trim()); }
+    function toOverseer() { return target === 'overseer' || OVERSEER_ADDRESS.test(task.value); }
+    function persistTarget() {
+      if (!targetInitialized) return;
+      const next = { target, explicit };
+      if (target === 'agent') {
+        next.repo = form.repo;
+        next.agent = restoredAgent === undefined ? agentRoute() : restoredAgent;
+      }
+      const state = JSON.stringify(next);
+      if (state !== savedTarget) { savedTarget = state; onTarget(next); }
+    }
     function renderTarget() {
-      const state = `${target}:${explicit}`;
-      if (targetInitialized && state !== savedTarget) { savedTarget = state; onTarget({ target, explicit }); }
+      persistTarget();
       const ov = toOverseer();
       setChip(targetChip, ov ? ui.mark('sm') : 'rocket', ov ? 'Overseer' : 'Start directly', ov ? 'Enter sends this to Overseer, which starts, steers or answers' : 'Enter starts a new agent with this task; @overseer sends it to Overseer instead');
       targetChip.dataset.target = ov ? 'overseer' : 'agent';
@@ -331,54 +373,135 @@
     /** Where Enter sends: Overseer, or straight to a new agent. `remember` makes it the owner's default. */
     function setTarget(t, { remember = false } = {}) {
       ++draftRevision;
+      if (remember && t === 'overseer') restoredAgent = undefined;
       targetInitialized = true;
       target = t === 'agent' ? 'agent' : 'overseer';
-      if (target === 'overseer') task.value = task.value.replace(/^@overseer\s*/i, '');
+      if (target === 'overseer') { task.value = task.value.replace(OVERSEER_ADDRESS, ''); grow(); }
       if (remember && target !== remembered) { remembered = target; post({ type: 'composerSendTo', target }); }
       render();
     }
     function menuTarget() { if (data) menuAgent(); }
-    // `@` offers the agents by name in a list under the text that never takes the keyboard: typing
+    // `@` offers the agents by name in a list that never takes the keyboard: typing
     // narrows it, arrows move, Enter or Tab inserts, Escape closes; a named agent reaches Overseer
     // as its id.
     const mentions = el('div', 'agent-mentions'); mentions.hidden = true; mentions.setAttribute('role', 'listbox'); mentions.setAttribute('aria-label', 'Agents'); mentions.id = 'mentions';
     let mentionAt = -1, mentionIndex = 0;
+    // The textarea shows names only. Keep each picked ID bound to exactly its span.
+    let picked = agentMentions, previous = task.value, editAt;
+    task.addEventListener('beforeinput', () => { editAt = task.selectionStart; });
+    function trackMentions() {
+      const next = task.value;
+      if (picked.length && next !== previous) {
+        // Edits before a mention shift it. An edit inside a name unbinds it.
+        let start = 0, end = previous.length;
+        const delta = next.length - previous.length;
+        const limit = Math.min(end, next.length, editAt ?? end);
+        while (start < limit && previous[start] === next[start]) start++;
+        while (end > start && end + delta > start && previous[end - 1] === next[end + delta - 1]) end--;
+        picked = picked.flatMap(ref => {
+          if (ref.at + ref.title.length + 1 <= start) return [ref];
+          return ref.at >= end ? [{ ...ref, at: ref.at + delta }] : [];
+        });
+      }
+      previous = next;
+      editAt = undefined;
+    }
     function mentionPrefix() {
       const caret = task.selectionStart; const before = task.value.slice(0, caret);
-      const m = /(^|\s)@([^\s@]*)$/.exec(before);
-      return m ? { at: caret - m[2].length - 1, prefix: m[2] } : null;
+      const at = before.lastIndexOf('@');
+      if (at < 0 || at && !/\s/.test(before[at - 1]) || picked.some(ref => ref.at === at)) return;
+      return { at, prefix: before.slice(at + 1) };
+    }
+    function highlightMention(index) {
+      const old = mentions.children[mentionIndex], active = mentions.children[index];
+      old?.classList.remove('active'); old?.setAttribute('aria-selected', 'false');
+      active.classList.add('active'); active.setAttribute('aria-selected', 'true');
+      mentionIndex = index;
+      const bottom = active.offsetTop + active.offsetHeight;
+      if (active.offsetTop < mentions.scrollTop) mentions.scrollTop = active.offsetTop;
+      else if (bottom > mentions.scrollTop + mentions.clientHeight) mentions.scrollTop = bottom - mentions.clientHeight;
     }
     function renderMentions() {
       const m = mentionPrefix();
       if (!m) { mentions.hidden = true; mentionAt = -1; return; }
       const q = m.prefix.toLowerCase();
-      const items = [{ id: 'overseer', title: 'overseer', harness: '', status: 'Overseer' }, ...agents().slice(0, 12)].filter(a => a.title.toLowerCase().startsWith(q));
-      if (!items.length) { mentions.hidden = true; mentionAt = -1; return; }
-      mentionAt = m.at; mentionIndex = Math.min(mentionIndex, items.length - 1);
-      mentions.replaceChildren(...items.map((a, i) => { const b = el('button', 'agent-mention' + (i === mentionIndex ? ' active' : '')); b.type = 'button'; b.setAttribute('role', 'option'); b.setAttribute('aria-selected', String(i === mentionIndex)); b.dataset.title = a.title;
-        b.append(a.harness ? ui.harnessMark(a.harness) : ui.mark('sm'), el('span', 'agent-mention-title', a.title), el('span', 'agent-mention-hint', a.status || '')); b.addEventListener('mousedown', e => { e.preventDefault(); insertMention(a.title); }); return b; }));
+      const matches = agents().filter(a => a.title?.toLowerCase().startsWith(q));
+      if ('overseer'.startsWith(q)) matches.unshift({ id: 'overseer', title: 'overseer', status: 'Overseer' });
+      if (!matches.length) { mentions.hidden = true; mentionAt = -1; return; }
+      const counts = new Map();
+      for (const {title} of matches) counts.set(title, (counts.get(title) || 0) + 1);
+      mentionAt = m.at;
+      mentions.replaceChildren(...matches.map(agent => {
+        const button = el('button', 'agent-mention');
+        button.type = 'button';
+        button.tabIndex = -1;
+        button.setAttribute('role', 'option');
+        button.setAttribute('aria-selected', 'false');
+        button.dataset.title = agent.title;
+        const hint = [agent.status && agent.harness ? ui.statusText(agent.status) : agent.status];
+        if (agent.created && counts.get(agent.title) > 1) {
+          hint.push(new Date(agent.created).toLocaleString());
+        }
+        button.append(agent.harness ? ui.harnessMark(agent.harness) : ui.mark('sm'),
+          el('span', 'agent-mention-title', agent.title), el('span', 'agent-mention-hint', hint.join(' · ')));
+        button.addEventListener('mousedown', e => { e.preventDefault(); insertMention(agent); });
+        button.addEventListener('click', () => insertMention(agent));
+        return button;
+      }));
+      const bounds = box.getBoundingClientRect();
+      const above = bounds.top, below = window.innerHeight - bounds.bottom;
+      mentions.classList.toggle('above', above > below);
+      mentions.style.setProperty('--available', Math.max(40, Math.max(above, below) - 12) + 'px');
       mentions.hidden = false;
+      mentions.scrollTop = 0;
+      highlightMention(0);
     }
-    function insertMention(title) {
+    function insertMention({ id, title }) {
       if (mentionAt < 0) return;
-      const v = task.value; const caret = task.selectionStart;
-      const text = `@${title} `;
-      task.value = v.slice(0, mentionAt) + text + v.slice(caret); task.focus(); task.selectionStart = task.selectionEnd = mentionAt + text.length;
+      const at = mentionAt;
+      task.setRangeText(`@${title} `, at, task.selectionStart, 'end');
+      task.focus();
+      trackMentions();
+      if (id !== 'overseer') picked.push({ at, id, title });
       mentions.hidden = true; mentionAt = -1; mentionIndex = 0; grow(); render();
     }
-    /** The text as Overseer receives it: agent names as ids. */
+    /** Resolve selected mentions by identity. A typed name has to be a whole, unambiguous match. */
     function forOverseer(text) {
-      let out = text.replace(/^@overseer\s*/i, '');
-      for (const a of agents()) out = out.split('@' + a.title).join(`@${a.title} (${a.id})`);
-      return out;
+      const roster = agents().filter(a => a.title).sort((a, b) => b.title.length - a.title.length);
+      let out = '', from = 0;
+      for (const match of text.matchAll(/(?<!\S)@/g)) {
+        const at = match.index;
+        if (at < from) continue;
+        const whole = title => text.startsWith(title, at + 1) && !/[\p{L}\p{N}_-]/u.test(text[at + title.length + 1] || '');
+        const ref = picked.find(ref => ref.at === at && whole(ref.title));
+        const title = ref?.title || roster.find(agent => whole(agent.title))?.title;
+        if (!title) continue;
+        const candidates = roster.filter(a => ref ? a.id === ref.id : a.title === title);
+        if (candidates.length !== 1) {
+          info = candidates.length ? `Choose which @${title} you mean from the @ list.` : `@${title} is unavailable. Choose another agent.`;
+          infoError = true; showInfo();
+          return;
+        }
+        const end = at + title.length + 1;
+        out += text.slice(from, end);
+        from = end;
+        out += ` (${candidates[0].id})`;
+      }
+      return (out + text.slice(from)).trim().replace(OVERSEER_ADDRESS, '');
     }
     function render() {
+      // Restore a temporary offline route before drawing the chips. Never change
+      // the recipient during validation, while sending, or under a new draft.
+      if (form.beforeOffline && form.routing === 'manual' && !starting && emptyDraft()) {
+        window.OverseerContinuity?.restoreOnline({ data, form });
+      }
       renderTarget();
       renderAuto();
+      more.disabled = !data;
       // Before the host's choices arrive (accounts and model catalogues can take seconds), every
       // chip still says something: the target, "Loading…" for the repository, and no empty box.
       if (!data) { setChip(repoChip, 'repo', 'Loading…', 'Reading your repositories and accounts'); modeChip.hidden = true; return; }
-      const repo = data.repos.find(r => r.path === form.repo);
+      const repo = selectedRepo();
       setChip(repoChip, 'repo', repo ? repo.name : 'Choose repository', repo ? `${repo.path}${repo.branch ? `\nOn ${repo.branch}` : ''}` : 'Choose a Git repository');
       const hx = harness(), a = account();
       // The agent chip names the account it will run on (AC-235): the harness (which says the
@@ -423,8 +546,15 @@
       return `Not installed. Install ${ui.HARNESS[hx.harness] || hx.harness} to use it.`;
     }
     function problem() {
-      if (!data) return {};
+      if (!data) return { soft: true };
+      if (restoredAgent !== undefined && !sameChoice(restoredAgent, agentRoute())) {
+        return { text: 'Your draft is here. Choose an agent and model before sending it.' };
+      }
+      if (localDraft() && !harness()) return { text: 'OpenCode is unavailable. Your local draft is here.' };
       const continuity = form.routing !== 'auto' && window.OverseerContinuity && window.OverseerContinuity.problem({ data, form, save, task: task.value });
+      if (form.repo && !selectedRepo()) {
+        return { text: 'The selected repository is unavailable. Choose a repository to send this draft.' };
+      }
       if (continuity) return continuity;
       if (!data.trusted) return { text: 'Trust this workspace to start agents.', fix: 'Trust', command: 'workbench.trust.manage' };
       if (!form.repo) return { text: 'Choose a repository.', field: 'repo' };
@@ -465,10 +595,29 @@
     }
     function validate() {
       updateRestore();
-      const needsRepo = !!data && !toOverseer() && !form.repo;
+      const needsRepo = !!data && !toOverseer() && !selectedRepo();
       repoChip.classList.toggle('danger', needsRepo);
       if (needsRepo) repoChip.setAttribute('aria-invalid', 'true'); else repoChip.removeAttribute('aria-invalid');
-      if (toOverseer()) { if (info) showInfo(); else { note.replaceChildren(); note.className = 'composer-note'; } updateOverseerSend(); return true; }
+      if (toOverseer()) {
+        if (!updateOverseerSend()) {
+          note.className = 'composer-note warn';
+          note.replaceChildren(el('span', null, 'The account changed. Your draft is still here.'));
+          const account = chatRoute()?.account;
+          if (account && overseer?.overseerAccount?.id === account) {
+            const label = overseer.overseerAccount.label || 'this account';
+            const use = el('button', 'link fix', 'Use ' + label);
+            use.type = 'button'; use.dataset.action = 'confirm-chat-account';
+            use.onclick = () => {
+              if (account !== chatRoute()?.account) return;
+              draftAccount = account; info = ''; grow(); validate(); task.focus();
+            };
+            note.append(use);
+          }
+          return false;
+        }
+        if (info) showInfo(); else { note.replaceChildren(); note.className = 'composer-note'; }
+        return true;
+      }
       const p = problem();
       if (sent && (!p.text || p.soft || p.warn)) { showSentNote(); start.disabled = true; start.title = 'Describe the next task'; return false; }
       note.replaceChildren(); note.className = 'composer-note' + (p.text && !p.soft && !p.warn ? ' error' : p.warn ? ' warn' : '');
@@ -624,7 +773,19 @@
         if (hx.harness !== 'codex-app') items.push({ id: `composer-add-account-${hx.harness}`, label: 'Add account…', icon: 'person-add',
           run: () => post({ type: 'command', command: 'overseer.addProfile', args: { providerId: ({ claude: 'anthropic', codex: 'openai', opencode: 'local', antigravity: 'antigravity' })[hx.harness] } }), ...missing(hx) });
       }
-      if (window.OverseerContinuity) window.OverseerContinuity.agentMenu(items, { data, form, save });
+      if (window.OverseerContinuity) {
+        // Discovery may replace the form while this menu is open. Apply just the chosen route.
+        const choice = { ...form };
+        window.OverseerContinuity.agentMenu(items, { data, form: choice, save: () => {
+          const { routing, harness, account, model, chosenHere } = choice;
+          Object.assign(form, { routing, harness, account, model, chosenHere });
+          delete form.beforeOffline;
+          explicit = true;
+          const address = OVERSEER_ADDRESS.exec(task.value);
+          if (address) { task.setRangeText('', 0, address[0].length, 'preserve'); grow(); }
+          save();
+        } });
+      }
       const groups = new Map(); let group, hx;
       const groupFor = harness => GROUPS[harness];
       for (const it of items) {
@@ -639,7 +800,11 @@
         const original = it.run;
         const isAccount = hx && data.accounts.some(a => (a.harnesses || []).includes(hx.harness) && (a.name === it.label || a.label === it.label));
         const groupName = group;
-        groups.get(group).push({ ...it, ...(toOverseer() && it.checked !== undefined ? { checked: false } : {}), run: () => { setTarget('agent', { remember: true }); original?.(); render(); if (isAccount) menuAgent(groupName); } });
+        groups.get(group).push({ ...it, ...(toOverseer() && it.checked !== undefined ? { checked: false } : {}), run: () => {
+          if (it.checked !== undefined) restoredAgent = undefined;
+          setTarget('agent', { remember: true }); original?.(); render();
+          if (isAccount) menuAgent(groupName);
+        } });
       }
       for (const harness of data.harnesses) {
         if (harness.harness === 'generic' || harness.harness === 'opencode-serve' || (harness.harness === 'codex-app' && !data.showAppServer)) continue;
@@ -647,6 +812,7 @@
         const why = window.OverseerContinuity?.blocked(harness.harness, data);
         const blocked = missing(harness) || (why ? { disabled: true, why, hint: 'offline' } : {});
         const choose = model => {
+          restoredAgent = undefined;
           const accounts = data.accounts.filter(a => (a.harnesses || []).includes(harness.harness));
           if (form.harness !== harness.harness || !accounts.some(a => a.id === form.account)) form.account = (accounts.find(a => a.signedIn) || accounts[0] || {}).id;
           form.routing = 'manual'; form.harness = harness.harness; form.model = model; setTarget('agent', { remember: true }); save();
@@ -685,23 +851,23 @@
     task.addEventListener('keydown', e => {
       if (mentions.hidden || e.isComposing) return;
       const n = mentions.children.length;
-      if (e.key === 'ArrowDown') { mentionIndex = (mentionIndex + 1) % n; renderMentions(); e.preventDefault(); }
-      else if (e.key === 'ArrowUp') { mentionIndex = (mentionIndex + n - 1) % n; renderMentions(); e.preventDefault(); }
-      else if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') { const b = mentions.children[mentionIndex]; if (b) { insertMention(b.dataset.title); e.preventDefault(); e.stopImmediatePropagation(); } }
+      if (e.key === 'ArrowDown') { highlightMention((mentionIndex + 1) % n); e.preventDefault(); }
+      else if (e.key === 'ArrowUp') { highlightMention((mentionIndex + n - 1) % n); e.preventDefault(); }
+      else if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') { const b = mentions.children[mentionIndex]; if (b) { b.click(); e.preventDefault(); e.stopImmediatePropagation(); } }
       else if (e.key === 'Escape') { mentions.hidden = true; mentionAt = -1; e.preventDefault(); e.stopImmediatePropagation(); }
     }, true);
     task.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== task) mentions.hidden = true; }, 150));
     repoChip.addEventListener('click', () => openRepoPicker());
     more.addEventListener('click', () => data && menuMore());
     full.addEventListener('click', () => post({ type: 'command', command: 'overseer.newTask' }));
-    const grow = () => { task.style.height = 'auto'; task.style.height = Math.min(320, Math.max(66, task.scrollHeight)) + 'px'; onDraft(task.value); };
+    const grow = () => { task.style.height = 'auto'; task.style.height = Math.min(320, Math.max(66, task.scrollHeight)) + 'px'; trackMentions(); rememberDraftAccount(); persistDraft(); };
     task.addEventListener('input', () => {
       targetInitialized = true;
       accountError.remove();
       info = '';
       if (sent && sent.phase === 'started' && task.value) endSent();
       grow();
-      if ((targetChip.dataset.target === 'overseer') !== toOverseer()) render();
+      if ((form.beforeOffline && emptyDraft()) || (targetChip.dataset.target === 'overseer') !== toOverseer()) render();
       renderMentions();
       validate();
     });
@@ -719,13 +885,53 @@
     function sameChoice(a, b) {
       return a === b || (!!a && !!b && a.account === b.account && a.harness === b.harness && a.model === b.model);
     }
+    function agentRoute() {
+      if (form.routing === 'auto') return { harness: 'auto', account: '', model: '' };
+      return { harness: form.harness || '', account: form.account || '', model: form.model || '' };
+    }
+    // A refresh can change the default in another window. Hold the original
+    // recipient exactly as on restart until the owner makes a new choice here.
+    function guardAgentRefresh(before) {
+      if (restoredAgent === undefined && before.account && !toOverseer() && !emptyDraft()
+          && !sameChoice(before, agentRoute())) restoredAgent = before;
+    }
+    // A new agent's account and model become defaults only after launch. Until then the
+    // draft owns its route. Old drafts without a verifiable route require a new choice.
+    function restoreAgent(route) {
+      restoredAgent = null;
+      if (!route || !['harness', 'account', 'model'].every(k => typeof route[k] === 'string')) return;
+      const { harness, account, model } = route;
+      const local = window.OverseerContinuity;
+      if (harness === local?.LOCAL && account === local?.LOCAL_ACCOUNT) {
+        Object.assign(form, { routing: 'manual', harness, account, model, chosenHere: true });
+        delete form.beforeOffline;
+        restoredAgent = undefined;
+      } else restoredAgent = { harness, account, model };
+    }
+    function localDraft() {
+      const local = window.OverseerContinuity;
+      return (form.chosenHere || (!toOverseer() && !emptyDraft())) && form.routing === 'manual' && form.harness === local?.LOCAL && form.account === local?.LOCAL_ACCOUNT;
+    }
     function destination(toChat) {
-      return toChat ? { account: overseer?.overseerAccount?.id } : { account: form.account, repo: form.repo, harness: form.harness };
+      return toChat ? { account: chatRoute()?.account || overseer?.overseerAccount?.id } : { account: form.account, repo: form.repo, harness: form.harness };
     }
     function draftForSend() {
       const toChat = toOverseer();
-      return { text: task.value, target, explicit, images: tools.state?.images, mentions: tools.state?.mentions,
-        revision: ++draftRevision, toChat, destination: destination(toChat) };
+      return { text: task.value, target, explicit, picked, images: tools.state?.images, mentions: tools.state?.mentions,
+        revision: ++draftRevision, toChat, destination: destination(toChat), agent: toChat ? undefined : agentRoute() };
+    }
+    // Persist only the original text and the identities needed to restore it.
+    // Images, document contents, expanded prompts and launch options stay out.
+    function textOnly({ text, picked, toChat, destination, agent }) {
+      const { account, harness, repo } = destination;
+      return { text, toChat, destination: { account, harness, repo },
+        agent: agent && { account: agent.account, harness: agent.harness, model: agent.model },
+        picked: (Array.isArray(picked) ? picked : []).map(({ at, title, id }) => ({ at, title, id })) };
+    }
+    function persistDraft() {
+      const copies = [...unsent, ...sending.values(), sent?.draft]
+        .filter(d => d?.destination && d.text.trim()).map(textOnly);
+      onDraft(task.value, picked, draftAccount, copies.length ? copies : undefined);
     }
     function sameDestination(draft) {
       if (!draft.destination) return true;
@@ -736,45 +942,61 @@
     function updateRestore() {
       restore.hidden = !unsent.length;
       restore.disabled = starting || !emptyDraft();
-      if (unsent.length) restore.textContent = sameDestination(unsent[0]) ? 'Restore unsent draft' : 'Restore draft from another destination';
+      if (unsent.length) restore.textContent = unsent[0].uncertain ? 'Review unconfirmed text'
+        : sameDestination(unsent[0]) ? 'Restore unsent draft' : 'Restore draft from another destination';
       restore.title = restore.disabled ? 'Finish the current draft before restoring the previous one.' : 'Restore the unsent text and attachments.';
     }
     function putBack(draft) {
+      draftAccount = draft.toChat ? draft.destination?.account ?? (draft.uncertain ? null : undefined) : undefined;
+      if (draft.uncertain) {
+        info = 'Only the text was recovered. Check the conversation before sending again.';
+        infoError = false;
+      }
+      if (draft.agent) {
+        if (draft.destination.repo && form.repo !== draft.destination.repo) chooseRepo(draft.destination.repo);
+        restoreAgent(draft.agent);
+        if (draft.beforeOffline) form.beforeOffline = draft.beforeOffline;
+      }
       target = draft.target; explicit = draft.explicit; targetInitialized = true;
-      task.value = draft.text;
+      task.value = previous = draft.text; picked = draft.picked || [];
       if (tools.state) Object.assign(tools.state, { images: draft.images, mentions: draft.mentions });
       tools.refresh(); grow(); render(); validate();
     }
     function recover(draft) {
       if (!starting && emptyDraft() && draft.revision === draftRevision && sameDestination(draft)) putBack(draft);
-      else { unsent.push(draft); updateRestore(); }
+      else { unsent.push(draft); updateRestore(); persistDraft(); }
     }
     function go(sendHow = 'steer') {
       mentions.hidden = true; mentionAt = -1;
       accountError.remove();
       info = '';
       if (toOverseer()) {
-        const text = forOverseer(task.value.trim());
+        if (!validate()) return;
+        const text = forOverseer(task.value);
+        if (text === undefined) return;
         if (!text && !tools.state?.images?.length) return;
         const sendId = ++sendSequence;
         sending.set(sendId, draftForSend());
         const { options } = tools.take();
-        post({ type: 'overseerSend', text, sendId, ...(options.images ? { images: options.images } : {}), how: sendHow });
+        const expectedRoute = chatRoute();
         task.value = ''; target = remembered; explicit = false; grow(); render();
+        post({ type: 'overseerSend', text, sendId, expectedRoute, ...(options.images ? { images: options.images } : {}), how: sendHow });
         return;
       }
       if (!validate() || starting) return;
       starting = true; start.disabled = true;
       const draft = draftForSend();
+      draft.beforeOffline = form.beforeOffline;
       const { prompt, options } = tools.take();
       // AC-259: the field clears the instant the task is sent, and says so until the agent starts
       // (the words come back if it cannot start).
-      const text = task.value;
-      task.value = ''; grow();
-      showSent('sending', text);
+      task.value = '';
+      showSent('sending', draft.text);
       sent.draft = draft;
+      sent.sendId = ++sendSequence;
+      grow();
       if (data) data.defaults = { ...(data.defaults || {}), modeByRepo: WS.remember(data.defaults && data.defaults.modeByRepo, form.repo, form.mode) };
-      post({ type: 'start', form: { ...form, prompt, options: { effort: options.effort, permission_mode: options.permission_mode || taskMode, images: options.images }, program: program.value.trim(), args: args.value.trim() || '[]' } });
+      post({ type: 'start', sendId: sent.sendId, form: { ...form, prompt, options: { effort: options.effort, permission_mode: options.permission_mode || taskMode, images: options.images }, program: program.value.trim(), args: args.value.trim() || '[]' } });
     }
     const sentPlaceholder = () => (sent.phase === 'sending' ? 'Sent ✓ — starting the agent…' : 'Sent ✓ — the agent is starting');
     function showSent(phase, text) {
@@ -800,7 +1022,7 @@
     }
     // Draw the chips at once, not only when the host's data arrives (the standalone audit's empty chip boxes).
     render();
-    renderPermission();
+    permChip.hidden = true; // Wait for a saved permission or the Ask first fallback.
     // The connection changed: what stops a new agent (the offline reason, or its end) is checked again.
     window.OverseerContinuity?.watch?.(() => { if (data) render(); });
     return {
@@ -816,10 +1038,16 @@
       setFollowOverseerAgents,
       data(d) {
         // Discovery and reconnects republish the same saved default while a draft is being edited.
-        const keepChoice = data && sameChoice(data.sharedManual, d.sharedManual)
+        const before = agentRoute();
+        const keepLocal = localDraft();
+        const chosenHere = form.chosenHere;
+        const beforeOffline = form.routing === 'manual' && form.harness === window.OverseerContinuity?.LOCAL && form.beforeOffline;
+        const sameDefault = data && sameChoice(data.sharedManual, d.sharedManual);
+        const keepChoice = sameDefault
           && d.accounts.some(a => a.id === form.account && a.harnesses?.includes(form.harness));
         data = d;
-        if (d.taskMode) { taskMode = d.taskMode; renderPermission(); }
+        if (PERMISSIONS.some(p => p[0] === d.taskMode)) taskMode = d.taskMode;
+        renderPermission();
         if (typeof d.followOverseerAgents === 'boolean') setFollowOverseerAgents(d.followOverseerAgents);
         window.OverseerContinuity?.accountContext({ accounts: d.accounts, trusted: d.trusted,
           continuity: d.continuity,
@@ -828,7 +1056,16 @@
         const def = d.defaults || {};
         if (d.sendTo) { remembered = d.sendTo === 'agent' ? 'agent' : 'overseer'; if (!targetInitialized || (!explicit && emptyDraft())) target = remembered; targetInitialized = true; }
         form = { repo: form.repo || def.repo || d.repos[0]?.path, routing: d.autoRouting && d.autoEnabled === true ? (form.routing || def.routing || 'manual') : 'manual', preferredHarness: form.preferredHarness ?? def.preferredHarness ?? '', harness: form.harness || def.harness, account: form.account || def.account, model: form.model ?? def.model ?? '', mode: form.mode || WS.forRepo(def, form.repo || def.repo || d.repos[0]?.path), approval: form.approval || def.approval, ref: form.ref || '' };
-        if (form.repo && !d.repos.some(r => r.path === form.repo)) chooseRepo(d.repos[0]?.path);
+        // A transient discovery failure must not redirect a draft to the next project.
+        if (emptyDraft() && form.repo && !selectedRepo()) chooseRepo(d.repos[0]?.path);
+        // A local agent's profile may not exist until it first starts. Never substitute a login.
+        if (keepLocal || (beforeOffline && sameDefault)) {
+          // A draft can hold a temporary destination without pinning it for the next task.
+          form.chosenHere = chosenHere;
+          if (beforeOffline) form.beforeOffline = beforeOffline;
+          render(); grow();
+          return;
+        }
         // No remembered agent: prefer an installed harness with a signed-in account.
         if (!d.harnesses.some(h => h.harness === form.harness && (h.installed || pinnedTool(h)))) {
           const usable = d.harnesses.filter(h => (h.installed || pinnedTool(h)) && !h.unavailable && h.harness !== 'generic' && h.harness !== 'codex-app');
@@ -841,22 +1078,39 @@
         }
         if (d.branches) data.branches = d.branches;
         if (form.routing !== 'auto' && d.sharedManual === undefined && window.OverseerContinuity) window.OverseerContinuity.defaults({ data: d, form });
+        guardAgentRefresh(before);
         render(); grow();
       },
       notice(m) {
+        if (m.kind === 'overseerChoiceFailed') pendingChoice = undefined;
         if (m.kind === 'overseerDelivery') {
           const draft = sending.get(m.sendId);
           sending.delete(m.sendId);
-          if (m.ok || (m.sendId && !draft)) return;
+          if (m.sendId && !draft) return;
+          if (m.ok) {
+            persistDraft();
+            if (m.message && draft?.revision === draftRevision && emptyDraft() && sameDestination(draft)) {
+              info = m.message; infoError = false; showInfo();
+              setTimeout(() => {
+                if (info === m.message && draft.revision === draftRevision && !infoError) { info = ''; validate(); }
+              }, 3500);
+            }
+            return;
+          }
           if (draft) recover(draft);
           info = m.message; infoError = true; showInfo();
           return;
         }
         // The field was cleared when the task was sent; anything typed since stays (AC-259).
+        if ((m.kind === 'started' || m.kind === 'startFailed') && m.sendId && m.sendId !== sent?.sendId) return;
         if (m.kind === 'started') {
           starting = false;
-          if (!emptyDraft() || (sent?.draft && sent.draft.revision !== draftRevision)) { endSent(); validate(); return; }
+          // The one-shot choice was consumed. A second draft still protects its own route.
+          if (form.beforeOffline && form.beforeOffline === sent?.draft?.beforeOffline) delete form.chosenHere;
+          if (!emptyDraft() || (sent?.draft && sent.draft.revision !== draftRevision)) { endSent(); validate(); persistDraft(); return; }
+          delete form.chosenHere;
           program.value = ''; target = remembered; explicit = false; showSent('started');
+          persistDraft();
           return;
         }
         if (m.kind === 'repo') { if (data) data.repos = [m.repo, ...data.repos.filter(r => r.path !== m.repo.path)]; chooseRepo(m.repo.path); if (picker) closeRepoPicker({ focus: 'task' }); save(); return; }
@@ -887,19 +1141,34 @@
         infoError = m.kind !== 'info';
         showInfo();
       },
+      choosingOverseer(m) {
+        const prior = chatRoute();
+        if (m.type === 'overseerAccount') {
+          const model = m.model ?? (m.id === prior?.account ? prior.model : '');
+          pendingChoice = { account: m.id, harness: m.harness, model };
+          if (toOverseer() && !emptyDraft()) { draftAccount = m.id; grow(); validate(); }
+        } else if (m.type === 'overseerModel' && m.account === prior?.account && typeof m.model === 'string') {
+          pendingChoice = { ...prior, model: m.model };
+        }
+      },
       onState(s) {
+        rememberDraftAccount();
+        if (sameChoice(pendingChoice, s?.overseerDestination)) pendingChoice = undefined;
         overseer = s;
         overseerHarness = s?.overseerAccount?.harness || 'claude';
-        if (!data || !s?.accounts) tools.refresh();
+        if (!data || !s?.accounts) { tools.refresh(); if (toOverseer()) validate(); }
         if (s && Array.isArray(s.accountGroups) && JSON.stringify([s.accountGroups, s.accounts]) !== JSON.stringify([groupsState, accountsState])) { groupsState = s.accountGroups; accountsState = (s.accounts || []).map(a => ({ id: a.id, name: a.name, account: a.account, usable: a.usable, unusable: a.unusable, signedIn: a.signedIn, signedInKnown: a.signedInKnown, installed: a.installed })); renderUse(); refreshUseMenu(); }
         if (data && s.accounts) {
         data.accounts = s.accounts;
         if (!sameChoice(data.sharedManual, s.sharedManual)) {
           data.sharedManual = s.sharedManual;
-          if (form.routing !== 'auto' && s.sharedManual !== undefined) {
+          if (form.routing !== 'auto' && s.sharedManual !== undefined && !localDraft()) {
+            const before = agentRoute();
+            delete form.beforeOffline;
             form.account = s.sharedManual?.account || '';
             form.harness = s.sharedManual?.harness || '';
             form.model = s.sharedManual?.model || '';
+            guardAgentRefresh(before);
           }
         }
         window.OverseerContinuity?.accountContext({ accounts: s.accounts });

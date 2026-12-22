@@ -457,7 +457,8 @@ pub fn worker_brief(store: &Store, p: &Value) -> Result<Value> {
             "reserve_milli":r.get::<_,i64>(4)?,"attempt_reserved_milli":r.get::<_,i64>(5)?,
             "reservation_status":r.get::<_,String>(6)?}))
     })?.collect::<rusqlite::Result<Vec<_>>>()?;
-    if budget.is_empty() {
+    let local_model = super::local::confirmed_model(&current);
+    if budget.is_empty() && local_model.is_none() {
         bail!("worker reservation or allocation is missing");
     }
     let mut result = json!({"run_id":run,"category":current["category"],"objective":current["objective"],
@@ -468,6 +469,9 @@ pub fn worker_brief(store: &Store, p: &Value) -> Result<Value> {
         "job":{"id":job,"title":title,"acceptance":acceptance,"deps":deps,
             "resource_claims":claims},"budget":budget,"artifacts":[],
         "next_artifact_cursor":Value::Null});
+    if let Some(model) = local_model {
+        result["local_model"] = json!(model);
+    }
     if let Some(source) = super::dependency_source::receipt(&store.conn, attempt)? {
         super::dependency_source::validate(&store.conn, run, job, attempt, &source, false)?;
         result["source"] = source;

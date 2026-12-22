@@ -73,6 +73,11 @@
     const i = parseInput(input !== undefined && input !== null ? input : summary);
     const file = i.file_path || i.notebook_path || i.path;
     const n = String(name || 'tool');
+    // OpenCode's permission title already names the target. The first string in
+    // the structured request can be the call id. Keep it in Request only.
+    if (typeof i.permission === 'string' && Array.isArray(i.patterns) && n.includes(': ')) {
+      return { icon: 'shield', verb: n, target: '', full: n };
+    }
     switch (n) {
       case 'Read': return { icon: 'file', verb: 'Read', target: ui.basename(file), full: file };
       case 'Write': return { icon: 'new-file', verb: 'Created', pending: 'Create', target: ui.basename(file), full: file, added: lines(i.content) };
@@ -1260,6 +1265,10 @@
 
     renderPermission(id, card) {
       const pending = !card.answer && this.attention === id;
+      // An unchanged status tick must keep keyboard focus and the open request details.
+      if (pending && card.pending && card.startedBy === this.startedBy) return;
+      card.pending = pending;
+      card.startedBy = this.startedBy;
       card.el.className = 'perm-card' + (pending ? ' pending' : ' ' + (card.answer === 'session' ? 'allowed' : card.answer || 'asked'));
       const d = describe(card.tool, card.input);
       const what = `${d.pending || d.verb} ${d.target || ''}`.trim();

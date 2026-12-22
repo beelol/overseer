@@ -26,8 +26,10 @@ const { Session, makeRepo, latestVsix, delay, until } = require('./harness');
     const cdp = await s.connect();
     await cdp.waitFor(`[...document.querySelectorAll('.statusbar-item')].some(e => /Overseer (?:dev-standalone-shell12 )?\\d+ active/.test(e.textContent))`, 60000, 'status bar');
     const ids = {};
-    for (const title of ['Site pricing', 'Site footer', 'Site header', 'Site search']) {
-      ids[title] = s.ctl('task.create', { repo, harness: 'generic', workspace_mode: 'worktree', program: '/bin/sh', args: ['-c', `echo "${title}" >> a.txt`], prompt: '', title }).run.id;
+    // Archive the top row. No earlier selection summary can resize above
+    // this point, and distinct files keep conflict badges out of the fixture.
+    for (const title of ['Site pricing', 'Site header', 'Site search', 'Site footer']) {
+      ids[title] = s.ctl('task.create', { repo, harness: 'generic', workspace_mode: 'worktree', program: '/bin/sh', args: ['-c', `echo "${title}" > "${title}.txt"`], prompt: '', title }).run.id;
       await until(() => s.ctl('state').runs.find(r => r.id === ids[title])?.status, st => st === 'completed', 60000, 250);
       await delay(1100); // distinct end times: the newest first
     }
@@ -36,7 +38,8 @@ const { Session, makeRepo, latestVsix, delay, until } = require('./harness');
     const archived = title => { const st = s.ctl('state'); const run = st.runs.find(r => r.id === ids[title]); return !!st.tasks.find(t => t.id === run.task_id)?.archived_ms; };
     await s.openOverseerView();
     const site = () => s.agentRows().then(v => v.filter(r => r.group === 'site' && r.level === 2).map(r => r.label));
-    await until(site, v => v.length === 4, 30000, 250);
+    const ready = await until(site, v => v.length === 4 && v[0] === 'Site footer', 30000, 250);
+    if (ready?.[0] !== 'Site footer') throw Error('The Archive target must be the first agent.');
     // Site footer is open in the Agent view.
     await s.selectAgent('Site footer', { runId: ids['Site footer'] });
     // The Hierarchy is Overseer's own list (a webview view): a row's point and its buttons (shown while
@@ -71,8 +74,10 @@ const { Session, makeRepo, latestVsix, delay, until } = require('./harness');
     await cdp.click(button.x, button.y);
     await delay(2500);
     const after = Object.keys(ids).filter(archived);
+    const held = await (await s.hierarchy()).eval('Number(document.body.dataset.heldClicks || 0)');
     check('a second click without moving the pointer does nothing: the agent whose Archive button moved under it stays',
-      !!next.row && next.row !== 'Site footer' && /^Archive/.test(next.button) && after.join() === before.join() && (await site()).includes(next.row), { under: next, before, after });
+      !!next.row && next.row !== 'Site footer' && /^Archive/.test(next.button) && held === next.held + 1 &&
+      after.join() === before.join() && (await site()).includes(next.row), { under: next, held, before, after });
 
     // ---------- Moving the pointer, then clicking, archives as ever.
     await cdp.move(button.x + 40, button.y + 30); await delay(200);

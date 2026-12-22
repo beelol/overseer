@@ -255,6 +255,24 @@
   const current = d => data || (d && d.continuity) || null;
   const isLocal = form => form.harness === LOCAL;
   function useLocal(form, tag) { form.routing = 'manual'; form.harness = LOCAL; form.account = LOCAL_ACCOUNT; form.model = tag || ''; }
+  // A local menu selection becomes the default after launch. The offline
+  // shortcut is for this task only, even when chosen before typing.
+  function chooseLocal(form, tag = '') {
+    delete form.beforeOffline;
+    form.chosenHere = true;
+    useLocal(form, tag);
+  }
+  function offlineLocal(form, chosenHere) {
+    form.beforeOffline = { harness: form.harness, account: form.account, model: form.model };
+    form.chosenHere = chosenHere;
+    useLocal(form, '');
+  }
+  function restoreOnline({ data: d, form }) {
+    const c = current(d);
+    if (!c || c.new_agents?.local_only || !isLocal(form) || form.chosenHere || !form.beforeOffline || T.harnessBlocked(form.beforeOffline.harness, c)) return;
+    Object.assign(form, form.beforeOffline);
+    delete form.beforeOffline;
+  }
   function badge(b, markToo) {
     const out = [Object.assign(el('span', `cont-badge ${b.tone}`, b.badge), { title: b.detail })];
     if (markToo && b.mark) out.push(Object.assign(el('span', 'cont-badge mark', b.mark), { title: b.detail }));
@@ -282,10 +300,10 @@
     items.push({ head: `Local models · ${choices.pick ? choices.pick.runtimeLabel : 'Ollama'}${choices.running ? '' : ' · not running'}` });
     if (!choices.running) { items.push({ label: choices.ollama, icon: 'circle-slash', disabled: true, why: choices.ollama }); return; }
     items.push({ label: choices.pick ? `Best fit · ${choices.pick.label}` : 'Best fit', logo: ui.harnessMark('opencode'), hint: choices.pick ? `${choices.pick.runtimeLabel} · ${Math.round(choices.pick.context / 1024)}k` : 'none fits', checked: isLocal(form) && !form.model,
-      disabled: !choices.pick, why: choices.why_no_pick, title: choices.pick ? 'Overseer picks the best verified model that fits the memory free now' : choices.why_no_pick, id: 'local-best', run: () => { form.chosenHere = true; useLocal(form, ''); save(); } });
+      disabled: !choices.pick, why: choices.why_no_pick, title: choices.pick ? 'Overseer picks the best verified model that fits the memory free now' : choices.why_no_pick, id: 'local-best', run: () => { chooseLocal(form); save(); } });
     for (const m of choices.models.filter(m => m.installed)) {
       items.push({ label: m.tag, logo: ui.harnessMark('opencode'), hint: [m.badge.badge, m.badge.mark].filter(Boolean).join(' · '), checked: isLocal(form) && form.model === `ollama/${m.tag}`, disabled: !m.badge.usable, why: m.badge.detail, title: m.badge.detail,
-        id: 'local-' + m.tag.replace(/[^a-z0-9]+/gi, '-'), run: () => { form.chosenHere = true; useLocal(form, `ollama/${m.tag}`); save(); } });
+        id: 'local-' + m.tag.replace(/[^a-z0-9]+/gi, '-'), run: () => { chooseLocal(form, `ollama/${m.tag}`); save(); } });
     }
     const missing = choices.models.filter(m => !m.installed);
     if (missing.length) items.push({ label: `${missing.length} more not installed…`, icon: 'cloud-download', title: missing.map(m => `${m.tag}: ${m.badge.badge}`).join('\n'), run: () => window.OverseerContinuity.post({ type: 'command', command: 'overseer.continuity.localModels' }) });
@@ -295,8 +313,8 @@
   function modelMenu(anchor, { data: d, form, save }) {
     if (!isLocal(form)) return false;
     const c = current(d); const choices = T.localChoices(c);
-    ui.menu(anchor, [{ label: choices.pick ? `Best fit · ${choices.pick.label}` : 'Best fit', icon: 'sparkle', hint: choices.pick && choices.pick.runtimeLabel, checked: !form.model, disabled: !choices.pick, why: choices.why_no_pick, run: () => { form.model = ''; save(); } },
-      ...choices.models.filter(m => m.installed).map(m => ({ label: m.tag, icon: 'server', hint: [m.badge.badge, m.badge.mark].filter(Boolean).join(' · '), checked: form.model === `ollama/${m.tag}`, disabled: !m.badge.usable, why: m.badge.detail, title: m.badge.detail, run: () => { form.model = `ollama/${m.tag}`; save(); } }))], { label: 'Local model' });
+    ui.menu(anchor, [{ label: choices.pick ? `Best fit · ${choices.pick.label}` : 'Best fit', icon: 'sparkle', hint: choices.pick && choices.pick.runtimeLabel, checked: !form.model, disabled: !choices.pick, why: choices.why_no_pick, run: () => { chooseLocal(form); save(); } },
+      ...choices.models.filter(m => m.installed).map(m => ({ label: m.tag, icon: 'server', hint: [m.badge.badge, m.badge.mark].filter(Boolean).join(' · '), checked: form.model === `ollama/${m.tag}`, disabled: !m.badge.usable, why: m.badge.detail, title: m.badge.detail, run: () => { chooseLocal(form, `ollama/${m.tag}`); save(); } }))], { label: 'Local model' });
     return true;
   }
 
@@ -306,8 +324,6 @@
     if (!c) return undefined;
     ensureNotice(c);
     const choices = T.localChoices(c);
-    // Back online: what was chosen before the connection dropped is chosen again, whenever the composer looks.
-    if (form.beforeOffline && !T.harnessBlocked(form.beforeOffline.harness, c)) { Object.assign(form, form.beforeOffline); form.beforeOffline = undefined; if (save) setTimeout(save, 0); return undefined; }
     if (isLocal(form)) {
       form.account = LOCAL_ACCOUNT;
       if (d && !d.trusted) return undefined;
@@ -317,15 +333,15 @@
       if (hx && !hx.installed) return { text: 'OpenCode is not installed; local models run in it.', fix: 'How to install', url: 'https://opencode.ai/docs' };
       if (!choices.running) return { text: `${choices.ollama}.`, fix: c.settings && c.settings.allowOllamaInstall ? undefined : 'Allow Overseer to start it', action: () => window.OverseerContinuity.post({ type: 'command', command: 'overseer.continuity.act', args: { action: 'allow', setting: 'allowOllamaInstall' } }) };
       const chosen = form.model && choices.models.find(m => `ollama/${m.tag}` === form.model);
-      if (form.model && !chosen) return { text: `${form.model.replace(/^ollama\//, '')} is not installed in Ollama.`, fix: 'Use the best fit', action: () => { form.model = ''; save(); } };
-      if (chosen && !chosen.badge.usable) return { text: chosen.badge.detail, fix: choices.pick ? `Use ${choices.pick.label}` : undefined, action: () => { form.model = ''; save(); } };
+      if (form.model && !chosen) return { text: `${form.model.replace(/^ollama\//, '')} is not installed in Ollama.`, fix: 'Use the best fit', action: () => { chooseLocal(form); save(); } };
+      if (chosen && !chosen.badge.usable) return { text: chosen.badge.detail, fix: choices.pick ? `Use ${choices.pick.label}` : undefined, action: () => { chooseLocal(form); save(); } };
       if (!form.model && !choices.pick) return { text: `No local model can run now${choices.why_no_pick ? ` (${choices.why_no_pick})` : ''}.` };
       // A local agent has no account to choose or sign in to: only the task is still asked for.
       return String(task || '').trim() ? {} : { soft: true };
     }
     const why = T.harnessBlocked(form.harness, c);
     if (why) {
-      return { text: `${why}. ${ui.HARNESS[form.harness] || form.harness} cannot be reached.`, fix: choices.pick ? `Use a local model (${choices.pick.label})` : undefined, action: () => { form.beforeOffline = { harness: form.harness, account: form.account, model: form.model }; useLocal(form, ''); save(); } };
+      return { text: `${why}. ${ui.HARNESS[form.harness] || form.harness} cannot be reached.`, fix: choices.pick ? `Use a local model (${choices.pick.label})` : undefined, action: () => { offlineLocal(form, true); save(); } };
     }
     return undefined;
   }
@@ -339,8 +355,7 @@
       const accounts = ((d && d.accounts) || []).filter(a => (a.harnesses || []).includes(na.default.harness));
       form.harness = na.default.harness; form.account = na.default.profile_id || (accounts.find(a => a.signedIn) || accounts[0] || {}).id; form.model = '';
     } else if (!isLocal(form) && na.local_only && T.localChoices(c).pick) {
-      form.beforeOffline = { harness: form.harness, account: form.account, model: form.model };
-      useLocal(form, '');
+      offlineLocal(form, false);
     }
   }
 
@@ -506,7 +521,7 @@
   setInterval(() => { for (const conv of convs) if (conv.continuity && conv.continuity.waitEl) drawWait(conv); }, 5000);
 
   window.OverseerContinuity = {
-    LOCAL, LOCAL_ACCOUNT, event, run, agentMenu, modelMenu, problem, chips, defaults, set, badge,
+    LOCAL, LOCAL_ACCOUNT, event, run, agentMenu, modelMenu, problem, chips, defaults, restoreOnline, set, badge,
     accountContext: setAccountContext, rollbackAccounts: id => noticeAccounts?.rollback(id),
     data: () => data, choices: d => T.localChoices(current(d)), blocked: (harness, d) => T.harnessBlocked(harness, current(d)),
     watch: fn => { watchers.add(fn); return () => watchers.delete(fn); },

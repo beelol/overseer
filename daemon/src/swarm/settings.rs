@@ -169,6 +169,12 @@ pub fn set_run_targets(store: &mut Store, p: &Value) -> Result<Value> {
         .ok_or_else(||anyhow!("missing expected control revision"))?;
     if expected<0 { bail!("invalid expected control revision"); }
     let mut targets=validate_targets(&p["allowed_targets"])?;
+    // Owners may revoke the local target. Switching to paid accounts requires
+    // a new run and a new scope confirmation.
+    if targets.iter().any(|id| id != crate::opencode_bridge::LOCAL_PROFILE)
+        && super::local::is_local_start(store, run)? {
+        bail!("Local Swarm cannot use other accounts");
+    }
     targets.sort();
     let request_sha256=format!("{:x}",Sha256::digest(json!({
         "expected_control_revision":expected,"allowed_targets":targets,

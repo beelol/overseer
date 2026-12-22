@@ -57,6 +57,40 @@ Module._load = load;
   assert.deepEqual(updates, [], 'selecting a model leaves unrelated host settings alone');
   prefs.choose = choose;
 
+  // A queue transfer requires a deliberate click. Cancel leaves the account and queue unchanged.
+  const { ClientPreferences } = require('../../extension/src/client-preferences');
+  const state = { client_preferences: { manual: prefs.manual } };
+  const transfers = [], warnings = [];
+  let accept = false;
+  vscode.window = { showWarningMessage: async (message, options, confirm) => {
+    warnings.push({ message, ...options });
+    return accept ? confirm : undefined;
+  } };
+  accounts[1].name = 'Project review';
+  const client = { request: async (method, params) => {
+    assert.equal(method, 'client.preferences.set');
+    transfers.push(params);
+    if (params.confirm_pending_transfer === 'approved-snapshot') return { manual: params.manual };
+    throw Object.assign(new Error('Waiting for approval'), {
+      code: 'confirm_pending_transfer', data: { confirmation: 'approved-snapshot', count: 2 },
+    });
+  } };
+  center.model.clientPreferences = new ClientPreferences(client, { state, all: {}, emitter: { fire() {} } });
+  await assert.rejects(center.chooseOverseerAccount(accounts[1], 'codex'), /unchanged/i);
+  assert.equal(transfers.length, 1);
+  assert.equal(warnings[0].modal, true);
+  assert.match(warnings[0].message, /2 queued messages/);
+  assert.match(warnings[0].message, /Project review/);
+  assert.match(warnings[0].detail, /attachments/i);
+  assert.equal(state.client_preferences.manual.account, 'system-claude');
+  accept = true;
+  await center.chooseOverseerAccount(accounts[1], 'codex');
+  assert.equal(transfers.length, 3);
+  assert.equal(transfers[2].confirm_pending_transfer, 'approved-snapshot');
+  assert.equal(state.client_preferences.manual.account, 'p-third');
+  console.log('PASS only the confirmed queue moves to a different account');
+  center.model.clientPreferences = prefs;
+
   // A daemon without the shared store: Settings is where the choice lives.
   prefs.supported = false; prefs.manual = undefined;
   await center.chooseOverseerAccount(accounts[1], 'codex');

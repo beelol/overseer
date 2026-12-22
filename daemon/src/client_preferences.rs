@@ -7,7 +7,7 @@ use crate::{daemon::Daemon, store::{Profile, Store}};
 
 const KEY: &str = "client.presentation.v1";
 const HOST_KEY: &str = "client.editor_scheme.v1";
-const PRIMARY_HARNESSES: &[&str] = &["claude", "codex", "opencode"];
+const PRIMARY_HARNESSES: &[&str] = &["claude", "codex", "opencode", crate::opencode_bridge::HARNESS];
 pub const HOST_SCHEMES: &[&str] = &["vscode", "vscode-insiders", "vscodium", "vscode-oss", "code-oss", "overseer-dev-app", "overseer-desktop"];
 /// The Overseer app's own scheme: the default link target (VS Code is retired, AGENTS.md "Standalone only").
 pub const APP_SCHEME: &str = "overseer-desktop";
@@ -169,11 +169,12 @@ fn write_preferences(store: &Store, params: &Value) -> Result<Value> {
     if fields.is_empty()
         || fields
             .keys()
-            .any(|k| k != "manual" && k != "agent_manual" && k != "pin")
+            .any(|k| k != "manual" && k != "agent_manual" && k != "pin" && k != "confirm_pending_transfer")
     {
         bail!("Unknown client preference.");
     }
-    let mut value = read(&store)?;
+    let mut value = read(store)?;
+    let previous = value["manual"].clone();
     for field in ["manual", "agent_manual"] {
         if let Some(manual) = params.get(field) {
             if manual.is_null() {
@@ -208,6 +209,14 @@ fn write_preferences(store: &Store, params: &Value) -> Result<Value> {
                 value[field] = chosen;
             }
         }
+    }
+    if params.get("manual").is_some() {
+        crate::overseer::message_queue::check_transfer(
+            store,
+            &previous,
+            &value["manual"],
+            params["confirm_pending_transfer"].as_str(),
+        )?;
     }
     if let Some(pin) = params.get("pin") {
         let id = pin["run_id"]
@@ -252,6 +261,24 @@ fn write_preferences(store: &Store, params: &Value) -> Result<Value> {
 pub fn set(d: &Daemon, params: &Value) -> Result<Value> {
     if !matches!(crate::server::native_authority(), Some(crate::server::NativeAuthority::LocalOwner)) { bail!("Only the local owner can change client preferences."); }
     let guard = crate::overseer::session::TURN_START.lock().unwrap_or_else(|e| e.into_inner());
+    // Choosing Local must work before the first task has created a private profile.
+    for key in ["manual", "agent_manual"] {
+        let manual = &params[key];
+        if manual["harness"] != crate::opencode_bridge::HARNESS {
+            if manual["account"] == crate::opencode_bridge::LOCAL_PROFILE {
+                bail!("Use the local model connection for this profile.");
+            }
+            continue;
+        }
+        if manual["account"] != crate::opencode_bridge::LOCAL_PROFILE {
+            bail!("Local models use Overseer's isolated profile.");
+        }
+        let model = manual["model"].as_str().unwrap_or_default();
+        if !model.is_empty() && !model.starts_with("ollama/") && !model.starts_with("mlx/") {
+            bail!("Select an installed local model.");
+        }
+        crate::opencode_bridge::local_profile(d)?;
+    }
     let value = { let store = d.store.lock().unwrap(); write_preferences(&store, params)? };
     if let Some(manual) = params.get("manual").filter(|v| !v.is_null()) {
         let session = d.overseer_session()?;
@@ -287,6 +314,10 @@ pub fn remove_account(store: &Store, id: &str) -> Result<()> {
             && compatible(profile, &harness) && settings.allows_profile(&profile.id)).collect();
         candidates.sort_by(|a, b| (!a.is_system, a.created_ms, &a.id).cmp(&(!b.is_system, b.created_ms, &b.id)));
         // Effort choices are per harness and model, not per account: they stay.
+        // Removing an account must not move a waiting message to a replacement login.
+        if field == "manual" && crate::overseer::message_queue::has_pending(store)? {
+            candidates.clear();
+        }
         let efforts = value[field].get("efforts").cloned();
         value[field] = candidates.first().map(|profile| {
             let mut chosen = json!({"account":profile.id,"harness":harness,"model":""});

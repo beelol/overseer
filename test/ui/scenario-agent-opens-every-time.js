@@ -182,10 +182,18 @@ const { Session, makeRepo, latestVsix, delay, repoRoot, until } = require('./har
     check('an agent Overseer starts leaves the shown agent, the selection and the keyboard in Overseer chat as they were',
       stayed.agent.join() === 'Agent: Refund emails' && stayed.selected.join() === 'Refund emails' && stayed.typing === true && stayed.draft === 'and then' && stayed.focused === 'Overseer' && stayed.mode === 'composer', stayed);
 
+    // Finishing inserts a To review group above the project. Opening the finished agent
+    // removes it. Wait for both layouts so neither moves a row between measuring and clicking.
+    const inReview = rows => rows.some(r => r.group === 'To review' && r.label === stayed.started);
+    if (!await until(async () => inReview(await s.agentRows()))) throw new Error('The new agent never appeared in To review');
     await s.clickAgentRow(stayed.started, { settle: 0 });
     await s.agentView(notes.id);
     shown = await only(stayed.started);
-    await delay(600);
+    const reviewed = await until(async () => {
+      const rows = await s.agentRows();
+      return !inReview(rows) && rows.some(r => r.label === stayed.started && r.selected);
+    });
+    if (!reviewed) throw new Error('The new agent did not stay selected after leaving To review');
     await s.screenshot('owner-clicked-the-new-agent');
     check('the owner\'s own click on the new agent shows it', shown.ok && await chat.eval(`window.__overseer.mode()`) === 'composer', shown);
 

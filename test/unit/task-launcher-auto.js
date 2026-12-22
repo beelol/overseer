@@ -35,6 +35,22 @@ function fixture(reply, excludedProfiles = [], enabled = true) {
 }
 
 (async () => {
+  // An unavailable permission read must never grant edits or commands.
+  for (const [answer, expected] of [[null, 'manual'], [{}, 'manual'], [{ mode: 'unknown' }, 'manual'],
+      [{ mode: 'manual' }, 'manual'], [{ mode: 'acceptEdits' }, 'acceptEdits'], [{ mode: 'auto' }, 'auto']]) {
+    const { launcher, client } = fixture();
+    launcher.model.accounts = [];
+    launcher.repos = async () => [];
+    const request = client.request;
+    client.request = async (method, ...args) => {
+      if (method === 'harness.list') return [];
+      if (method !== 'permission.task_mode') return request(method, ...args);
+      if (!answer) throw Error('connection interrupted');
+      return answer;
+    };
+    assert.equal((await launcher.data()).taskMode, expected);
+  }
+
   // An initial composer load can finish after a profile refresh has already
   // updated the picker. The late response must keep the new label and removals.
   {
@@ -59,6 +75,23 @@ function fixture(reply, excludedProfiles = [], enabled = true) {
 
   const f = { repo: '/tmp/overseer-auto-test-repo', routing: 'auto', mode: 'worktree',
     prompt: 'Inspect the browser flow', preferredHarness: 'codex-app' };
+  // Only a deliberate local menu selection changes the next task's agent.
+  for (const temporary of [true, false]) {
+    const { launcher, calls, saved } = fixture();
+    const online = { account: 'p-codex', harness: 'codex', model: 'small' };
+    const local = { account: 'local-ollama', harness: 'opencode-serve', model: '' };
+    const choices = [];
+    launcher.model.clientPreferences = { agentManual: online, chooseAgent: async agent => choices.push(agent) };
+    await launcher.start({ ...f, routing: 'manual', ...local, beforeOffline: temporary ? online : undefined });
+    const created = calls.find(([method]) => method === 'task.create')[1];
+    assert.equal(created.profile_id, local.account);
+    assert.equal(created.harness, local.harness);
+    assert.deepStrictEqual(choices, temporary ? [] : [local]);
+    const { repo, account, harness, model } = saved.get('overseer.composerDefaults');
+    assert.equal(repo, f.repo);
+    assert.deepStrictEqual({ account, harness, model }, temporary ? online : local);
+  }
+
   const x = fixture({ state: 'launch_pending', run: { id: 'r-auto' },
     decision: { selected: 'codex/sol/medium' } });
   assert.equal(await x.launcher.start(f), 'r-auto');

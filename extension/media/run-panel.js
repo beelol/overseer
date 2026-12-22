@@ -25,6 +25,7 @@
     else if (m.type === 'changes') chat.changes(m.changes);
     else if (m.type === 'mentionFiles') chat.mentionFiles(m);
     else if (m.type === 'slashCommands') chat.slashCommands(m);
+    else if (m.type === 'queueEditResult') window.OverseerUI.queueEditResult(m);
     else if (m.type === 'sendResult') chat.sendResult(m);
     else if (m.type === 'chatModel') chat.chatModel(m);
     else if (m.type === 'runMode') chat.runMode(m);

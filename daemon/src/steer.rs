@@ -88,6 +88,7 @@ impl Daemon {
         if text.is_empty() { bail!("a message needs words"); }
         let owner = self.queue_owner(run_id);
         let run = self.run(&owner)?;
+        crate::overseer::message_queue::check_agent(detail["options"].get("expected_route"), &run)?;
         self.validate_follow_up_target(&run)?;
         if run.parent_run_id.is_some() {
             bail!("{} is a native child; it is steered through its parent", run.title);

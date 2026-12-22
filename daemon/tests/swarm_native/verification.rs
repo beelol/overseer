@@ -138,6 +138,10 @@ fn native_checks_record_real_exit_exact_commit_and_replay_without_executing_agai
     );
     assert_eq!(fingerprint(&w.checkout), owner);
     assert_eq!(completion(&w, &token)["status"], "completed");
+    let nonlocal = w.d.call("swarm.get", json!({"id":run}));
+    assert!(nonlocal["completion"].get("review").is_none());
+    assert_eq!(w.d.call("swarm.list", json!({}))["runs"][0]["completion"],
+        json!({"valid":true,"integrated":true}), "the local review is opt-in");
     let captured = || std::fs::read_to_string(w.dir.path().join("audio.log")).unwrap_or_default();
     let deadline = Instant::now() + Duration::from_secs(5);
     while !captured().lines().any(|line| line == "folder:swarm_complete") {

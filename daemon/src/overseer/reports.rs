@@ -327,7 +327,7 @@ impl Daemon {
         }
         let _one_at_a_time = super::session::TURN_START.lock().unwrap_or_else(|e| e.into_inner());
         let session = self.overseer_session()?;
-        if session["run_id"].is_null() || session["run_id"].as_str().and_then(|r| self.run(r).ok()).is_some_and(|r| ACTIVE.contains(&r.status.as_str())) {
+        if !super::message_queue::can_start_background_turn(&session) {
             return Ok(());
         }
         // One turn: the check-in of finished work (AC-238) where the agent completed and is

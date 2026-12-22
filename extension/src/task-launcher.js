@@ -148,7 +148,9 @@ class TaskLauncher {
     // Discovery populates the catalog cache. A profile can be renamed or
     // removed while it runs, so take the picker snapshot after the last await.
     await Promise.all(this.accounts().map(a => this.modelDiscovery.read(a)));
-    const taskMode = (await this.client.request('permission.task_mode', {}).catch(() => ({ mode: 'auto' }))).mode || 'auto';
+    // A task sends this mode as an explicit override. Never grant commands on a failed read.
+    const reply = await this.client.request('permission.task_mode', {}).catch(() => undefined);
+    const taskMode = ['auto', 'acceptEdits', 'manual'].includes(reply?.mode) ? reply.mode : 'manual';
     return { repos: await this.repos(), harnesses, trusted: vscode.workspace.isTrusted, defaults: this.defaults(), sharedManual: this.model.clientPreferences?.agentManual, taskMode,
       showAppServer: vscode.workspace.getConfiguration('overseer').get('showCodexAppServer', false),
       autoRouting: features.enabled(vscode, 'autoRouting'),
@@ -188,14 +190,28 @@ class TaskLauncher {
     return this.autoAccountChange;
   }
 
-  async browse() {
-    const uri = await vscode.window.showOpenDialog({ canSelectFolders: true, canSelectFiles: false, title: 'Repository for the agent' });
-    if (!uri) return undefined;
-    const root = await gitRoot(uri[0].fsPath);
-    if (!root) throw new Error('That folder is not in a Git repository.');
-    const info = await this.client.request('repo.inspect', { path: root });
-    await this.rememberRepo(root);
-    return { path: root, name: path.basename(root), source: 'chosen', branch: info.branch };
+  async browse(title = 'Repository for the agent') {
+    const uri = await vscode.window.showOpenDialog({ canSelectFolders: true, canSelectFiles: false, title });
+    return uri?.[0] ? this.addRepo(uri[0].fsPath) : undefined;
+  }
+
+  /** Only an open Git workspace supplies an implicit destination. In Home, ask the owner. */
+  async swarmRepo() {
+    const folders = vscode.workspace.workspaceFolders || [];
+    const open = [...new Set((await Promise.all(folders.map(f => gitRoot(f.uri.fsPath)))).filter(Boolean))];
+    if (open.length === 1) return open[0];
+    const roots = open.length ? open : await this.knownRepos();
+    const browse = () => this.browse('Repository for the swarm');
+    if (!roots.length) return (await browse())?.path;
+    const items = roots.map(root => ({ label: path.basename(root), description: root, root }));
+    if (!open.length) items.push({ label: '$(folder-opened) Choose a Git repository…', browse: true });
+    const selected = await vscode.window.showQuickPick(items, { title: 'Start swarm: repository', matchOnDescription: true });
+    if (!selected) return undefined;
+    if (selected.browse) return (await browse())?.path;
+    if (!open.length && await gitRoot(selected.root) !== selected.root) {
+      throw new Error('That folder is no longer a Git repository. Choose its current location.');
+    }
+    return selected.root;
   }
 
   async branches(repo) {
@@ -235,8 +251,10 @@ class TaskLauncher {
       // A tool that could not be installed: the typed refusal in plain words.
       .catch(error => { throw ToolInstall.refusal(error) ? new Error(ToolInstall.refusal(error)) : error; });
     if (created.launch_error) throw new Error(`Could not start ${harness}: ${created.launch_error}`);
-    await this.saveDefaults({ repo, routing: 'manual', harness, account: f.account, model: f.model || '',
-      effort: f.options?.effort || '', permission_mode: f.options?.permission_mode || '',
+    // A temporary offline task must not replace the shared or per-window agent default.
+    const temporaryLocal = f.beforeOffline && harness === 'opencode-serve' && f.account === 'local-ollama';
+    const agent = temporaryLocal ? {} : { routing: 'manual', harness, account: f.account, model: f.model || '', effort: f.options?.effort || '' };
+    await this.saveDefaults({ repo, ...agent, permission_mode: f.options?.permission_mode || '',
       mode: WorkspaceChoice.normal(f.mode), modeByRepo: WorkspaceChoice.remember(this.defaults().modeByRepo, repo, f.mode), ...(f.approval ? { approval: f.approval } : {}) });
     await this.model.refresh();
     return created.run.id;

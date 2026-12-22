@@ -293,8 +293,35 @@ const { Phone, freePort } = require('./ref-phone');
     await keepView.waitFor(`/hello from worka@/.test(document.body.textContent)`, 20000);
     await keepView.eval(`window.__sameView = 'kept'`);
     const startsBefore = s.ctl('state').turns[keep.run.id]?.length || 0;
+    // The owner starts typing on W1. Moving the run must not also send
+    // the existing draft to W4 without a fresh choice.
+    await keepView.eval(`(() => {
+      const p = document.getElementById('prompt');
+      p.focus();
+      p.value = 'Now the budget';
+      p.dispatchEvent(new Event('input', { bubbles: true }));
+      p.setSelectionRange(8, 14);
+    })()`);
     s.ctl('account.set_enabled', { id: w1.id, enabled: false });
-    await keepView.eval(`(() => { const p = document.getElementById('prompt'); p.value = 'Now the budget'; p.dispatchEvent(new Event('input', { bubbles: true })); document.getElementById('send').click(); })()`);
+    // The attempted follow-up triggers Continuity. The old destination is
+    // refused before the model starts, and the draft is returned for review.
+    await keepView.eval(`document.getElementById('send').click()`);
+    const reuse = '.composer-note.warn:not([hidden]) button';
+    await keepView.waitFor(`document.querySelector('${reuse}')?.textContent.includes('Claude W4')`, 20000);
+    const kept = await keepView.eval(`(() => {
+      const p = document.getElementById('prompt');
+      document.getElementById('send').click();
+      return document.getElementById('send').disabled && p.value === 'Now the budget'
+        && p.selectionStart === 8 && p.selectionEnd === 14;
+    })()`);
+    check('the selected text is intact and no turn went to the new account', kept &&
+      s.ctl('state').turns[keep.run.id].length === startsBefore);
+    await s.screenshot('unsent-account-switch');
+    await keepView.eval(`document.querySelector('${reuse}').click()`);
+    check('choosing the new account does not itself send the draft',
+      await keepView.eval(`document.getElementById('prompt').value === 'Now the budget' && !document.getElementById('send').disabled`)
+      && s.ctl('state').turns[keep.run.id].length === startsBefore);
+    await keepView.eval(`document.getElementById('send').click()`);
     const answered = await until(() => keepView.eval(`/hello from workd@/.test(document.body.textContent)`), x => x, 45000, 300).catch(() => false);
     const thread = await keepView.eval(`(() => { const all = [...document.querySelectorAll('.msg, .sys, .turn-foot:not([hidden])')]; const at = n => all.findIndex(e => n.test(e.textContent)); return { same: window.__sameView === 'kept', earlier: at(/hello from worka@/), done: all.findIndex(e => e.classList.contains('turn-foot') && /^Done/.test(e.textContent)), line: at(/^ContinuitySwitched this agent to/), reply: at(/hello from workd@/), mine: at(/^Now the budget/), text: document.querySelector('.sys.account-switch:last-of-type')?.title.split('\\n')[0] || [...document.querySelectorAll('.sys.account-switch')].pop()?.textContent || '', opens: document.querySelectorAll('[data-continuity="open"]').length, brief: /You are continuing a task/.test(document.body.textContent) }; })()`);
     check('the open chat stays on the task (the same view, no reload): earlier reply, its Done, then the switch line, then the reply, with no "Open it" and no handoff brief',

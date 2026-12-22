@@ -367,7 +367,13 @@ impl Daemon {
         harness: &str,
         env: &mut BTreeMap<String, String>,
     ) -> Result<Vec<String>> {
-        let Some(tools) = self.channel_tools(run_id)? else { return Ok(Vec::new()) };
+        let local_watcher = harness == crate::opencode_bridge::HARNESS && self.run_role(run_id) == "watcher";
+        let tools = if local_watcher {
+            super::watch::WATCHER_TOOLS.to_vec()
+        } else {
+            let Some(tools) = self.channel_tools(run_id)? else { return Ok(Vec::new()) };
+            tools
+        };
         // An agent on a harness that can't take the server goes without its channel; a run of the
         // daemon's own never does (tool_offer, start_turn).
         if !super::tool_offer::takes_channel(harness) {
@@ -388,7 +394,8 @@ impl Daemon {
                 .unwrap()
                 .to_string(),
             _ => {
-                let token = self.overseer_token(run_id, "agent")?["token"]
+                let role = if local_watcher { "watcher" } else { "agent" };
+                let token = self.overseer_token(run_id, role)?["token"]
                     .as_str()
                     .unwrap()
                     .to_string();
@@ -432,6 +439,9 @@ impl Daemon {
                     .transpose()?
                     .unwrap_or_else(|| json!({}));
                 inline["mcp"]["overseer"] = server;
+                if local_watcher && self.own_read_only(run_id) != Some(false) {
+                    inline["tools"] = super::tool_offer::opencode_builtins_off();
+                }
                 env.insert("OPENCODE_CONFIG_CONTENT".into(), inline.to_string());
                 Vec::new()
             }
@@ -1364,11 +1374,7 @@ impl Daemon {
             // never persist a run-wide Overseer credential for later resumes.
             (Vec::new(), matches!(harness, "codex" | "codex-app").then_some("read-only"))
         } else {
-            let token = self.overseer_token(&successor.id, &role)?["token"]
-                .as_str()
-                .unwrap_or_default()
-                .to_string();
-            self.tools_launch(harness, &dir, &token, &role, read_only)?
+            self.watcher_launch(harness, &dir, &successor.id, read_only)?
         };
         let mode = mode.map(str::to_string);
         {

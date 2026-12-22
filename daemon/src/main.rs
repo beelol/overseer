@@ -259,10 +259,13 @@ fn main() {
                 let d = daemon::Daemon::open()?;
                 // Mods v2 observed hooks run on their own worker, off every turn's path.
                 mods::hooks::start_observer(&d);
-                // Flagship catalog mods (Overtune) are downloaded and installed in the background.
-                mods::library::start_flagship(&d);
-                // GitHub mods whose ref names a newer commit show an update to review.
-                mods::library::start_update_checks(&d);
+                // OVERSEER_MOD_UPDATES=off skips automatic flagship installs and retries,
+                // catalog prefetch and periodic update checks. Installed bindings, hooks
+                // and explicit Mods requests (including downloads) still work.
+                if std::env::var("OVERSEER_MOD_UPDATES").as_deref() != Ok("off") {
+                    mods::library::start_flagship(&d);
+                    mods::library::start_update_checks(&d);
+                }
                 let instance = paths::instance().map(|i| format!(", dev instance {i}")).unwrap_or_default();
                 log(&format!("overseerd {} starting, data dir {}{instance}", env!("CARGO_PKG_VERSION"), paths::data_dir().display()));
                 let report = d.reconcile()?;

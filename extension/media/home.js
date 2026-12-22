@@ -13,7 +13,7 @@
   const ACTIVE = new Set(['queued', 'starting', 'running', 'waiting_for_user', 'waiting_for_connection', 'waiting_for_memory']);
   // Overseer's own turn is under way (Stop interrupts it).
   const WORKING = new Set(['queued', 'starting', 'running']);
-  const STAGE_ICON = { thinking: 'loading~spin', sending: 'send', waiting: 'question', starting: 'rocket', working: 'sync~spin', stuck: 'bell-dot', done: 'check', failed: 'error', aside: 'comment-discussion' };
+  const STAGE_ICON = { queued: 'history', thinking: 'loading~spin', sending: 'send', waiting: 'question', starting: 'rocket', working: 'sync~spin', stuck: 'bell-dot', done: 'check', failed: 'error', aside: 'comment-discussion' };
   const STUCK_MS = 3 * 60 * 1000;
 
   // ---------- Plain words (AC-228, AC-245): never an internal token or a raw error (media/plain-words.js).
@@ -61,6 +61,14 @@
           why: a.unusable || (a.signedIn ? '' : 'Sign in from Accounts first'), run: () => post({ type: 'overseerAccount', id: a.id, harness }),
         })) };
       }).filter(Boolean);
+      const local = state.overseerAccounts?.find(a => a.modelCatalog?.local);
+      if (local) {
+        const children = window.OverseerPromptTools.modelItems(local.modelCatalog,
+          selected === local.id ? state.overseerModel?.id : undefined,
+          model => post({ type: 'overseerAccount', id: local.id, harness: local.harness, model }));
+        items.push({ label: local.name, icon: 'server', children, checked: selected === local.id,
+          disabled: !!local.unusable, why: local.unusable });
+      }
       ui.menu(account, items, { label: 'Overseer account', expanded: items.find(g => g.children.some(a => a.checked))?.label });
     });
     // The reasoning effort of Overseer's own turns, beside its model: the
@@ -236,6 +244,25 @@
       return r;
     }
 
+    // Show the original controls only while the daemon still holds this exact message.
+    function queueActions(message, element, queued) {
+      const previous = element.querySelector('.queue-edit-actions');
+      if (!queued || !['desktop', 'vscode'].includes(message.surface)) { previous?.remove(); return; }
+      if (previous) return;
+      const actions = el('div', 'queue-edit-actions');
+      const target = { type: 'overseerQueue', sessionId: session.id, id: message.id, original: message.text };
+      // An embedded reference carries an internal identifier. Never expose it in a text editor.
+      if (element.querySelector('.home-text')?.textContent === message.text) {
+        const edit = el('button', 'link', 'Edit'); edit.type = 'button'; edit.dataset.queueAction = 'edit';
+        edit.onclick = () => ui.editQueued(message.text, change => post({ ...target, action: 'edit', ...change }));
+        actions.append(edit);
+      }
+      const remove = el('button', 'link', 'Remove'); remove.type = 'button'; remove.dataset.queueAction = 'remove';
+      remove.onclick = () => post({ ...target, action: 'remove' });
+      actions.append(remove);
+      element.append(actions);
+    }
+
     function card(m) {
       const c = m.card, kind = c.kind || 'card';
       // Overseer's own chat could not be served: the daemon says it as one Notice,
@@ -367,7 +394,7 @@
         });
         r.append(opts);
       }
-      if (open) r.append(el('div', 'muted small question-hint', 'Or answer in your own words below.'));
+      if (open) r.append(el('div', 'muted small question-hint', 'Open this card to answer in the agent’s chat.'));
     }
 
     function desktopProposal(p) {
@@ -393,6 +420,62 @@
       return JSON.stringify(states);
     }
 
+    // The local start is one row of the same proposal. Its approval still covers every row.
+    function proposalItem(action, line, receipt = false) {
+      const text = value => typeof value === 'string' && value.trim() ? value : '';
+      const modelLabel = model => model.replace(/^ollama\//, '').replace(/^qwen(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)b$/i, 'Qwen $1 $2B');
+      const reviewTask = (item, folder, model, prompt, swarm) => {
+        const revisionFields = swarm ? [el('div', 'proposal-label', 'Source revision'),
+          el('code', null, text(swarm.repositories[0]?.source_commit) || 'Revision unavailable'),
+          el('div', null, 'The worker uses file tools. The director runs checks on the combined changes.')] : [];
+        const review = el('details');
+        const task = el('pre', null, text(prompt) || 'Task text unavailable');
+        task.tabIndex = 0;
+        review.append(el('summary', null, 'Review task and destination'),
+          el('div', 'proposal-label', 'Project folder'), el('code', null, folder || 'Folder unavailable'),
+          el('div', 'proposal-label', 'Model'), el('code', null, model || 'Model unavailable'),
+          ...revisionFields, el('div', 'proposal-label', swarm ? 'Objective for the Swarm' : 'Task for the agent'), task);
+        // A tall disclosure can open below the bottom edge of the chat.
+        // Follow the owner's click once, without changing keyboard focus.
+        review.addEventListener('toggle', () => {
+          if (review.open) review.closest('.proposal')?.scrollIntoView({ block: 'nearest' });
+        });
+        item.append(review);
+        return item;
+      };
+      if (action?.action === 'swarm' && action.op === 'start') {
+        const view = action.start_readback;
+        const model = text(view?.director?.model);
+        const targets = view?.account_pool?.targets;
+        if (view?.director?.profile_id !== 'local-ollama' || view.director.harness !== 'opencode'
+            || view.director.state !== 'qualified' || !model.startsWith('ollama/') || view.worker_route?.model !== model
+            || targets?.length !== 1 || targets[0] !== 'local-ollama' || view.repositories?.length !== 1
+            || view.source_change_permission !== 'isolated') return el('li', null, line);
+        const folder = text(view.repositories[0]?.repo_root);
+        const item = el('li', 'proposal-start');
+        item.append(el('div', null, `${receipt ? 'Local Swarm' : 'Start local Swarm'} “${text(view.category) || 'Untitled'}” in ${ui.basename(folder) || 'Folder unavailable'}`),
+          el('div', 'proposal-route', `${modelLabel(model)} · ${text(view.summary) || 'Limits unavailable'}`),
+          el('div', null, 'Automatic edits and checks in isolated worktrees. No cloud fallback.'));
+        return reviewTask(item, folder, model, view.objective, view);
+      }
+      if (action?.action !== 'start' || action.harness !== 'opencode-serve' || action.profile_id !== 'local-ollama'
+          || action.local_delivery?.outside || action.blocked_on || action.route?.how === 'auto') return el('li', null, line);
+      const folder = text(action.repo);
+      const model = text(action.model);
+      const tag = modelLabel(model);
+      const permissions = { manual: 'Ask first', acceptEdits: 'Accept edits', plan: 'Plan only', auto: 'Auto' };
+      const mode = Object.hasOwn(permissions, action.permission_mode) ? permissions[action.permission_mode] : 'Permissions unavailable';
+      // task.create defaults to a new worktree if the proposal omits workspace_mode.
+      const workspace = action.workspace_mode ?? action.workspace ?? 'worktree';
+      const location = workspace === 'worktree' ? 'Separate worktree'
+        : ['current', 'local'].includes(workspace) ? 'Current checkout' : 'Workspace unavailable';
+      const item = el('li', 'proposal-start');
+      const title = text(action.title) || 'Untitled task';
+      item.append(el('div', null, `${receipt ? 'Task' : 'Start'} “${title}” in ${ui.basename(folder) || 'Folder unavailable'} · ${location}`),
+        el('div', 'proposal-route', `${tag || 'Model unavailable'} · On this Mac · ${mode}`));
+      return reviewTask(item, folder, model, action.prompt);
+    }
+
     function proposal(p) {
       const desktop = desktopProposal(p);
       if (desktop) return desktop;
@@ -400,7 +483,8 @@
       const head = el('div', 'proposal-head'); head.append(ui.mark('sm'), el('span', null, 'Overseer will'));
       if (p.cause === 'voice') { const mic = ui.icon('mic', 'xs'); mic.removeAttribute('aria-hidden'); mic.setAttribute('role', 'img'); mic.setAttribute('aria-label', 'From a spoken request'); mic.title = 'From a spoken request'; head.append(mic); card.classList.add('spoken'); }
       const list = el('ul', 'proposal-list');
-      for (const line of p.lines || (p.actions || []).map(a => a.action + (a.title ? ' ' + a.title : '') + (a.blocked_on ? `. ${a.blocked_on}: answer the permission first?` : ''))) list.append(el('li', null, line));
+      const lines = p.lines || (p.actions || []).map(a => a.action + (a.title ? ' ' + a.title : '') + (a.blocked_on ? `. ${a.blocked_on}: answer the permission first?` : ''));
+      lines.forEach((line, index) => list.append(proposalItem(p.actions?.[index], line)));
       const status = el('div', 'proposal-status'); status.setAttribute('role', 'status');
       const yes = el('button', 'btn primary sm', 'Yes'); yes.type = 'button'; yes.dataset.proposal = 'yes';
       const no = el('button', 'btn sm', 'No'); no.type = 'button'; no.dataset.proposal = 'no';
@@ -424,37 +508,106 @@
     const WHY = { named: 'you named it' };
     const DELIVERY = { add: 'added to its work', advisory: 'for its information', start: 'a new agent', stop: 'stop', allow: 'allowed', deny: 'denied', guardrail: 'a guardrail', auto: 'as it fits' };
     const ROW = { held: 'held', sent: 'sent', delivered: 'delivered', picked_up: 'picked up', answered: 'answered', failed: 'failed', cancelled: 'cancelled', not_sent: 'not sent' };
+    // A dispatch stores the Swarm id, which cannot be opened as an agent.
+    // Only a confirmed launch gets the live status and director shortcut.
+    function startedSwarm(c) {
+      const r = c.rows?.[0];
+      return c.rows?.length === 1 && ['yes', 'done'].includes(c.state) && !OUTCOME[c.outcome]
+        && r.action === 'swarm' && r.delivery === 'start' && r.state === 'sent' && r.run_id;
+    }
+    function swarmProgress(card, id) {
+      card.dataset.swarm = id;
+      const status = el('span', 'proposal-status');
+      status.setAttribute('role', 'status');
+      const director = el('button', 'swarm-director link', 'Open director');
+      director.type = 'button';
+      director.addEventListener('click', () => {
+        if (director.dataset.run) post({ type: 'openAgent', runId: director.dataset.run });
+      });
+      const row = el('div', 'proposal-actions');
+      row.append(status, director);
+      const review = el('details', 'swarm-review proposal-start');
+      const diff = el('pre');
+      diff.tabIndex = 0;
+      review.hidden = true;
+      review.append(el('summary', null, 'Review checked changes'), el('code'), diff);
+      review.addEventListener('toggle', () => {
+        diff.textContent = '';
+        if (!review.open || !review.dataset.commit) return;
+        diff.textContent = 'Reading the checked revision…';
+        post({ type: 'swarmReview', id, commit: review.dataset.commit });
+      });
+      card.append(row, review);
+    }
+    function swarmReview(message) {
+      for (const card of list.querySelectorAll('.done-card[data-swarm]')) {
+        const review = card.querySelector('.swarm-review');
+        if (card.dataset.swarm === message.id && review.open && review.dataset.commit === message.commit) {
+          review.querySelector('pre').textContent = message.diff || message.error;
+        }
+      }
+    }
+    function refreshSwarmReceipts() {
+      const swarms = getState().swarms || [];
+      for (const card of list.querySelectorAll('.done-card[data-swarm]')) {
+        const current = swarms.find(s => s.id === card.dataset.swarm);
+        const status = card.querySelector('.proposal-status');
+        let label = current?.status ? 'Swarm ' + current.status : 'See Swarm in the sidebar';
+        if (current?.status === 'completed') {
+          const result = current.integrated === true ? 'Changes integrated and checked'
+            : current.integrated === false ? 'No changes integrated' : 'Check the result';
+          label = 'Swarm finished · ' + result;
+        }
+        if (status.textContent !== label) status.textContent = label;
+        const button = card.querySelector('.swarm-director');
+        button.hidden = !current?.director;
+        button.dataset.run = current?.director || '';
+        const review = card.querySelector('.swarm-review');
+        const commit = current?.status === 'completed' && current.integrated && current.reviewCommit || '';
+        if (review.dataset.commit !== commit) {
+          review.open = false;
+          review.hidden = !commit;
+          review.dataset.commit = commit;
+          review.querySelector('code').textContent = commit ? 'Checked commit ' + commit : '';
+          review.querySelector('pre').textContent = '';
+        }
+      }
+    }
     function answered(c) {
       const desktop = desktopProposal(c);
       if (desktop) return desktop;
       const card = el('div', 'proposal answered done-card'); card.setAttribute('role', 'group'); card.setAttribute('aria-label', 'What Overseer did'); card.dataset.id = c.id; card.dataset.state = c.state; card.dataset.ts = c.ts;
+      const swarm = startedSwarm(c);
       const waiting = ['yes', 'done'].includes(c.state) && (c.rows || []).some(row => row.state === 'held');
       // Closed by the daemon because it was done another way (B3): quiet, not "Not done".
       if (closed(c)) card.classList.add('closed');
-      const head = el('div', 'proposal-head'); head.append(ui.mark('sm'), el('span', null, waiting ? 'Waiting' : closed(c) ? (/^Already done/.test(c.result) ? 'Done already' : 'Not needed') : OUTCOME[c.outcome] || STATE[c.state] || plain(c.state)));
+      const head = el('div', 'proposal-head'); head.append(ui.mark('sm'), el('span', null, swarm ? 'Swarm started' : waiting ? 'Waiting' : closed(c) ? (/^Already done/.test(c.result) ? 'Done already' : 'Not needed') : OUTCOME[c.outcome] || STATE[c.state] || plain(c.state)));
       const by = window.OverseerPlain.answeredBy(c.answered_by, c.surface);
       if (by) head.append(el('span', 'card-by', by));
       const list = el('ul', 'proposal-list');
-      for (const line of c.lines || []) list.append(el('li', null, line));
+      (c.lines || []).forEach((line, i) => list.append(proposalItem(c.actions?.[i], line, true)));
       card.append(head, list);
-      if ((c.rows || []).length) {
+      if (swarm) swarmProgress(card, swarm);
+      else if ((c.rows || []).length) {
         const rows = el('div', 'card-rows'); rows.setAttribute('role', 'list');
         for (const r of c.rows) {
           const row = el('div', 'card-row'); row.setAttribute('role', 'listitem'); row.dataset.state = r.state; row.dataset.run = r.run_id || '';
           const at = r.answered_ms || r.picked_ms || r.delivered_ms || r.sent_ms || r.held_ms;
           const times = [['held', r.held_ms], ['sent', r.sent_ms], ['delivered', r.delivered_ms], ['picked up', r.picked_ms], ['answered', r.answered_ms]].filter(x => x[1]).map(([k, v]) => `${k} ${clock(v)}`).join(' · ');
-          const who = el('button', 'card-row-agent link', r.title || (r.action === 'start' ? 'New agent' : 'Agent')); who.type = 'button';
-          who.disabled = !r.run_id; who.title = r.run_id ? 'Open this agent' : 'Not started';
+          const isSwarm = r.action === 'swarm';
+          const who = el('button', 'card-row-agent link', isSwarm ? 'Swarm' : r.title || (r.action === 'start' ? 'New agent' : 'Agent')); who.type = 'button';
+          who.disabled = isSwarm || !r.run_id; who.title = isSwarm ? 'See Swarm in the sidebar' : r.run_id ? 'Open this agent' : 'Not started';
           who.addEventListener('click', () => post({ type: 'openAgent', runId: r.run_id }));
-          row.append(who, el('span', 'card-row-meta', [WHY[r.why] || r.why, DELIVERY[r.delivery] || r.delivery].filter(Boolean).join(' · ')), el('span', `card-row-state state-${r.state}`, ROW[r.state] || plain(r.state)), el('span', 'card-row-time', clock(at)));
-          row.title = `${(r.message || '').replace(/\s\((?:r|p|sh|w)-[0-9a-f]{6,}\)/g, '')}\n\nWhy: ${WHY[r.why] || r.why || '—'} · ${DELIVERY[r.delivery] || r.delivery || '—'}\n${times}`;
+          const meta = isSwarm ? plain(r.delivery) : [WHY[r.why] || r.why, DELIVERY[r.delivery] || r.delivery].filter(Boolean).join(' · ');
+          row.append(who, el('span', 'card-row-meta', meta), el('span', `card-row-state state-${r.state}`, ROW[r.state] || plain(r.state)), el('span', 'card-row-time', clock(at)));
+          row.title = `${(r.message || '').replace(/\s\((?:r|p|sh|w)-[0-9a-f]{6,}\)/g, '')}\n\nWhy: ${meta || '—'}\n${times}`;
           rows.append(row);
         }
         card.append(rows);
       }
       // The title already says the outcome: the line under the rows says why, once.
       const why = OUTCOME[c.outcome] ? String(c.result || '').replace(/^(?:Not|Partly) done: /, '') : c.result;
-      if (why) card.append(el('div', 'proposal-status', plain(why, 140)));
+      if (why && !swarm) card.append(el('div', 'proposal-status', plain(why, 140)));
       card.dataset.sig = JSON.stringify([c.state, (c.rows || []).map(r => r.state)]);
       return card;
     }
@@ -603,6 +756,7 @@
     const ORDER = ['failed', 'stuck', 'starting', 'working', 'done'];
     function cardStage(c) {
       if (!c) return null;
+      if (startedSwarm(c)) return { stage: 'done', text: 'Swarm started' };
       if (c.state === 'no') return { stage: 'done', text: 'Declined: nothing was done' };
       if (c.state === 'cancelled') return { stage: 'done', text: 'Cancelled: nothing was sent' };
       if (closed(c)) return { stage: 'done', text: plain(c.result) };
@@ -723,6 +877,7 @@
       if (!session) return;
       const messages = session.messages || [];
       const owners = messages.filter(m => m.source === 'owner');
+      const pending = new Set(session.pending_ids || []);
       // Spoken requests with no message in the conversation, placed by time.
       const inConversation = new Set(owners.map(m => (spokenOf(m) || [])[1]).filter(Boolean));
       const voiceOnly = liveVoice().filter(r => !inConversation.has(r.id)).map(r => ({ id: 'v:' + r.id, source: 'owner', surface: 'voice', ts: r.ts, voice: r }));
@@ -731,19 +886,22 @@
       for (const [id, e] of shown) if (id.startsWith('v:') && !drawn.has(id)) { e.remove(); shown.delete(id); stages.delete(id); }
       const all = [...owners, ...voiceOnly].sort((a, b) => a.ts - b.ts);
       const groups = new Map(all.map(o => [o.id, { replies: [], proposals: [], cards: [] }]));
-      const ownerAt = ts => { let o; for (const x of all) { if (x.ts <= ts && !x.voice) o = x; } return o; };
+      // A reply or proposal belongs to a turn that has received the owner's words.
+      const activeOwners = all.filter(o => !pending.has(o.id));
+      const ownerAt = ts => { let o; for (const x of activeOwners) { if (x.ts <= ts && !x.voice) o = x; } return o; };
       for (const m of messages) if (m.source !== 'owner') { const o = ownerAt(m.ts); if (o) groups.get(o.id).replies.push(m); }
       for (const p of session.proposals || []) { const o = ownerAt(p.ts); if (o) groups.get(o.id).proposals.push(p); }
       for (const c of session.cards || []) { const o = ownerAt(c.ts); if (o) groups.get(o.id).cards.push(c); }
       for (const [id, g] of groups) { if (g.proposals.length) proposed.add(id); if (g.cards.length) proposed.delete(id); }
       let any = false, last = null;
-      all.forEach((o, i) => {
-        const s = stageOf(o, groups.get(o.id), i === all.length - 1);
+      all.forEach(o => {
+        const s = pending.has(o.id) ? { stage: 'queued', text: 'Queued for Overseer' }
+          : stageOf(o, groups.get(o.id), o === activeOwners.at(-1));
         stages.set(o.id, s);
         if (o.voice && !shown.has(o.id)) { const e = voiceRow(o.voice); shown.set(o.id, e); place(e); }
         showStage(shown.get(o.id), s && s.reported ? null : s);
         if (s && (s.stage === 'working' || s.stage === 'thinking' || s.stage === 'starting' || s.stage === 'sending')) any = true;
-        if (s) last = s;
+        if (s && s.stage !== 'queued') last = s;
       });
       // The view says what the latest request is doing (AC-228) while it is under way; once it is
       // answered or closed nothing stays pinned (B8). A failure stays a few minutes so it is seen.
@@ -795,7 +953,7 @@
       const model = (state.overseerModel && state.overseerModel.label) || 'Default model';
       // Clearing a removed shared choice must leave a way to choose another exact account.
       // Never infer a replacement account or start a run just to recover this control.
-      const choices = (state.overseerAccounts || []).some(choice => ['codex', 'claude', 'opencode'].some(harness => choice.harness === harness || choice.harnesses?.includes(harness)));
+      const choices = (state.overseerAccounts || []).some(choice => ['codex', 'claude', 'opencode', 'opencode-serve'].some(harness => choice.harness === harness || choice.harnesses?.includes(harness)));
       account.hidden = !a && !choices;
       route.hidden = account.hidden;
       modelButton.hidden = !a;
@@ -943,6 +1101,7 @@
       session(s) {
         // Another conversation (Start fresh): the old one's streaming words go with it.
         if (!s || !session || s.id !== session.id) { for (const block of [...partials.keys()]) dropPartial(block); partials.clear(); }
+        const previous = new Map((session?.id === s?.id && session?.messages || []).map(m => [m.id, m.text]));
         session = s;
         renderGoal();
         const messages = (s && s.messages) || [];
@@ -963,7 +1122,10 @@
           keep.add(m.id);
           let e = shown.get(m.id);
           if (!e) { e = row(m); shown.set(m.id, e); place(e); if (m.card && m.card.kind === 'while_away' && i > lastOwner) away = e; if (m.source === 'overseer' && !m.card) added.push(m); }
-          else if (m.card && e.dataset.cardSig !== JSON.stringify(m.card)) { const n = row(m); e.replaceWith(n); shown.set(m.id, n); e = n; }
+          else if ((m.card && e.dataset.cardSig !== JSON.stringify(m.card)) || (m.source === 'owner' && previous.get(m.id) !== m.text)) {
+            const updated = row(m); e.replaceWith(updated); shown.set(m.id, updated); e = updated;
+          }
+          if (m.source === 'owner') queueActions(m, e, s.pending_ids?.includes(m.id));
           if (m.card && m.card.kind === 'ask') e.dataset.answer = String(m.card.answer || '');
           e.hidden = before && !(m.card && (m.card.kind === 'while_away' || m.card.kind === 'finish_report' || m.card.need === 'question'));
         }
@@ -979,10 +1141,18 @@
           const sig = proposalSignature(c);
           if (e && e.dataset.sig === sig) continue;
           const n = answered(c);
-          if (e) e.replaceWith(n); else if (was) { was.replaceWith(n); shown.delete('p:' + c.id); } else place(n);
+          // Put the decision after the assistant's original approval request.
+          if (c.answered_ms && n.querySelector('.proposal-start')) {
+            n.dataset.ts = c.answered_ms;
+            e?.remove();
+            was?.remove();
+            shown.delete('p:' + c.id);
+            place(n);
+          } else if (e) e.replaceWith(n); else if (was) { was.replaceWith(n); shown.delete('p:' + c.id); } else place(n);
           shown.set(id, n);
         }
         for (const [id, e] of shown) if (!keep.has(id) && !id.startsWith('v:') && !id.startsWith('n:')) { e.remove(); shown.delete(id); }
+        refreshSwarmReceipts();
         drawNotices();
         partialsGiveWay(added);
         // Its turn is over: words that did not become a message are not kept (its error shows).
@@ -1052,7 +1222,8 @@
       /** What each agent is doing right now (its last tool or words), for the working stage. */
       activity(map) { activity = map || {}; renderStages(); },
       /** The daemon's state changed (runs, Needs you). */
-      state() { renderNeeds(); fold(); renderStages(); renderAccount(); },
+      state() { renderNeeds(); fold(); renderStages(); renderAccount(); refreshSwarmReceipts(); },
+      swarmReview,
       plain,
     };
   }

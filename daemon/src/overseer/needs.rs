@@ -208,6 +208,29 @@ impl Daemon {
             return Ok(Some(json!({"message": owner, "handled": true, "reply": reply["text"], "card": card, "queued": false})));
         }
         let Some(ask) = ask(words) else { return Ok(None) };
+        self.needs_command(words, surface, owner_text, answer, ask).map(Some)
+    }
+
+    /// A draft addressed to Overseer cannot implicitly approve a proposal
+    /// that arrived while the owner was typing. Its buttons name the proposal.
+    pub(super) fn guarded_command(&self, words: &str) -> Result<Option<Ask>> {
+        let p = plain(words);
+        if BARE_YES.contains(&p.as_str()) || BARE_NO.contains(&p.as_str()) {
+            let session = self.overseer_session()?;
+            if let Some(last) = session["messages"].as_array().and_then(|messages| messages.last()) {
+                let card = &last["card"];
+                if card["kind"] == "needs" && card["state"] == "asked" && card["proposal"].is_string() {
+                    anyhow::bail!("Use the proposal buttons to answer this request.");
+                }
+            }
+        }
+        Ok(ask(words))
+    }
+
+    /// Explicit commands such as "allow it", separate from implicit replies.
+    pub(super) fn needs_command(self: &Arc<Self>, words: &str, surface: &str, owner_text: Option<&str>, answer: bool, ask: Ask) -> Result<Value> {
+        let session = self.overseer_session()?;
+        let sid = session["id"].as_str().unwrap_or_default().to_string();
         let owner = self.append_session_message(&sid, "owner", Some(surface), owner_text.unwrap_or(words), None)?;
         let waiting = self.needs_waiting();
         // Synthetic seam after capture, with no Store/authority/process lock.
@@ -240,7 +263,7 @@ impl Daemon {
                 (_, []) => ("Nothing needs you right now.".to_string(), json!({"kind": "needs", "state": "nothing"})),
             };
             let reply = self.append_session_message(&sid, "overseer", None, &text, Some(&card))?;
-            return Ok(Some(json!({"message": owner, "handled": true, "reply": reply["text"], "card": card, "queued": false})));
+            return Ok(json!({"message": owner, "handled": true, "reply": reply["text"], "card": card, "queued": false}));
         }
         let (text, card) = match (ask, waiting.as_slice()) {
             (Ask::Handle, [w]) => {
@@ -295,7 +318,7 @@ impl Daemon {
             }
         };
         let reply = self.append_session_message(&sid, "overseer", None, &text, Some(&card))?;
-        Ok(Some(json!({"message": owner, "handled": true, "reply": reply["text"], "card": card, "queued": false})))
+        Ok(json!({"message": owner, "handled": true, "reply": reply["text"], "card": card, "queued": false}))
     }
 }
 

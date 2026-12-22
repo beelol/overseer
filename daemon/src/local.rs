@@ -25,20 +25,33 @@ pub const DEFAULT_URL: &str = "http://127.0.0.1:11434";
 /// The Ollama address: `OVERSEER_OLLAMA_URL` (tests) or the default. Anything but loopback is refused.
 pub fn ollama_url() -> Result<String> {
     let url = std::env::var("OVERSEER_OLLAMA_URL").unwrap_or_else(|_| DEFAULT_URL.into());
-    let rest = url.strip_prefix("http://").ok_or_else(|| anyhow!("Ollama is addressed over plain HTTP on loopback, not {url}"))?;
-    let host = if let Some(v6) = rest.strip_prefix('[') { v6.split(']').next().unwrap_or_default() } else { rest.split([':', '/']).next().unwrap_or_default() };
-    if !["127.0.0.1", "localhost", "::1"].contains(&host) {
-        bail!("Ollama is only ever addressed on this machine (loopback), not {host}");
+    let url = url.trim_end_matches('/');
+    let invalid = || anyhow!("Ollama requires an HTTP loopback address with an optional port");
+    let authority = url.strip_prefix("http://").ok_or_else(invalid)?;
+    let suffix = ["127.0.0.1", "localhost", "[::1]"]
+        .iter().find_map(|host| authority.strip_prefix(host)).ok_or_else(invalid)?;
+    // Check the entire authority, including what comes after a potential port.
+    if !suffix.is_empty() {
+        let port = suffix.strip_prefix(':').ok_or_else(invalid)?;
+        if !port.bytes().all(|b| b.is_ascii_digit()) || port.parse::<u16>().unwrap_or(0) == 0 {
+            return Err(invalid());
+        }
     }
-    Ok(url.trim_end_matches('/').to_string())
+    Ok(url.to_string())
 }
 
 fn agent(seconds: u64) -> ureq::Agent {
-    ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(2)).timeout(Duration::from_secs(seconds)).build()
+    ureq::AgentBuilder::new()
+        .redirects(0)
+        .try_proxy_from_env(false)
+        .timeout_connect(Duration::from_secs(2))
+        .timeout(Duration::from_secs(seconds))
+        .build()
 }
 
 fn http(result: std::result::Result<ureq::Response, ureq::Error>) -> Result<Value> {
     match result {
+        Ok(r) if (300..400).contains(&r.status()) => bail!("Ollama returned an unexpected redirect"),
         Ok(r) => Ok(serde_json::from_str(&r.into_string()?).unwrap_or(Value::Null)),
         Err(ureq::Error::Status(code, r)) => bail!("Ollama answered {code}: {}", r.into_string().unwrap_or_default().chars().take(200).collect::<String>()),
         Err(e) => bail!("Ollama is not answering: {e}"),
@@ -86,7 +99,25 @@ impl Geometry {
     pub fn from_model_info(info: &Value) -> Option<Self> {
         let arch = info["general.architecture"].as_str()?;
         let n = |key: &str| info[format!("{arch}.{key}")].as_u64();
-        Self::build(n("block_count"), &info[format!("{arch}.attention.head_count_kv")], n("attention.key_length"), n("attention.value_length"), n("embedding_length"), n("attention.head_count"))
+        let kv = &info[format!("{arch}.attention.head_count_kv")];
+        if kv.is_null() && arch == "qwen3_5" {
+            return Self::hybrid_qwen(info);
+        }
+        Self::build(n("block_count"), kv, n("attention.key_length"), n("attention.value_length"), n("embedding_length"), n("attention.head_count"))
+    }
+
+    /// Some Ollama builds omit attention metadata on the hybrid 4B and 9B
+    /// weights. Match only their published text configurations. The Qwen3.5
+    /// config has full attention every fourth layer, four 256-wide KV heads.
+    fn hybrid_qwen(info: &Value) -> Option<Self> {
+        let size = info["general.parameter_count"].as_u64()?;
+        let width = info["qwen3_5.embedding_length"].as_u64()?;
+        let known = matches!((size, width), (4_538_986_496, 2560) | (9_652_759_424, 4096));
+        if !known || info["qwen3_5.block_count"] != 32 {
+            return None;
+        }
+        let kv_heads_per_layer = [0, 0, 0, 4].repeat(8);
+        Some(Self { kv_heads_per_layer, key_length: 256, value_length: 256 })
     }
 
     fn from_catalogue(g: &Value) -> Option<Self> {
@@ -230,16 +261,13 @@ pub fn loaded() -> Result<Vec<Loaded>> {
     Ok(ps["models"].as_array().map(|a| a.iter().map(|m| Loaded { tag: m["name"].as_str().unwrap_or_default().to_string(), size: m["size"].as_u64().unwrap_or(0), size_vram: m["size_vram"].as_u64(), context: m["context_length"].as_u64(), expires_at: text(&m["expires_at"]) }).collect()).unwrap_or_default())
 }
 
+mod ollama_inventory;
+
 pub fn installed_models() -> Result<Vec<Model>> {
     let tags = get("/api/tags", 10)?;
-    let list = tags["models"].as_array().cloned().unwrap_or_default();
-    Ok(list
-        .iter()
-        .map(|entry| {
-            let show = post("/api/show", &json!({"model": entry["name"]}), 10).unwrap_or(Value::Null);
-            model_from(entry, &show)
-        })
-        .collect())
+    Ok(ollama_inventory::local_models(&tags, |tag| {
+        post("/api/show", &json!({"model": tag}), 10)
+    }))
 }
 
 pub fn inventory() -> Inventory {
@@ -728,6 +756,9 @@ pub fn approve(tag: &str, context: u64, models: &[Model], loaded: &[Loaded], cat
 
 #[allow(clippy::too_many_arguments)]
 pub fn approve_with(mem: &Memory, tag: &str, context: u64, models: &[Model], loaded: &[Loaded], catalogue: &[Entry], measured: &Measured, opts: &PickOptions) -> Result<Value> {
+    if ollama_inventory::cloud_tag(tag) {
+        bail!("Ollama cloud models cannot run locally");
+    }
     let model = models.iter().find(|m| m.tag == tag);
     let base = model.map(|m| m.base.clone()).unwrap_or_else(|| tag.to_string());
     let entry = catalogue.iter().find(|e| e.tag == base);
@@ -769,10 +800,15 @@ pub fn ensure_tag(models: &[Model], tag: &str, base: &str, context: u64) -> Resu
         bail!("{base} is not installed");
     }
     let from = if models.iter().any(|m| m.tag == base) { base } else { tag };
-    let name = derived_tag(base, context);
+    let tags = get("/api/tags", 10)?;
+    let name = ollama_inventory::context_name(&tags, base, context);
+    ollama_inventory::require_unused(&tags, &name)?;
     let answer = post("/api/create", &json!({"model": name, "from": from, "parameters": {"num_ctx": context}, "stream": false}), 120)?;
     if answer["status"] != "success" {
         bail!("Ollama did not create {name}: {answer}");
+    }
+    if !installed_models()?.iter().any(|m| m.tag == name) {
+        bail!("Ollama did not confirm a local copy of the requested model");
     }
     Ok(name)
 }
@@ -1223,6 +1259,15 @@ mod tests {
         assert!(ollama_url().unwrap_err().to_string().contains("loopback"));
         std::env::set_var("OVERSEER_OLLAMA_URL", "https://127.0.0.1:11434");
         assert!(ollama_url().is_err());
+        for bad in [
+            "http://localhost:11434@outside.invalid", "http://[::1]suffix:11434",
+            "http://127.0.0.1:0", "http://localhost:65536", "http://localhost:",
+            "http://localhost/path", "http://localhost:80#ignored", "http://localhost:+1",
+        ] {
+            std::env::set_var("OVERSEER_OLLAMA_URL", bad);
+            assert!(ollama_url().is_err(), "accepted {bad}");
+        }
+        assert!(http(Ok(ureq::Response::new(302, "Found", "{}").unwrap())).is_err());
         std::env::set_var("OVERSEER_OLLAMA_URL", "http://[::1]:11434/");
         assert_eq!(ollama_url().unwrap(), "http://[::1]:11434");
         std::env::set_var("OVERSEER_OLLAMA_URL", "http://localhost:4000");

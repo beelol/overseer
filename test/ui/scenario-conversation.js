@@ -7,6 +7,7 @@
 // responsiveness with truncation visible. The live counterpart is scenario-conversation-live.js.
 const fs = require('fs');
 const path = require('path');
+const allowOnce = require('./conversation-permission');
 const { Session, makeRepo, latestVsix, delay, until, repoRoot } = require('./harness');
 
 (async () => {
@@ -57,9 +58,9 @@ const { Session, makeRepo, latestVsix, delay, until, repoRoot } = require('./har
     check('conversation shows the turn with its prompt', tree.turns >= 1 && /spawn a child/.test(tree.prompt || ''), tree);
     check('native child nested under the spawning tool call, grandchild under the child, with their own output', tree.spawn && tree.child === 'child task' && (tree.childText || '').trim() === 'child output' && tree.grand === 'grandchild task', tree);
     const pending = await a.eval(`(() => { const c = document.querySelector('#conv .perm-card.pending'); return c && { head: c.querySelector('.perm-head').textContent, buttons: [...c.querySelectorAll('button')].map(b => b.textContent) }; })()`);
-    check('permission request inline in the conversation with Allow/Deny', pending && /^Allow .+\?$/.test(pending.head) && pending.buttons.includes('Allow once'), pending);
+    check('inline request keeps the Allow and Deny actions', pending && /^Allow .+\?$/.test(pending.head) && pending.buttons.includes('Allow once') && pending.buttons.includes('Deny'), pending);
     await s.screenshot('codex-app-pending');
-    await tagClick(a, `[...document.querySelectorAll('#conv .perm-card.pending button')].find(b => b.textContent === 'Allow once')`, 'inline-allow');
+    await tagClick(a, allowOnce, 'allow-once');
     await a.waitFor(`[...document.querySelectorAll('#conv .perm-card')].some(c => /Allowed/.test(c.querySelector('.perm-head').textContent))`, 20000);
     await a.waitFor(`!!document.querySelector('#conv .turn-foot .done.ok') && !!document.querySelector('#conv .edit-path')`, 20000);
     const after = await a.eval(`({ decision: [...document.querySelectorAll('#conv .perm-card .perm-head')].map(h => h.textContent), done: document.querySelector('#conv .turn-foot:not([hidden]) .done').textContent, usage: document.querySelector('#conv .turn-foot:not([hidden]) .usage').title, edits: [...document.querySelectorAll('#conv .edit-path')].map(b => b.textContent) })`);
@@ -83,13 +84,13 @@ const { Session, makeRepo, latestVsix, delay, until, repoRoot } = require('./har
     check('clicking a file edit opens that hunk in the run\'s worktree review', !!reviewA, app.workspace.path);
     await s.screenshot('edit-opened-in-review');
 
-    // --- Claude fixture: Write tool with a permission request, answered inline; edit opens the Claude worktree.
+    // --- Claude fixture: Write tool with a permission request, answered in chat; edit opens the Claude worktree.
     await selectRun('claude write', 'claude');
     const c = await panel(claude.run.id);
     await c.waitFor(`!!document.querySelector('#conv .perm-card.pending')`, 20000);
     const write = await c.eval(`(() => { const t = [...document.querySelectorAll('#conv details.tool')].find(t => t.dataset.name === 'Write'); return t && { summary: t.querySelector('.tool-summary').textContent }; })()`);
     check('Claude Write tool call shown before its permission request', write && /perm.txt/.test(write.summary), write);
-    await tagClick(c, `[...document.querySelectorAll('#conv .perm-card.pending button')].find(b => b.textContent === 'Allow once')`, 'inline-allow');
+    await tagClick(c, allowOnce, 'allow-once');
     await c.waitFor(`!!document.querySelector('#conv .turn-foot .done.ok')`, 20000);
     await tag(c, `[...document.querySelectorAll('#conv details.tool')].find(t => t.dataset.name === 'Write')?.querySelector('summary')`, 'write-summary');
     for (let i = 0; i < 3 && !(await c.eval(`document.getElementById('write-summary').parentElement.open`)); i++) { await c.eval(`document.getElementById('write-summary').scrollIntoView({ block: 'center' })`); await delay(300); await clickIn(c, '#write-summary'); }

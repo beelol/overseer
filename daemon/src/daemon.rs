@@ -21,6 +21,7 @@ use tokio::sync::broadcast;
 /// keeps its message and its worktree, and is started again by Overseer (daemon/src/handoff.rs).
 pub const ACTIVE: &[&str] = &["queued", "starting", "running", "waiting_for_user", "waiting_for_connection", "waiting_for_memory"];
 const RAW_SEGMENTS_KEPT: u64 = 4;
+pub(crate) const EXIT_WITHOUT_TURN: &str = "process exited 0 without a turn-completion event";
 pub const DEFAULT_AUTO_EXECUTION_BUDGET_MS: u64 = 300_000;
 pub const DEFAULT_AUTO_PARENT_BUDGET_MS: u64 = 1_800_000;
 // The admission and final child-create checks run under the store lock, so a
@@ -266,6 +267,8 @@ pub(crate) fn valid_required_tool(name: &str) -> bool {
 #[derive(Default, Clone, Debug)]
 pub struct TurnOpts {
     pub model: Option<String>,
+    /// Destination observed before an owner send, independent of model overrides.
+    pub(crate) expected_route: Option<Value>,
     /// Explicit daemon-owned selection of the harness default; omission still inherits.
     pub(crate) clear_model: bool,
     pub effort: Option<String>,
@@ -291,6 +294,7 @@ impl TurnOpts {
     /// On a follow-up, omission inherits the current setting. An explicit empty choice asks for the default.
     pub(crate) fn from_message(p: &Value) -> Result<Self> {
         Ok(Self {
+            expected_route: p.get("expected_route").cloned(),
             clear_model: p["model"] == "",
             clear_effort: p["effort"] == "",
             ..Self::from_params(p)?
@@ -318,7 +322,7 @@ impl TurnOpts {
             }
         }
         Ok(Self { model: text("model"), effort: text("effort"), mode: text("permission_mode"), images,
-            retry_of: None, handoff: false, goal: None, auto_result_delivery: false, clear_model: false, clear_effort: false, overseer_cause: None })
+            retry_of: None, handoff: false, goal: None, auto_result_delivery: false, clear_model: false, clear_effort: false, overseer_cause: None, expected_route: None })
     }
 }
 
@@ -1297,6 +1301,7 @@ impl Daemon {
             None if harness != "generic" => Some(self.default_account(harness)?),
             None => None,
         };
+        require_bridge_profile(harness, profile.as_ref().map(|p| p.id.as_str()))?;
         if let Some(prof) = &profile {
             if prof.harness != profile_harness(harness) {
                 bail!("profile {} belongs to {}, not {harness}", prof.name, prof.harness);
@@ -1319,6 +1324,7 @@ impl Daemon {
             Some(Value::Bool(enabled)) => *enabled,
             _ => bail!("auto_routing must be a boolean"),
         };
+        require_delegation_route(profile.as_ref().map(|p| p.id.as_str()), auto_routing)?;
         // Codex and OpenCode can receive Overseer's private per-run MCP bridge.
         // Only Codex currently exposes the live same-profile model/tool inventory,
         // so an OpenCode parent delegates through its explicit allowed profiles.
@@ -2474,6 +2480,7 @@ impl Daemon {
     }
 
     fn validate_turn_target(&self, run: &Run, follow_up: bool, swarm_launch: bool) -> Result<Workspace> {
+        require_bridge_profile(&run.harness, run.profile_id.as_deref())?;
         if follow_up && run.relation_source.as_deref() == Some("managed-delegation") {
             bail!("a managed work unit has one result; delegate a new work unit instead");
         }
@@ -2516,6 +2523,8 @@ impl Daemon {
         } else { opts };
         let _deploy_permit = self.deploy_admission.enter()?;
         let initial = self.run(run_id)?;
+        require_bridge_profile(&initial.harness, initial.profile_id.as_deref())?;
+        crate::overseer::message_queue::check_agent(opts.expected_route.as_ref(), &initial)?;
         // A pinned agent tool is checked before every launch and installed or repaired first.
         if let Some(tool) = crate::harness_pins::pinned(&initial.harness) {
             crate::harness_pins::ready(tool, false, std::time::Duration::from_secs(30 * 60))?;
@@ -2543,6 +2552,7 @@ impl Daemon {
         let workspace_gate = self.workspace_gate(&initial.workspace_id);
         let _workspace_guard = workspace_gate.lock().unwrap();
         let mut run = self.run(run_id)?;
+        crate::overseer::message_queue::check_agent(opts.expected_route.as_ref(), &run)?;
         crate::account_selection::require_run(&self.store.lock().unwrap().conn,
             &run.id, owner_manual)?;
         if run.relation_source.is_none() {
@@ -2661,6 +2671,7 @@ impl Daemon {
         if let Some(meta) = generic_meta.get("mod_experiment").filter(|value| !value.is_null()) {
             crate::mods::experiment::validate_launch(&self.store.lock().unwrap(), meta, Some(run_id))?;
         }
+        require_delegation_route(run.profile_id.as_deref(), generic_meta["auto_routing"] == true)?;
         let metadata_parent = generic_meta["auto_routing"] == true
             || generic_meta["swarm_native_director"] == true;
         if metadata_parent {
@@ -3006,6 +3017,9 @@ impl Daemon {
             bail!("no native session id was reported for this run, so it cannot be resumed");
         }
         if crate::continuity::is_local(&run) {
+            if run.profile_id.as_deref() == Some(crate::opencode_bridge::LOCAL_PROFILE) {
+                crate::opencode_bridge::isolate_provider(&mut profile_env);
+            }
             // The guard, the context and the profile of a local run (Continuity, AC-138 and AC-140).
             if let Err(e) = crate::continuity::prepare_local_run(self, &mut run, &profile_env) {
                 // A refused local run ends with its reason; it is never left waiting to launch.
@@ -3069,6 +3083,11 @@ impl Daemon {
             }
             other => other?,
         };
+        if swarm_tools_config.is_some() && run.harness == "opencode"
+            && run.profile_id.as_deref() == Some(crate::opencode_bridge::LOCAL_PROFILE)
+        {
+            crate::swarm::local::tools(&mut launch.env, generic_meta["swarm_worker"] == true)?;
+        }
         // Mods v2 hooks: what before_launch and session_start add to this launch. Their steps were
         // checked against the blocklist at install and are checked again here; a refused or
         // failing step sits out and is recorded, and the launch goes ahead (MODHOOK-AC-03/05).
@@ -3747,7 +3766,7 @@ impl Daemon {
             &adapters::NativeGrantContext { harness:&run.harness, run_id:&run.id,
                 native_id:run.native_id.as_deref(), process_generation:run.process_generation },
             attention["tool"].as_str().unwrap_or(""), &attention["input"], offer));
-        let sent = adapters::permission_reply_always(&run.harness, request_id, allow, &attention["input"], if message.is_empty() { "Denied by user in Overseer" } else { message }, offer)
+        let sent = adapters::permission_reply_always(&run.harness, request_id, allow, &attention["input"], if !allow && message.is_empty() { "Denied by user in Overseer" } else { message }, offer)
             .ok_or_else(|| anyhow!("{} does not support permission replies", run.harness))
             .and_then(|reply| self.send_stdin(&run, &reply));
         if let Err(e) = sent {
@@ -4859,7 +4878,7 @@ impl Daemon {
                 ("generic", _) => ("completed", "exit 0".to_string()),
                 (_, Some(true)) => ("completed", "turn completed; exit 0".to_string()),
                 (_, Some(false)) => ("failed", format!("turn reported failure{}", error_suffix(state))),
-                (_, None) => ("unknown", "process exited 0 without a turn-completion event".to_string()),
+                (_, None) => ("unknown", EXIT_WITHOUT_TURN.to_string()),
             }
         } else {
             ("failed", format!("exit {}{}", describe_exit(exit), error_suffix(state)))
@@ -5940,6 +5959,24 @@ fn find_in_tree(store: &Store, root: &str, native: &str) -> Result<Option<Run>> 
         }
     }
     Ok(None)
+}
+
+/// Auto parents may delegate to other providers. Check both creation and
+/// saved launch metadata, including runs made before this guard existed.
+fn require_delegation_route(profile: Option<&str>, automatic: bool) -> Result<()> {
+    if automatic && profile == Some(crate::opencode_bridge::LOCAL_PROFILE) {
+        bail!("The local profile cannot delegate through Auto. Choose a local Swarm instead.");
+    }
+    Ok(())
+}
+
+/// The local bridge writes its provider config before a turn. A regular
+/// OpenCode profile may have its own provider, credentials and sessions.
+fn require_bridge_profile(harness: &str, profile: Option<&str>) -> Result<()> {
+    if harness == crate::opencode_bridge::HARNESS && profile != Some(crate::opencode_bridge::LOCAL_PROFILE) {
+        bail!("Local models must use the isolated local profile.");
+    }
+    Ok(())
 }
 
 /// Account profiles belong to the harness family (codex-app shares Codex logins).

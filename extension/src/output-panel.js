@@ -59,13 +59,21 @@ class OutputPanels {
   chatState(runId) { return this.chatStates.get(runId); }
   async rememberChat(runId, state) {
     if (!this.model.run(runId) || state?.runId !== runId) return;
+    const recovery = (Array.isArray(state.recovery) ? state.recovery : [])
+      .filter(d => d?.runId === runId && typeof d.text === 'string' && d.text.trim())
+      .map(({ text, profile, draftFor }) => ({ runId, text,
+        ...(typeof profile === 'string' ? { profile } : {}),
+        ...(typeof draftFor === 'string' ? { draftFor } : {}) }));
     this.chatStates.delete(runId);
     this.chatStates.set(runId, { runId, draft: String(state.draft || ''), view: state.view === 'log' ? 'log' : 'conv',
+      ...(recovery.length ? { recovery } : {}),
+      ...(state.draft && typeof state.draftProfile === 'string' ? { draftProfile: state.draftProfile } : {}),
+      ...(state.draft && typeof state.draftFor === 'string' ? { draftFor: state.draftFor } : {}),
       scrollTop: Number.isFinite(state.scrollTop) ? Math.max(0, state.scrollTop) : 0, stick: state.stick !== false });
     // Bound disposable view preferences; an unsent draft is work, never an eviction candidate.
     for (const [id, value] of this.chatStates) {
       if (this.chatStates.size <= 300) break;
-      if (!value.draft) this.chatStates.delete(id);
+      if (!value.draft && !value.recovery?.length) this.chatStates.delete(id);
     }
     await this.context.workspaceState?.update('overseer.agentChat', Object.fromEntries(this.chatStates));
   }
@@ -98,7 +106,7 @@ class OutputPanels {
       receive: async message => {
         if (closed) return;
         if (message?.type === 'ready') { push(); await feed.set([]); await feed.set([runId]); await changes(true); return; }
-        if (this.onMessage && await this.onMessage(runId, message)) return;
+        if (this.onMessage && await this.onMessage(runId, message, send)) return;
         if (this.transform) message = this.transform(runId, message);
         return handleRunMessage(this, runId, message, send);
       },
@@ -126,7 +134,8 @@ class OutputPanels {
     if (message?.type === 'ownerInput') { this.onOwnerInput?.(message.at); return; }
     if (this.panels.get(runId)?.folderDeleted && !READS.has(message?.type)) { this.client.log?.(`agent chat: ${message?.type} refused, the agent's folder was deleted`); return; }
     // Hooks for Talk to Overseer (AC-107): a proposal answered in its chat, and its messages wrapped with the agents' state.
-    if (this.onMessage && await this.onMessage(runId, message)) return;
+    const reply = m => this.panels.get(runId)?.panel.webview.postMessage(m);
+    if (this.onMessage && await this.onMessage(runId, message, reply)) return;
     if (this.transform) message = this.transform(runId, message);
     if (message?.type === 'ready') {
       const entry = this.panels.get(runId); if (!entry) return;
@@ -135,7 +144,7 @@ class OutputPanels {
       this.pushChanges(runId, entry, true);
       return;
     }
-    await handleRunMessage(this, runId, message, m => this.panels.get(runId)?.panel.webview.postMessage(m));
+    await handleRunMessage(this, runId, message, reply);
   }
 
   /** Opens an agent's chat as an editor for an overseer-chat: URI (an agent dropped from the side bar, AC-71). */
