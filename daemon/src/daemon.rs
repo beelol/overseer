@@ -5130,7 +5130,7 @@ impl Daemon {
             let _ = self.events.send(e);
         }
         if process_gone {
-            if let Err(e) = crate::continuity::release_unused_model(self, run, "no agent is using it now") {
+            if let Err(e) = crate::continuity::release_unused_model(self, run, status == "failed" && reason.starts_with("not launched:")) {
                 crate::log(&format!("local: the model could not be unloaded: {e}"));
             }
         }

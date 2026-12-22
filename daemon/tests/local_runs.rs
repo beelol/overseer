@@ -28,12 +28,16 @@ struct Local {
 }
 
 fn local() -> Local {
+    local_with_idle("1800000")
+}
+
+fn local_with_idle(idle: &str) -> Local {
     let o = Ollama::start();
     o.install(ollama::qwen3_coder_30b()).install(ollama::qwen3_coder_30b_64k()).install(ollama::qwen25_coder_14b()).install(ollama::qwen35_122b());
     o.state.lock().unwrap().loaded_size.insert("qwen3-coder:30b-64k".into(), 25_411_736_042);
     let w = World::new();
     let fixture = repo_root().join("fixtures/fake-harness/opencode-serve-fixture.js");
-    let d = w.start(&o.url(), &[("OVERSEER_OPENCODE_PATH", fixture.to_str().unwrap())]);
+    let d = w.start(&o.url(), &[("OVERSEER_OPENCODE_PATH", fixture.to_str().unwrap()), ("OVERSEER_TEST_OLLAMA_IDLE_MS", idle)]);
     let r = tmp();
     let repo = repo(&r.path().join("repo"));
     Local { w, o, d, _r: r, repo }
@@ -258,11 +262,9 @@ fn ac138_permission_modes_through_opencode() {
         assert_eq!((s["config"]["model"].as_str(), s["config"]["small_model"].as_str()), (Some("ollama/qwen3-coder:30b-64k"), Some("ollama/qwen3-coder:30b-64k")));
         assert!(s["config"].get("permission").is_none());
     }
-    // Each run loaded the model under the watchdog, and Overseer unloaded it when the run ended.
+    // A burst of turns shares one guarded load.
     let load = json!({"model": "qwen3-coder:30b-64k", "prompt": "", "keep_alive": "30m", "options": {"num_ctx": 65536}});
-    let unload = json!({"model": "qwen3-coder:30b-64k", "keep_alive": 0});
-    let asked = l.o.asked("/api/generate");
-    assert!(!asked.is_empty() && asked.chunks(2).all(|pair| pair == [load.clone(), unload.clone()]), "{asked:?}");
+    assert_eq!(l.o.asked("/api/generate"), [load]);
 }
 
 #[test]
@@ -420,8 +422,8 @@ fn unloads(o: &Ollama) -> Vec<String> {
 }
 
 #[test]
-fn a_model_overseer_loaded_is_unloaded_once_its_last_agent_finishes() {
-    let l = local();
+fn a_model_idles_only_after_its_last_agent_and_reloads_on_resume() {
+    let l = local_with_idle("1200");
     let (go_a, go_b) = (l.w.file("go-a"), l.w.file("go-b"));
     let a = run_id(&l.start(&format!("until {}; say done", go_a.display()), Some("auto")));
     let b = run_id(&l.start(&format!("until {}; say done", go_b.display()), Some("auto")));
@@ -431,32 +433,70 @@ fn a_model_overseer_loaded_is_unloaded_once_its_last_agent_finishes() {
     // One agent finishes: the other still uses the model, so it stays loaded.
     std::fs::write(&go_b, "").unwrap();
     assert_eq!(l.done(&b)["status"], "completed");
-    std::thread::sleep(Duration::from_millis(500));
+    std::thread::sleep(Duration::from_millis(1450));
     assert_eq!(l.o.loaded(), ["qwen3-coder:30b-64k"]);
     assert!(unloads(&l.o).is_empty() && l.kinds(&b, "local_load").iter().all(|e| e["unloaded"] != true));
 
-    // The last one finishes: Overseer unloads it at once and says why.
+    // A follow-up inside the grace period cancels the timer, even on the same run.
     std::fs::write(&go_a, "").unwrap();
     assert_eq!(l.done(&a)["status"], "completed");
+    assert!(unloads(&l.o).is_empty());
+    let session = l.d.run(&a)["native_id"].as_str().unwrap().to_string();
+    let again = l.w.file("again");
+    l.d.call("run.follow_up", json!({"run_id": a, "prompt": format!("until {}; say more", again.display())}));
+    l.d.wait_status(&a, |s| s == "running", 20);
+    std::thread::sleep(Duration::from_millis(1450));
+    assert_eq!(l.o.asked("/api/generate").len(), 1, "shared the original load");
+    std::fs::write(again, "").unwrap();
+    assert_eq!(l.done(&a)["status"], "completed");
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(unloads(&l.o).is_empty(), "a fresh grace period after the follow-up");
     let deadline = Instant::now() + Duration::from_secs(10);
-    while !l.o.loaded().is_empty() && Instant::now() < deadline {
+    while !l.kinds(&a, "local_load").iter().any(|e| e["unloaded"] == true) && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(100));
     }
     assert!(l.o.loaded().is_empty(), "{:?}", l.o.loaded());
     assert_eq!(unloads(&l.o), ["qwen3-coder:30b-64k"]);
     let unloaded: Vec<Value> = l.kinds(&a, "local_load").into_iter().filter(|e| e["unloaded"] == true).collect();
-    assert_eq!(unloaded, vec![json!({"tag": "qwen3-coder:30b-64k", "unloaded": true, "why": "no agent is using it now", "error": null})]);
+    assert_eq!(unloaded, vec![json!({"tag": "qwen3-coder:30b-64k", "unloaded": true, "why": "the last agent has been idle long enough", "error": null})]);
+
+    l.d.call("run.follow_up", json!({"run_id": a, "prompt": "say resumed"}));
+    assert_eq!(l.done(&a)["status"], "completed");
+    assert_eq!(l.d.run(&a)["native_id"], session);
+    assert_eq!(l.o.asked("/api/generate").len(), 3, "load, unload, reload");
+    assert_eq!(l.o.loaded(), ["qwen3-coder:30b-64k"]);
 }
 
 #[test]
 fn a_model_overseer_did_not_load_stays_loaded() {
-    let l = local();
+    let l = local_with_idle("150");
     l.o.set_loaded("qwen3-coder:30b-64k", 25_411_736_042, 65536);
     let run = run_id(&l.start("say done", Some("auto")));
     assert_eq!(l.done(&run)["status"], "completed");
     std::thread::sleep(Duration::from_millis(500));
     assert_eq!(l.o.loaded(), ["qwen3-coder:30b-64k"]);
     assert!(unloads(&l.o).is_empty() && l.kinds(&run, "local_load").is_empty(), "the owner's own copy is left alone");
+}
+
+#[test]
+fn a_model_renewed_outside_overseer_during_idle_is_left_alone() {
+    let l = local_with_idle("750");
+    let run = run_id(&l.start("say done", Some("auto")));
+    assert_eq!(l.done(&run)["status"], "completed");
+    let db = rusqlite::Connection::open(l.d.home.path().join("overseer.sqlite")).unwrap();
+    let pending = || db.query_row("SELECT count(*) FROM local_idle", [], |r| r.get::<_, i64>(0)).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while pending() == 0 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(pending(), 1);
+    l.o.state.lock().unwrap().loaded[0]["expires_at"] = json!("2030-01-01T00:00:00Z");
+    while pending() > 0 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(pending(), 0);
+    assert_eq!(l.o.loaded(), ["qwen3-coder:30b-64k"]);
+    assert!(unloads(&l.o).is_empty());
 }
 
 fn _unused(_: &Path) {}

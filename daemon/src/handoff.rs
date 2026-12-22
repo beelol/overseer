@@ -1822,7 +1822,7 @@ fn switch_in_place(d: &Arc<Daemon>, run: &Run, target: &Target, reason: &str, by
     }
     let moved = d.run(&run.id)?;
     record_switch(d, &run, &moved, from.as_deref(), by)?;
-    if let Err(e) = continuity::release_unused_model(d, &run, "the agent moved off the local model") {
+    if let Err(e) = continuity::release_unused_model(d, &run, false) {
         crate::log(&format!("local: the model could not be unloaded: {e}"));
     }
     if let Some(turn) = resend {
@@ -2482,7 +2482,7 @@ fn handoff_checked(
         detail.clone(),
     )?;
     d.emit(Some(&predecessor.task_id), Some(&predecessor.id), "status", "daemon", "exact", json!({"status": HANDED_OFF, "reason": format!("handed off to {} ({reason})", successor.id), "successor": successor.id}))?;
-    if let Err(e) = continuity::release_unused_model(d, predecessor, "the agent moved off the local model") {
+    if let Err(e) = continuity::release_unused_model(d, predecessor, false) {
         crate::log(&format!("local: the model could not be unloaded: {e}"));
     }
     // One thread: the switch card says it, nothing else.

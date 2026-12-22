@@ -332,7 +332,11 @@ pub fn stop(d: &Daemon, why: &str) -> Result<bool> {
     Ok(true)
 }
 
-fn idle_ms() -> i64 {
+pub(crate) fn note_use() {
+    state().used_ms = now();
+}
+
+pub(crate) fn idle_ms() -> i64 {
     crate::test_hooks::var("OVERSEER_TEST_OLLAMA_IDLE_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(continuity::settings().ollama_idle_minutes as i64 * 60_000)
 }
 

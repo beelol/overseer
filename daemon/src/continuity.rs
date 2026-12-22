@@ -511,7 +511,9 @@ pub fn tick(d: &Arc<Daemon>) -> Result<Status> {
     if let Err(e) = crate::handoff::tick(d) {
         crate::log(&format!("continuity: the waiting runs could not be looked after: {e:#}"));
     }
-    crate::ollama_install::maintain(d);
+    if let Err(e) = idle::maintain(d) {
+        crate::log(&format!("continuity: local model idle check failed: {e:#}"));
+    }
     crate::mlx_runtime::maintain(d);
     Ok(status)
 }
@@ -791,6 +793,7 @@ pub fn approve(d: &Daemon, tag: &str, context: u64) -> Result<Value> {
 /// Loads a model under the guard: approved on fresh numbers, its context set through a tag that
 /// shares the weights, and watched while it loads. What Ollama then measures is recorded.
 fn load(d: &Daemon, tag: &str, context: u64) -> Result<Value> {
+    let _gate = idle::GATE.lock().unwrap();
     let settings = settings();
     let approved = approve(d, tag, context)?;
     let base = approved["base"].as_str().unwrap_or(tag).to_string();
@@ -805,41 +808,25 @@ fn load(d: &Daemon, tag: &str, context: u64) -> Result<Value> {
     let outcome = json!({"tag": tag, "run_tag": run_tag, "context": context, "approved": approved, "memory_before": before, "memory_after": after, "measured": measured, "error": loaded.as_ref().err().map(|e| e.to_string())});
     d.emit(None, None, "local_load", "daemon", "exact", outcome.clone())?;
     if loaded.is_ok() {
-        local::note_loaded(&d.store.lock().unwrap().conn, &run_tag, now());
+        let store = d.store.lock().unwrap();
+        local::note_loaded(&store.conn, &run_tag, now());
+        idle::cancel(&store.conn, &run_tag)?;
     }
     loaded.map(|l| json!({"loaded": l, "detail": outcome}))
 }
 
-/// The local model tags that agents other than `except` use while in one of `statuses`.
-fn local_tags_in_use(runs: &[crate::store::Run], except: &str, statuses: &[&str]) -> Vec<String> {
-    let mut tags = Vec::new();
-    for run in runs {
-        let using = run.id != except && run.parent_run_id.is_none() && is_local(run) && statuses.contains(&run.status.as_str());
-        if let Some(model) = run.model.as_deref().filter(|_| using) {
-            tags.push(crate::opencode_bridge::tag_of(model).to_string());
-        }
-    }
-    tags
+mod idle;
+pub use idle::release_unused_model;
+
+fn ollama_tag(run: &crate::store::Run) -> Option<String> {
+    let model = run.model.as_deref().filter(|_| is_local(run))?;
+    let (provider, tag) = crate::opencode_bridge::provider_and_model(model);
+    (provider == "ollama").then(|| local::canonical(tag))
 }
 
-/// Unloads the local model `run` used once no other agent uses it, if Overseer loaded it.
-pub fn release_unused_model(d: &Daemon, run: &crate::store::Run, why: &str) -> Result<()> {
-    let Some(model) = run.model.as_deref().filter(|_| run.parent_run_id.is_none() && is_local(run)) else {
-        return Ok(());
-    };
-    let tag = crate::opencode_bridge::tag_of(model);
-
-    let runs = d.store.lock().unwrap().runs()?;
-    let in_use = local_tags_in_use(&runs, &run.id, ACTIVE).iter().any(|t| t == tag);
-    let ours = local::loaded_by_overseer(&d.store.lock().unwrap().conn).contains(tag);
-    if in_use || !ours {
-        return Ok(());
-    }
-
-    let unloaded = local::unload(tag);
-    local::note_unloaded(&d.store.lock().unwrap().conn, tag);
-    d.emit(Some(&run.task_id), Some(&run.id), "local_load", "daemon", "exact", json!({"tag": tag, "unloaded": unloaded.is_ok(), "why": why, "error": unloaded.err().map(|e| e.to_string())}))?;
-    Ok(())
+fn local_tags_in_use(runs: &[crate::store::Run], except: &str, statuses: &[&str]) -> Vec<String> {
+    runs.iter().filter(|r| r.id != except && statuses.contains(&r.status.as_str()))
+        .filter_map(ollama_tag).collect()
 }
 
 /// Is this a run on a local model?
@@ -897,6 +884,7 @@ pub fn prepare_local_run(d: &Arc<Daemon>, run: &mut crate::store::Run, profile_e
         }
         Some(std::path::PathBuf::from(crate::opencode_bridge::env_for(profile_env)?))
     };
+    let _gate = idle::GATE.lock().unwrap();
     let settings = settings();
     let mut l = gather(d);
     let runtimes = automatic_download_runtimes(&settings, &l.catalogue, download_runtimes(&settings, &l.inventory.ollama));
@@ -1082,6 +1070,7 @@ pub fn prepare_local_run(d: &Arc<Daemon>, run: &mut crate::store::Run, profile_e
         loaded?;
         local::note_loaded(&d.store.lock().unwrap().conn, &run_tag, now());
     }
+    idle::cancel(&d.store.lock().unwrap().conn, &run_tag)?;
     let mut tags: Vec<String> = l.inventory.models.iter().filter(|m| m.capabilities.iter().any(|c| c == "tools")).map(|m| m.tag.clone()).collect();
     if !tags.contains(&run_tag) {
         tags.push(run_tag.clone());
@@ -1237,6 +1226,7 @@ pub fn dispatch(d: &Arc<Daemon>, method: &str, p: &Value) -> Result<Value> {
         "local.catalogue" => json!({"models": local::catalogue(), "harness": settings().local_harness}),
         "local.load" => load(d, p["tag"].as_str().ok_or_else(|| anyhow!("missing string parameter tag"))?, p["context"].as_u64().ok_or_else(|| anyhow!("missing number parameter context"))?)?,
         "local.unload" => {
+            let _gate = idle::GATE.lock().unwrap();
             let tag = p["tag"].as_str().ok_or_else(|| anyhow!("missing string parameter tag"))?;
             local::unload(tag)?;
             local::note_unloaded(&d.store.lock().unwrap().conn, tag);

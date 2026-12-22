@@ -692,7 +692,11 @@ pub fn pick_with_runtimes(mem: &Memory, models: &[Model], loaded: &[Loaded], run
 pub fn ensure_tables(conn: &rusqlite::Connection) -> Result<()> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS local_models_measured(tag TEXT NOT NULL, ctx INTEGER NOT NULL, bytes INTEGER NOT NULL, ollama_version TEXT, at INTEGER NOT NULL, PRIMARY KEY(tag, ctx));
-         CREATE TABLE IF NOT EXISTS local_loads(tag TEXT PRIMARY KEY, at INTEGER NOT NULL);",
+         CREATE TABLE IF NOT EXISTS local_loads(tag TEXT PRIMARY KEY, at INTEGER NOT NULL);
+         CREATE TABLE IF NOT EXISTS local_idle(
+             tag TEXT PRIMARY KEY REFERENCES local_loads(tag) ON DELETE CASCADE,
+             task TEXT NOT NULL, run TEXT NOT NULL, since INTEGER NOT NULL, expires TEXT
+         );",
     )?;
     Ok(())
 }
