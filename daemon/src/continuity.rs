@@ -652,6 +652,29 @@ impl Local {
             .unwrap_or_else(|| tag.to_string())
     }
 
+    // A usable copy is always shared. A raised floor may require replacing the
+    // one known short copy, even if the new window would fit beside it. Never
+    // reclaim other tags to work around a protected or ambiguous copy.
+    fn replacements<'a>(
+        &self,
+        base: &str,
+        floor: u64,
+        loaded: &'a [local::Loaded],
+        idle: &BTreeSet<String>,
+    ) -> Result<Vec<&'a local::Loaded>> {
+        let same: Vec<_> = loaded.iter().filter(|x| self.base(&x.tag) == base).collect();
+        if same.is_empty() {
+            return Ok(loaded.iter().filter(|x| idle.contains(&x.tag)).collect());
+        }
+        if same.iter().any(|x| x.context.unwrap_or(0) >= floor) {
+            return Ok(Vec::new());
+        }
+        match same.as_slice() {
+            [copy] if copy.context.unwrap_or(0) > 0 && idle.contains(&copy.tag) => Ok(same),
+            _ => bail!("{base} is already in use without a sufficient context window. Choose another model or wait for it to finish."),
+        }
+    }
+
     // Preview only. A real load still has to pass the guard after reclamation.
     fn fit(
         &self,
@@ -661,6 +684,7 @@ impl Local {
         idle: &BTreeSet<String>,
     ) -> Result<Value> {
         let inventory = &self.inventory;
+        let replacements = self.replacements(&self.base(tag), opts.context_floor, &inventory.loaded, idle)?;
         let mut memory = sys::memory()?;
         let current = local::approve_with(
             &memory,
@@ -672,13 +696,12 @@ impl Local {
             &self.measured,
             opts,
         );
-        if current.is_ok() || idle.is_empty() {
+        if current.is_ok() || replacements.is_empty() {
             return current;
         }
-        let base = self.base(tag);
         let mut kept = Vec::new();
         for copy in &inventory.loaded {
-            if idle.contains(&copy.tag) && self.base(&copy.tag) != base {
+            if replacements.iter().any(|x| x.tag == copy.tag) {
                 memory.available = memory.available.saturating_add(copy.size).min(memory.total);
             } else {
                 kept.push(copy.clone());
@@ -1096,16 +1119,16 @@ pub fn prepare_local_run(d: &Arc<Daemon>, run: &mut crate::store::Run, profile_e
             already = true;
             again = false;
         } else {
-            if l.inventory.loaded.iter().any(|copy| base_of(&copy.tag) == base) {
-                bail!("{run_tag} is already in use without a sufficient context window. Choose another model or wait for it to finish.");
-            }
-            // Recheck after tag creation and stop as soon as the requested context fits.
-            for copy in l.inventory.loaded.iter().filter(|x| replaceable(x) && base_of(&x.tag) != base) {
+            // Check expiry and active users again after creating a tag. Memory
+            // approval alone does not establish that a short alias may be replaced.
+            for copy in l.replacements(&base, opts.context_floor, &l.inventory.loaded, &reclaimable)? {
                 let loaded = local::loaded()?;
-                if local::approve(&tag, context, &l.inventory.models, &loaded, &l.catalogue, &l.measured, &opts).is_ok() {
+                if base_of(&copy.tag) != base && local::approve(&tag, context, &l.inventory.models, &loaded, &l.catalogue, &l.measured, &opts).is_ok() {
                     break;
                 }
-                if !idle::reclaimable(d, &loaded, &run.id)?.contains(&copy.tag) {
+                let idle = idle::reclaimable(d, &loaded, &run.id)?;
+                let candidates = l.replacements(&base, opts.context_floor, &loaded, &idle)?;
+                if !candidates.iter().any(|x| x.tag == copy.tag && x.context == copy.context) {
                     continue;
                 }
                 local::unload(&copy.tag)?;
@@ -1129,6 +1152,9 @@ pub fn prepare_local_run(d: &Arc<Daemon>, run: &mut crate::store::Run, profile_e
         json!({"tag": run_tag, "base": base, "context": context, "bytes": copy.size, "measured": true, "already_loaded": true, "budget": local::budget(&mem, &opts, copy.size)})
     } else {
         let loaded = local::loaded()?;
+        if loaded.iter().any(|x| x.tag == run_tag || l.base(&x.tag) == base) {
+            bail!("{base} changed while preparing its context window. Choose the model again.");
+        }
         local::approve(&run_tag, context, &l.inventory.models, &loaded, &l.catalogue, &l.measured, &opts).or_else(|_| local::approve(&tag, context, &l.inventory.models, &loaded, &l.catalogue, &l.measured, &opts))?
     };
     if !already {

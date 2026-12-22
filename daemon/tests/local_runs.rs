@@ -695,6 +695,96 @@ fn local_chat_switch_reuses_an_alias_and_preserves_a_copy_that_fits_beside_it() 
     );
 }
 
+fn start_short_context(l: &Local, prompt: &str) -> String {
+    l.d.call("settings.set", json!({"values":{"contextTarget":16384}}));
+    let first = run_id(&local_chat_agent(l, "qwen3.5:4b", prompt));
+    l.d.wait_status(&first, |s| s == "running" || s == "completed", 20);
+    assert_eq!(l.o.loaded(), ["overseer/qwen3.5-4b:16k"]);
+    l.d.call(
+        "settings.set",
+        json!({"values":{"contextTarget":32768,"contextFloor":32768}}),
+    );
+    first
+}
+
+#[test]
+fn local_chat_switch_upgrades_only_the_idle_short_copy_and_reuses_the_result() {
+    let l = local_chat_models();
+    // The current 16k copy leaves too little free memory for a second load.
+    l.o.machine(&l.w.file("memory.json"), 32.0, 18.0);
+    let first = start_short_context(&l, "say done");
+    assert_eq!(l.done(&first)["status"], "completed");
+    let db = rusqlite::Connection::open(l.d.home.path().join("overseer.sqlite")).unwrap();
+    wait_for_idle_count(&db, 1);
+    let fit = local_chat_fit(&l, "qwen3.5:4b");
+    assert_eq!(fit["status"], "fits", "{fit}");
+    assert_eq!(fit["context"], 32768);
+    assert_eq!(fit["already_loaded"], false);
+    assert!(unloads(&l.o).is_empty(), "preview cannot evict a warm model");
+    assert!(l.d.try_call("local.approve", json!({"tag":"qwen3.5:4b","context":32768})).is_err());
+
+    for reused in [false, true] {
+        let created = local_chat_agent(&l, "qwen3.5:4b", "say done");
+        assert_eq!(created["launch_error"], Value::Null);
+        let id = run_id(&created);
+        assert_eq!(l.done(&id)["status"], "completed");
+        let choice = &l.kinds(&id, "local_model")[0];
+        assert_eq!(choice["context"], 32768);
+        assert_eq!(choice["already_loaded"], reused);
+        assert_eq!(unloads(&l.o), ["overseer/qwen3.5-4b:16k"]);
+        assert_eq!(l.o.loaded(), ["overseer/qwen3.5-4b:32k"]);
+        assert_eq!(l.o.asked("/api/generate").len(), 3);
+        wait_for_idle_count(&db, 1);
+    }
+}
+
+#[test]
+fn local_chat_switch_preserves_protected_short_copies_even_with_free_memory() {
+    let l = local_chat_models();
+    let go = l.w.file("finish");
+    let first = start_short_context(&l, &format!("until {}; say done", go.display()));
+    let refused = || {
+        let fit = local_chat_fit(&l, "qwen3.5:4b");
+        assert_ne!(fit["status"], "fits", "{fit}");
+        let blocked = local_chat_agent(&l, "qwen3.5:4b", "say blocked");
+        assert!(blocked["launch_error"].as_str().unwrap().contains("context window"));
+        assert_eq!(l.o.asked("/api/generate").len(), 1);
+        assert_eq!(l.o.loaded(), ["overseer/qwen3.5-4b:16k"]);
+    };
+    refused(); // another agent is still running
+    std::fs::write(go, "").unwrap();
+    assert_eq!(l.done(&first)["status"], "completed");
+    let db = rusqlite::Connection::open(l.d.home.path().join("overseer.sqlite")).unwrap();
+    wait_for_idle_count(&db, 1);
+    let original = l.o.state.lock().unwrap().loaded[0].clone();
+    for field in ["context_length", "expires_at"] {
+        l.o.state.lock().unwrap().loaded[0][field] = Value::Null;
+        refused();
+        l.o.state.lock().unwrap().loaded[0] = original.clone();
+    }
+    l.o.state.lock().unwrap().loaded[0]["expires_at"] = json!("2030-01-01T00:00:00Z");
+    refused();
+    l.o.state.lock().unwrap().loaded[0] = original;
+    db.execute("DELETE FROM local_loads", []).unwrap(); // no ownership record
+    refused();
+}
+
+#[test]
+fn local_chat_switch_rechecks_a_short_copy_renewed_during_tag_creation() {
+    let l = local_chat_models();
+    let first = start_short_context(&l, "say done");
+    assert_eq!(l.done(&first)["status"], "completed");
+    let db = rusqlite::Connection::open(l.d.home.path().join("overseer.sqlite")).unwrap();
+    wait_for_idle_count(&db, 1);
+    assert_eq!(local_chat_fit(&l, "qwen3.5:4b")["status"], "fits");
+    l.o.state.lock().unwrap().renew_on_create = Some("overseer/qwen3.5-4b:16k".into());
+    let blocked = local_chat_agent(&l, "qwen3.5:4b", "say blocked");
+    assert!(blocked["launch_error"].as_str().unwrap().contains("context window"));
+    assert!(l.o.state.lock().unwrap().renew_on_create.is_none());
+    assert_eq!(l.o.asked("/api/generate").len(), 1);
+    assert_eq!(l.o.loaded(), ["overseer/qwen3.5-4b:16k"]);
+}
+
 #[test]
 fn local_chat_switch_requires_actual_room_after_release() {
     let l = local_chat_models();
