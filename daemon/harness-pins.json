@@ -12,6 +12,7 @@
           "package_version": "0.177.4-darwin-arm64",
           "integrity": "sha512-3oTLmYi96o82dAFaxdxj0k1csY1Jw4if54aIrYUB1rE5UWNPv/mLzCQW9R4HjsVkuAOn4PUltYc41IJMDBh/9Q==",
           "binary": "vendor/aarch64-apple-darwin/bin/codex",
+          "bundle_blake3": "9f2c59cd5f163a5f75399e319456996177c3cc8cea361d97e2d0194f10426a92",
           "os": "darwin",
           "cpu": "arm64",
           "node_engine": ">=16"
@@ -21,6 +22,7 @@
           "package_version": "0.177.4-darwin-x64",
           "integrity": "sha512-bOV0V5q7fUYrZngA2WTbhifGigA1OR4ihub5oBkiokG8uBtoeBoZm7cg4icYQPhqpcB/tuR2doKMa9xZKSFpuQ==",
           "binary": "vendor/x86_64-apple-darwin/bin/codex",
+          "bundle_blake3": "fab08b4fb64c68266ff18751c06f2b36c6c00e63e273ba278f343718a54f1ac0",
           "os": "darwin",
           "cpu": "x64",
           "node_engine": ">=16"

@@ -13,8 +13,8 @@
 //!   `<data>/harnesses/<tool>/<version>/`. The binary must report the pinned version; its SHA-256
 //!   and file identity are kept in a receipt. No sudo; nothing on the owner's PATH or global
 //!   installs is read, run or changed; once installed nothing needs the network.
-//! - **Deterministic repair.** Before each launch the binary is checked against its receipt (its
-//!   metadata, else its SHA-256). A missing or changed binary, or one that cannot be executed,
+//! - **Deterministic repair.** Before each launch the binary and any pinned bundle are checked
+//!   by metadata or a full rehash. A missing, changed or unexecutable tool or companion
 //!   is reinstalled from the kept, verified tarball and the launch tried once more. A launch
 //!   waits for an install rather than failing.
 //! - **A failed install** is final: one attempt per daemon start, then the tool is `failed` with
@@ -34,7 +34,7 @@ use anyhow::{anyhow, bail, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::Read;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
@@ -61,6 +61,9 @@ pub struct Platform {
     pub package_version: String,
     pub integrity: String,
     pub binary: String,
+    /// Unpacked npm package identity, including each file path, contents and executable bit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bundle_blake3: Option<String>,
     pub os: String,
     pub cpu: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -130,6 +133,14 @@ pub fn parse(text: &str) -> Result<Pins> {
                 bail!("{id} {platform}: integrity is not a sha512 digest");
             }
             safe_relative(&p.binary).map_err(|e| anyhow!("{id} {platform}: binary {e}"))?;
+            if p.package == "@openai/codex" && p.bundle_blake3.is_none() {
+                bail!("{id} {platform}: the Codex package needs a bundle_blake3 digest");
+            }
+            if let Some(hash) = &p.bundle_blake3 {
+                if p.url.is_some() || hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) {
+                    bail!("{id} {platform}: bundle_blake3 must be a lowercase BLAKE3 digest of an npm package");
+                }
+            }
             if !["darwin", "linux"].contains(&p.os.as_str()) || !["arm64", "x64"].contains(&p.cpu.as_str()) {
                 bail!("{id} {platform}: os {} / cpu {} is not a platform Overseer runs on", p.os, p.cpu);
             }
@@ -238,6 +249,18 @@ pub fn pinned(harness: &str) -> Option<&'static str> {
     tool_for(harness).filter(|t| !overridden(t) && pin(t).is_ok())
 }
 
+/// Mod builds and npm harnesses share the download cache and pinned pnpm.
+/// Keep a current harness's repair inputs even if no mod needs a build.
+pub(crate) fn repair_archives() -> BTreeSet<String> {
+    TOOLS.iter().filter_map(|tool| {
+        let (t, p) = pin(tool).ok()?;
+        if p.url.is_some() || (overridden(tool) && !version_dir(tool, &t.version).join("receipt.json").is_file()) {
+            return None;
+        }
+        Some(pbuild::package_archive(&p.integrity))
+    }).collect()
+}
+
 // ------------------------------------------------------------------ the receipt and its check
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
@@ -290,6 +313,21 @@ fn binary_in(dir: &Path, p: &Platform) -> PathBuf {
     dir.join("package/node_modules").join(&p.package).join(&p.binary)
 }
 
+/// Codex needs sibling executables and resources even when its CLI can answer
+/// --version. Check the complete package before probing it and on every reuse,
+/// including existing installations whose receipts describe only the CLI.
+fn check_bundle(dir: &Path, p: &Platform) -> Result<()> {
+    let Some(expected) = &p.bundle_blake3 else { return Ok(()) };
+    let mut root = dir.to_path_buf();
+    for part in ["package", "node_modules"].into_iter().chain(p.package.split('/')) {
+        root.push(part);
+        if !std::fs::symlink_metadata(&root)?.is_dir() {
+            bail!("the installed package is not a plain folder");
+        }
+    }
+    pbuild::verify_package(&root, expected)
+}
+
 /// What a receipt records of the pin's source: its lockfile for an npm package, its URL for a
 /// vendor archive (whose digest is `integrity`).
 fn source_digest(p: &Platform) -> String {
@@ -328,6 +366,7 @@ fn check_install(dir: &Path, tool: &str, record: bool) -> std::result::Result<Pa
         || receipt.lock_sha256 != source_digest(p) {
         return Err("installed for another pin".into());
     }
+    check_bundle(dir, p).map_err(|_| "its package is missing or changed".to_string())?;
     let binary = binary_in(dir, p);
     let meta = std::fs::symlink_metadata(&binary).map_err(|_| "its binary is missing".to_string())?;
     if !meta.is_file() {
@@ -539,7 +578,7 @@ pub fn install(tool: &str, force: bool) -> Result<PathBuf> {
     let mut lap = Instant::now();
     let mut mark = |name: &str| { phases.borrow_mut().insert(name.to_string(), lap.elapsed().as_millis() as u64); lap = Instant::now(); };
     // Reinstalling from the kept, verified tarball needs no network; a first install does.
-    let kept = paths::mods_dir().join("build-inputs/packages").join(format!("{}.tgz", blake3::hash(p.integrity.as_bytes()).to_hex()));
+    let kept = paths::mods_dir().join("build-inputs/packages").join(pbuild::package_archive(&p.integrity));
     if !kept.is_file() {
         may_download()?;
     }
@@ -565,6 +604,7 @@ pub fn install(tool: &str, force: bool) -> Result<PathBuf> {
             lock: &lock, locked: &locked, deadline: Instant::now() + INSTALL_DEADLINE }, &pnpm, &mut mark)?;
         let _ = std::fs::remove_dir_all(stage.join("scratch"));
         let _ = std::fs::remove_dir_all(&runtime);
+        check_bundle(&stage, p)?;
         let binary = binary_in(&stage, p);
         let meta = std::fs::symlink_metadata(&binary).map_err(|_| anyhow!("the package has no {}", p.binary))?;
         if !meta.is_file() {
@@ -920,6 +960,9 @@ mod tests {
         assert_eq!(pins.tools.keys().collect::<Vec<_>>(), vec!["antigravity", "claude", "codex", "opencode"]);
         assert_eq!(pins.tools["antigravity"].version, "1.5.21");
         assert_eq!(pins.tools["codex"].version, "0.177.4");
+        for p in pins.tools["codex"].platforms.values() {
+            assert!(p.bundle_blake3.is_some(), "Codex needs the complete vendor bundle");
+        }
         assert_eq!(pins.tools["claude"].version, "2.1.332");
         assert_eq!(pins.tools["opencode"].version, "1.19.6");
         for tool in pins.tools.values() {
@@ -953,6 +996,9 @@ mod tests {
         assert!(refused(&|v| v["tools"]["codex"]["platforms"]["darwin-arm64"]["package"] = json!("@x/../evil")).contains("npm package name"));
         assert!(refused(&|v| v["tools"]["codex"]["platforms"]["darwin-arm64"]["integrity"] = json!("sha256-abc")).contains("sha512"));
         assert!(refused(&|v| v["tools"]["codex"]["platforms"]["darwin-arm64"]["integrity"] = json!("sha512-AAAA")).contains("sha512 digest"));
+        for invalid in [json!("abc"), Value::Null] {
+            assert!(refused(&|v| v["tools"]["codex"]["platforms"]["darwin-arm64"]["bundle_blake3"] = invalid.clone()).contains("bundle_blake3"));
+        }
         assert!(refused(&|v| v["tools"]["codex"]["platforms"]["darwin-arm64"]["binary"] = json!("../../bin/codex")).contains("plain relative"));
         assert!(refused(&|v| v["tools"]["codex"]["platforms"]["darwin-arm64"]["binary"] = json!("/usr/local/bin/codex")).contains("plain relative"));
         assert!(refused(&|v| v["tools"]["codex"]["version"] = json!("1.0; rm -rf")).contains("plain version"));
