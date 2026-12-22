@@ -42,6 +42,10 @@ class OverseerWindow {
       if (this.arrangement.slotGeometry) await this.arrangement.dropAgentView().catch(error => this.log('overseer window: ' + error.message));
       return;
     }
+    // A lone active chat is already in its final slot. Reopening and moving
+    // its native editor can dismiss a palette opened during the reload.
+    if (groups.length === 1 && primary?.tabs.length === 1 && primary.tabs[0].isActive &&
+        this.center.primaryEditor?.registered && !this.handlers.focusedAgent()) return;
     if (primary && !this.center.panel) await this.center.showRestoredTab();
     await this.showDefault({ explicit: false, unless });
   }

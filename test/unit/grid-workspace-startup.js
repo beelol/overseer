@@ -25,5 +25,22 @@ const tab=kind=>({input:{viewType:'mainThreadWebview-overseer.'+kind},isActive:f
  };
  await window.startup({ unless });
  assert.equal(focuses, 1, 'startup must not reclaim focus from a newly opened palette');
+ // A single restored primary is already in place. Reopening it during reload
+ // can dismiss the palette before the final focus check runs.
+ const sole = { ...primary, isActive: true };
+ vscode.window.tabGroups.all = [{ viewColumn: 1, isActive: true, tabs: [sole] }];
+ window.center.primaryEditor = { registered: true };
+ window.center.isPrimaryTab = tab => tab === sole;
+ let reopened = 0;
+ window.center.showRestoredTab = async () => { reopened++; };
+ const layouts = defaults;
+ await window.startup({ unless });
+ assert.equal(reopened, 0, 'leave the restored primary with its native editor');
+ assert.equal(defaults, layouts, 'do not split and move an already restored chat');
+ // A selected agent still needs its review beside the primary.
+ window.handlers.focusedAgent = () => 'selected';
+ window.arrangement.review = { manager: { panelFor: () => ({}) } };
+ await window.startup({ unless });
+ assert.equal(defaults, layouts + 1, 'keep arranging a selected agent');
  console.log('Actual workspace startup preserves inactive restored grid, Agent and primary; fresh layout still initializes PASS');
 })().catch(error=>{console.error(error);process.exitCode=1});
