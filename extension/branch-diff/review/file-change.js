@@ -25,4 +25,27 @@ function noChangesText(forAgent) {
   return forAgent ? 'This agent has no changes in this comparison yet.' : 'No changes in this comparison yet.';
 }
 
-module.exports = { RENAMED_ONLY, fileTitle, renamedOnly, noChangesText };
+// Bound both sides independently so a large deletion cannot crowd out the added lines.
+function excerpt(prefix, lines) {
+  const result = [];
+  let remaining = 2200;
+  for (const line of lines) {
+    if (line.length + 2 > remaining) {
+      const count = lines.length - result.length;
+      result.push('… [' + count + (count === 1 ? ' line omitted]' : ' lines omitted]'));
+      break;
+    }
+    result.push(prefix + line);
+    remaining -= line.length + 2;
+  }
+  return result;
+}
+
+/** A unified diff of just the hunk the reviewer selected, in the displayed comparison. */
+function reviewQuote(entry, change, orig, mod) {
+  const from = '-' + change.originalStartLineNumber + ',' + orig.length;
+  const to = '+' + change.modifiedStartLineNumber + ',' + mod.length;
+  return ['Review ' + fileTitle(entry), '@@ ' + from + ' ' + to + ' @@', ...excerpt('-', orig), ...excerpt('+', mod)].join('\n');
+}
+
+module.exports = { RENAMED_ONLY, fileTitle, renamedOnly, noChangesText, reviewQuote };

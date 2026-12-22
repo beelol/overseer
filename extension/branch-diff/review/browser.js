@@ -6,11 +6,12 @@
 // the file the agent is in, live, read-only with its changes marked, and its list is All files (a
 // file picked there shows in the same place); Diffs only shows the diffs, and its list is Changed.
 import './browser.css';
+import { checksView } from './checks-view';
 import { StatisticsWorker } from './statistics-client';
 import { EditingClient, replaceText } from './editing-client';
 import { matching, treeOf, step } from './file-filter';
 import { hunkKey, changeLines, acceptedBaseline, keysFromRanges, baselineFromRanges, leftInFile, leftText } from './hide-accepted';
-import { RENAMED_ONLY, fileTitle, renamedOnly, noChangesText } from './file-change';
+import { RENAMED_ONLY, fileTitle, renamedOnly, noChangesText, reviewQuote } from './file-change';
 // A harness by name in tooltips (AC-245), never its lowercase id.
 const HARNESS_NAME = { claude: 'Claude Code', codex: 'Codex', 'codex-app': 'Codex', opencode: 'OpenCode', 'opencode-serve': 'Local model', generic: 'Program' };
 
@@ -40,6 +41,10 @@ const notice = document.getElementById('notice');
 const layout = document.getElementById('layout');
 const filter = document.getElementById('filter');
 const rows = new Map();
+const checks = checksView({
+  node, post: message => vscode.postMessage(message), scan: () => pump(),
+  jump: id => { if (rows.get(id)?.element.hidden) setHideAccepted(false); jump(id); },
+});
 // Overseer: Hide accepted. Off: every change since the task started, read
 // only, no Accept or Reject anywhere. On: accepted hunks are taken into the baseline (hidden), a file
 // with nothing left drops out, and Accept / Reject show. The host remembers it per workspace.
@@ -661,6 +666,14 @@ function makeRow(entry) {
     const path = document.createElementNS('http://www.w3.org/2000/svg', 'path'); path.setAttribute('d', d); svg.append(path);
     b.append(svg, node('span', 'file-word')); b.hidden = true; return b;
   };
+  const reviewFile = node('button', 'file-review', 'Review');
+  reviewFile.hidden = true;
+  reviewFile.title = 'Show Accept, Reject and Comment for each change. Hide accepted changes.';
+  reviewFile.addEventListener('click', () => {
+    setHideAccepted(true);
+    if (!acceptFile.hidden && !row.element.hidden) acceptFile.focus({ preventScroll: true });
+    else document.getElementById('hide-accepted')?.focus();
+  });
   const acceptFile = fileButton('file-accept', 'M3 8.5l3.2 3.2L13 4.8'), rejectFile = fileButton('file-reject', 'M4 4l8 8M12 4l-8 8');
   const save = node('button', 'save-file', 'Save your edits'); save.disabled = true; save.hidden = true;
   save.title = "Save your edits (Cmd+S): writes what you typed to this file. It does not accept or reject the agent's changes.";
@@ -670,9 +683,9 @@ function makeRow(entry) {
   close.addEventListener('click', () => vscode.postMessage({ type: 'unbrowse', path: row.entry.path }));
   const editStatus = node('span', 'edit-status'); editStatus.setAttribute('role', 'status');
   const host = node('div', 'diff-body'); host.style.height = '220px';
-  header.append(toggle, status, title, unsaved, editStatus, stats, save, acceptFile, rejectFile, open, close); element.append(header, host);
+  header.append(toggle, status, title, unsaved, editStatus, stats, save, reviewFile, acceptFile, rejectFile, open, close); element.append(header, host);
   const progress = node('span', 'file-loading'); progress.setAttribute('role', 'status'); progress.hidden = true; header.insertBefore(progress, stats);
-  const row = { entry, element, header, toggle, title, status, unsaved, stats, host, progress, open, save, close, editStatus, acceptFile, rejectFile, nearby: false };
+  const row = { entry, element, header, toggle, title, status, unsaved, stats, host, progress, open, save, close, editStatus, reviewFile, acceptFile, rejectFile, nearby: false };
   loading(row, true);
   save.addEventListener('click', () => editing.save(row));
   acceptFile.addEventListener('click', () => acceptWholeFile(row));
@@ -705,7 +718,7 @@ function release(row) {
   row.listeners.forEach(l => l.dispose());
   row.editor.dispose(); row.original.dispose(); row.modified.dispose();
   row.editor = undefined; row.body = undefined; row.renderedRevision = undefined; row.save.disabled = true;
-  row.acceptFile.hidden = true; row.rejectFile.hidden = true;
+  row.reviewFile.hidden = row.acceptFile.hidden = row.rejectFile.hidden = true;
   loading(row, true);
 }
 function relevant(row) { return !stopped && view === 'diffs' && rows.get(row.entry.id) === row && row.nearby && !closedFiles.has(row.entry.id) && !row.element.hidden; }
@@ -751,7 +764,7 @@ function pump() {
     const job = [...requests.values()].filter(job => job.state === 'ready' && valid(job)).sort((a, b) => priority(a.row) - priority(b.row))[0];
     if (job) prepare(job);
   }
-  if (hideAccepted && !classifying && !queued.size && !requests.size) census();
+  if ((hideAccepted || (checks.open && view === 'diffs')) && !classifying && !queued.size && !requests.size) census();
 }
 async function prepare(job) {
   classifying = true; job.state = 'classifying';
@@ -759,9 +772,10 @@ async function prepare(job) {
     const row = job.row, body = job.body;
     if (body.problem) rememberKeys(row.entry.id, body.revision, [], 'problem');
     const stats = body.problem ? undefined : row.classification?.revision === body.revision ? row.classification :
-      await statistics.compute(body.original, body.modified);
+      await statistics.compute(body.original, body.modified, row.entry.browsed ? undefined : row.entry.path);
     if (!valid(job)) return;
     if (stats) row.classification = { ...stats, revision: body.revision };
+    checks.update(snapshot, rows);
     if (stats?.ranges) rememberKeys(row.entry.id, body.revision, keysFromRanges(row.entry.path, body.original, body.modified, stats.ranges), 'worker');
     // Yield between visible editor creations. Never build a screen of editors in one task.
     await new Promise(resolve => { renderFrame = requestAnimationFrame(resolve); });
@@ -986,6 +1000,7 @@ function fileDone(entry) {
 }
 function renderTotal() {
   if (!snapshot) return;
+  checks.update(snapshot, rows);
   const changed = snapshot.entries.filter(e => !e.browsed);
   const checking = snapshot.checking ? '…' : '';
   if (hideAccepted) {
@@ -1033,11 +1048,14 @@ function renderAcceptedFiles() {
   if (signature !== doneSignature) { doneSignature = signature; renderTree(); updateViewport(); }
   renderTotal();
 }
-// While Hide accepted is on, files not drawn yet are read one at a time in the background, so the
-// count is right and a file with nothing left drops out before it is scrolled to.
+// Hide accepted and the open Checks panel share a single background reader.
 function census() {
   if (!snapshot || snapshot.cached) return;
-  const entry = changedEntries().find(e => !e.pending && e.revision && rows.has(e.id) && fileLeft(e) === undefined && !censusTried.has(e.id + '@' + e.revision));
+  const entry = changedEntries().find(e => {
+    if (e.pending || !e.revision || !rows.has(e.id) || censusTried.has(e.id + '@' + e.revision)) return false;
+    if (hideAccepted && fileLeft(e) === undefined) return true;
+    return checks.open && e.status !== 'D' && rows.get(e.id).classification?.revision !== e.revision;
+  });
   if (!entry) return;
   censusTried.add(entry.id + '@' + entry.revision);
   const job = { id: ++requestId, row: rows.get(entry.id), revision: entry.revision, review: reviewKey(snapshot), census: true, state: 'census' };
@@ -1050,7 +1068,7 @@ async function censusBody(job, body) {
   if (classifying) { censusTried.delete(job.row.entry.id + '@' + job.revision); pump(); return; }
   classifying = true;
   try {
-    const stats = await statistics.compute(body.original, body.modified);
+    const stats = await statistics.compute(body.original, body.modified, job.row.entry.path);
     if (stopped) return;
     if (stats?.ranges) {
       rememberKeys(job.row.entry.id, job.revision, keysFromRanges(job.row.entry.path, body.original, body.modified, stats.ranges), 'worker');
@@ -1129,6 +1147,15 @@ function renderHunks(row) {
     reject.setAttribute('aria-label', `Reject hunk ${index + 1}`);
     reject.addEventListener('click', () => rejectHunk(row, change, key));
     dom.append(accept, reject);
+    if (identity.runId && snapshot?.overseer?.harness !== 'generic') {
+      const comment = node('button', 'hunk-comment');
+      comment.append(glyph('comment'), node('span', 'hunk-word', 'Comment'));
+      comment.title = 'Quote this change in a draft for the agent. Review it in Chat before sending.';
+      comment.setAttribute('aria-label', `Comment on ${where} of ${row.entry.path} in Chat`);
+      const runId = identity.runId;
+      comment.addEventListener('click', () => commentOnHunk(runId, row, change, key));
+      dom.append(comment);
+    }
     const widget = { getId: () => `overseer.hunk.${row.entry.id}.${index}`, getDomNode: () => dom, getPosition: () => null };
     editor.addOverlayWidget(widget);
     row.hunks.push({ widget, dom, change, key, zoneTop: tops[index] });
@@ -1142,10 +1169,22 @@ function renderHunks(row) {
   placeHunks(row);
   renderAcceptedFiles();
 }
+function commentOnHunk(runId, row, change, key) {
+  if (chatOut) return message('Send Chat back from its separate window before commenting.');
+  const current = row.editor && hunkTexts(row, change);
+  if (identity.runId !== runId || current?.key !== key) {
+    return message('This change has moved. Review the updated diff before commenting.');
+  }
+  const quote = reviewQuote(row.entry, change, current.orig, current.mod);
+  document.getElementById('agent-chat').click();
+  if (view === 'chat') ensureAgentChat().comment(runId, quote);
+}
 // Overseer (AC-263): Accept file and Reject file act on every change of the file at once.
 function fileActions(row, canEdit) {
   const hunks = row.hunks || [], all = hunks.length > 0 && hunks.every(h => reviewedHunks.has(h.key));
   const { acceptFile, rejectFile } = row, name = row.entry.path;
+  row.reviewFile.hidden = !hunks.length || hideAccepted;
+  row.reviewFile.setAttribute('aria-label', 'Review changes to ' + name);
   acceptFile.hidden = rejectFile.hidden = !hunks.length || !hideAccepted;
   acceptFile.querySelector('.file-word').textContent = all ? 'Accepted' : 'Accept file';
   acceptFile.setAttribute('aria-pressed', String(all));
@@ -1179,8 +1218,10 @@ function rejectWholeFile(row) {
 function placeHunks(row) {
   const editor = row.editor?.getModifiedEditor();
   if (!editor) return;
+  const compact = editor.getLayoutInfo().width < 265;
   for (const h of row.hunks || []) {
     if (!h.dom) continue;
+    h.dom.classList.toggle('compact', compact);
     if (h.zoneTop !== undefined) { h.dom.style.top = h.zoneTop + 'px'; continue; }
     const line = Math.max(1, Math.min(row.modified.getLineCount(), h.change.modifiedEndLineNumber ? h.change.modifiedStartLineNumber : h.change.modifiedStartLineNumber + 1));
     h.dom.style.top = Math.max(0, editor.getTopForLineNumber(line) - editor.getScrollTop()) + 'px';
@@ -1895,6 +1936,7 @@ window.addEventListener('message', event => {
     }
     renderFileSave(); return;
   }
+  if (value.type === 'projectTests') { checks.result(value); return; }
   if (value.type === 'overseerWindow' && typeof value.owner === 'string' && /^[a-f0-9]{24}$/.test(value.owner) && document.body.dataset.standaloneOwner !== undefined) document.body.dataset.standaloneOwner = value.owner;
   if (value.type === 'overseerWindow' && windowToggle) {
     const out = !!value.out; windowToggle.hidden = false; windowToggle.dataset.out = out ? '1' : '';

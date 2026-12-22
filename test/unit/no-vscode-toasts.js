@@ -36,6 +36,8 @@ const ERRORS = {};
 // A warning: only a modal confirmation before something is lost or changed for good, and the one
 // question of the palette's New agent steps ("… is not signed in": Sign In, Launch anyway).
 const WARNINGS = {
+  // Only after Run tests, to approve the specific project command once.
+  'extension/branch-diff/review/project-tests.js showWarningMessage modal': 1,
   'extension/src/account-groups.js showWarningMessage modal': 1,
   'extension/src/accounts-view.js showWarningMessage modal': 1,
   // A separate owner decision before project scripts can run in the owner's signed-in browser.

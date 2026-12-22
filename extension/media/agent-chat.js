@@ -44,8 +44,28 @@
         focusRequest();
       }
     };
+    // The first run message restores any earlier draft before we append a review.
+    let pendingQuote;
+    function comment(id, quote) {
+      if (id !== runId) return;
+      if (!chat.msg) { pendingQuote = quote; return; }
+      if (chat.asking) return chat.notice('Answer the permission request before commenting on a change.');
+      if (chat.replyTo) return chat.notice('Answer the pending question before commenting on a change.');
+      if (chat.draftGuard?.hidden === false) return chat.notice('Finish or clear the held draft before commenting on a change.');
+      if (!chat.canSend || chat.deleted) return chat.notice(chat.replyPlaceholder || 'This agent cannot take a comment.');
+      chat.show('conv');
+      const prompt = chat.prompt;
+      const end = prompt.value.length;
+      prompt.setRangeText((end ? '\n\n' : '') + quote + '\n\n', end, end, 'end');
+      prompt.dispatchEvent(new Event('input', { bubbles: true }));
+      focusComposer();
+      prompt.scrollTop = prompt.scrollHeight;
+    }
     const receive = message => {
-      if (message.type === 'run' && message.run?.id === runId) chat.setRun(message);
+      if (message.type === 'run' && message.run?.id === runId) {
+        chat.setRun(message);
+        if (pendingQuote) { comment(runId, pendingQuote); pendingQuote = undefined; }
+      }
       else if (message.type === 'history' && message.root === runId) {
         historyReady = false;
         chat.history(message.events, message.truncated, position);
@@ -79,7 +99,7 @@
       prompt.focus();
       return true;
     };
-    return { receive, state, persist, activate, showWindowButton, focusComposer };
+    return { receive, state, persist, activate, showWindowButton, focusComposer, comment };
   }
   global.OverseerAgentChat = { create };
 })(typeof window === 'object' ? window : globalThis);
