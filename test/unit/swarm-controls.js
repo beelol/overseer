@@ -74,8 +74,11 @@ const { SwarmControls } = require(path.resolve(__dirname, '../../extension/src/s
   const accountControls = new SwarmControls({ request: async (method, params) => {
     accountCalls.push([method, params]);
     if (method === 'swarm.get') return { control_revision: revision, allowed_targets: selection,
-      account_selection: { reviewed_targets: ['personal', 'backup'] } };
-    if (method === 'profile.list') return [{ id: 'personal' }, { id: 'backup' }, { id: 'work' }];
+      account_selection: { reviewed_targets: ['personal', 'backup', 'unsupported'] } };
+    if (method === 'profile.list') return [
+      { id: 'personal', harness: 'claude' }, { id: 'backup', harness: 'codex' },
+      { id: 'work', harness: 'claude' }, { id: 'unsupported', harness: 'gemini' }
+    ];
     if (method === 'swarm.targets.set') {
       if (params.expected_control_revision !== revision) throw new Error('stale control revision');
       assert.equal(params.owner_confirmed, true);

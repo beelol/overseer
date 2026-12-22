@@ -48,6 +48,9 @@ const { Session, makeRepo, latestVsix, delay, repoRoot, newAgentEnabled } = requ
     await cdp.waitFor(`[...document.querySelectorAll('.statusbar-item')].some(e => /Overseer (?:dev-standalone-shell12 )?\\d+ active/.test(e.textContent))`, 60000, 'status bar');
 
     const work = s.ctl('profile.create', { name: 'Work Claude', harness: 'claude' });
+    s.ctl('profile.create', { name: 'Unsupported Gemini', harness: 'gemini' });
+    s.ctl('profile.create', { name: 'Unsupported Antigravity', harness: 'antigravity' });
+    s.ctl('profile.create', { name: 'Build-only OpenCode', harness: 'opencode' });
     const fixtureProfile = s.ctl('profile.create', { name: 'Fixture worker', harness: 'opencode' });
     s.ctl('settings.account.set', { id: work.id, allowed: false });
     await cdp.command('Overseer: Refresh Account Status');
@@ -108,6 +111,13 @@ const { Session, makeRepo, latestVsix, delay, repoRoot, newAgentEnabled } = requ
     const accountRows = await cdp.evalWorkbench(`[...document.querySelectorAll('.quick-input-widget .monaco-list-row')].map(r => r.getAttribute('aria-label') || r.innerText.replace(/\\s+/g,' ').trim())`);
     check('rendered Swarm picker offers personal and work accounts separately',
       accountRows.some(row => /personal\.example/.test(row)) && accountRows.some(row => /Work Claude/.test(row)), accountRows);
+    check('review-only Swarm hides unsupported profiles',
+      !accountRows.some(row => /Gemini|Antigravity|OpenCode/i.test(row)), accountRows);
+    const picker = await cdp.evalWorkbench(`(() => {
+      const { x, y, width, height } = document.querySelector('.quick-input-widget').getBoundingClientRect();
+      return { x, y, width, height };
+    })()`);
+    await s.screenshot('review-only-accounts', picker);
     await cdp.key('a', { meta: true }); await cdp.type('personal.example'); await delay(300);
     const accountBox = await cdp.evalWorkbench(`(() => { const row = [...document.querySelectorAll('.quick-input-widget .monaco-list-row')].find(r => r.offsetParent && r.textContent.includes('personal.example')); if (!row) return null; const b=row.getBoundingClientRect(); return {x:b.left+12,y:b.top+b.height/2}; })()`);
     assert(accountBox, 'personal account row is not visible');

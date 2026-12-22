@@ -27,7 +27,7 @@ const { Steering } = require('./run-actions');
 const { PhoneAccess } = require('./phone-access');
 const { OverseerWindow } = require('./overseer-window');
 const { OverseerChat } = require('./overseer-chat');
-const { SwarmControls, directorFromLauncherDefaults, localSwarmChoices } = require('./swarm-controls');
+const { SwarmControls, directorFromLauncherDefaults, localSwarmChoices, swarmAccountChoices } = require('./swarm-controls');
 const { Continuity } = require('./continuity');
 const { ModsPanel } = require('./mods');
 const { GenUiEditor } = require('./genui-editor');
@@ -1292,8 +1292,9 @@ async function activate(context) {
       }
       const result = await swarmControls.start({ category, objective, backlog, repositories: [repo], director,
         source_change_permission: scope.value }, {
-        pickAccounts: async () => {
-          const profiles = await client.request('profile.list');
+        pickAccounts: async readback => {
+          const profiles = swarmAccountChoices(await client.request('profile.list'), readback);
+          if (!profiles.length) throw new Error('No accounts support this Swarm scope. Choose a different scope or add an account.');
           const picked = await vscode.window.showQuickPick(profiles.map(p => ({ label: accountName(p), description: p.account?.short || p.harness, id: p.id })),
             { title: `Accounts ${category} may use (asked once)`, canPickMany: true });
           return picked?.map(p => p.id);
