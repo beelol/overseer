@@ -82,9 +82,11 @@
   function create(textarea, bar, tray, ctx) {
     const state = { images: [], mentions: new Set(), model: undefined, effort: undefined, mode: '', live: '' };
     const liveOn = () => !!ctx.liveMode && LIVE_HARNESSES.includes(ctx.harness());
-    const attach = ui.iconButton('attach', 'Attach images', { cls: 'sm', action: 'attach', shortcut: 'or paste' });
+    const documents = window.OverseerDocuments?.create(state, ctx, renderTray, textarea);
+    const canImage = () => ['claude', 'codex'].includes(family(ctx.harness()));
+    const attach = ui.iconButton('attach', 'Attach a file', { cls: 'sm', action: 'attach', shortcut: 'or paste' });
     const tune = ui.iconButton('settings', 'Model, effort and permissions', { cls: 'sm', action: 'tune' }); tune.setAttribute('aria-haspopup', 'menu');
-    const file = el('input'); file.type = 'file'; file.accept = 'image/png,image/jpeg,image/gif,image/webp'; file.multiple = true; file.hidden = true;
+    const file = el('input'); file.type = 'file'; file.multiple = true; file.hidden = true;
     bar.append(attach, tune, file);
     const pop = el('div', 'mention-pop'); pop.hidden = true; pop.setAttribute('role', 'listbox'); pop.setAttribute('aria-label', 'Files');
     document.body.append(pop);
@@ -112,7 +114,8 @@
     const setEffortLabel = ctx.agentPickers && picker('agent-effort', 'dashboard', 'Reasoning effort', () => effortMenu(efforts()));
     function renderTray() {
       // Leave the picker anchors and their keyboard focus in place during background refreshes.
-      for (const item of [...tray.children]) if (!item.classList.contains('agent-picker')) item.remove();
+      for (const item of [...tray.children]) if (!item.matches('.agent-picker, .document-chip')) item.remove();
+      documents?.chip(tray);
       for (const [i, img] of state.images.entries()) {
         const c = el('span', 'chip attach-chip'); const thumb = el('img'); thumb.src = img.url; thumb.alt = img.name || 'image'; c.append(thumb, el('span', 'chip-label', img.name || 'image'));
         const x = ui.iconButton('close', `Remove ${img.name || 'image'}`, { cls: 'sm' }); x.addEventListener('click', () => { state.images.splice(i, 1); renderTray(); });
@@ -138,7 +141,11 @@
       tray.hidden = ![...tray.children].some(item => !item.hidden);
       tune.setAttribute('aria-pressed', String(!!set.length));
       tune.disabled = !(o.model && !ctx.noModel) && !efforts().length && !o.modes.length && !liveOn();
-      attach.hidden = !['claude', 'codex'].includes(family(ctx.harness()));
+      attach.hidden = !canImage() && !documents;
+      const label = canImage() ? 'Attach images or a document' : 'Attach a document';
+      attach.setAttribute('aria-label', label);
+      attach.title = label + ' · TXT, Markdown, CSV, TSV, JSON, PDF or DOCX';
+      file.accept = [documents && window.OverseerDocuments.accept, canImage() && 'image/png,image/jpeg,image/gif,image/webp'].filter(Boolean).join(',');
       ctx.onChange && ctx.onChange();
     }
     // The model list is the account's own catalogue (G9), the one the New Agent composer shows:
@@ -210,6 +217,8 @@
     function addFiles(files) {
       const images = state.images;
       for (const f of files) {
+        if (!f.type.startsWith('image/') && documents) { documents.add(f); continue; }
+        if (!canImage()) { ctx.notice?.('This agent accepts text documents only.'); continue; }
         if (!/^image\/(png|jpeg|gif|webp)$/.test(f.type)) { ctx.notice && ctx.notice('Attach PNG, JPEG, GIF or WebP images.'); continue; }
         if (f.size > MAX_BYTES) { ctx.notice && ctx.notice(`${f.name || 'Image'} is larger than 5 MB.`); continue; }
         if (state.images.length >= MAX_IMAGES) { ctx.notice && ctx.notice('Attach at most 4 images per message.'); break; }
@@ -223,8 +232,11 @@
       }
     }
     textarea.addEventListener('paste', e => { const imgs = [...(e.clipboardData?.files || [])].filter(f => f.type.startsWith('image/')); if (imgs.length) { e.preventDefault(); addFiles(imgs); } });
-    textarea.addEventListener('dragover', e => { if ([...(e.dataTransfer?.items || [])].some(i => i.type.startsWith('image/'))) e.preventDefault(); });
-    textarea.addEventListener('drop', e => { const imgs = [...(e.dataTransfer?.files || [])].filter(f => f.type.startsWith('image/')); if (imgs.length) { e.preventDefault(); addFiles(imgs); } });
+    textarea.addEventListener('dragover', e => { if ([...(e.dataTransfer?.items || [])].some(i => i.kind === 'file')) e.preventDefault(); });
+    textarea.addEventListener('drop', e => {
+      const files = [...(e.dataTransfer?.files || [])];
+      if (files.length) { e.preventDefault(); addFiles(files); }
+    });
 
     // @-mentions: "@" followed by characters opens a file list for this worktree or repository.
     function currentMention() {
@@ -287,17 +299,20 @@
     return {
       files(m) { if (m.seq !== seq || !sameMention()) return; results = m.files.slice(0, 12); active = 0; renderPop(); },
       /** Prompt text plus the options for daemon requests; clears attachments. */
-      take() {
+      checkDocument() { return documents?.check() ?? true; },
+      take(resolvedText) {
         dismissFiles();
         const text = textarea.value;
         const mentioned = [...state.mentions].filter(f => text.includes('@' + f));
-        const prompt = mentioned.length ? `${text.trim()}\n\nFiles mentioned (paths relative to the repository root): ${mentioned.map(f => '`' + f + '`').join(', ')}` : text;
+        const prompt = resolvedText ?? (mentioned.length ? `${text.trim()}\n\nFiles mentioned (paths relative to the repository root): ${mentioned.map(f => '`' + f + '`').join(', ')}` : text);
+        const combined = documents ? documents.append(prompt) : prompt;
         const options = { ...selectedOptions(), permission_mode: state.mode || undefined,
           images: state.images.length ? state.images.map(i => ({ mime: i.mime, data: String(i.url).split(',')[1], name: i.name })) : undefined };
         state.images = []; state.mentions = new Set(); renderTray();
-        return { prompt, options };
+        return { prompt: combined, options };
       },
       reset() {
+        documents?.reset();
         dismissFiles();
         state.images = []; state.mentions = new Set(); state.model = undefined; state.effort = undefined; state.mode = ''; state.live = ''; renderTray();
       },

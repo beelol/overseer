@@ -23,6 +23,7 @@
     else if (m.type === 'focusNative') chat.conversation?.nativeRequests?.focus(m.requestKey);
     else if (m.type === 'raw') chat.raw(m.raw);
     else if (m.type === 'changes') chat.changes(m.changes);
+    else if (m.type === 'documentText') window.OverseerDocuments.receive(m);
     else if (m.type === 'mentionFiles') chat.mentionFiles(m);
     else if (m.type === 'slashCommands') chat.slashCommands(m);
     else if (m.type === 'queueEditResult') window.OverseerUI.queueEditResult(m);

@@ -358,6 +358,13 @@ class CommandCenter {
           const cfg = vscode.workspace.getConfiguration('overseer');
           const account = this.overseerAccount();
           const manual = this.model.clientPreferences?.manual;
+          if (m.reviewed) {
+            const id = this.model.state.overseer?.run_id;
+            const model = this.overseerModel(account, id && this.model.run(id)).id;
+            if (!account || m.reviewed.account !== account.id || m.reviewed.model !== model) {
+              throw new Error('The destination changed. Review the document again before sending.');
+            }
+          }
           if (manual === null || (manual && !account)) throw new Error('Choose an available account before sending to Overseer.');
           const route = chatRoute(chatDestination(manual, account, cfg), m.expectedRoute);
           if (manual === undefined && account) await this.model.clientPreferences?.choose(route.expected_route);
@@ -531,6 +538,7 @@ class CommandCenter {
         await this.handlers.select(runId, { follow: vscode.workspace.getConfiguration('overseer').get('followNewRuns', true) });
         return;
       }
+      case 'extractDocument': await handleRunMessage(this.handlers, this.chatRun, m, post); return;
       case 'mentionFiles': await handleRunMessage(this.handlers, this.chatRun, { ...m, scope: m.scope || 'composer' }, x => post(x)); return;
       // G3: the New Agent composer's "/" menu, for the chosen account in the chosen repository.
       case 'slashCommands': {

@@ -78,6 +78,12 @@
       this.queuedEl = el('div', 'queued'); this.queuedEl.hidden = true; this.queuedEl.id = 'queued';
       this.landBar = el('div', 'land-bar'); this.landBar.id = this.elementId('land'); this.landBar.hidden = true; this.landBar.setAttribute('role', 'group'); this.landBar.setAttribute('aria-label', "The agent's work");
       this.tools = window.OverseerPromptTools.create(this.prompt, tools, this.tray, { post: m => this.post(m), liveMode: true, idPrefix: this.opts.idPrefix || '', harness: () => this.msg?.run.harness, target: () => this.msg?.workspace ? { workspace_id: this.msg.workspace.id } : null, catalog: () => this.msg?.modelCatalog, runModel: () => this.msg?.run.model,
+        documentTarget: () => {
+          const run = this.msg?.run || {};
+          const model = this.tools?.state.model ?? run.model;
+          return { key: JSON.stringify([run.id, run.profile_id, run.harness, model]),
+            label: [run.title || 'Agent', model || run.harness].filter(Boolean).join(' · ') };
+        },
         runEffort: () => this.msg?.run.effort, agentPickers: () => this.canSend && !this.asking,
         notice: t => this.notice(t), onChange: () => this.renderSend() });
       // G3: "/" lists the harness's commands and skills; the head shows how full its context is.
@@ -195,9 +201,9 @@
     reset(runId) {
       if (this.runId === runId) return;
       if (this.runId) {
-        const { images, mentions, model, effort, mode } = this.tools.state;
+        const { images, document: attachment, mentions, model, effort, mode } = this.tools.state;
         const selection = [this.prompt.selectionStart, this.prompt.selectionEnd, this.prompt.selectionDirection];
-        this.drafts.set(this.runId, { text: this.prompt.value, selection, draftFor: this.draftFor, profile: this.draftProfile, harness: this.settingsHarness, tools: { images, mentions, model, effort, mode } });
+        this.drafts.set(this.runId, { text: this.prompt.value, selection, draftFor: this.draftFor, profile: this.draftProfile, harness: this.settingsHarness, tools: { images, document: attachment, mentions, model, effort, mode } });
       }
       const draft = this.drafts.get(runId);
       this.settingsHarness = draft?.harness;
@@ -297,6 +303,7 @@
       this.asking = !child && run.attention && run.attention.kind === 'permission' && !run.attention.typed_native ? run.attention : undefined;
       // Existing text belongs to the message or request it was written for, even after a switch.
       const question = run.pending_requests?.find(p => p.family === 'questions' && p.lifecycle === 'pending');
+      this.questionPending = !!question;
       this.replyTo = this.asking ? 'permission:' + this.asking.request_id : question?.key ? `question:${question.key}:${question.revision}` : '';
       const canSend = !child && (msg.followUpSupported || !!this.asking) && msg.trusted;
       this.sendBtn.disabled = !canSend; this.prompt.disabled = !canSend;
@@ -535,8 +542,7 @@
         label: 'Deny with this note', title: 'Deny and send this note (Enter)',
         placeholder: 'Deny with a note: tell it why, or what to do instead',
       };
-      const question = (run.pending_requests || []).some(p => p.family === 'questions' && p.lifecycle === 'pending');
-      if (question && !this.tools.state.images.length) return {
+      if (this.questionPending && !this.tools.state.images.length && !this.tools.state.document) return {
         label: 'Answer question', title: 'Answer its question (Enter)',
         placeholder: "Answer its question: an option's number or your own words",
       };
@@ -570,9 +576,15 @@
       if (this.emptyDraft()) this.draftProfile = undefined;
       else if (this.runId === this.msg.run.id) this.draftProfile ??= this.msg.run.profile_id;
       const moved = this.draftProfile && this.draftProfile !== this.msg.run.profile_id;
-      const changed = moved || (!!this.prompt.value && (this.draftFor || '') !== this.replyTo);
+      // Reviewed documents travel as text and could otherwise answer a pending question.
+      const documentHeld = !!this.tools.state.document && !!(this.asking || this.questionPending);
+      const changed = documentHeld || moved || (!!this.prompt.value && (this.draftFor || '') !== this.replyTo);
       this.draftGuard.hidden = !changed;
-      if (moved) {
+      this.repurpose.hidden = documentHeld;
+      if (documentHeld) {
+        this.draftHint.textContent = this.asking ? 'Grant or deny permission above, or remove the document to reply here.'
+          : 'Answer the question above, or remove the document to reply here.';
+      } else if (moved) {
         this.draftHint.textContent = 'The account changed. Your draft is still here.';
         this.repurpose.textContent = 'Use ' + (this.msg.account?.label || 'this account');
       } else if (changed) {
@@ -580,12 +592,12 @@
           : this.replyTo ? 'Your draft stays here. Answer the question above.' : 'The request closed. Your draft was kept.';
         this.repurpose.textContent = this.asking ? 'Use as denial note' : this.replyTo ? 'Use as answer' : 'Use as message';
       }
-      const stop = !changed && !!this.canStop && busy && !this.asking && !this.prompt.value.trim() && !this.tools.state.images.length;
+      const stop = !changed && !!this.canStop && busy && !this.asking && !this.prompt.value.trim() && !this.tools.state.images.length && !this.tools.state.document;
       this.sendBtn.dataset.mode = stop ? 'stop' : 'send';
       this.sendBtn.classList.toggle('stop', stop);
       this.sendBtn.disabled = changed || (!stop && !canSend);
       const words = this.replyAction();
-      this.prompt.placeholder = words.placeholder;
+      this.prompt.placeholder = documentHeld ? 'Your draft stays here.' : words.placeholder;
       this.sendBtn.replaceChildren(ui.icon(stop ? 'debug-stop' : words.queued ? 'history' : 'arrow-up'));
       this.sendBtn.title = changed ? this.draftHint.textContent : stop ? 'Stop the agent (⌘.)' : words.title;
       this.sendBtn.setAttribute('aria-label', changed ? 'Draft held' : stop ? 'Stop' : words.label);
@@ -613,17 +625,20 @@
 
     send(how) {
       const text = this.prompt.value.trim();
-      const { images, mentions } = this.tools.state;
+      const { images, document: attachment, mentions } = this.tools.state;
       if (this.sendBtn.disabled || (!text && !images.length)) return;
+      if (this.tools.checkDocument?.() === false) return;
       if (this.asking && images.length) {
         this.notice('Answer the permission request before sending images.');
         return;
       }
       const { prompt, options } = this.tools.take();
+      // A reviewed excerpt becomes text in transit. Keep its purpose through the queue.
+      if (attachment) options.has_document = true;
       const sendId = ++this.sendSeq;
       this.latestSend.set(this.runId, sendId);
       const selection = [this.prompt.selectionStart, this.prompt.selectionEnd, this.prompt.selectionDirection];
-      this.sending.set(sendId, { runId: this.runId, text: this.prompt.value, selection, images, mentions, draftFor: this.draftFor, profile: this.draftProfile, request: this.asking?.request_id });
+      this.sending.set(sendId, { runId: this.runId, text: this.prompt.value, selection, images, document: attachment, mentions, draftFor: this.draftFor, profile: this.draftProfile, request: this.asking?.request_id });
       let request;
       if (this.asking) request = { type: 'permission', request_id: this.asking.request_id, allow: false, message: prompt, sendId };
       else {
@@ -647,7 +662,7 @@
     }
 
     emptyDraft() {
-      return !this.prompt.value && !this.tools.state.images.length && !this.tools.state.mentions.size;
+      return !this.prompt.value && !this.tools.state.images.length && !this.tools.state.document && !this.tools.state.mentions.size;
     }
 
     keepDraft(runId, draft) {
@@ -663,6 +678,7 @@
       if (draft.selection) this.prompt.setSelectionRange(...draft.selection);
       this.draftFor = draft.text ? draft.draftFor || '' : undefined;
       if (draft.images) this.tools.state.images = draft.images;
+      this.tools.state.document = draft.document;
       if (draft.mentions) this.tools.state.mentions = draft.mentions;
       this.tools.refresh();
       this.grow();
@@ -684,12 +700,13 @@
         return;
       }
       const other = this.drafts.get(runId);
-      if (latest && !sent.request && other?.tools && !other.text && !other.tools.images.length && !other.tools.mentions.size) {
+      if (latest && !sent.request && other?.tools && !other.text && !other.tools.images.length && !other.tools.document && !other.tools.mentions.size) {
         other.text = sent.text;
         other.draftFor = sent.draftFor;
         other.profile = sent.profile;
         other.selection = sent.selection;
         other.tools.images = sent.images;
+        other.tools.document = sent.document;
         other.tools.mentions = sent.mentions;
         return;
       }

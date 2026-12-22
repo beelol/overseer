@@ -184,6 +184,12 @@ async function handleRunMessage({ client, model, steering }, runId, message, rep
       sendResult(true);
       return true;
     }
+    case 'extractDocument': {
+      const local = vscode.workspace.isTrusted && !vscode.env.remoteName;
+      const result = await require('./document-text').extractDocument(message, local);
+      reply({ type: 'documentText', ...result });
+      return true;
+    }
     case 'mentionFiles': {
       const run = model.run(runId);
       const params = message.workspace_id ? { workspace_id: String(message.workspace_id) } : message.repo ? { repo: String(message.repo) } : run ? { workspace_id: run.workspace_id } : undefined;

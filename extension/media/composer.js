@@ -206,6 +206,14 @@
         model => pick({ model }), () => pick({ other: true }));
     }
     const tools = window.OverseerPromptTools.create(task, toolsBar, tray, { post, noModel: true, harness: () => toOverseer() ? overseerHarness : form.routing === 'auto' ? 'auto' : form.harness,
+      documentTarget: () => {
+        const chat = toOverseer();
+        const model = chat ? overseer?.overseerModel?.id : form.model;
+        const harness = chat ? overseerHarness : form.harness;
+        const route = chat ? 'Overseer' : form.routing === 'auto' ? 'Auto (may use cloud providers)' : 'New agent';
+        return { key: JSON.stringify([destination(chat), route, harness, model]),
+          label: [route, model || harness].filter(Boolean).join(' · ') };
+      },
       // The agent menu already names its model. Overseer uses the conversation's own settings.
       agentPickers: () => !toOverseer() || !!overseer?.overseerAccount,
       modelPicker: toOverseer,
@@ -917,7 +925,7 @@
     }
     function draftForSend() {
       const toChat = toOverseer();
-      return { text: task.value, target, explicit, picked, images: tools.state?.images, mentions: tools.state?.mentions,
+      return { text: task.value, target, explicit, picked, images: tools.state?.images, document: tools.state?.document, mentions: tools.state?.mentions,
         revision: ++draftRevision, toChat, destination: destination(toChat), agent: toChat ? undefined : agentRoute() };
     }
     // Persist only the original text and the identities needed to restore it.
@@ -938,7 +946,7 @@
       const current = destination(draft.toChat);
       return draft.destination.account === current.account && draft.destination.repo === current.repo && draft.destination.harness === current.harness;
     }
-    function emptyDraft() { return !task.value && !tools.state?.images?.length && !tools.state?.mentions?.size; }
+    function emptyDraft() { return !task.value && !tools.state?.images?.length && !tools.state?.document && !tools.state?.mentions?.size; }
     function updateRestore() {
       restore.hidden = !unsent.length;
       restore.disabled = starting || !emptyDraft();
@@ -959,7 +967,7 @@
       }
       target = draft.target; explicit = draft.explicit; targetInitialized = true;
       task.value = previous = draft.text; picked = draft.picked || [];
-      if (tools.state) Object.assign(tools.state, { images: draft.images, mentions: draft.mentions });
+      if (tools.state) Object.assign(tools.state, { images: draft.images, document: draft.document, mentions: draft.mentions });
       tools.refresh(); grow(); render(); validate();
     }
     function recover(draft) {
@@ -967,20 +975,25 @@
       else { unsent.push(draft); updateRestore(); persistDraft(); }
     }
     function go(sendHow = 'steer') {
+      if (tools.checkDocument?.() === false) return;
       mentions.hidden = true; mentionAt = -1;
       accountError.remove();
       info = '';
       if (toOverseer()) {
         if (!validate()) return;
-        const text = forOverseer(task.value);
+        let text = forOverseer(task.value);
         if (text === undefined) return;
         if (!text && !tools.state?.images?.length) return;
         const sendId = ++sendSequence;
         sending.set(sendId, draftForSend());
-        const { options } = tools.take();
+        const reviewed = tools.state?.document && {
+          account: overseer?.overseerAccount?.id || '', model: overseer?.overseerModel?.id || ''
+        };
+        const { prompt, options } = tools.take(text);
+        if (reviewed) text = prompt;
         const expectedRoute = chatRoute();
         task.value = ''; target = remembered; explicit = false; grow(); render();
-        post({ type: 'overseerSend', text, sendId, expectedRoute, ...(options.images ? { images: options.images } : {}), how: sendHow });
+        post({ type: 'overseerSend', text, sendId, expectedRoute, ...(reviewed ? { reviewed } : {}), ...(options.images ? { images: options.images } : {}), how: sendHow });
         return;
       }
       if (!validate() || starting) return;
