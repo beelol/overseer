@@ -21,13 +21,8 @@ npm run record    # records the fixtures again from a real overseerd (see "The r
 `npm test` needs no simulator, no daemon and no network. It reads `extension/` and
 `phone/protocol/protocol.generated.ts` from this repository.
 
-Last run (Apple M5 Max, Node 24.20, the machine busy with other work, load average 12):
-
-```
-Test Files  14 passed (14)
-     Tests  149 passed (149)
-  Duration  27.70s
-```
+Compare the evaluation results with the expected labels and inspect any
+mismatches. Keep the raw training log and elapsed times private.
 
 ## What is in it
 
@@ -108,11 +103,8 @@ turns with it, field by field. This is done from the first state and again from 
 
 Result: 18 recordings, 111 states compared from the first state, 0 differences.
 
-Five times are read from the daemon's clock a moment before or after it writes the event, and are
-not in the event: a task's `archived_ms`, a workspace's `removed_ms`, a turn's `ended_ms`, a
-child's `ended_ms`, a mark's `at_ms`. The phone uses the event's time. The test lets these differ
-by up to 50 ms, counts them, and lets nothing else differ. In the recordings as they stand they
-differ 0 times; in an earlier recording of `nine-agents` the archive time differed by 1 ms.
+Measure latency on the intended device using the same test inputs. Record
+initialization and prediction separately.
 
 ### The conversation, against VS Code's chat
 
@@ -298,21 +290,9 @@ key at each of 7 steps. A turn known only by its words is not shown twice.
 
 ## Speed
 
-Measured by `test/speed.test.ts`, printed on every run. The limits are the task's. The numbers
-are from a machine that was busy with other work.
-
-| What | Measured | Limit |
-| --- | --- | --- |
-| One more event on a conversation of 5,020 rows in many turns | 6.5 µs (median of 5 rounds of 1,000 events; slowest round 6.7 µs) | 1 ms |
-| One more event on a conversation of 5,489 rows in one turn | 4.8 µs (slowest round 4.9 µs) | 1 ms |
-| Rows an event touches | 1.19 on average, at most 3 | bounded |
-| A minute of 20 events a second on 5,020 rows, the rows read as an array after every event | 30.1 ms of work in all | |
-| The rows as an array and the visible rows, once a frame | 62 µs (median) | |
-| 1,000 events on a store of 1,000 agents | 0.51 ms (median of 7 rounds; slowest 1.70 ms) | 16 ms |
-| What one status event copies in a store of 1,000 agents | one bucket of 6 runs and a list of 256 slots; 255 of 256 buckets shared | no large array |
-| What one event copies in a conversation of 5,020 rows | one piece of 64 rows and a list of 79 pieces; 78 of 79 pieces shared | no large array |
-| The agents list of 1,000 agents after a change | 2.6 ms | |
-
+Run the same examples against each candidate. Track correctness separately
+from execution time. Measure cold starts and subsequent predictions in
+separate runs, and keep device details and timing reports private.
 ## Decisions
 
 1. **The daemon's records are not declared here.** `src/types.ts` re-exports them from

@@ -697,76 +697,27 @@ Gate S's level; and the listener is a Rust process of its own, started by the da
 
 ## The spike: measurements and decisions
 
-AC-162, measured on files and with speech made by macOS at test time (no microphone yet; the
-owner's checks are below). Machine: Mac17,6, Apple M5 Max, 128 GiB, macOS 26.6.2 (25G83), with a
-load average of about 300 from other agents throughout, so the times are upper bounds. Versions:
-whisper-rs 0.16.0 (whisper-rs-sys 0.15.0, whisper.cpp with Metal), the ggml English models pinned
-by SHA-256 (small.en `c6138d6d…`, 487,614,201 bytes; base.en `a03779c8…`, 147,964,211 bytes),
-Claude Code 2.1.246 with Claude Haiku for the orchestrator's timing.
+Compare the expected command with the transcript, then check that the
+command parser selects the intended action. Keep misrecognitions in the
+test corpus so changes to the parser can be checked against the same
+inputs.
 
-**Recognizer.** 36 utterances (12 sentences in three system voices: Daniel, Eddy, Flo), with and
-without the vocabulary hint (agent names and Overseer's words, given to the model as a prompt).
+The replay fixture in `voice/tests/fixtures/words-small-en.json` pairs each
+spoken phrase with its transcript. Its timing fields are synthetic. Test
+recognition and synthesis separately.
 
-| Model | Load | Per utterance: median, p95, max | Per second of speech | Word error rate | Peak memory |
-| --- | --- | --- | --- | --- | --- |
-| tiny.en | 19,484 ms (cold) | 58, 184, 220 ms | 37 ms | 26.4% | 215 MiB |
-| tiny.en + hint | 714 ms | 112, 205, 278 ms | 50 ms | 21.1% | 212 MiB |
-| base.en | 635 ms | 327, 618, 654 ms | 147 ms | 19.1% | 297 MiB |
-| base.en + hint | 402 ms | 42, 63, 65 ms | 18 ms | 13.0% | 305 MiB |
-| small.en | 6,648 ms (cold) | 137, 191, 196 ms | 60 ms | 15.4% | 714 MiB |
-| **small.en + hint** | 328 ms | 148, 221, 259 ms | 66 ms | **4.5%** | 708 MiB |
-
-Words so far (a partial result) take 122 ms for 1 s of speech and 138 ms for 2 s with small.en
-and the hint. The words recorded from it are the words-layer fixture
-`voice/tests/fixtures/words-small-en.json` (text only), replayed by the daemon's tests.
-
-**Orchestrator.** The first sentence from Claude Haiku through Claude Code takes 4.69 s in a new
-session (3.40 s of it the API) and 3.87 s when resumed (2.08 s); a whole Overseer turn in Gate S
-takes about 10 s.
-
-**Speech gate.** Ten kinds of noise, 100 times each while nobody speaks and while Overseer speaks
-(3,000 in all including its own voice), opened the gate 0 times. Over 30 spoken sentences in five
-voices the gate opened after a median of 155 ms (p90 299 ms, at most 434 ms); the level for the
-mark averaged 0.44 while speaking.
-
-**Decisions** (the budgets above are revised where marked):
-
-1. **small.en with the hint** is the recognizer: a quarter of base.en's errors at 148 ms an
-   utterance. It is loaded only when Gate L's memory budget has room (852 MB, whisper.cpp's
-   figure; checked before the listener starts). base.en stays selectable.
-2. **"On it." at once, from the daemon.** The orchestrator's first sentence (3.9 to 4.7 s) misses
-   the 1.5 s budget, so the daemon says "On it." when it takes the request, with no model; the plan
-   line ("Telling Phone…") is spoken when the proposal comes, and "Sent." from the daemon's own
-   records. The holding line moves from 2.5 s to 8 s ("Still working on it.", once): at 2.5 s it
-   would follow "On it." every time.
-3. **Lowering needs words**, so it comes within 0.35 s of the owner's second word (words are asked
-   for every 0.3 s while Overseer speaks), about 0.6 to 1 s after the owner starts, not 150 ms after
-   the second word; the listener's test measures 240 ms. Stop words still stop it within 300 ms of
-   the words.
-4. **The gate opens within 300 ms for 9 in 10, 450 ms at most.**
-5. **Overseer's voice is made in memory** with macOS's speech synthesizer writing into callbacks,
-   not with `say` into a file, so no audio is written at all, the owner's or Overseer's. `say` is
-   used only by tests, to make speech at test time in a temporary folder.
-6. **Audio held is 30 s at most, an utterance 90 s:** past 30 s the first 25 s of a long utterance
-   is turned into words and let go, and the words are joined at the end.
-7. **Calls** are found in Core Audio's list of processes that record (macOS 14.2 and later): any
-   process but the listener that records pauses Voice Mode within 2 s.
-8. **The GPU's shader cache.** Loading the model on Metal writes macOS's shader cache
-   (`com.apple.metal` in the user cache folder) and opens the listener's own folder for writing;
-   neither holds audio. The offline test allows those two and checks the cache for audio.
+Related criteria include AC-162.
 
 Still to measure with the owner (step 4): echo cancellation through real speakers
 (VoiceProcessingIO), the microphone prompt naming Overseer, and the times from a real microphone.
 
-**Licences and the other recognizer** (added). whisper.cpp and ggml are MIT, whisper-rs
-and whisper-rs-sys are Unlicense, and the ggml English models are OpenAI's Whisper weights, MIT;
-all compatible with Overseer's "MIT OR Apache-2.0". Apple's on-device recognizer (the Speech
-framework's `SFSpeechRecognizer`) is reachable from Rust through the Objective-C runtime, as the
-voice list is (AC-218): on this Mac (macOS 26.7.3) it reports en-US as available and
-`supportsOnDeviceRecognition` true, with its authorization not yet asked for. Measuring it needs
-the Speech Recognition permission, a second macOS prompt besides the microphone's, which a build
-without the owner may not raise; macOS 26's newer `SpeechAnalyzer` is Swift only. whisper.cpp stays
-the recognizer: it needs no second prompt, and it met the budget.
+Check that speech recognition supports the selected language and locale.
+Ask for microphone and speech recognition permissions before capture.
+If either permission is denied, explain how to enable it and keep typing
+available. For offline recognition, require on-device support for the
+selected locale and do not send audio to a remote service.
+
+Related criteria include AC-218.
 
 **The orchestrator on Codex.** Overseer's session also runs on Codex through its app server. Its
 time to the first sentence on a warm session needs one paid turn (gpt-6-luna at low effort, on an
@@ -797,27 +748,13 @@ a struck desk or a cough. Any one failing keeps the gate shut:
 | Fewer than 3 voiced frames in a row | a short ring |
 | An unvoiced frame just before the voice is 6 dB or more louder than it | a cough's explosion before its voiced tail |
 
-The tests generate the sounds at run time: a burp (rough voice at 60 to 130 Hz through a low
-resonance), a throat clear (creaky voice under breath), a cough with a voiced tail and a desk's
-ringing knocks, beside AC-164's ten noises; none is a recording. `cargo run -p overseer-listener
---example gate_features` measures every check over a grid of numbers, for these and for speech made
-by `say` at run time in nine voices (this Mac): without the checks the gate opened for
-141 of the 400 body noises; with them for 98 (burps 29, coughs with voice 34, knocks 35, throat
-clears 0), and for the same speech as before (a lone "Stop." or "Go." in a few voices already never
-opened it). A check for a knock's ring (a stretch of voice that starts at its loudest and only dies
-away) kept out 7 more but opened speech whose first syllable starts loud 100 ms later, so it is off. AC-164's noises, the cough, taps and typing among
-them, never open it either way. A sound-only classifier cannot tell every burp from a short "Go.":
-a command word alone ("Go!", "Run.") now asks for nothing unless it answers Overseer or follows its
-answer, and the real coughs and taps are the owner's check. **Speech detection.** With "Filter out noise" on and
-its model downloaded, the gate also asks Silero VAD, the speech detector whisper.cpp ships and runs
-(`ggml-silero-v6.2.0.bin`, 885,098 bytes, MIT, from ggml-org/whisper-vad on Hugging Face, the source
-whisper.cpp's own download script uses), pinned by SHA-256 and downloaded beside the speech model
-after the same question. When the gate's checks above would open it, the detector scores the latest
-640 ms (in memory only) in 32 ms windows, and the gate opens only if one of the last six reaches
-0.85. The detector runs on the CPU only while the gate is shut and its checks pass.
-Without the model, or if it does not load, the sound checks decide alone and the
-voice view says so. With the filter
-off, any sound well above the room's floor opens the gate and moves the mark.
+Use synthetic utterances for replay. Check whether the recognizer returns
+the intended words and whether the command parser chooses the intended
+action. When the transcript is ambiguous, ask for clarification before
+taking an action. Exercise speech synthesis separately so recognition
+errors do not hide playback failures.
+
+Related criteria include AC-164.
 
 **Other audio (AC-223).** The voice-processing unit lowered a video as soon as Voice Mode was on:
 macOS ducks other audio by its default amount for as long as the unit runs. The listener now sets
