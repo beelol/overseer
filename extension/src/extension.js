@@ -1718,7 +1718,11 @@ async function activate(context) {
   try {
     // The standalone shell's first usable frame is Overseer even while its private daemon is
     // starting or recovering. The composer already defers daemon-backed choices until connected.
-    const standaloneStartup = overseerWindow.startup().catch(error => say('overseer window: ' + (error.stack || error.message)));
+    // R13 also applies during startup. Check for typing after the native window
+    // replies so input during the check keeps the keyboard too.
+    const started = Date.now();
+    const movedOn = async () => await standaloneWindows.quickInputOpen() || ownerMovedAt >= started;
+    const standaloneStartup = overseerWindow.startup({ unless: movedOn }).catch(error => say('overseer window: ' + (error.stack || error.message)));
     await client.start();
     await model.refresh();
     await standaloneStartup; await standaloneWindows.enqueue(() => standaloneWindows.restore());

@@ -25,7 +25,7 @@ class OverseerWindow {
   async toggle() { return this.home(); }
 
   /** Restored native/tab state wins over initial arrangement. */
-  async startup() {
+  async startup({ unless } = {}) {
     await vscode.commands.executeCommand('setContext', 'overseer.inWorkspace', true);
     // The owner's own editor groups live in this same window (there is no separate folder window to
     // keep them): Overseer's views go beside them (AC-244), never taking the whole window.
@@ -43,7 +43,7 @@ class OverseerWindow {
       return;
     }
     if (primary && !this.center.panel) await this.center.showRestoredTab();
-    await this.showDefault({ explicit: false });
+    await this.showDefault({ explicit: false, unless });
   }
 
   /** `unless`: when it says the owner moved on meanwhile, the composer's keyboard focus is not taken (R13). */
