@@ -848,7 +848,7 @@ pub(crate) fn pnpm_install(p: &PnpmProject, pnpm: &super::pnpm::Installed, mark:
     let mut total = 0u64;
     for p in p.locked.iter() {
         let url = format!("https://registry.npmjs.org/{}", p.tarball_path());
-        let file = packages.join(format!("{}.tgz", blake3::hash(p.integrity.as_bytes()).to_hex()));
+        let file = packages.join(package_archive(&p.integrity));
         let kept = fs::read(&file).ok().filter(|b| npm::integrity_matches(&p.integrity, b).unwrap_or(false));
         let bytes = match kept {
             Some(b) => b,
@@ -933,6 +933,10 @@ pub(crate) fn pnpm_install(p: &PnpmProject, pnpm: &super::pnpm::Installed, mark:
     Ok(())
 }
 
+pub(crate) fn package_archive(integrity: &str) -> String {
+    format!("{}.tgz", blake3::hash(integrity.as_bytes()).to_hex())
+}
+
 fn inputs_root() -> PathBuf {
     paths::mods_dir().join("build-inputs")
 }
@@ -1011,7 +1015,7 @@ fn clone_tree(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 /// Removes unpacked runtimes no installed build uses.
-fn sweep_inputs(installed: &[Bundle]) -> Result<()> {
+fn sweep_inputs(installed: &[Bundle], repairs: &BTreeSet<String>) -> Result<()> {
     let Ok(dir) = fs::read_dir(inputs_root()) else { return Ok(()) };
     let used: BTreeSet<String> = installed.iter().filter_map(|b| {
         let spec = spec(&b.manifest)?;
@@ -1020,8 +1024,21 @@ fn sweep_inputs(installed: &[Bundle]) -> Result<()> {
     for entry in dir {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name == "packages" && !used.is_empty() {
-            continue;
+        if name == "packages" && entry.file_type()?.is_dir() {
+            if !used.is_empty() {
+                continue;
+            }
+            if !repairs.is_empty() {
+                // The last mod is gone. Only its tarballs can be discarded.
+                for file in fs::read_dir(entry.path())? {
+                    let file = file?;
+                    let name = file.file_name();
+                    if name.as_encoded_bytes().ends_with(b".tgz") && !repairs.contains(name.to_string_lossy().as_ref()) {
+                        library::discard_with_bounds(&file.path(), MAX_ENTRIES * 2, MAX_DEPTH)?;
+                    }
+                }
+                continue;
+            }
         }
         let sha = name.trim_start_matches(".staging-").trim_start_matches("runtime-").trim_end_matches(".json").to_string();
         if !used.contains(&sha) || name.starts_with(".staging-") {
@@ -1239,6 +1256,23 @@ pub(super) fn still(dir: &Path, record: &Vouched) -> bool {
     stat_all(dir, &[]).ok().as_ref() == Some(&record.entries)
 }
 
+/// A prebuilt package is pinned by the publisher archive and its unpacked tree.
+/// Only cache a successful full verification in memory. A receipt on disk cannot
+/// assert that changed helpers, libraries or permissions have already passed.
+pub(crate) fn verify_package(dir: &Path, expected: &str) -> Result<()> {
+    static VERIFIED: Mutex<BTreeMap<String, Vouched>> = Mutex::new(BTreeMap::new());
+    let mut verified = VERIFIED.lock().unwrap_or_else(|e| e.into_inner());
+    if verified.get(expected).is_some_and(|record| still(dir, record)) {
+        return Ok(());
+    }
+    let record = vouch(dir, 0)?;
+    if record.identity != expected {
+        return Err(error("mod_changed", "the installed package does not match its pinned files"));
+    }
+    verified.insert(expected.into(), record);
+    Ok(())
+}
+
 /// Hashes the whole build against its receipt and records its metadata. The metadata is read
 /// before and after hashing and must not change in between, so the record never vouches for a
 /// file that changed while it was being read.
@@ -1317,10 +1351,11 @@ pub fn sweep(installed: &[Bundle]) -> Result<()> {
     }
     Ok(())
 }
-/// Removes Overseer's pnpm and its store once no installed version has a build.
+/// Remove pnpm only when neither a harness nor a mod build needs it.
 pub fn sweep_pnpm(installed: &[Bundle]) -> Result<()> {
-    sweep_inputs(installed)?;
-    super::pnpm::sweep(installed.iter().any(|b| b.manifest.build.is_some()))
+    let repairs = crate::harness_pins::repair_archives();
+    sweep_inputs(installed, &repairs)?;
+    super::pnpm::sweep(!repairs.is_empty() || installed.iter().any(|b| b.manifest.build.is_some()))
 }
 
 // ---------------------------------------------------------------------------------------------

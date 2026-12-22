@@ -331,6 +331,9 @@ function daemonEnv(i, meta) {
     fs.writeFileSync(catalog, '[]\n');
     env.OVERSEER_TEST_FLAGSHIP_DEFAULTS = 'off';
     env.OVERSEER_TEST_GITHUB_BASE = path.join(empty, 'github');
+    if (process.env.OVERSEER_TEST_RUN === '1' && process.env.OVERSEER_TEST_HARNESS_PINS) {
+      env.OVERSEER_TEST_HARNESS_PINS = process.env.OVERSEER_TEST_HARNESS_PINS;
+    }
     env.OVERSEER_TEST_MOD_CATALOG = catalog;
   }
   // --notifier: real Mac notifications through Overseer Dev's notifier instead of notifications.log.

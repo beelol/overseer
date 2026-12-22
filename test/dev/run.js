@@ -334,7 +334,11 @@ try { await startMetro({ allowExisting: false, timeoutMs: Number(process.env.MET
       const dir = path.join(standard, 'harnesses', tool, pin.version);
       const binary = path.join(dir, 'package/node_modules', pinned.package, pinned.binary);
       fs.mkdirSync(path.dirname(binary), { recursive: true });
-      fs.writeFileSync(binary, `#!/bin/sh\nif [ "$1" = --version ]; then echo '${pin.reports}'; exit 0; fi\nenv > ${JSON.stringify(path.join(record, tool))}.$$\n${launch}\n`, { mode: 0o755 });
+      if (tool === 'codex') {
+        fs.writeFileSync(binary, '#!/bin/sh\ntouch "$HOME/../harness-env/codex.$$"\nexit 1\n', { mode: 0o755 });
+      } else {
+        fs.writeFileSync(binary, `#!/bin/sh\nif [ "$1" = --version ]; then echo '${pin.reports}'; exit 0; fi\nenv > ${JSON.stringify(path.join(record, tool))}.$$\n${launch}\n`, { mode: 0o755 });
+      }
       const id = fs.statSync(binary, { bigint: true });
       fs.writeFileSync(path.join(dir, 'receipt.json'), `{"schema":2,"tool":${JSON.stringify(tool)},"version":${JSON.stringify(pin.version)},"package":${JSON.stringify(pinned.package)},` +
         `"package_version":${JSON.stringify(pinned.package_version)},"integrity":${JSON.stringify(pinned.integrity)},"lock_sha256":"${sha256(path.join(repo, `daemon/harness-pins/${tool}-${platform}.pnpm-lock.yaml`))}",` +
@@ -342,10 +346,17 @@ try { await startMetro({ allowExisting: false, timeoutMs: Number(process.env.MET
         `"reported":${JSON.stringify(pin.reports)},"pnpm":"12.24.0","advisories":{},"installed_ms":${Date.now()},"duration_ms":0,"phases_ms":{}}\n`);
     };
     layOut('claude', `exec ${JSON.stringify(process.execPath)} ${JSON.stringify(path.join(repo, 'fixtures/fake-harness/claude-fixture.js'))} "$@"`);
-    layOut('codex', 'exit 1'); // installed, so its login can be asked for; it must never run
+    // The two fixture pins cover only the fixed, never-run Codex recorder above.
+    // No production package can be replaced with a script under its real digest.
+    pins.codex.platforms[platform].bundle_blake3 = platform === 'darwin-arm64'
+      ? '52c818d69f652d9b08a753a5b03537954a5b47717a2005d7fc22c74ca1bac79a'
+      : '75015d4044b5852e9a7a63ea9400b2596b2087b17fa26f14e3ad00034ea2dfa1';
+    const fixturePins = path.join(tmp, 'fixture-pins.json');
+    fs.writeFileSync(fixturePins, JSON.stringify({ schema: 2, tools: pins }));
+    layOut('codex');
     try {
     const standardBefore = listing(standard).map(f => [f, fs.statSync(path.join(standard, f)).isFile() ? sha256(path.join(standard, f)) : 'dir']);
-    const extra = { CLAUDE_CONFIG_DIR: claudeDir, CODEX_HOME: codexDir };
+    const extra = { CLAUDE_CONFIG_DIR: claudeDir, CODEX_HOME: codexDir, OVERSEER_TEST_RUN: '1', OVERSEER_TEST_HARNESS_PINS: fixturePins };
     const o = dev(homeA, rootA, ['up', '--name', 'o', '--owner-logins', '--no-build'], { json: true, extra });
     assert.strictEqual(o.logins, 'owner');
     assert.deepStrictEqual(o.login_dirs, { CLAUDE_CONFIG_DIR: fs.realpathSync(claudeDir), CODEX_HOME: fs.realpathSync(codexDir) });

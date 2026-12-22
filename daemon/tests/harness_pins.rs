@@ -46,7 +46,7 @@ fn platform() -> &'static str {
 
 /// An npm package tarball holding `package.json` and the stand-in binary: it says its version,
 /// records how it was started, waits for `gate` when one is named, and runs the Claude fixture.
-fn package(name: &str, version: &str, binary: &str, reports: &str, trace: &Path, gate: Option<&Path>) -> Vec<u8> {
+fn package(name: &str, version: &str, binary: &str, reports: &str, trace: &Path, gate: Option<&Path>) -> (Vec<u8>, String) {
     let fixture = repo_root().join("fixtures/fake-harness/claude-fixture.js");
     let wait = gate.map(|g| format!("while [ ! -e '{}' ]; do /bin/sleep 0.05; done\n", g.display())).unwrap_or_default();
     let homes = trace.with_extension("homes");
@@ -54,7 +54,15 @@ fn package(name: &str, version: &str, binary: &str, reports: &str, trace: &Path,
         homes.display(), trace.display(), fixture.display());
     let manifest = json!({"name": name, "version": version, "os": ["darwin"], "cpu": [cpu()]}).to_string();
     let mut b = tar::Builder::new(Vec::new());
-    for (path, data, mode) in [("package/package.json".to_string(), manifest.into_bytes(), 0o644), (format!("package/{binary}"), script.into_bytes(), 0o755)] {
+    let mut files = vec![("package.json", manifest.into_bytes(), 0o644), (binary, script.into_bytes(), 0o755)];
+    if binary == "vendor/bin/codex" {
+        files.push(("vendor/bin/codex-code-mode-host", b"#!/bin/sh\nexit 0\n".to_vec(), 0o755));
+        files.push(("vendor/codex-package.json", b"{}".to_vec(), 0o644));
+    }
+    let mut rows = BTreeMap::new();
+    for (name, data, mode) in files {
+        rows.insert(name, (mode & 0o100 != 0, data.len(), blake3::hash(&data).to_hex().to_string()));
+        let path = format!("package/{name}");
         let mut h = tar::Header::new_gnu();
         h.set_size(data.len() as u64);
         h.set_mode(mode);
@@ -64,7 +72,7 @@ fn package(name: &str, version: &str, binary: &str, reports: &str, trace: &Path,
     }
     let mut out = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
     std::io::Write::write_all(&mut out, &b.into_inner().unwrap()).unwrap();
-    out.finish().unwrap()
+    (out.finish().unwrap(), blake3::hash(&serde_json::to_vec(&rows).unwrap()).to_hex().to_string())
 }
 
 struct Fixture {
@@ -127,13 +135,16 @@ impl Fixture {
     /// Builds the tool's tarball (served unless `serve` is false) and returns its pin.
     fn pin(&mut self, tool: &str, version: &str, reports: &str, binary: &str, serve: bool, gate: Option<&Path>) -> Value {
         let name = format!("@fixture/{tool}-{}", platform());
-        let bytes = package(&name, version, binary, reports, &self.trace, gate);
+        let (bytes, digest) = package(&name, version, binary, reports, &self.trace, gate);
         let url = format!("https://registry.npmjs.org/{name}/-/{tool}-{}-{version}.tgz", platform());
         if serve {
             self.serve(&url, &bytes);
         }
-        let pin = json!({"name": tool, "version": version, "reports": reports, "platforms": {platform(): {
+        let mut pin = json!({"name": tool, "version": version, "reports": reports, "platforms": {platform(): {
             "package": name, "package_version": version, "integrity": integrity(&bytes), "binary": binary, "os": "darwin", "cpu": cpu()}}});
+        if tool == "codex" {
+            pin["platforms"][platform()]["bundle_blake3"] = json!(digest);
+        }
         self.tarballs.insert(tool.to_string(), (url, bytes));
         pin
     }
@@ -355,6 +366,72 @@ fn a_deleted_corrupted_or_unexecutable_binary_is_repaired_from_the_kept_copy_bef
 }
 
 #[test]
+fn a_bundle_mismatch_refuses_even_the_version_probe() {
+    let mut f = Fixture::new();
+    let mut codex = f.pin("codex", CODEX, &format!("codex-cli {CODEX}"), "vendor/bin/codex", true, None);
+    codex["platforms"][platform()]["bundle_blake3"] = json!("0".repeat(64));
+    let pins = f.write_pins("pins.json", json!({"codex": codex}));
+    let d = f.start(&pins, &[]);
+    let settled = wait_tools(&d, |t| matches!(t["codex"]["state"].as_str(), Some("installed" | "failed")), 90);
+    assert_eq!(settled["codex"]["reason"], "checksum_mismatch");
+    assert!(!f.trace.with_extension("homes").exists(), "unverified code was executed");
+    assert!(!d.home.path().join("harnesses/codex").join(CODEX).exists());
+    f.owner_untouched();
+}
+
+#[test]
+fn a_codex_cli_alone_is_not_a_healthy_install() {
+    let mut f = Fixture::new();
+    let codex = f.pin("codex", CODEX, &format!("codex-cli {CODEX}"), "vendor/bin/codex", true, None);
+    let pins = f.write_pins("pins.json", json!({"codex": codex}));
+    let mut d = f.start(&pins, &[]);
+    let ready = |t: &BTreeMap<String, Value>| t["codex"]["state"] == "installed";
+    let settled = |t: &BTreeMap<String, Value>| ready(t) || t["codex"]["state"] == "failed";
+    let installed = wait_tools(&d, settled, 90);
+    assert!(ready(&installed), "{}", installed["codex"]["reason"]);
+    let bin = binary(&d, "codex", CODEX, "vendor/bin/codex");
+    let host = bin.with_file_name("codex-code-mode-host");
+    let original = std::fs::read(&host).unwrap();
+    let manifest = bin.parent().unwrap().parent().unwrap().join("codex-package.json");
+    let url = &f.tarballs["codex"].0;
+    f.unserve(url);
+
+    // The CLI and receipt are unchanged. Every failed check must revoke readiness.
+    std::fs::write(&host, b"#!/bin/sh\nexit 9\n").unwrap();
+    assert_eq!(tools(&d)["codex"]["state"], "missing");
+    std::fs::write(&host, &original).unwrap();
+    std::fs::set_permissions(&host, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(tools(&d)["codex"]["state"], "missing");
+    std::fs::remove_file(&host).unwrap();
+    std::os::unix::fs::symlink(&bin, &host).unwrap();
+    assert_eq!(tools(&d)["codex"]["state"], "missing");
+    std::fs::remove_file(&host).unwrap();
+    std::fs::write(&host, &original).unwrap();
+    std::fs::set_permissions(&host, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(ready(&tools(&d)));
+    std::fs::write(&manifest, b"[]").unwrap();
+    assert_eq!(tools(&d)["codex"]["state"], "missing");
+    std::fs::write(&manifest, b"{}").unwrap();
+    std::fs::remove_file(&host).unwrap();
+    assert_eq!(tools(&d)["codex"]["state"], "missing");
+
+    // No installed mods need pnpm here. Startup must still keep the harness's
+    // repair inputs and remove stale package archives.
+    let stale = d.home.path().join("mods/build-inputs/packages/stale.tgz");
+    std::fs::write(&stale, b"old").unwrap();
+    f.unserve(PNPM_URL);
+    d.shutdown();
+    d.spawn();
+    let repaired = wait_tools(&d, settled, 90);
+    assert!(ready(&repaired), "{}", repaired["codex"]["reason"]);
+    assert_eq!(std::fs::read(&host).unwrap(), original);
+    assert_eq!(f.times_asked(url), 1);
+    assert_eq!(f.times_asked(PNPM_URL), 1);
+    assert!(!stale.exists());
+    f.owner_untouched();
+}
+
+#[test]
 fn a_download_with_the_wrong_checksum_fails_once_as_checksum_mismatch_and_try_again_installs() {
     let mut f = Fixture::new();
     let pins = f.all_pins(true, None);
@@ -484,5 +561,30 @@ fn a_changed_pin_installs_the_new_version_and_removes_the_old_one_after_its_runs
         std::thread::sleep(Duration::from_millis(100));
     }
     assert!(claude_dir.join("2.1.333").exists());
+    f.owner_untouched();
+}
+
+/// Offline release qualification. Supply the pinned npm tarball as
+/// target/test-fixtures/codex-<platform>.tgz alongside the usual pnpm fixture.
+/// The daemon gets only a temporary HOME and asks the real CLI for its version.
+#[test]
+#[ignore = "requires the pinned Codex npm package"]
+fn the_pinned_codex_archive_installs_with_its_tools() {
+    let f = Fixture::new();
+    let pins: Value = serde_json::from_str(include_str!("../harness-pins.json")).unwrap();
+    let codex = &pins["tools"]["codex"];
+    let p = &codex["platforms"][platform()];
+    let package = std::fs::read(repo_root().join(format!("target/test-fixtures/codex-{}.tgz", platform()))).unwrap();
+    assert_eq!(integrity(&package), p["integrity"]);
+    let url = format!("https://registry.npmjs.org/@openai/codex/-/codex-{}.tgz", p["package_version"].as_str().unwrap());
+    f.serve(&url, &package);
+    let pins = f.write_pins("pins.json", json!({"codex": codex}));
+    let isolated = tmp();
+    let d = f.start(&pins, &[("HOME", isolated.path().to_str().unwrap()), ("OVERSEER_TEST_AUTO_DISABLED", "1")]);
+    let tools = wait_tools(&d, |t| matches!(t["codex"]["state"].as_str(), Some("installed" | "failed")), 120);
+    assert_eq!(tools["codex"]["state"], "installed", "{}", tools["codex"]["reason"]);
+    let bin = Path::new(tools["codex"]["program"].as_str().unwrap()).parent().unwrap();
+    assert!(bin.join("codex-code-mode-host").is_file());
+    assert!(bin.parent().unwrap().join("codex-path/rg").is_file());
     f.owner_untouched();
 }
