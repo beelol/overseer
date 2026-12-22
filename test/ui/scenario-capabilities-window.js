@@ -27,7 +27,12 @@ const PAGE_WINDOW = /Harness capabilities|Overseer — Files/i;
     await s.openOverseerView();
     const windows = () => s.quiet.main(`require('electron').BrowserWindow.getAllWindows().filter(w => !w.isDestroyed() && w.isVisible()).map(w => ({ id: w.id, title: w.getTitle() }))`);
     const mainTitle = () => cdp.evalWorkbench('document.title');
-    const before = { slots: await s.editorSlots(), title: await mainTitle() };
+    // The sidebar can be ready before the main editor exists. Compare the actual
+    // Overseer layout before and after opening the page.
+    const ready = groups => groups?.flat().includes('*Overseer');
+    const slots = await until(() => s.editorSlots(), ready, 15000, 150);
+    if (!ready(slots)) throw new Error('The main Overseer editor did not open');
+    const before = { slots, title: await mainTitle() };
     const mainIds = (await windows()).map(w => w.id);
 
     // ---------- The Hierarchy's … menu, Show Harness Capabilities (a menu drawn in the window).
