@@ -55,12 +55,12 @@ pub fn release_unused_model(d: &Daemon, run: &Run, rejected: bool) -> Result<()>
         run: run.id.clone(),
         expires: copy.expires_at,
     };
-    // Duplicate end notifications must not extend the quiet period.
-    d.store.lock().unwrap().conn.execute(
+    // A launch refused before acquiring this copy leaves the old idle record intact.
+    let inserted = d.store.lock().unwrap().conn.execute(
         "INSERT OR IGNORE INTO local_idle(tag, task, run, since, expires) VALUES(?1,?2,?3,?4,?5)",
         params![item.tag, item.task, item.run, now(), item.expires],
     )?;
-    if rejected || under_pressure() {
+    if inserted == 1 && (rejected || under_pressure()) {
         let reason = if rejected {
             "the local launch was refused"
         } else {
@@ -111,13 +111,17 @@ pub(super) fn maintain(d: &Daemon) -> Result<()> {
         for item in pending {
             if busy.contains(&item.tag) {
                 cancel(&d.store.lock().unwrap().conn, &item.tag)?;
-            } else if loaded
-                .iter()
-                .any(|m| m.tag == item.tag && m.expires_at == item.expires)
+            } else if item
+                .expires
+                .as_deref()
+                .is_some_and(|value| !value.trim().is_empty())
+                && loaded
+                    .iter()
+                    .any(|m| m.tag == item.tag && m.expires_at == item.expires)
             {
                 unload(d, &item, "the last agent has been idle long enough")?;
             } else {
-                // Ollama evicted it, or another client renewed it while we were idle.
+                // Leave eviction to Ollama if the copy changed or its renewal is unknown.
                 local::note_unloaded(&d.store.lock().unwrap().conn, &item.tag);
             }
         }

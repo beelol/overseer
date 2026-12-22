@@ -478,23 +478,97 @@ fn a_model_overseer_did_not_load_stays_loaded() {
     assert!(unloads(&l.o).is_empty() && l.kinds(&run, "local_load").is_empty(), "the owner's own copy is left alone");
 }
 
+fn wait_for_idle_count(db: &rusqlite::Connection, expected: i64) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let count: i64 = db
+            .query_row("SELECT COUNT(*) FROM local_idle", [], |row| row.get(0))
+            .unwrap();
+        if count == expected {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "expected {expected} pending idle records, found {count}"
+        );
+        std::thread::sleep(Duration::from_millis(30));
+    }
+}
+
+#[test]
+fn a_model_without_a_reported_expiry_is_left_to_ollama() {
+    for expiry in [None, Some(""), Some("  ")] {
+        let l = local();
+        let go = l.w.file("finish");
+        let run = run_id(&l.start(&format!("until {}; say done", go.display()), Some("auto")));
+        l.d.wait_status(&run, |s| s == "running", 20);
+        {
+            let mut state = l.o.state.lock().unwrap();
+            let model = state.loaded[0].as_object_mut().unwrap();
+            if let Some(value) = expiry {
+                model.insert("expires_at".to_string(), json!(value));
+            } else {
+                model.remove("expires_at");
+            }
+        }
+
+        std::fs::write(go, "").unwrap();
+        assert_eq!(l.done(&run)["status"], "completed");
+        let db = rusqlite::Connection::open(l.d.home.path().join("overseer.sqlite")).unwrap();
+        wait_for_idle_count(&db, 1);
+        db.execute("UPDATE local_idle SET since=1", []).unwrap();
+        wait_for_idle_count(&db, 0);
+        let owned: i64 = db
+            .query_row("SELECT COUNT(*) FROM local_loads", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(owned, 0, "relinquish the tag when renewal is unknown");
+        assert!(
+            unloads(&l.o).is_empty(),
+            "expiry {expiry:?} cannot identify the copy"
+        );
+        assert_eq!(l.o.loaded(), ["qwen3-coder:30b-64k"]);
+    }
+}
+
+#[test]
+fn a_model_renewed_before_a_refused_launch_stays_loaded() {
+    let l = local();
+    let run = run_id(&l.start("say done", Some("auto")));
+    assert_eq!(l.done(&run)["status"], "completed");
+    let db = rusqlite::Connection::open(l.d.home.path().join("overseer.sqlite")).unwrap();
+    wait_for_idle_count(&db, 1);
+    l.o.state.lock().unwrap().loaded[0]["expires_at"] = json!("2030-01-01T00:00:00Z");
+
+    // Memory blocks this launch before it acquires any model.
+    l.w.memory(128.0, 20.0, "critical");
+    let rejected = l.d.call(
+        "task.create",
+        json!({"repo":l.repo, "harness":"opencode-serve",
+        "model":"ollama/qwen3-coder:30b-64k","prompt":"say done"}),
+    );
+    assert!(rejected["launch_error"]
+        .as_str()
+        .unwrap()
+        .contains("critical memory pressure"));
+    assert!(
+        unloads(&l.o).is_empty(),
+        "a launch that never acquired this copy cannot release it"
+    );
+    db.execute("UPDATE local_idle SET since=1", []).unwrap();
+    wait_for_idle_count(&db, 0);
+    assert!(unloads(&l.o).is_empty());
+    assert_eq!(l.o.loaded(), ["qwen3-coder:30b-64k"]);
+}
+
 #[test]
 fn a_model_renewed_outside_overseer_during_idle_is_left_alone() {
     let l = local_with_idle("750");
     let run = run_id(&l.start("say done", Some("auto")));
     assert_eq!(l.done(&run)["status"], "completed");
     let db = rusqlite::Connection::open(l.d.home.path().join("overseer.sqlite")).unwrap();
-    let pending = || db.query_row("SELECT count(*) FROM local_idle", [], |r| r.get::<_, i64>(0)).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while pending() == 0 && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    assert_eq!(pending(), 1);
+    wait_for_idle_count(&db, 1);
     l.o.state.lock().unwrap().loaded[0]["expires_at"] = json!("2030-01-01T00:00:00Z");
-    while pending() > 0 && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    assert_eq!(pending(), 0);
+    wait_for_idle_count(&db, 0);
     assert_eq!(l.o.loaded(), ["qwen3-coder:30b-64k"]);
     assert!(unloads(&l.o).is_empty());
 }

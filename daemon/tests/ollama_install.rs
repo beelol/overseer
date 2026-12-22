@@ -31,6 +31,7 @@ fn machine(extra: &[(&str, &str)]) -> Machine {
     let program = w.file("bin/ollama");
     let (brew_log, serve_log) = (w.file("brew.log"), w.file("serve.log"));
     let fixture = repo_root().join("fixtures/fake-harness/ollama-fixture.js");
+    let ps_reply = w.file("ps-reply.json");
     let mut env: Vec<(&str, &str)> = vec![
         ("OVERSEER_OLLAMA_CANDIDATES", program.to_str().unwrap()),
         ("OVERSEER_TEST_BREW", ""),
@@ -38,6 +39,7 @@ fn machine(extra: &[(&str, &str)]) -> Machine {
         ("BREW_FIXTURE_TARGET", program.to_str().unwrap()),
         ("BREW_FIXTURE_PROGRAM", fixture.to_str().unwrap()),
         ("OLLAMA_FIXTURE_LOG", serve_log.to_str().unwrap()),
+        ("OLLAMA_FIXTURE_PS_REPLY", ps_reply.to_str().unwrap()),
     ];
     env.retain(|(name, _)| !extra.iter().any(|(k, _)| k == name));
     env.extend_from_slice(extra);
@@ -60,6 +62,12 @@ impl Machine {
     }
     fn own(&self) -> PathBuf {
         self.d.home.path().join("ollama")
+    }
+    fn wait_idle_stop(&self) {
+        self.until("the empty owned server to stop", || {
+            self.events("ollama_server").iter().any(|e| e["action"] == "stopped")
+        });
+        assert!(!self.answers());
     }
     fn until(&self, what: &str, pred: impl Fn() -> bool) {
         let at = Instant::now();
@@ -146,6 +154,127 @@ fn ac90_homebrew_installs_it_and_the_server_is_loopback_only_and_stops_when_idle
     assert!(c["launch_error"].as_str().unwrap().starts_with("no local model that is installed and verified fits"), "the server answers now, and has no model: {c}");
     assert_eq!(m.events("ollama_server").iter().filter(|e| e["action"] == "started").count(), 2);
     m.d.call("ollama.stop", json!({}));
+}
+
+// The server outlives the daemon, so also clean it up on a failed assertion.
+impl Drop for Machine {
+    fn drop(&mut self) {
+        let _ = self.d.try_call("ollama.stop", json!({}));
+    }
+}
+
+/// Run a local turn, leaving the owned server and model warm. Advance only the
+/// server's age so the next daemon has to distinguish it from the model's age.
+fn idle_server() -> (Machine, rusqlite::Connection, String) {
+    let models = tmp();
+    let inventory = models.path().join("models.json");
+    let model = json!({"tag":"qwen3-coder:30b", "size":18_556_700_761_u64,
+        "parameters":30_532_122_624_u64, "max_context":262144});
+    write_whole(&inventory, &json!([model]).to_string());
+    let fixtures = repo_root().join("fixtures/fake-harness");
+    let opencode = fixtures.join("opencode-serve-fixture.js");
+    let mut m = machine(&[
+        ("OLLAMA_FIXTURE_MODELS", inventory.to_str().unwrap()),
+        ("OVERSEER_OPENCODE_PATH", opencode.to_str().unwrap()),
+    ]);
+    std::fs::create_dir_all(m.program.parent().unwrap()).unwrap();
+    std::fs::copy(fixtures.join("ollama-fixture.js"), &m.program).unwrap();
+    m.allow();
+
+    let checkout = repo(&m.w.file("repo"));
+    let created = m.d.call(
+        "task.create",
+        json!({"repo": checkout, "harness": "opencode-serve",
+        "prompt": "say done", "permission_mode": "auto"}),
+    );
+    assert_eq!(created["launch_error"], Value::Null, "{created}");
+    assert_eq!(m.d.wait_done(&run_id(&created), 30)["status"], "completed");
+    let db = rusqlite::Connection::open(m.d.home.path().join("overseer.sqlite")).unwrap();
+    m.until("the idle record", || {
+        db.query_row("SELECT EXISTS(SELECT 1 FROM local_idle)", [], |r| r.get(0))
+            .unwrap()
+    });
+    let tag = db
+        .query_row("SELECT tag FROM local_idle", [], |r| r.get(0))
+        .unwrap();
+    assert!(m.status()["server"]["pid"].is_number());
+    m.d.kill9();
+    let aged = db
+        .execute(
+            "UPDATE meta SET value=json_set(value, '$.started_ms', 1)
+        WHERE key='continuity.ollama_server'",
+            [],
+        )
+        .unwrap();
+    assert_eq!(aged, 1);
+    (m, db, tag)
+}
+
+#[test]
+fn owned_server_survives_restart_during_grace_then_stops_after_release() {
+    let (mut m, db, _) = idle_server();
+    m.d.spawn();
+    m.d.call("connection.check", json!({}));
+    assert!(m.answers(), "server age must not shorten a new idle period");
+    assert!(m
+        .events("ollama_server")
+        .iter()
+        .all(|e| e["action"] != "stopped"));
+
+    db.execute("UPDATE local_idle SET since=1", []).unwrap();
+    m.wait_idle_stop();
+    assert!(m.events("local_load").iter().any(|e| e["unloaded"] == true));
+}
+
+#[test]
+fn owned_server_requires_a_confirmed_empty_inventory() {
+    let (mut m, db, _) = idle_server();
+    let override_file = m.w.file("ps-reply.json");
+    m.d.spawn();
+    for reply in [
+        Value::Null,
+        json!({}),
+        json!({"models": null}),
+        json!({"models": [null]}),
+        json!({"models": [], "error": "unavailable"}),
+    ] {
+        write_whole(&override_file, &reply.to_string());
+        m.d.call("connection.check", json!({}));
+        assert!(m.answers(), "ambiguous inventory: {reply}");
+    }
+    std::fs::remove_file(override_file).unwrap();
+    db.execute("UPDATE local_idle SET since=1", []).unwrap();
+    m.wait_idle_stop();
+}
+
+#[test]
+fn owned_server_leaves_an_external_renewal_running_until_it_expires() {
+    let (mut m, db, tag) = idle_server();
+    let generate = format!("{}/api/generate", m.url);
+    let external = |keep_alive: i64| {
+        let request = json!({"model": tag, "keep_alive": keep_alive});
+        ureq::post(&generate)
+            .send_string(&request.to_string())
+            .unwrap();
+    };
+    external(300);
+    db.execute("UPDATE local_idle SET since=1", []).unwrap();
+    m.d.spawn();
+    m.d.call("connection.check", json!({}));
+    m.until("the external client to take ownership", || {
+        db.query_row("SELECT NOT EXISTS(SELECT 1 FROM local_loads)", [], |r| {
+            r.get(0)
+        })
+        .unwrap()
+    });
+    assert!(
+        m.answers(),
+        "the renewed copy must keep the owned server running"
+    );
+    assert!(m.events("local_load").iter().all(|e| e["unloaded"] != true));
+
+    external(0);
+    m.wait_idle_stop();
 }
 
 #[cfg(target_os = "macos")]

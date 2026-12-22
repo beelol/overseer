@@ -43,7 +43,11 @@ const server = http.createServer((req, res) => {
     const answer = (code, v) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(v)); };
     if (req.url === '/api/version') return answer(200, { version: '0.0.0-fixture' });
     if (req.url === '/api/tags') return answer(200, { models: [...models.values()].map(m => m.entry) });
-    if (req.url === '/api/ps') return answer(200, { models: [...loaded.values()] });
+    if (req.url === '/api/ps') {
+      const reply = process.env.OLLAMA_FIXTURE_PS_REPLY;
+      if (reply && fs.existsSync(reply)) return answer(200, JSON.parse(fs.readFileSync(reply, 'utf8')));
+      return answer(200, { models: [...loaded.values()] });
+    }
     if (req.url === '/api/show') { const m = models.get(latest(b.model || '')) || models.get(b.model); return m ? answer(200, m.show) : answer(404, { error: 'model not found' }); }
     if (req.url === '/api/create') {
       const from = models.get(b.from); if (!from) return answer(404, { error: 'model not found' });
@@ -59,7 +63,7 @@ const server = http.createServer((req, res) => {
       if (b.keep_alive === 0) { loaded.delete(tag); return answer(200, { model: tag, done: true, done_reason: 'unload' }); }
       const m = models.get(tag); if (!m) return answer(404, { error: `model '${tag}' not found` });
       const size = m.loaded_size || m.entry.size + 6 * G;
-      loaded.set(tag, { name: tag, model: tag, size, size_vram: size, context_length: (b.options && b.options.num_ctx) || 4096, expires_at: '2026-09-27T00:00:00Z' });
+      loaded.set(tag, { name: tag, model: tag, size, size_vram: size, context_length: (b.options && b.options.num_ctx) || 4096, expires_at: new Date(Date.now() + 300_000).toISOString() });
       return setTimeout(() => answer(200, { model: tag, done: true, done_reason: 'load' }), Number(process.env.OLLAMA_FIXTURE_LOAD_MS || 300));
     }
     answer(404, { error: 'the fixture does not answer this' });

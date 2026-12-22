@@ -344,7 +344,12 @@ pub(crate) fn idle_ms() -> i64 {
 /// local work has needed it for the idle time.
 pub fn maintain(d: &Daemon) {
     let Some(server) = own_server(d) else { return };
-    let working = d.store.lock().unwrap().runs().map(|runs| runs.iter().any(|r| continuity::is_local(r) && crate::daemon::ACTIVE.contains(&r.status.as_str()))).unwrap_or(false);
+    let Ok(runs) = d.store.lock().unwrap().runs() else {
+        return;
+    };
+    let working = runs
+        .iter()
+        .any(|r| continuity::is_local(r) && crate::daemon::ACTIVE.contains(&r.status.as_str()));
     let mut s = state();
     if s.used_ms == 0 {
         s.used_ms = server["started_ms"].as_i64().unwrap_or_else(now);
@@ -355,9 +360,18 @@ pub fn maintain(d: &Daemon) {
     }
     let idle = now() - s.used_ms;
     drop(s);
-    if idle >= idle_ms() {
-        let _ = stop(d, &format!("no local work for {} s", idle / 1000));
+    if idle < idle_ms() {
+        return;
     }
+
+    // Server age survives a daemon restart, but it says nothing about a
+    // model's idle period or a renewal from another client. Check the same
+    // endpoint after idle releases and stop only a confirmed empty server.
+    let Ok(endpoint) = host() else { return };
+    if server["host"] != endpoint || !local::loaded().is_ok_and(|models| models.is_empty()) {
+        return;
+    }
+    let _ = stop(d, &format!("no local work for {} s", idle / 1000));
 }
 
 /// Local work is about to need Ollama. Running: nothing to do. Installed: it is started. Not
