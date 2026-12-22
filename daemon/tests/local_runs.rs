@@ -482,7 +482,12 @@ fn the_runtime_can_grant_less_context_than_requested() {
         "prompt": "say done", "title": "Too small"
     }));
     assert!(refused["launch_error"].as_str().unwrap_or_default().contains("below the configured minimum"));
-    assert!(l.o.loaded().is_empty(), "release the rejected alias");
+    // Refusing the second launch must not evict the first agent's warm copy.
+    let created = l.o.asked("/api/create");
+    let rejected = created.last().unwrap()["model"].as_str().unwrap();
+    assert!(rejected.starts_with("overseer/qwen2.5-coder-14b:"));
+    assert_eq!(unloads(&l.o), [rejected], "release only the rejected alias");
+    assert_eq!(l.o.loaded(), ["qwen3-coder:30b-64k"]);
 }
 
 #[test]
