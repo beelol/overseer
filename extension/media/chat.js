@@ -120,6 +120,7 @@
       // queue), so it never covers their buttons.
       bottom.append(this.jump, inner);
       this.root.replaceChildren(head, this.scroll, bottom);
+      this.preview = window.OverseerAppPreview?.create(this);
 
       this.stopBtn.addEventListener('click', () => this.post({ type: 'interrupt' }));
       this.backBtn.addEventListener('click', () => this.post({ type: 'command', command: 'overseer.backToOverseer' }));
@@ -176,9 +177,19 @@
     watchSize(column) {
       if (!window.ResizeObserver) return;
 
-      const sizes = new window.ResizeObserver(() => this.resized());
+      let width;
+      const sizes = new window.ResizeObserver(entries => {
+        const field = entries.find(entry => entry.target === this.prompt);
+        if (field && width !== field.contentRect.width) {
+          width = field.contentRect.width;
+          // A narrower tile rewraps the draft without firing an input event.
+          if (width && this.prompt.value) requestAnimationFrame(() => this.grow());
+        }
+        this.resized();
+      });
       sizes.observe(this.scroll);
       sizes.observe(column);
+      sizes.observe(this.prompt);
     }
 
     grow() { this.prompt.style.height = 'auto'; this.prompt.style.height = Math.min(240, this.prompt.scrollHeight) + 'px'; }
@@ -200,6 +211,7 @@
     /** Starts showing a run (clears the previous one). */
     reset(runId) {
       if (this.runId === runId) return;
+      this.preview?.update();
       if (this.runId) {
         const { images, document: attachment, mentions, model, effort, mode } = this.tools.state;
         const selection = [this.prompt.selectionStart, this.prompt.selectionEnd, this.prompt.selectionDirection];
@@ -334,6 +346,7 @@
       this.renderPermBar();
       this.syncPermissionActions();
       this.renderLand();
+      this.preview?.update(msg);
       this.opts.onState && this.opts.onState();
     }
 
@@ -503,6 +516,10 @@
         items.push('sep');
       }
       if (!this.child) {
+        if (this.preview && m.workspace?.id && m.trusted && !m.archived) {
+          const label = this.root.classList.contains('in-preview') ? 'Close preview' : 'Preview app…';
+          items.push({ id: 'preview-app-menu', label, icon: 'browser', run: this.preview.toggle });
+        }
         items.push({ id: 'set-goal', label: m.run.goal ? 'Replace goal…' : 'Set goal…', icon: 'target', disabled: !m.trusted, why: m.trusted ? '' : 'Requires a trusted workspace', run: () => this.post({ type: 'setGoal' }) });
         if (m.run.goal && m.run.goal.state !== 'cleared') items.push({ id: 'clear-goal', label: 'Clear goal', icon: 'circle-slash', disabled: !m.trusted, why: m.trusted ? '' : 'Requires a trusted workspace', run: () => this.post({ type: 'goalClear' }) });
         items.push('sep');
@@ -816,6 +833,7 @@
     runMode(m) { if (!m.runId || m.runId === this.runId) this.tools.setLive(m.mode); }
 
     show(v) {
+      this.preview?.hide();
       this.view = v; const conv = v === 'conv';
       this.convEl.hidden = !conv; this.logEl.hidden = conv;
       if (!conv) this.buildLog();

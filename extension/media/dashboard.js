@@ -165,6 +165,7 @@
       case 'notice': if (m.scope === 'composer') composer.notice(m); else chat.notice(m.message, m.info); break;
       case 'raw': chat.raw(m.raw); break;
       case 'changes': if (m.runId === selected) chat.changes(m.changes); break;
+      case 'appPreviewResult': chat.preview?.receive(m); break;
       case 'composerData': composer.data(m.data); break;
       case 'taskMode': composer.setTaskMode(m.mode); break;
       case 'followOverseerAgents': composer.setFollowOverseerAgents(m.on); break;

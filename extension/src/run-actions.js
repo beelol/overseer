@@ -135,6 +135,9 @@ async function handleRunMessage({ client, model, steering }, runId, message, rep
     throw new Error('Controlling agents requires a trusted workspace.');
   }
   switch (message.type) {
+    case 'appPreview':
+      await require('./app-preview').handlePreview(vscode, model, runId, message, reply);
+      return true;
     case 'rewind': {
       const turnId = message.turnId ? String(message.turnId) : undefined;
       const plan = await client.request('run.rewind_plan', { run_id: runId, ...(turnId ? { turn_id: turnId } : {}) });
