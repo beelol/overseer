@@ -59,6 +59,7 @@
       else if (message.type === 'raw') chat.raw(message.raw);
       else if (message.type === 'changes' && message.runId === runId) chat.changes(message.changes);
       else if (message.type === 'documentText') window.OverseerDocuments.receive(message);
+      else if (message.type === 'appPreviewResult') chat.preview?.receive(message);
       else if (message.type === 'mentionFiles') chat.mentionFiles(message);
       else if (message.type === 'slashCommands') chat.slashCommands(message);
       else if (message.type === 'queueEditResult') global.OverseerUI.queueEditResult(message);

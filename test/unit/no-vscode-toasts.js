@@ -38,6 +38,8 @@ const ERRORS = {};
 const WARNINGS = {
   'extension/src/account-groups.js showWarningMessage modal': 1,
   'extension/src/accounts-view.js showWarningMessage modal': 1,
+  // A separate owner decision before project scripts can run in the owner's signed-in browser.
+  'extension/src/app-preview.js showWarningMessage modal': 1,
   'extension/src/auto-usage.js showWarningMessage modal': 1,
   // Only after the owner chooses another account, before queued words or images can move.
   'extension/src/command-center.js showWarningMessage modal': 1,
