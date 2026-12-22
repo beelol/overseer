@@ -29,7 +29,7 @@
 
   /** The list's entry for a model id. */
   function modelEntry(catalog, id) {
-    return (catalog?.models || []).find(m => m.id === id);
+    return (catalog?.models || []).find(m => m.id === id || (catalog.local && m.aliases?.includes(id)));
   }
 
   /**
@@ -53,6 +53,14 @@
   function modelItems(catalog, current, choose, other) {
     const models = catalog?.models || [];
     const recommended = models.find(m => m.isDefault);
+    if (catalog?.local) {
+      if (!models.length) return [{ label: 'No local models available', icon: 'info', disabled: true }];
+      const selected = modelEntry(catalog, current);
+      return models.map(m => ({
+        label: m.label, hint: m.resolved, icon: 'server', checked: selected === m,
+        disabled: m.disabled, why: m.why, run: () => choose(m.id),
+      }));
+    }
     const items = [{ head: 'Model' }, {
       label: recommended?.label && !recommended.id ? recommended.label : 'Default model',
       hint: recommended?.resolved || '', icon: 'sparkle', checked: !current, run: () => choose(''),

@@ -9,6 +9,8 @@
 //! Uses the SYNTHETIC Claude Code fixture (fixtures/fake-harness/claude-fixture.js) and the Codex
 //! app-server fixture; no model runs and no account is used.
 mod common;
+#[path = "common/overseer_routing.rs"]
+mod overseer_routing;
 use common::*;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -16,10 +18,6 @@ use std::time::{Duration, Instant};
 
 fn claude_fixture() -> String {
     repo_root().join("fixtures/fake-harness/claude-fixture.js").display().to_string()
-}
-
-fn codex_app_fixture() -> String {
-    repo_root().join("fixtures/fake-harness/codex-app-fixture.js").display().to_string()
 }
 
 /// A daemon whose Claude is the fixture: Overseer's turns answer as Overseer, each agent takes the
@@ -480,8 +478,7 @@ fn the_chat_moved_to_another_account_has_its_origin_and_can_continue_an_agent() 
 /// A daemon with Claude (the fixture) and Codex (the app-server fixture, with models to list), and
 /// Overseer's conversation started by the owner.
 fn routing_daemon(mode_file: &Path, repo: &Path) -> Daemon {
-    let codex = codex_app_fixture();
-    let d = daemon(mode_file, &[("OVERSEER_CODEX_PATH", &codex), ("FIXTURE_MODE", "managed-models"), ("OVERSEER_HARNESS_ENV_PASSTHROUGH", "CLAUDE_FIXTURE_MODE_FILE,FIXTURE_MODE")]);
+    let d = overseer_routing::start(mode_file, daemon);
     let seed = claude_task(&d, repo, mode_file, "echo", "Seed", "look around");
     d.wait_done(&seed, 30);
     std::fs::write(mode_file, "overseer").unwrap();

@@ -4,7 +4,7 @@
 //! on task, drifting or done; it is due every third turn (the owner directs otherwise), when the
 //! agent finishes, and when a free check trips. Due check-ins for several agents become one turn.
 
-use crate::daemon::{Daemon, ACTIVE};
+use crate::daemon::Daemon;
 use anyhow::{bail, Result};
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -266,9 +266,7 @@ impl Daemon {
         let _one_at_a_time = super::session::TURN_START.lock().unwrap_or_else(|e| e.into_inner());
         // A preference change or fresh conversation may have won the mutex.
         let session = self.overseer_session()?;
-        if session["run_id"].is_null() { return Ok(()); }
-        let busy = session["run_id"].as_str().and_then(|r| self.run(r).ok()).map(|r| ACTIVE.contains(&r.status.as_str())).unwrap_or(false);
-        if busy {
+        if !super::message_queue::can_start_background_turn(&session) {
             return Ok(());
         }
         // The cap: say so once, then wait for the owner.

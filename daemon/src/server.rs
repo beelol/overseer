@@ -437,7 +437,7 @@ async fn connection_loop(
                 tokio::task::spawn_blocking(move || {
                     if method.starts_with("daemon.deploy.") {
                         deploy_request(&daemon, &method, &params, connection_id, &alive)
-                    } else if matches!(method.as_str(), "run.request.answer" | "run.request.external" | "run.permission" | "overseer.answer" | "overseer.send" | "overseer.answer_question" | "client.preferences.set") {
+                    } else if matches!(method.as_str(), "run.request.answer" | "run.request.external" | "run.permission" | "overseer.answer" | "overseer.send" | "overseer.answer_question" | "client.preferences.set" | "run.queue_edit" | "overseer.queue_change") {
                         with_native_authority(NativeAuthority::LocalOwner, || dispatch(&daemon, &method, &params))
                     } else {
                         without_native_authority(|| dispatch(&daemon, &method, &params))
@@ -3350,8 +3350,11 @@ fn dispatch_inner(d: &Arc<Daemon>, method: &str, p: &Value) -> Result<Value> {
         "run.follow_up" => {
             // A paused queue takes additions; sending a new message never resumes old ones.
             let run_id = s(p, "run_id")?;
+            if let Some(expected) = p.get("expected_route") {
+                crate::overseer::message_queue::check_agent(Some(expected), &d.run(&d.queue_owner(run_id))?)?;
+            }
             // The agent waits on its own question: the owner's message is the answer.
-            if p["images"].as_array().is_none_or(Vec::is_empty) {
+            if crate::overseer::session::plain_answer(p) {
                 if let Some(told) = d.answer_question_as_owner(run_id, s(p, "prompt")?)? {
                     return Ok(json!({"delivery": "answered", "told": told}));
                 }
@@ -3851,6 +3854,9 @@ fn dispatch_inner(d: &Arc<Daemon>, method: &str, p: &Value) -> Result<Value> {
         "conflict.dismiss" => d.conflict_dismiss(s(p, "id")?, p["by"].as_str().unwrap_or("user"))?,
         "overseer.scan" => d.scan_conflicts(s(p, "run_id")?, true)?,
         "overseer.session" => d.overseer_session()?,
+        "overseer.queue_change" => d.change_pending_chat(
+            s(p, "session_id")?, s(p, "message_id")?, s(p, "original")?, s(p, "action")?, p["text"].as_str(),
+        )?,
         "overseer.messages" => d.overseer_messages(p["after"].as_i64().unwrap_or(0), p["limit"].as_i64().unwrap_or(100))?,
         "overseer.send" => d.overseer_send_as(s(p, "text")?, p["surface"].as_str().unwrap_or("vscode"), p["harness"].as_str(), p["profile_id"].as_str(), p["model"].as_str(), p["steer"] == true, p)?,
         "overseer.visit" => d.overseer_visit(p["surface"].as_str().unwrap_or("vscode"))?,
@@ -3930,6 +3936,9 @@ fn dispatch_inner(d: &Arc<Daemon>, method: &str, p: &Value) -> Result<Value> {
         "run.queued" => d.queued_messages(s(p, "run_id")?)?,
         "run.resume_queue" => d.resume_queue(s(p, "run_id")?)?,
         "run.clear_queue" => d.clear_queue(s(p, "run_id")?)?,
+        "run.queue_edit" => d.edit_queued_message(
+            s(p, "run_id")?, p["id"].as_i64().unwrap_or(0), s(p, "original")?, s(p, "text")?,
+        )?,
         "run.unqueue" => d.unqueue_message(s(p, "run_id")?, p["id"].as_i64().unwrap_or(0))?,
         "overseer.tools" => d.overseer_tools(s(p, "token")?)?,
         "overseer.tool" => d.overseer_tool(s(p, "token")?, s(p, "name")?, &p["arguments"])?,

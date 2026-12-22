@@ -118,6 +118,7 @@ pub fn select(
     let effective = &current["policy"]["effective"];
     let approved: Vec<String> = current["allowed_targets"].as_array().into_iter().flatten()
         .filter_map(Value::as_str).map(str::to_string).collect();
+    let local_model = super::local::confirmed_model(current);
     let mut routes: Vec<Route> = Vec::new();
     let mut pre_exclusions: Vec<Exclusion> = Vec::new();
     // Native Codex/OpenCode workers must use their harness's actual current
@@ -142,6 +143,10 @@ pub fn select(
             continue;
         }
         drop(store);
+        if let Some(model) = local_model {
+            discovered.insert(id.clone(), vec![super::local::route(model)?]);
+            continue;
+        }
         if current["source_change_permission"] == "none" && !super::audit::qualified(&profile.harness) {
             pre_exclusions.push(Exclusion { route_id:id.clone(),
                 reason:"audit_source_boundary_unqualified".into() });
@@ -216,6 +221,10 @@ pub fn select(
                 "codex" | "opencode" => discovered.remove(id).unwrap_or_default(),
                 _ => Vec::new(),
             };
+            if local_model.is_some() {
+                routes.extend(found);
+                continue;
+            }
             match store.auto_account_pool_id(id)? {
                 Some(pool) => {
                     let observations = store.auto_account_quota_observations(id)?;
@@ -244,6 +253,11 @@ pub fn select(
         let store = d.store.lock().unwrap();
         let conn = &store.conn;
         for route in &mut routes {
+            if local_model.is_some() {
+                fit_evidence.push(json!({"route_id":route.id, "fit":route.fit,
+                    "reason":"local_memory_checked_at_launch"}));
+                continue;
+            }
             if route.unresolved_quota_pool_identity {
                 fit_evidence.push(json!({"route_id":route.id,"fit":"unknown","reason":"account_identity_unknown"}));
                 continue;

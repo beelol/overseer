@@ -357,6 +357,7 @@ class Continuity {
     const choices = text.localChoices(this.data);
     const downloads = ((this.data?.downloads?.downloads) || []).filter(x => text.download(x).active);
     const items = [
+      { label: '$(server) Set up local models…', detail: 'Check OpenCode, Ollama and memory. Choose a model without signing in.', setup: true },
       ...downloads.map(x => ({ label: `$(cloud-download) ${text.download(x).text}`, description: 'Cancel', action: { action: 'cancel_pull', tag: x.tag } })),
       ...choices.models.map(m => ({ label: `$(${m.badge.usable ? 'pass' : m.installed ? 'circle-slash' : 'cloud-download'}) ${m.tag}`, description: [m.badge.badge, m.badge.mark].filter(Boolean).join(' · '), detail: m.badge.detail,
         action: m.installed ? undefined : { action: 'pull', tag: m.tag } })),
@@ -365,6 +366,7 @@ class Continuity {
     ];
     const title = choices.running ? `Local models · budget ${choices.budget ? text.gib(choices.budget.budget) + ' GiB' : 'unknown'}` : choices.ollama;
     const picked = await vscode.window.showQuickPick(items, { title, placeHolder: choices.pick ? `Best fit now: ${choices.pick.label} via ${choices.pick.runtimeLabel}` : (choices.why_no_pick || 'No model fits now'), matchOnDescription: true });
+    if (picked?.setup) return vscode.commands.executeCommand('overseer.setupLocal');
     if (picked?.action) await this.act(picked.action).catch(error => { this.say('continuity: ' + error.message); noticeCenter.say(Plain.failure(error), { error: true }); });
   }
 }

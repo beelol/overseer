@@ -292,7 +292,9 @@ fn admit_inner(
         "finishing_reserve_percent":effective["finishing_reserve_percent"],
     });
     let preview_input = json!({"snapshot":p["snapshot"],"request":request});
-    let preview = if native_self { policy::preview_existing_director(&preview_input)? }
+    let local_model = super::local::confirmed_model(&current);
+    let local_worker = !director_self && local_model.is_some();
+    let preview = if native_self || local_worker { policy::preview_without_subscription(&preview_input)? }
         else { policy::preview(&preview_input)? };
     let candidate = &preview["targets"][target];
     if candidate.is_null() {
@@ -302,6 +304,11 @@ fn admit_inner(
         return Ok(blocked(
             candidate["reason"].as_str().unwrap_or("ineligible_target"),
         ));
+    }
+    if local_worker && (target != crate::opencode_bridge::LOCAL_PROFILE
+        || candidate["profile_id"] != target || candidate["harness"] != "opencode"
+        || candidate["model"].as_str() != local_model || candidate["effort"] != "default") {
+        return Ok(blocked("local_worker_route_mismatch"));
     }
     if !director_self && !crate::adapters::swarm_worker_launch_supported(
         candidate["harness"].as_str().unwrap_or(""),
@@ -405,7 +412,7 @@ fn admit_inner(
     // An independent reproducer has its own budget inside the run's allocation (SWARM-45).
     // Native account draws are authoritative only after shared booking below;
     // the routing snapshot's placeholder estimate cannot charge that budget.
-    let account_target = !director_self && candidate["harness"] != "generic";
+    let account_target = !director_self && !local_worker && candidate["harness"] != "generic";
     let mut reproduction_estimate = json!({"estimate_milli":p["estimate_milli"]});
     if !account_target {
         if let Some(reason) = super::findings::over_budget(&tx, run, job, &reproduction_estimate)? {
@@ -567,7 +574,7 @@ fn admit_inner(
     // fixture policy, reserved in swarm_reservations as before.
     let booking_input = if account_target { shared_booking_input(p)? } else { None };
     let empty = Vec::new();
-    let windows = if account_target || native_self { &empty } else {
+    let windows = if account_target || native_self || local_worker { &empty } else {
         freeze_pool_caps(&tx,run,&p["snapshot"],&current["allowed_targets"],effective,now)?;
         let windows = candidate["windows"]
             .as_array()
@@ -722,7 +729,7 @@ fn admit_inner(
     let token = if native_self { native_self_token(required(p, "owner_token")?, &attempt_id) }
         else { uuid::Uuid::new_v4().simple().to_string() };
     let mut booked_windows = Vec::new();
-    if account_target {
+    if account_target || local_worker {
         let profile = candidate["profile_id"].as_str()
             .ok_or_else(|| anyhow!("account target has no profile"))?;
         // An approved account that is off is not admitted; the Swarm goes on on its other
@@ -733,6 +740,10 @@ fn admit_inner(
         if crate::account_selection::require_swarm_profile(&tx, run, profile).is_err() {
             return Ok(blocked("frozen_account_identity_unavailable_or_changed"));
         }
+    }
+    if account_target {
+        let profile = candidate["profile_id"].as_str()
+            .ok_or_else(|| anyhow!("account target has no profile"))?;
         // The worker's upper draw: a fixture caller's, or the qualified draw
         // learned from this account's observations around isolated runs of
         // the same harness, model and effort (`upper_draw`). The qualified

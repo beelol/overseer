@@ -93,7 +93,10 @@ if (args[0] === 'run') {
   // Keep a supervised CLI session alive while protocol tests exercise its
   // private Swarm tools. This is a test double, not model reasoning.
   const runGate = process.env.OPENCODE_FIXTURE_RUN_GATE;
-  while (runGate && !fs.existsSync(runGate)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+  // Let a test finish one worker while the director still owns its turn.
+  const memberGate = runGate && runGate + '.' + path.basename(process.cwd());
+  while (runGate && !fs.existsSync(runGate) && !fs.existsSync(memberGate)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+  if (runGate && fs.existsSync(runGate) && fs.readFileSync(runGate, 'utf8').trim() === 'no-turn') process.exit(0);
   const fixtureMode = process.env.OPENCODE_FIXTURE_MODE_FILE && fs.existsSync(process.env.OPENCODE_FIXTURE_MODE_FILE)
     ? fs.readFileSync(process.env.OPENCODE_FIXTURE_MODE_FILE, 'utf8').trim() : '';
   if (fixtureMode === 'provider-quota') {
@@ -128,7 +131,9 @@ const save = () => fs.writeFileSync(storeFile, JSON.stringify(store));
 const password = process.env.OPENCODE_SERVER_PASSWORD || '';
 let config = null;
 try { config = JSON.parse(fs.readFileSync(path.join(process.env.XDG_CONFIG_HOME || '/nonexistent', 'opencode/opencode.json'), 'utf8')); } catch { /* none */ }
-fs.appendFileSync(logFile, JSON.stringify({ start: true, cwd: process.cwd(), password: !!password, config, configContent: process.env.OPENCODE_CONFIG_CONTENT || null }) + '\n');
+fs.appendFileSync(logFile, JSON.stringify({ start: true, cwd: process.cwd(), password: !!password,
+  isolated: ['OPENCODE_DISABLE_PROJECT_CONFIG', 'OPENCODE_DISABLE_MODELS_FETCH', 'OPENCODE_DISABLE_DEFAULT_PLUGINS'].every(key => process.env[key] === 'true'),
+  config, configContent: process.env.OPENCODE_CONFIG_CONTENT || null }) + '\n');
 
 const streams = new Set();
 let n = 0;

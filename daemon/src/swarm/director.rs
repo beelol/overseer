@@ -218,7 +218,7 @@ pub fn recover(store: &mut Store, p: &Value) -> Result<Value> {
                 )?;
                 let exit_recorded = dir.as_deref().is_some_and(|path|
                     std::path::Path::new(path).join("exit.json").exists());
-                if ended.is_none() || !["completed","failed","interrupted"].contains(&status.as_str()) || !exit_recorded {
+                if ended.is_none() || !exit_recorded || !super::runtime::director_exited(&store.conn, &process, &status)? {
                     bail!("linked director process has no confirmed exit");
                 }
                 if super::runtime::descendant_receipts(&store.conn,&process)?.0 > 0 {

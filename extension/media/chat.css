@@ -299,6 +299,9 @@ pre.code.error { color: var(--ov-failed); }
 .context-meter[data-tone="full"] .context-fill { background: var(--ov-failed); }
 .mention-dir { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ov-muted); font-size: var(--ov-font-sm); direction: rtl; text-align: left; }
 .queued { display: flex; flex-direction: column; align-items: stretch; gap: var(--ov-space-1); min-height: 30px; padding: 0 12px; border-radius: var(--ov-radius-card); border: 1px dashed var(--ov-border-strong); font-size: var(--ov-font-sm); }
+.queue-editor { width: min(90vw, 440px); padding: var(--ov-space-3); background: var(--ov-raised); color: var(--ov-text); border: 1px solid var(--ov-border-strong); border-radius: var(--ov-radius-card); }
+.queue-editor textarea { width: 100%; min-height: 5em; resize: vertical; font: inherit; margin-block: var(--ov-space-2); }
+.queue-edit-actions { display: flex; align-items: center; justify-content: flex-end; gap: var(--ov-space-2); margin-top: var(--ov-space-2); }
 .queued-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .composer-note.warn { color: var(--ov-waiting); }
 
@@ -307,6 +310,13 @@ pre.code.error { color: var(--ov-failed); }
 .proposal-head { display: flex; align-items: center; gap: var(--ov-space-2); font-weight: var(--ov-weight-semibold); color: var(--ov-text); }
 .proposal-head .codicon { color: var(--ov-accent); }
 .proposal-list { margin: var(--ov-space-2) 0; padding-left: var(--ov-space-5); line-height: var(--ov-line-body); }
+.proposal-start { overflow-wrap: anywhere; }
+.proposal-start + li { margin-top: var(--ov-space-2); }
+.proposal-route, .proposal-label { color: var(--ov-muted); font-size: var(--ov-font-sm); }
+.proposal-start summary { cursor: pointer; color: var(--ov-accent); margin-top: var(--ov-space-1); }
+.proposal-label { margin-top: var(--ov-space-2); }
+.proposal-start code, .proposal-start pre { font-family: var(--ov-mono); font-size: var(--ov-font-sm); white-space: pre-wrap; }
+.proposal-start pre { max-height: 12em; overflow: auto; margin: var(--ov-space-1) 0; padding: var(--ov-space-2); background: var(--ov-code-bg); border-radius: var(--ov-radius-card); }
 .proposal-actions { display: flex; gap: var(--ov-space-2); }
 .conflict-actions { flex-wrap: wrap; align-items: center; margin-top: var(--ov-space-2); }
 .proposal-status { margin-top: var(--ov-space-2); color: var(--ov-muted); font-size: var(--ov-font-sm); }

@@ -14,4 +14,22 @@ function resolveOverseerAccount(accounts, configuredId, harness) {
     || compatible[0];
 }
 
-module.exports = { resolveOverseerAccount };
+/** Only identifiers cross the view boundary. The daemon checks them again
+ * under its turn lock in case a different window changed the shared choice. */
+function chatDestination(manual, account, config) {
+  return {
+    account: manual?.account || account?.id || '',
+    harness: manual?.harness || config.get('chat.harness', 'claude'),
+    model: manual?.model ?? config.get('chat.model', ''),
+  };
+}
+
+function chatRoute(current, expected) {
+  const { account, harness, model } = current;
+  if (expected && (expected.account !== account || expected.harness !== harness || expected.model !== model)) {
+    throw new Error('The destination changed. Check the account and model before sending again.');
+  }
+  return { expected_route: current, harness, ...(account ? { profile_id: account } : {}), ...(model ? { model } : {}) };
+}
+
+module.exports = { resolveOverseerAccount, chatDestination, chatRoute };

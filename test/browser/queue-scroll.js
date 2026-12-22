@@ -110,6 +110,23 @@ module.exports = async function queueScroll(browser, root) {
     assert.ok(layout.bottom <= layout.viewport && layout.messages >= 48 && layout.plan >= 32, 'plan, messages and reply stay reachable ' + JSON.stringify(layout));
     assert.equal(layout.scroll, 64, 'progress keeps the reader’s checklist position');
     assert.equal(layout.focus, true, 'progress preserves keyboard focus on the proposal');
+    await page.evaluate(() => {
+      window.posts = [];
+      const message = { id: 8, source: 'owner', text: 'Sort deals by amount' };
+      window.OverseerChat.renderQueue(document.getElementById('queued'), { paused: true, messages: [message] }, m => window.posts.push(m));
+    });
+    assert.equal((await geometry()).sideways, false, 'both controls fit in a narrow tile');
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    const editor = page.getByRole('textbox', { name: 'Queued message' });
+    assert.equal(await editor.inputValue(), 'Sort deals by amount');
+    await editor.fill('Sort deals by stage\nKeep filters');
+    await page.getByRole('button', { name: 'Save changes' }).click();
+    const edit = await page.evaluate(() => window.posts[0]);
+    assert.equal(edit.type, 'queueEdit');
+    assert.equal(edit.id, 8);
+    assert.equal(edit.text, 'Sort deals by stage\nKeep filters');
+    await page.evaluate(editId => window.OverseerUI.queueEditResult({ editId, ok: true }), edit.editId);
+    await editor.waitFor({ state: 'detached' });
     await render(0);
     assert.equal(await page.locator('#queued').isHidden(), true, 'empty queue disappears');
     console.log('Queue scrolling PASS (1/2/3/6 items, long text, 360/720px, Agent view/grid, Tab/Enter, pixel wheel snapping, actions)');

@@ -1451,11 +1451,8 @@ impl Daemon {
         // The publication guard freezes the new turn's native origin until its
         // revision and turn identity are stored below.
         let session = self.overseer_session()?;
-        let Some(overseer) = session["run_id"].as_str() else {
-            return Ok(());
-        };
-        if self.self_started_today() >= self.cap_of()
-            || crate::daemon::ACTIVE.contains(&self.run(overseer)?.status.as_str()) {
+        if !super::message_queue::can_start_background_turn(&session)
+            || self.self_started_today() >= self.cap_of() {
             return Ok(());
         }
         let launch_token = format!("global-goal-launch:{}", uuid::Uuid::new_v4().simple());

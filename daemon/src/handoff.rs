@@ -767,6 +767,9 @@ struct Look {
 }
 
 fn targets_in_order(d: &Daemon, run: &Run, status: Option<&Status>, same_provider: bool, offer_gemini: bool) -> Vec<Target> {
+    if !offer_gemini && continuity::is_local(run) && chosen_local(&d.store.lock().unwrap().conn, run) {
+        return Vec::new();
+    }
     let failing = provider_for_run(run);
     let settings = continuity::settings();
     let mut order = provider_order(&settings.provider_order, failing);
@@ -1849,6 +1852,9 @@ fn handoff_checked(
         // to its own account, while it is on. Overseer's own conversation follows Continuity onto any
         // account that is on and whose group is on; "Use:" never limits it (AC-321, AC-323).
         let owner = reason == "user" || OWNER_MOVE.with(|owner| owner.get());
+        if !owner && target.to != "local" && chosen_local(&store.conn, predecessor) {
+            bail!("This agent was started locally. Choose another account explicitly to move its work.");
+        }
         let switching = target.profile_id.is_some() && target.profile_id != predecessor.profile_id;
         let overseer = crate::account_groups::is_overseer_run(&store.conn, &predecessor.id);
         if let Some(pid) = target.profile_id.as_deref() {
@@ -3168,6 +3174,16 @@ fn valve(d: &Arc<Daemon>) -> Result<()> {
 /// reached), or every allowed account was at its usage limit. The owner's own move to a local model
 /// ("user") stays where the owner put it.
 const LOCAL_MOVE: &str = "(reason = 'offline' OR reason LIKE 'provider\\_unreachable:%' ESCAPE '\\' OR reason LIKE 'quota\\_exhausted:%' ESCAPE '\\')";
+
+/// Choosing Local includes letting the daemon pick a model that fits. That
+/// grants no permission to route work online. Only a recorded automatic move
+/// to a local model may be reversed automatically.
+fn chosen_local(conn: &rusqlite::Connection, run: &Run) -> bool {
+    continuity::is_local(run) && !conn.query_row(
+        &format!("SELECT EXISTS(SELECT 1 FROM continuity_handoffs WHERE successor=?1 AND {LOCAL_MOVE})"),
+        [&run.id], |row| row.get::<_, bool>(0),
+    ).unwrap_or(false)
+}
 
 /// What a local run's status allows: a turn in progress (or a question to the owner) finishes
 /// first, and a run the owner stopped is left alone.

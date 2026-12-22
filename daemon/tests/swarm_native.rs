@@ -8,6 +8,10 @@
 //! provider account is used and no paid turn is made.
 
 mod common;
+#[path = "common/ollama.rs"]
+mod ollama;
+#[path = "swarm_native/local.rs"]
+mod local_tests;
 #[path = "swarm_native/findings.rs"]
 mod findings_tests;
 #[path = "swarm_native/integration.rs"]
@@ -770,6 +774,8 @@ fn native_director_executes_serial_jobs_without_a_second_process_or_quota_guess(
             "checks":[{"job_id":"inspect","outcome":"passed","evidence":["serial-proof"]},
                 {"job_id":"verify","outcome":"passed","evidence":["verify-proof"]}]}));
         assert_eq!(completed["status"], "completed", "{completed}");
+        assert_eq!(w.d.call("swarm.list", json!({}))["runs"][0]["completion"],
+            json!({"valid":true,"integrated":false}), "a report has no changes to review");
         assert_eq!(count(&w.d, "SELECT COUNT(*) FROM swarm_attempts WHERE run_id=?1 AND executor='director' AND status='finished'", &run), 2);
         end_run(&w.d, &director);
     }

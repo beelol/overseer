@@ -20,6 +20,8 @@ use std::path::{Path, PathBuf};
 const ADDED_KEY: &str = "repos.added";
 /// Added repositories remembered.
 const ADDED_CAP: usize = 50;
+/// The bounded list supplied on each conversation turn.
+pub(crate) const CHAT_PROJECT_LIMIT: usize = 20;
 /// Repositories one `find_repos` call shows by default, and at most.
 const SHOWN: usize = 20;
 const SHOWN_MAX: usize = 50;
@@ -389,9 +391,20 @@ impl Daemon {
         Ok(format!("{}\nStart an agent with propose start (project: one of these ids).", lines.join("\n")))
     }
 
-    /// The same list on Overseer's state: each known repository with its id and typed state.
-    pub(crate) fn with_project_states(&self, mut repositories: Vec<Value>) -> Vec<Value> {
+    /// Keep task order. Local chat can also use explicitly added projects before the first task.
+    pub(crate) fn with_project_states(&self, mut repositories: Vec<Value>, local: bool) -> Vec<Value> {
         let projects = self.projects().unwrap_or_default();
+        if local {
+            for (path, _) in self.added_repos() {
+                if repositories.len() >= CHAT_PROJECT_LIMIT {
+                    break;
+                }
+                if !repositories.iter().any(|r| r["path"] == path)
+                    && projects.iter().any(|p| p["folder"] == path) {
+                    repositories.push(json!({"name":folder_name(&path), "path":path}));
+                }
+            }
+        }
         for repository in repositories.iter_mut() {
             let path = repository["path"].as_str().unwrap_or_default().to_string();
             let known = projects.iter().find(|p| p["folder"] == path.as_str() || p["was"] == path.as_str());
@@ -406,10 +419,33 @@ impl Daemon {
     /// A start that names no usable project, with what is usable, for Overseer to correct itself.
     fn project_refusal(&self, code: &'static str, what: String) -> anyhow::Error {
         let usable = self.usable_projects().unwrap_or_default();
+        self.project_choices(code, what, usable)
+    }
+
+    fn project_choices(&self, code: &'static str, what: String, usable: Vec<Value>) -> anyhow::Error {
         let named: Vec<String> = usable.iter().map(|p| format!("{} ({})", p["name"].as_str().unwrap_or_default(), p["folder"].as_str().unwrap_or_default())).collect();
         let choices = if named.is_empty() { "No project can take an agent yet; add one with add_repo.".to_string() } else { format!("Projects an agent can start in: {}.", named.join(", ")) };
         let valid = json!({"projects": usable, "accounts": self.usable_accounts()});
         crate::server::ProtoError::new(code, format!("{what}. {choices}")).with_data(json!({"what": what, "valid": valid})).into()
+    }
+
+    /// Resolve local shorthand only when it names one live project. Keep its id for approval.
+    pub(crate) fn local_project_name(&self, action: &mut Value) -> Result<()> {
+        let Some(name) = action["repo"].as_str().map(str::trim).filter(|s| !s.is_empty() && !s.contains('/')) else {
+            return Ok(());
+        };
+        if action["project"].as_str().is_some_and(|id| !id.trim().is_empty()) {
+            return Ok(());
+        }
+        let matches: Vec<_> = self.usable_projects()?.into_iter()
+            .filter(|p| p["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(name))).collect();
+        match matches.as_slice() {
+            [] => {}
+            [project] => action["project"] = project["id"].clone(),
+            _ => return Err(self.project_choices(UNKNOWN_PROJECT_CODE,
+                format!("Ask the owner which project named {name} to use, then supply its full path"), matches)),
+        }
+        Ok(())
     }
 
     /// Where a start runs: a project by id, or a folder that is one. A folder that is gone is

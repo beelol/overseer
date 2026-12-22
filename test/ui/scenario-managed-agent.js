@@ -45,7 +45,8 @@ with sqlite3.connect(sys.argv[1]) as db:
     await s.selectAgent('Managed audit', { settle: 1500 });
     const mode = await home.eval(`window.__overseer.mode()`);
     check('sidebar agent selection preserves primary Overseer chat', mode === 'composer', { mode, runId: made.run.id });
-    const probe = `document.body.dataset.runId === ${JSON.stringify(made.run.id)} && !!document.getElementById('audit-view')`;
+    // On window reload the static Audit tab is present before the Chat button accepts clicks.
+    const probe = `document.body.dataset.runId === ${JSON.stringify(made.run.id)} && document.body.dataset.rendererState === 'ready' && !!document.getElementById('audit-view')`;
     let review = await cdp.webview(probe, 30000);
     await review.waitFor(`document.body.dataset.view === 'chat'`, 20000);
     check('Agent opens Chat, first and selected, of four view tabs in the order Chat, Code, Diffs, Audit', await review.eval(`document.querySelector('#view-mode [data-view="chat"]').getAttribute('aria-pressed') === 'true' && [...document.querySelectorAll('#view-mode .seg')].map(e=>e.dataset.view).join(',') === 'chat,follow,diffs,audit' && [...document.querySelectorAll('#view-mode .seg')].map(e=>e.textContent.trim()).join(',') === 'Chat,Code,Diffs,Audit'`));

@@ -2,7 +2,7 @@
 // a trusted workspace and only ever targets the given run.
 const vscode = require('vscode');
 
-const CONTROL = ['followUp', 'interrupt', 'retryTurn', 'permission', 'nativeAnswer', 'nativeOpenExternal', 'mergeBack', 'signIn', 'openPullRequest', 'cleanup', 'steer', 'cancelMerge', 'publishToGitHub', 'setGoal', 'goalAnswer', 'goalClear', 'limitAction', 'setupAction', 'rewind', 'fork'];
+const CONTROL = ['followUp', 'interrupt', 'retryTurn', 'permission', 'nativeAnswer', 'nativeOpenExternal', 'mergeBack', 'signIn', 'openPullRequest', 'cleanup', 'steer', 'queueEdit', 'cancelMerge', 'publishToGitHub', 'setGoal', 'goalAnswer', 'goalClear', 'limitAction', 'setupAction', 'rewind', 'fork'];
 const drafts = require('./drafts');
 const GroupWords = require('../media/account-groups-text.js');
 const Plain = require('../media/plain-words.js');
@@ -130,6 +130,7 @@ async function handleRunMessage({ client, model, steering }, runId, message, rep
   const nativeStatus = delivery => reply({ type: 'nativeAnswerStatus', run_id: runId, request_key: message.request_key, revision: message.revision, delivery });
   if (!vscode.workspace.isTrusted && CONTROL.includes(message.type)) {
     if (message.type === 'nativeAnswer') nativeStatus('not_sent');
+    if (message.type === 'queueEdit') reply({ type: 'queueEditResult', editId: message.editId, ok: false, message: 'Trust this workspace to edit queued messages.' });
     sendResult(false);
     throw new Error('Controlling agents requires a trusted workspace.');
   }
@@ -152,6 +153,17 @@ async function handleRunMessage({ client, model, steering }, runId, message, rep
       if (made.prompt) drafts.put(made.run.id, made.prompt);
       await model.refresh?.();
       await vscode.commands.executeCommand('overseer.selectRun', made.run.id);
+      return true;
+    }
+    case 'queueEdit': {
+      const { editId, id, original, text } = message;
+      try {
+        await client.request('run.queue_edit', { run_id: runId, id, original, text });
+        reply({ type: 'queueEditResult', editId, ok: true });
+        model.scheduleRefresh();
+      } catch (error) {
+        reply({ type: 'queueEditResult', editId, ok: false, message: Plain.failure(error) });
+      }
       return true;
     }
     case 'followUp':
@@ -382,7 +394,7 @@ async function handleRunMessage({ client, model, steering }, runId, message, rep
     case 'cancelMerge': await vscode.commands.executeCommand('overseer.cancelMerge', runId); return true;
     case 'publishToGitHub': await vscode.commands.executeCommand('overseer.publishToGitHub', runId); return true;
     // The chat's … menu opened: check the remote and what can merge now (the owner may have added a remote).
-    case 'refreshLanding': await model.landing?.refresh(runId, { force: true }); return true;
+    case 'refreshLanding': await model.landing?.refresh(runId, { maxAge: 0 }); return true;
     case 'openReview': await vscode.commands.executeCommand('overseer.openReview', runId); return true;
     case 'openMods': await vscode.commands.executeCommand('overseer.mods'); return true;
     case 'openAppliedMods': await vscode.commands.executeCommand('overseer.appliedMods', runId); return true;

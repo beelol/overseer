@@ -18,7 +18,7 @@
 //    which remembers the earlier prompt. Codex appends the turn to that session's file, nothing else.
 const fs = require('fs');
 const path = require('path');
-const { Session, makeRepo, latestVsix, delay, until, repoRoot } = require('./harness');
+const { Session, makeRepo, latestVsix, until, repoRoot } = require('./harness');
 
 const OLD = '5b0c41a2-8f53-4d7e-9a61-0a1b2c3d4e01', NEW = '5b0c41a2-8f53-4d7e-9a61-0a1b2c3d4e02', ELSEWHERE = '5b0c41a2-8f53-4d7e-9a61-0a1b2c3d4e03';
 const CODEX = '0199b2c4-1a2b-7c3d-8e4f-5a6b7c8d9e01';
@@ -90,11 +90,17 @@ function files(dir) {
     await cdp.waitFor(`[...document.querySelectorAll('.statusbar-item')].some(e => /Overseer (?:dev-standalone-shell12 )?\\d+ active/.test(e.textContent))`, 60000, 'status bar');
     const trace = () => (fs.existsSync(path.join(sessions, 'trace.jsonl')) ? fs.readFileSync(path.join(sessions, 'trace.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l)) : []);
 
-    // ---- 1. The composer's More options opens the picker.
-    await cdp.command('Overseer: New Agent'); await delay(800);
-    const dash = await s.editorView(`!!document.querySelector('.view-composer:not([hidden]) [data-action="composer-more"]')`);
-    await dash.eval(`document.querySelector('.view-composer:not([hidden]) [data-action="composer-more"]').click()`);
-    const menu = await dash.waitFor(`(() => { const items = [...document.querySelectorAll('.menu [role="menuitem"], .menu button, .menu .menu-item')].map(e => e.textContent.trim()).filter(Boolean); return items.length ? items : null; })()`, 10000).catch(() => null);
+    // ---- 1. More options becomes available when the composer has its account data.
+    await cdp.command('Overseer: New Agent');
+    const more = '.view-composer:not([hidden]) [data-action="composer-more"]:enabled';
+    const dash = await s.editorView(`document.querySelector('${more}')?.checkVisibility()`);
+    await dash.eval(`document.querySelector('${more}').click()`);
+    const menu = await dash.waitFor(`(() => {
+      const m = document.querySelector('.menu[aria-label="More options"]');
+      if (!m?.checkVisibility()) return null;
+      const items = [...m.querySelectorAll('[role="menuitem"], button, .menu-item')].map(e => e.textContent.trim()).filter(Boolean);
+      return items.length ? items : null;
+    })()`, 10000).catch(() => null);
     await s.screenshot('composer-more-options');
     // Owner: opening a Claude Code or Codex session left the composer; it is a command
     // (and the agents list's "…" menu). The composer's More options no longer offers it.

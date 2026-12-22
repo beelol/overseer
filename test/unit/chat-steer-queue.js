@@ -53,6 +53,96 @@ const CHAT = ['ui.js', 'plain-words.js', 'markdown.js', 'context-meter.js', 'pro
   } finally { w.close(); }
 }
 
+// A reply typed for a permission or question must not become a new instruction after reload.
+for (const request of [
+  { attention: { kind: 'permission', request_id: 'edit', tool: 'Write' } },
+  { pending_requests: [{ family: 'questions', lifecycle: 'pending', key: 'format', revision: 1 }] },
+]) {
+  const w = page(CHAT, '<main id="root"></main>');
+  try {
+    const posts = [];
+    const run = { id: 'contacts', harness: 'opencode-serve', profile_id: 'local-ollama' };
+    const options = { mode: 'panel', post: m => posts.push(m) };
+    const show = (restored, current) => {
+      const chat = new w.OverseerChat(w.document.querySelector('main'), { ...options, restored });
+      chat.setRun({ run: { ...run, status: 'waiting_for_user', ...current }, trusted: true, followUpSupported: true });
+      return chat;
+    };
+    const original = show(undefined, request);
+    original.prompt.value = 'Use a different file';
+    original.prompt.dispatchEvent(new w.Event('input'));
+    const saved = JSON.parse(JSON.stringify(original.state()));
+    const closed = show(saved, {});
+    closed.prompt.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter' }));
+    assert.equal(posts.filter(m => m.type === 'followUp').length, 0);
+    assert.equal(closed.prompt.value, original.prompt.value);
+    assert.equal(closed.repurpose.textContent, 'Use as message');
+    closed.repurpose.click();
+    assert.equal(closed.sendBtn.disabled, false);
+    assert.equal(show(saved, request).sendBtn.disabled, false, 'same request can still take its reply');
+  } finally { w.close(); }
+}
+console.log('PASS drafts keep their permission or question across reload');
+
+// A page can close after sending, before knowing whether a turn was accepted.
+{
+  const w = page(CHAT, '<main id="root"></main>');
+  try {
+    let saved, submitted;
+    const posts = [];
+    const open = (restored, run) => {
+      const chat = new w.OverseerChat(w.document.querySelector('main'), {
+        mode: 'panel', restored,
+        post(m) {
+          if (['permission', 'steer', 'followUp'].includes(m.type)) { submitted = saved; posts.push(m); }
+        },
+        onState: () => { saved = JSON.parse(JSON.stringify(chat.state())); },
+      });
+      chat.setRun({ run, trusted: true, followUpSupported: true });
+      return chat;
+    };
+    const type = (chat, text) => {
+      chat.prompt.value = text;
+      chat.prompt.dispatchEvent(new w.Event('input'));
+    };
+    const run = { id: 'contacts', harness: 'opencode-serve', profile_id: 'local-ollama', status: 'completed' };
+    const sent = open(undefined, run);
+    type(sent, 'Sort contacts');
+    sent.tools.state.images = [{ name: 'private.png', url: 'data:image/png;base64,PRIVATE_BYTES', mime: 'image/png' }];
+    sent.send('steer');
+    assert.equal(saved.recovery?.[0]?.text, 'Sort contacts', 'the cleared field must still have a recoverable text copy');
+    assert.equal(submitted.draft, '');
+    assert.equal(submitted.recovery[0].text, 'Sort contacts', 'the backup precedes dispatch');
+    assert.doesNotMatch(JSON.stringify(submitted), /PRIVATE_BYTES|private.png/);
+    const interrupted = submitted;
+    type(sent, 'Next question');
+    sent.prompt.setSelectionRange(1, 4, 'backward');
+    sent.sendResult({ runId: run.id, sendId: posts[0].sendId, ok: true });
+    assert(!saved.recovery, 'a known receipt removes the backup');
+    assert.equal(sent.prompt.value, 'Next question');
+    assert.equal(sent.prompt.selectionDirection, 'backward');
+    assert.equal(open(interrupted, { ...run, id: 'other' }).restoreBtn.hidden, true);
+    const reopened = open({ ...interrupted, draft: 'Newer draft' }, { ...run, profile_id: 'another' });
+    assert.equal(reopened.prompt.value, 'Newer draft');
+    assert(reopened.restoreBtn.disabled);
+    type(reopened, '');
+    assert.match(reopened.restoreBtn.textContent, /unconfirmed/i);
+    reopened.restoreBtn.click();
+    assert.equal(reopened.prompt.value, 'Sort contacts');
+    assert.equal(reopened.tools.state.images.length, 0);
+    assert(!reopened.draftGuard.hidden, 'changing accounts requires a separate decision');
+    assert.equal(posts.length, 1, 'recovery cannot resend a message');
+    const permission = open(undefined, { ...run, attention: { kind: 'permission', request_id: 'write' } });
+    type(permission, 'Use another file');
+    permission.send('steer');
+    const closed = open(submitted, run);
+    closed.restoreBtn.click();
+    assert.equal(closed.repurpose.textContent, 'Use as message');
+    assert.equal(posts.length, 2, 'a closed permission cannot become a follow-up');
+    console.log('PASS uncertain agent delivery restores text only, on request, without replacing work or sending');
+  } finally { w.close(); }
+}
+
 // A delayed file match belongs only to the query that requested it.
 {
   const w = page(CHAT, '<main id="root"></main>');
@@ -86,6 +176,100 @@ const CHAT = ['ui.js', 'plain-words.js', 'markdown.js', 'context-meter.js', 'pro
     assert.equal(pop.hidden, true, 'a query finishing after send cannot intercept the next Enter');
     assert.equal(chat.prompt.value, '');
     console.log('PASS file matches respect input composition and expire on later edits and sends');
+  } finally { w.close(); }
+}
+
+// The runtime alias stays available for inspection without hiding the chosen model.
+{
+  const w = page(CHAT, '<main id="root"></main>');
+  try {
+    const chat = new w.OverseerChat(w.document.getElementById('root'), { post() {}, mode: 'panel' });
+    const model = 'ollama/overseer/small:32k-fixture';
+    const run = { id: 'notes', profile_id: 'local-ollama', harness: 'opencode-serve', status: 'completed', model };
+    const modelCatalog = { local: true, models: [{ id: 'ollama/small', label: 'Small', aliases: [model] }] };
+    chat.setRun({ run, modelCatalog, trusted: true, followUpSupported: true });
+    const item = [...chat.metaEl.children].find(e => e.textContent === 'Small');
+    assert(item?.title.includes(model), 'show the model name with the runtime alias in its tooltip');
+    chat.setRun({ run: { ...run, model: 'unlisted' }, modelCatalog, trusted: true, followUpSupported: true });
+    assert(chat.metaEl.textContent.includes('unlisted'));
+  } finally { w.close(); }
+}
+
+// A live account change cannot send an unsent local draft to the new account.
+{
+  const w = page(CHAT, '<main id="root"></main>');
+  try {
+    const posts = [];
+    const chat = new w.OverseerChat(w.document.getElementById('root'), { post: m => posts.push(m), mode: 'panel' });
+    const open = (id, profile) => chat.setRun({ trusted: true, followUpSupported: true,
+      run: { id, profile_id: profile, harness: profile === 'local-ollama' ? 'opencode-serve' : 'claude', status: 'completed' } });
+    open('notes', 'local-ollama');
+    chat.prompt.value = 'Keep these test notes local';
+    chat.prompt.dispatchEvent(new w.Event('input'));
+    open('other', 'fixture');
+    open('notes', 'fixture');
+    const count = posts.length;
+    chat.send('steer');
+    assert.equal(posts.length, count);
+    assert.equal(chat.prompt.value, 'Keep these test notes local');
+    assert.match(chat.sendBtn.title, /account changed/i);
+    chat.repurpose.click();
+    assert.equal(posts.length, count, 'reassigning a draft never sends it');
+    chat.send('steer');
+    assert.equal(posts.at(-1).options.expected_route.account, 'fixture');
+    console.log('PASS changing agent accounts preserves local draft and requires a separate decision');
+  } finally { w.close(); }
+}
+
+// A permission arriving mid-edit must not silently reinterpret Enter as a denial.
+{
+  const w = page(CHAT, '<main id="root"></main>');
+  try {
+    const posts = [];
+    const chat = new w.OverseerChat(w.document.getElementById('root'), { post: m => posts.push(m), mode: 'panel' });
+    const run = { id: 'contacts', harness: 'claude', status: 'running' };
+    const busy = { run, active: true, trusted: true, interruptSupported: true, followUpSupported: true };
+    const ask = id => chat.setRun({ ...busy, run: { ...run, status: 'waiting_for_user',
+      attention: { kind: 'permission', request_id: id, tool: 'Write' } } });
+    const edit = text => { chat.prompt.value = text; chat.prompt.dispatchEvent(new w.Event('input')); };
+    const enter = () => chat.prompt.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', cancelable: true }));
+    chat.setRun(busy);
+    chat.prompt.focus();
+    edit('Also filter contacts');
+    chat.prompt.setSelectionRange(3, 6);
+    ask('permission-one');
+    assert.match(chat.draftHint.textContent, /Your draft stays here/);
+    const before = posts.length;
+    enter();
+    assert.equal(posts.length, before, 'an unrelated draft must not deny permission');
+    assert.equal(chat.prompt.value, 'Also filter contacts');
+    assert.equal(w.document.activeElement, chat.prompt);
+    assert.deepEqual([chat.prompt.selectionStart, chat.prompt.selectionEnd], [3, 6]);
+    assert.match(chat.sendBtn.title, /permission/i);
+    const allow = chat.permBar.querySelector('button');
+    allow.focus();
+    ask('permission-one');
+    assert.equal(w.document.activeElement, allow, 'a refresh keeps focus on the same permission button');
+    chat.prompt.focus();
+    chat.setRun({ ...busy, run: { ...run, id: 'other' } });
+    ask('permission-one');
+    chat.sendBtn.click();
+    assert.equal(posts.filter(m => m.type === 'permission').length, 0, 'switching back preserves draft intent');
+    chat.setRun(busy);
+    enter();
+    assert.equal(posts.at(-1).text, 'Also filter contacts');
+    assert.equal(posts.at(-1).type, 'steer');
+    ask('permission-two');
+    edit('Write the report elsewhere');
+    ask('permission-three');
+    enter();
+    assert.equal(chat.prompt.value, 'Write the report elsewhere', 'a note is bound to its original permission');
+    edit('');
+    edit('Use the new directory');
+    enter();
+    assert.equal(posts.at(-1).request_id, 'permission-three');
+    assert.equal(posts.at(-1).message, 'Use the new directory');
+    console.log('PASS permissions do not capture drafts or Enter, even across agents or request changes');
   } finally { w.close(); }
 }
 
@@ -249,6 +433,43 @@ const CHAT = ['ui.js', 'plain-words.js', 'markdown.js', 'context-meter.js', 'pro
   } finally { w.close(); }
 }
 
+// A queued edit has its own editor and is never submitted as a new prompt.
+{
+  const w = page(CHAT, '<main id="root"></main>');
+  try {
+    w.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+    w.HTMLDialogElement.prototype.close = function () { this.dispatchEvent(new w.Event('close')); };
+    const posts = [];
+    const target = w.document.getElementById('root');
+    const queue = { paused: true, messages: [
+      { id: 6, source: 'owner', text: 'First line\nSecond line' },
+      { id: 9, source: 'overseer', text: 'Automated reminder' },
+    ] };
+    w.OverseerChat.renderQueue(target, queue, message => posts.push(message));
+    const edits = target.querySelectorAll('[data-queue-action="edit"]');
+    assert.equal(edits.length, 1, 'only owner messages can be edited');
+    edits[0].click();
+    const box = w.document.querySelector('dialog textarea');
+    const save = w.document.querySelector('dialog button.primary');
+    assert.equal(box.value, queue.messages[0].text);
+    box.value = 'Keep both lines\nand this one';
+    box.dispatchEvent(new w.Event('input'));
+    save.click();
+    const edit = posts.at(-1);
+    assert.equal(edit.id, 6);
+    assert.equal(edit.type, 'queueEdit');
+    assert.equal(edit.original, queue.messages[0].text);
+    assert.equal(edit.text, box.value);
+    w.OverseerUI.queueEditResult({ editId: edit.editId, ok: false, message: 'This message left the queue.' });
+    assert.ok(box.isConnected);
+    assert.equal(box.value, edit.text);
+    assert.match(w.document.querySelector('dialog').textContent, /left the queue/);
+    w.OverseerUI.queueEditResult({ editId: edit.editId, ok: true });
+    assert.ok(!box.isConnected);
+    console.log('PASS a stale edit keeps the text for recovery and never submits a second message');
+  } finally { w.close(); }
+}
+
 // ---------- The conversation: a steered message at once; a steer that waits says so.
 {
   const w = page(CHAT, '<main id="root"></main>');
@@ -343,10 +564,13 @@ const CHAT = ['ui.js', 'plain-words.js', 'markdown.js', 'context-meter.js', 'pro
     assert.ok(!chat.tools.state.model, 'another agent cannot inherit this model');
     open('a');
     assert.equal(chat.tools.state.model, 'example-model');
+    chat.prompt.setSelectionRange(2, 8, 'backward');
     const first = send();
     assert.equal(first.options.images[0].name, image.name);
     assert.equal(first.options.images[1].name, 'delayed.png');
     await reject(first);
+    const selection = () => [chat.prompt.selectionStart, chat.prompt.selectionEnd, chat.prompt.selectionDirection];
+    assert.deepEqual(selection(), [2, 8, 'backward'], 'a refused send keeps the original selection');
     assert.equal(chat.prompt.value, 'Review @contacts.js');
     assert.equal(chat.tools.state.images[0].name, image.name);
     assert.ok(chat.tools.state.mentions.has('contacts.js'));
@@ -359,6 +583,7 @@ const CHAT = ['ui.js', 'plain-words.js', 'markdown.js', 'context-meter.js', 'pro
     assert.equal(chat.tools.state.images.length, 0);
     open('a', true);
     assert.equal(chat.prompt.value, 'Review @contacts.js');
+    assert.deepEqual(selection(), [2, 8, 'backward'], 'returning to a refused draft restores its selection');
     assert.equal(chat.tools.state.images[0].name, image.name);
     const steer = send();
     enter('keep this newer draft');
@@ -463,6 +688,22 @@ const CHAT = ['ui.js', 'plain-words.js', 'markdown.js', 'context-meter.js', 'pro
     assert.match(start.title, /after it finishes/);
     home.session({ ...base, run_status: 'completed' });
     assert.equal(task.placeholder, 'Tell Overseer what to do, or ask what is going on', 'and stops saying it once the answer is done');
+    const queued = { id: 'later', ts: Date.now(), surface: 'vscode', source: 'owner', text: 'After this' };
+    const waiting = { ...base, run_status: 'running', messages: [queued] };
+    home.session({ ...waiting, pending_ids: ['later'] });
+    const stage = w.document.querySelector('.from-owner .req-stage');
+    assert.equal(stage.dataset.stage, 'queued');
+    assert.match(stage.textContent, /Queued/);
+    assert.equal(w.document.querySelector('.home-typing'), null, 'waiting for delivery is not yet an answer');
+    assert.ok(w.document.querySelector('.from-owner [data-queue-action="edit"]'));
+    assert.ok(w.document.querySelector('.from-owner [data-queue-action="remove"]'));
+    const edited = { ...waiting, messages: [{ ...queued, text: 'Instead do this' }] };
+    home.session({ ...edited, pending_ids: ['later'] });
+    assert.equal(w.document.querySelector('.from-owner .home-text').textContent, 'Instead do this');
+    home.session({ ...edited, pending_ids: [] });
+    assert.equal(w.document.querySelector('.from-owner .req-stage').hidden, true, 'the queue label follows the authoritative session');
+    assert.equal(w.document.querySelector('.from-owner [data-queue-action="edit"]'), null, 'controls disappear when the turn starts');
+    console.log('PASS Overseer queue progress tracks the actual message, including after reconnect');
     console.log('PASS Overseer\'s box: the words while it answers');
   } finally {
     // Let the pending visibility observer read the document before JSDOM tears it down.

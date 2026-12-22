@@ -19,6 +19,8 @@ mod effects;
 mod findings;
 mod integration;
 mod limits;
+pub(crate) mod local;
+mod local_patch;
 mod verification;
 mod native_verification;
 pub(crate) mod verification_source;
@@ -252,7 +254,7 @@ fn finalize_control_if_idle(conn: &rusqlite::Connection, run: &str, now: i64) ->
         ).optional()?;
         match director {
             Some((Some(process),Some(process_status),Some(_)))
-                if ["completed","failed","interrupted"].contains(&process_status.as_str()) => {
+                if runtime::director_exited(conn, &process, &process_status)? => {
                 unconfirmed += runtime::descendant_receipts(conn,&process)?.0;
             }
             Some(_) => unconfirmed += 1,
@@ -438,6 +440,9 @@ pub fn get(store: &Store, id: &str) -> Result<Value> {
     run["partial_report"] = completion::partial_get(store, id)?;
     run["availability"] = availability::get(store, id)?;
     run["start"] = start::confirmation(store, id)?;
+    if let Some(review) = completion::review(store, &run)? {
+        run["completion"]["review"] = review;
+    }
     run["benefit"] = benefit::get_state(store, id, run["revision"].as_i64().unwrap_or(0))?;
     run["capacity"] = capacity_readout(store, id, &run)?;
     run["requirement_changes"] = requirements::list(&store.conn, id)?;
@@ -504,7 +509,7 @@ pub fn get(store: &Store, id: &str) -> Result<Value> {
              FROM swarm_director_owners o LEFT JOIN runs r ON r.id=o.overseer_run_id
              LEFT JOIN swarm_stop_signals s ON s.run_id=o.run_id AND s.overseer_run_id=r.id
              WHERE o.run_id=?1 AND o.status='active' AND o.supervised_launch=1
-               AND (r.id IS NULL OR r.ended_ms IS NULL OR r.status='disconnected')",
+               AND (r.id IS NULL OR r.ended_ms IS NULL OR r.status IN ('disconnected','unknown'))",
             params![id], |row| Ok(json!({"kind":"director",
                 "overseer_run_id":row.get::<_,Option<String>>(0)?,
                 "process_status":row.get::<_,Option<String>>(1)?,
@@ -513,8 +518,12 @@ pub fn get(store: &Store, id: &str) -> Result<Value> {
                 "last_signal_ms":row.get::<_,Option<i64>>(4)?})),
         ).optional()?;
         if let Some(director_exit) = director_exit {
-            count += 1;
-            if exits.len() < 100 { exits.push(director_exit); }
+            let confirmed = director_exit["process_status"] == "unknown" && runtime::director_exited(
+                &store.conn, director_exit["overseer_run_id"].as_str().unwrap_or_default(), "unknown")?;
+            if !confirmed {
+                count += 1;
+                if exits.len() < 100 { exits.push(director_exit); }
+            }
         }
         run["unconfirmed_exit_count"] = json!(count);
         run["unconfirmed_exits_truncated"] = json!(count > exits.len() as i64);
@@ -740,7 +749,7 @@ pub fn list(store: &Store, p: &Value) -> Result<Value> {
     for id in ids.into_iter().take(limit as usize) {
         last = Some(id.clone());
         let Ok(full) = get(store, &id) else { skipped += 1; continue };
-        runs.push(json!({
+        let mut row = json!({
             "id": full["id"], "category": full["category"], "objective": full["objective"],
             "status": full["status"], "created_ms": full["created_ms"],
             "stop_reason":full["stop_reason"],"account_selection":full["account_selection"],
@@ -755,7 +764,15 @@ pub fn list(store: &Store, p: &Value) -> Result<Value> {
             "director": full["director"], "availability": full["availability"],
             "benefit": full["benefit"], "capacity": full["capacity"],
             "unconfirmed_exit_count": full["unconfirmed_exit_count"],
-        }));
+        });
+        let done = &full["completion"];
+        if done.is_object() {
+            row["completion"] = json!({"valid":done["valid"],"integrated":done["integrated"]});
+            if let Some(commit) = done["review"]["commit"].as_str() {
+                row["completion"]["review"] = json!({"commit":commit});
+            }
+        }
+        runs.push(row);
     }
     let next_cursor = if has_more { last } else { None };
     Ok(json!({"runs":runs,"next_cursor":next_cursor,"skipped":skipped}))

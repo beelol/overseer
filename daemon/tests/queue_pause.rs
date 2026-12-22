@@ -47,11 +47,23 @@ fn stale_remove_never_cancels_a_later_direction() {
     assert_eq!(remaining["paused"], true);
     assert_eq!(remaining["queued"][0]["text"], "Keep recently edited contacts first");
 
+    let edit = json!({
+        "run_id": run,
+        "id": remaining["queued"][0]["id"],
+        "original": remaining["queued"][0]["text"],
+        "text": "Sort by creation date",
+    });
+    d.call("run.queue_edit", edit.clone());
+    assert!(d.try_call("run.queue_edit", edit.clone()).is_err(), "a stale edit must fail");
+    assert_eq!(queued(&d, &run)["queued"][0]["text"], "Sort by creation date");
+    assert_eq!(queued(&d, &run)["paused"], true, "editing does not resume a paused queue");
+
     // The same guarantee covers Clear followed by a redirect.
     let previous = remaining["queued"][0]["id"].clone();
     d.call("run.clear_queue", json!({"run_id":run}));
     d.call("run.redirect", json!({"run_id":run,"text":"Add a notes field"}));
     assert_eq!(d.call("run.unqueue", json!({"run_id":run,"id":previous}))["removed"], 0);
+    assert!(d.try_call("run.queue_edit", edit).is_err(), "a stale edit cannot recreate a removed message");
     assert_eq!(queued(&d, &run)["queued"][0]["text"], "Add a notes field");
 }
 

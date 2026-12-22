@@ -124,10 +124,11 @@ async function composer(entry, text, direct = false) {
     return sent;
   } finally { w.close(); }
 }
+const workspace = { isTrusted: true, getConfiguration: () => ({ get: (_key, fallback) => fallback }) };
 async function relay(message) {
   const original = Module._load;
   Module._load = function (name, ...args) {
-    return name === 'vscode' ? { workspace: { getConfiguration: () => ({ get: (_key, fallback) => fallback }) } } : original.call(this, name, ...args);
+    return name === 'vscode' ? { workspace } : original.call(this, name, ...args);
   };
   let CommandCenter;
   try { ({ CommandCenter } = require('../../extension/src/command-center')); } finally { Module._load = original; }
@@ -143,9 +144,33 @@ async function relay(message) {
   assert.equal(requests[0].method, 'overseer.send');
   assert.deepEqual(requests[0].params.images, message.images);
   assert.equal(requests[0].params.steer, message.how === 'queue' ? undefined : true);
+  const deliveries = [
+    [{ queued: true, why: 'Already running' }, 'queued'],
+    [{ steered: true, queued: false }, 'steered'],
+    [{ queued: false, refused: { message: 'Account unavailable' } }, 'refused'],
+    [{ queued: true, moved_to: 'Alternate' }, 'moved'],
+    [{ queued: false, turn: 'first' }, 'started'],
+  ];
+  for (const [result, delivery] of deliveries) {
+    center.client.request = async () => result;
+    await center.receive(message);
+    const notice = notices.at(-1);
+    assert.equal(notice.delivery, delivery);
+    assert.equal(notice.ok, delivery !== 'refused');
+    if (delivery === 'refused') assert.equal(notice.message, result.refused.message);
+    if (delivery === 'queued') assert.match(notice.message, /Queued.*Already running/);
+  }
   center.client.request = async () => { throw new Error('Images unavailable'); };
   await center.receive(message);
   assert(notices.some(m => m.type === 'overseerNotice' && m.sendId === message.sendId && !m.ok && m.message.includes('Images unavailable')));
+  if (message.how === 'queue') {
+    workspace.isTrusted = false;
+    await assert.rejects(center.receive(message), /Trust this workspace/);
+    assert.equal(notices.at(-1).ok, false);
+    assert.equal(notices.at(-1).sendId, message.sendId);
+    assert.match(notices.at(-1).message, /Trust this workspace/);
+    workspace.isTrusted = true;
+  }
 }
 (async () => {
   for (const entry of ['paste', 'drop', 'change', 'text']) await relay(await composer(entry, entry === 'paste' ? '' : 'Inspect this image'));

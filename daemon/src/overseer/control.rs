@@ -114,6 +114,7 @@ pub const METHOD_CLASSES: &[(&str, &str)] = &[
     // Voice packs (AC-327): the owner's own choice, on the Mac; never from the conversation.
     ("audio.voice_pack.add", NEVER), ("audio.voice_pack.select", NEVER), ("audio.voice_pack.preview", NEVER),
     ("audio.voice_pack.remove", NEVER),
+    ("run.queue_edit", NEVER), ("overseer.queue_change", NEVER),
     ("run.resume_queue", NEVER), ("run.clear_queue", NEVER), ("run.release", NEVER), ("permission.run_mode", "read"), ("run.limit_action", NEVER), ("run.setup.resolve", NEVER),
     // Rewind and Fork (G4): the owner's own, from the chat.
     ("run.rewind_plan", "read"), ("run.rewind", NEVER), ("run.fork", NEVER),
@@ -420,6 +421,7 @@ impl Daemon {
         let owner = self.queue_owner(run_id);
         let run_id = owner.as_str();
         let run = self.run(run_id)?;
+        super::message_queue::check_agent(detail["options"].get("expected_route"), &run)?;
         self.validate_follow_up_target(&run)?;
         if run.parent_run_id.is_some() {
             bail!("{} is a native child; it is steered through its parent", run.title);
@@ -434,6 +436,7 @@ impl Daemon {
         let _guard = gate.lock().unwrap();
         if self.queue_owner(run_id) != owner { drop(_guard); return self.agent_redirect(run_id, text, source, detail); }
         let run = self.run(run_id)?;
+        super::message_queue::check_agent(detail["options"].get("expected_route"), &run)?;
         let active = ACTIVE.contains(&run.status.as_str());
         let mut detail = detail;
         detail["redirect"] = json!(true);

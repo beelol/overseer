@@ -380,7 +380,8 @@ Rows marked **Standalone candidate** remain parity targets and are not commands 
 | `overseer.continuity.show` | Connection and Continuity… | | Continuity (docs/rfcs/offline-mode.md) is set up in VS Code; the daemon applies it to the terminal's agents too |
 | `overseer.continuity.checkNow` | Check the Connection Now | | Continuity is set up in VS Code |
 | `overseer.continuity.toggle` | Turn Continuity On or Off | | Continuity is set up in VS Code |
-| `overseer.continuity.localModels` | Local Models… | | Downloading and choosing local models is VS Code's (memory checks and progress) |
+| `overseer.setupLocal` | Set Up Local Models… | | The desktop setup dialog checks available memory and asks before changing both the Overseer and New Agent defaults. The terminal has no shared setup dialog. |
+| `overseer.continuity.localModels` | Local Models… | | The desktop model picker shows memory checks and download progress. |
 | `overseer.openReview` | Open Review | `v` | |
 | `overseer.showOutput` | Show Output | | VS Code's Output panel; the terminal's own messages show in its footer |
 | `overseer.followUp` | Send Follow-up… | `i` | |

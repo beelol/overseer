@@ -132,13 +132,19 @@ fn ac224_local_opencode_serve_owner_goal_continues_until_owner_holds() {
         "check":{"kind":"owner"},"limits":{"continuations":3,"duration_ms":NO_TIME_LIMIT}}));
     let first=owner_wait(&d,&run,1);
     assert_eq!(first["revision"],configured["revision"]);
+    // The fixture ignores prose. Ask it to recall the file from the first turn so
+    // continuing the goal requires a real reply from the same native session.
+    let reason = "Inspect the first step again; recall;";
     d.call("goal.answer",json!({"run_id":run,"revision":first["revision"],
         "turn_id":first["owner_check"]["turn_id"],"answer":"not_yet",
-        "reason":"Inspect the first step again."}));
+        "reason":reason}));
     let second=owner_wait(&d,&run,2);
     assert_eq!(second["continuations"],1);
     assert!(d.call("run.turns",json!({"run_id":run}))[1]["prompt"].as_str().unwrap()
-        .contains("Inspect the first step again."));
+        .contains(reason));
+    assert!(d.events(&run).iter().any(|e| e["kind"] == "output"
+        && e["payload"]["role"] == "assistant" && e["payload"]["text"] == "steps.txt"),
+        "The second turn must remember the file the first turn wrote.");
     let done=d.call("goal.answer",json!({"run_id":run,"revision":second["revision"],
         "turn_id":second["owner_check"]["turn_id"],"answer":"holds",
         "reason":"The owner inspected the local run."}));

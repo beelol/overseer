@@ -222,32 +222,39 @@ pub fn opencode_local_routes(catalog: &crate::auto_opencode::LocalCatalog,
         .filter(|entry| entry.verified_with("opencode"))
         .map(|entry| entry.tag).collect::<BTreeSet<_>>();
     catalog.models.iter().filter_map(|model| {
-        let port = crate::auto_opencode::verified_loopback_port(&model.endpoint)?;
         let model_id = model.model.strip_prefix(&format!("{}/", model.provider_id))?;
         let open_weight = crate::route_models::get().opencode.open_weight.get(model_id)
             .filter(|prior| model.reasoning || !prior.needs_reasoning);
         if !model.toolcall || (open_weight.is_none() && !verified.contains(model_id)) { return None; }
-        let mut pool = Sha256::new();
-        pool.update(b"overseer:auto:opencode-local-socket:v2\0");
-        pool.update(port.to_be_bytes());
-        Some(Route {
-            id:format!("{profile_id}/{}/default", model.model), harness:"opencode".into(),
-            provider:model.provider_id.clone(), endpoint:model.endpoint.clone(),
-            profile_id:profile_id.into(), pool_id:format!("local-endpoint/{:x}", pool.finalize()),
-            model:model.model.clone(), resolved_model_version:None,
-            effort:"default".into(), tier:open_weight.map(|prior| prior.tier).unwrap_or(CapabilityTier::General),
-            tools:BTreeSet::new(), context_limit:model.context_limit,
-            // The guarded inline config can expose either read-only tools or
-            // a non-interactive writer launched in the selected worktree.
-            // It cannot stop to request an approval over the CLI transport.
-            supports_approvals:false, sandbox:Sandbox::WorkspaceWrite,
-            supported_sandboxes:Some(BTreeSet::from([Sandbox::ReadOnly, Sandbox::WorkspaceWrite])),
-            recommended_default:model.is_default, expected_cost:None, quota:Allowance::Unknown,
-            quota_blocks:Vec::new(),
-            fit:Fit::Unknown, health:Health::Unknown,
-            unresolved_quota_pool_identity:false, in_flight_pool_claim:false, endpoint_recovery_in_flight:false,
-        })
+        let tier = open_weight.map(|prior| prior.tier).unwrap_or(CapabilityTier::General);
+        opencode_route(model, profile_id, tier)
     }).collect()
+}
+
+/// The common endpoint identity and transport of discovered and manually selected local models.
+pub(crate) fn opencode_route(model: &crate::auto_opencode::LocalModel, profile_id: &str,
+    tier: CapabilityTier) -> Option<Route> {
+    let port = crate::auto_opencode::verified_loopback_port(&model.endpoint)?;
+    let mut pool = Sha256::new();
+    pool.update(b"overseer:auto:opencode-local-socket:v2\0");
+    pool.update(port.to_be_bytes());
+    Some(Route {
+        id:format!("{profile_id}/{}/default", model.model), harness:"opencode".into(),
+        provider:model.provider_id.clone(), endpoint:model.endpoint.clone(),
+        profile_id:profile_id.into(), pool_id:format!("local-endpoint/{:x}", pool.finalize()),
+        model:model.model.clone(), resolved_model_version:None,
+        effort:"default".into(), tier,
+        tools:BTreeSet::new(), context_limit:model.context_limit,
+        // The guarded inline config can expose either read-only tools or
+        // a non-interactive writer launched in the selected worktree.
+        // It cannot stop to request an approval over the CLI transport.
+        supports_approvals:false, sandbox:Sandbox::WorkspaceWrite,
+        supported_sandboxes:Some(BTreeSet::from([Sandbox::ReadOnly, Sandbox::WorkspaceWrite])),
+        recommended_default:model.is_default, expected_cost:None, quota:Allowance::Unknown,
+        quota_blocks:Vec::new(),
+        fit:Fit::Unknown, health:Health::Unknown,
+        unresolved_quota_pool_identity:false, in_flight_pool_claim:false, endpoint_recovery_in_flight:false,
+    })
 }
 
 fn identifier(value: &Value) -> Result<String> {

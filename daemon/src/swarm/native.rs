@@ -255,7 +255,32 @@ pub enum Holder {
 }
 
 impl Holder {
-    fn role(&self) -> &'static str {
+    pub(crate) fn offered_tools(&self, store: &Store) -> Result<Vec<Value>> {
+        let mut tools = tool_list(self.role());
+        if super::local::is_local_start(store, self.run())? {
+            match self {
+                Holder::Director { .. } => {
+                    tools.retain(|tool| !matches!(tool["name"].as_str(), Some("swarm_work_here" | "swarm_result_here")));
+                    super::local::serial_tool_schemas(&mut tools);
+                }
+                Holder::Worker { .. } => {
+                    if let Some(audit) = tools.iter_mut().find(|t| t["name"] == "swarm_result") {
+                        audit["description"] = json!("For audit outcomes and multiple findings only. Use swarm_patch for changed files or swarm_finding for one finding.");
+                    }
+                    tools.push(tool("swarm_patch",
+                        "Submit a source change for review. Name only your changed files relative to this worktree. Git captures their exact diff, including new files. Do not commit or copy a patch into chat.",
+                        json!({"summary":{"type":"string"},"files":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":64}}),
+                        &["summary","files"]));
+                    tools.push(tool("swarm_finding",
+                        "Only for read-only work with no changes. Submit observations and evidence in content. If you edited files, use swarm_patch instead.",
+                        json!({"content":{"type":"string","minLength":1}}), &["content"]));
+                }
+            }
+        }
+        Ok(tools)
+    }
+
+    pub(crate) fn role(&self) -> &'static str {
         match self { Holder::Director { .. } => DIRECTOR_ROLE, Holder::Worker { .. } => WORKER_ROLE }
     }
     fn run(&self) -> &str {
@@ -492,6 +517,43 @@ const IDENTITY_KEYS: [&str; 5] = ["run_id", "token", "owner_token", "generation"
 /// One tool call from a Swarm member. A refusal is a tool error the model can read.
 pub fn call(d: &Arc<Daemon>, holder: &Holder, name: &str, arguments: &Value) -> Result<Value> {
     let role = holder.role();
+    // Only the assigned worker submits work in a local Swarm. Both compact
+    // tools still use the existing authenticated, atomic result transaction.
+    let local = matches!(name, "swarm_dispatch" | "swarm_finding" | "swarm_patch" | "swarm_result"
+        | "swarm_result_here" | "swarm_work_here" | "swarm_integrate" | "swarm_verify" | "swarm_complete")
+        && super::local::is_local_start(&d.store.lock().unwrap(), holder.run())?;
+    if local && matches!(name, "swarm_work_here" | "swarm_result_here") {
+        return Ok(refused(d, holder, name, "dispatch a worker for this local job"));
+    }
+    if local && name == "swarm_result" && arguments["evidence"].as_array()
+        .is_some_and(|items| items.iter().any(|item| item["kind"] == "patch")) {
+        return Ok(refused(d, holder, name, "use swarm_patch with summary and files so Git captures the exact change"));
+    }
+    if local && matches!(holder, Holder::Worker { .. }) && matches!(name, "swarm_finding" | "swarm_result") {
+        if let Err(error) = super::local_patch::require_clean_report(d, holder) {
+            return Ok(refused(d, holder, name, &error.to_string()));
+        }
+    }
+    let submission;
+    let (name, arguments) = if local && matches!(name, "swarm_finding" | "swarm_patch")
+        && matches!(holder, Holder::Worker { .. })
+    {
+        submission = if name == "swarm_patch" {
+            match super::local_patch::submission(d, holder, arguments) {
+                Ok(result) => result,
+                Err(error) => return Ok(refused(d, holder, name, &error.to_string())),
+            }
+        } else {
+            let content = arguments["content"].as_str().unwrap_or("").trim();
+            if content.is_empty() || arguments.as_object().is_none_or(|fields| fields.len() != 1) {
+                return Ok(refused(d, holder, name, "a finding needs only content"));
+            }
+            json!({"summary":content,"evidence":[{"kind":"finding","content":content}]})
+        };
+        ("swarm_result", &submission)
+    } else {
+        (name, arguments)
+    };
     if !tool_list(role).iter().any(|t| t["name"] == name) {
         return Ok(refused(d, holder, name, &format!("{role} members have no tool {name}")));
     }
@@ -517,11 +579,35 @@ pub fn call(d: &Arc<Daemon>, holder: &Holder, name: &str, arguments: &Value) -> 
         crate::log(&format!("swarm attention: {e}"));
     }
     match outcome {
-        Ok(value) => {
+        Ok(mut value) => {
+            // Small models can end a turn at dispatch or integration without
+            // collecting the result or running the check. Never send a nudge.
+            if local {
+                let next = match (name, value["status"].as_str()) {
+                    ("swarm_dispatch", Some("launched")) =>
+                        Some("Call overseer_swarm_inbox now to receive the result. Stay in this turn until the job is verified or blocked."),
+                    ("swarm_result", Some("submitted")) =>
+                        Some("Submission received. End your turn now. Do not send another result."),
+                    ("swarm_integrate", Some("integrated")) =>
+                        Some("The edit is integrated. You must now call overseer_swarm_verify with request_id and argv for the requested test. Split the command into arguments. Only this tool can verify the combined change."),
+                    ("swarm_verify", Some("passed")) =>
+                        Some("The combined check passed. When all jobs are accepted, call overseer_swarm_complete with their accepted evidence ids."),
+                    _ => None,
+                };
+                if let Some(next) = next {
+                    value["next"] = json!(next);
+                }
+            }
             let text = value.to_string();
             d.emit(None, None, "swarm_tool_call", "daemon", "exact",
                 json!({"swarm_run_id":holder.run(),"role":role,"name":name,"bytes":text.len()}))?;
             Ok(json!({"text":crate::overseer::bound(&crate::redact::redact(&text), 32 * 1024),"is_error":false}))
+        }
+        Err(error) if local && name == "swarm_complete"
+            && error.to_string().starts_with("combined verification has not passed") => {
+            Ok(refused(d, holder, name, &format!(
+                "{error}. Run the requested check with overseer_swarm_verify using request_id and argv. An owner confirmation cannot replace the check."
+            )))
         }
         Err(error) => Ok(refused(d, holder, name, &error.to_string())),
     }
@@ -658,7 +744,7 @@ fn director_call(d: &Arc<Daemon>, run: &str, generation: i64, token: &str, name:
             "job_id":a["job_id"],"artifact_id":a["artifact_id"]}))),
         "swarm_grant_artifact" => grant_dependency(d, &auth(json!({"revision":revision,
             "job_id":a["job_id"],"artifact_id":a["artifact_id"]}))),
-        "swarm_verify" => super::native_verification::launch(d, &auth(json!({"revision":revision,
+        "swarm_verify" => super::native_verification::verify(d, &auth(json!({"revision":revision,
             "request_id":a["request_id"],"argv":a["argv"],"cwd":a["cwd"],"timeout_ms":a["timeout_ms"],
             "dependencies":a["dependencies"]}))),
         "swarm_complete" => {
@@ -716,10 +802,27 @@ fn complete_open_batch(store: &mut Store, run: &str, generation: i64, token: &st
 /// Acknowledge the prior batch, then claim the next. The batch's turn token
 /// stays in the daemon and is never exposed to the model.
 fn inbox(d: &Arc<Daemon>, run: &str, generation: i64, token: &str, revision: i64) -> Result<Value> {
+    let started = std::time::Instant::now();
     let mut store = d.store.lock().unwrap();
     complete_open_batch(&mut store, run, generation, token)?;
-    let batch = super::claim_batch(&mut store, &json!({"run_id":run,"generation":generation,
-        "owner_token":token,"revision":revision,"now_ms":crate::daemon::now()}))?;
+    // A local director shares the model with its worker. Give the worker
+    // time to finish without spending more turns asking for its progress.
+    let local = super::local::is_local_start(&store, run)?;
+    let (batch, timed_out) = loop {
+        let batch = super::claim_batch(&mut store, &json!({"run_id":run,"generation":generation,
+            "owner_token":token,"revision":revision,"now_ms":crate::daemon::now()}))?;
+        if !local { break (batch, false); }
+        let budget = super::local::inbox_budget(&store.conn, run, &batch)?;
+        let remaining = budget.saturating_sub(started.elapsed());
+        if remaining.is_zero() {
+            break (batch, !budget.is_zero());
+        }
+        // Never hold the database across the wait. The next claim validates
+        // ownership, the revision and cancellation again before reading.
+        drop(store);
+        std::thread::sleep(remaining.min(std::time::Duration::from_millis(350)));
+        store = d.store.lock().unwrap();
+    };
     if batch["status"] == "claimed" {
         store.conn.execute("INSERT OR REPLACE INTO swarm_native_batches(run_id,generation,turn_id,turn_token,claimed_ms)
             VALUES(?1,?2,?3,?4,?5)", params![run, generation, batch["turn_id"].as_str().unwrap_or_default(),
@@ -728,7 +831,12 @@ fn inbox(d: &Arc<Daemon>, run: &str, generation: i64, token: &str, revision: i64
     let messages: Vec<Value> = batch["messages"].as_array().cloned().unwrap_or_default().into_iter()
         .map(|m| json!({"seq":m["seq"],"message_id":m["message_id"],"job_id":m["job_id"],
             "attempt_id":m["attempt_id"],"type":m["type"],"payload":m["payload"]})).collect();
-    Ok(json!({"status":batch["status"],"messages":messages}))
+    let mut reply = json!({"status":batch["status"],"messages":messages});
+    if timed_out {
+        if batch["status"] == "idle" { reply["worker_active"] = json!(true); }
+        reply["next"] = json!("No result yet. Report the delay as a blocker. Do not dispatch again or send progress requests.");
+    }
+    Ok(reply)
 }
 
 /// The daemon's own admission snapshot for a dispatch: every approved target,
@@ -771,13 +879,14 @@ fn snapshot(store: &Store, current: &Value, job: &str, target: &str, model: Opti
             let harness = profile.harness.as_str();
             let pool = store.auto_account_pool_id(id)?;
             let chosen = id == target;
+            let local = super::local::confirmed_model(current).is_some();
             targets.push(json!({"id":id,"harness":harness,"profile_id":id,
                 "model":if chosen { model.unwrap_or("sonnet") } else { "sonnet" },
                 "effort":if chosen { effort.map(Value::from).unwrap_or(Value::Null) } else { Value::Null },
                 "account_id":pool.clone().unwrap_or_else(|| format!("profile/{id}")),
                 "pool_ids":[pool.clone().unwrap_or_else(|| format!("profile/{id}"))],
-                "capabilities":capabilities,"health":"up",
-                "auth":if pool.is_some() { "ok" } else { "unknown" }}));
+                "capabilities":if local { Vec::new() } else { capabilities.clone() },"health":"up",
+                "auth":if local || pool.is_some() { "ok" } else { "unknown" }}));
             let windows: Vec<Value> = match store.latest_auto_quota(id)? {
                 Some(reading) if store.reading_backs_booking(id, &reading, now)?
                     && reading.snapshot.ordinary_usage_allowed == Some(true) => {
@@ -1147,6 +1256,49 @@ pub fn launch_meta(config: &Path, role: &str) -> Value {
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn local_inbox_waits_only_for_live_work_and_allows_time_for_batching() {
+        use std::time::Duration;
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch("
+            CREATE TABLE swarm_runs(id,status);
+            CREATE TABLE swarm_attempts(id,run_id,executor,status);
+            CREATE TABLE swarm_worker_launches(attempt_id,run_id,overseer_run_id);
+            CREATE TABLE runs(id,status,ended_ms);
+            CREATE TABLE swarm_worker_liveness(attempt_id,state,unreachable_since_ms);
+            INSERT INTO swarm_runs VALUES('s','running');
+            INSERT INTO swarm_attempts VALUES('a','s','worker','registered');
+            INSERT INTO runs VALUES('w','running',NULL);").unwrap();
+        let budget = |status| crate::swarm::local::inbox_budget(&conn, "s", &json!({"status":status})).unwrap();
+        assert_eq!(budget("idle"), Duration::ZERO, "registered but never launched");
+        conn.execute("INSERT INTO swarm_worker_launches VALUES('a','s','w')", []).unwrap();
+        let live = budget("idle");
+        assert!(live >= Duration::from_secs(90), "a local edit can take over a minute on a shared model");
+        for status in ["claimed","stalled","blocked","busy","halted"] {
+            assert_eq!(budget(status), Duration::ZERO, "{status}");
+        }
+        for change in [
+            "UPDATE swarm_runs SET status='paused'",
+            "UPDATE swarm_attempts SET status='exited'",
+            "UPDATE runs SET ended_ms=1",
+            "UPDATE runs SET status='waiting_for_user'",
+            "UPDATE runs SET status='disconnected'",
+            "INSERT INTO swarm_worker_liveness VALUES('a','suspect',0)",
+            "INSERT INTO swarm_worker_liveness VALUES('a','unknown',0)",
+        ] {
+            conn.execute_batch("BEGIN").unwrap();
+            conn.execute(change, []).unwrap();
+            assert_eq!(budget("idle"), Duration::ZERO, "{change}");
+            conn.execute_batch("ROLLBACK").unwrap();
+        }
+        conn.execute("INSERT INTO swarm_worker_liveness VALUES('a','suspect',?1)", [crate::daemon::now()]).unwrap();
+        assert_eq!(budget("idle"), live, "a probe can race worker startup");
+        conn.execute("DELETE FROM runs", []).unwrap();
+        let queued = budget("waiting");
+        assert!(queued >= live + Duration::from_secs(5), "do not lose a final queued result");
+        assert!(queued < crate::swarm::local::INBOX_TIMEOUT, "allow the MCP call to return");
+    }
 
     /// The owner's switch: on unless the owner turned it off, and never
     /// settable from Overseer's conversation (its method class is `never`).

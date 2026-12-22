@@ -24,6 +24,10 @@
   const held = () => { if (!pointer.held) return false; document.body.dataset.heldClicks = String(Number(document.body.dataset.heldClicks || 0) + 1); return true; };
   const shape = list => { const ids = []; const walk = rs => { for (const r of rs) { ids.push(r.id); if (r.expanded && r.children) walk(r.children); } }; walk(list); return (message ? 'message|' : '') + ids.join('\n'); };
   const find = (list, id) => { for (const r of list) { if (r.id === id) return r; const c = r.children && find(r.children, id); if (c) return c; } return undefined; };
+  // Status badges and selected summaries can change row heights while
+  // the list IDs stay in the same order. Compare the actual hit target.
+  const rowAtPointer = () => pointer.at &&
+    document.elementFromPoint(pointer.at.x, pointer.at.y)?.closest('.alist-row')?.dataset.row;
   let drawn;
   // Each key goes to the list (agents-list.js: the row the keyboard is on); a menu's own keys stop at the menu.
   document.addEventListener('keydown', e => drawn?.key(e));
@@ -35,6 +39,7 @@
     for (const e of root.querySelectorAll('.alist-row')) { const on = e.dataset.row === id; e.classList.toggle('selected', on); e.setAttribute('aria-selected', String(on)); }
   };
   const draw = () => {
+    const previousRow = rowAtPointer();
     // The keyboard's place stays where it was: its row, or the row now in its place when that one went
     // away. A redraw never moves the keyboard itself, so it never takes it from the editor.
     const placed = drawn?.items.find(i => i.el === document.activeElement) || drawn?.items.find(i => i.el.tabIndex === 0);
@@ -64,7 +69,7 @@
     });
     // The rows moved (or one went away) under the pointer: its buttons wait for it to move.
     const now = shape(rows);
-    if (shown !== undefined && now !== shown && pointer.at) pointer.held = { ...pointer.at };
+    if (shown !== undefined && pointer.at && (now !== shown || previousRow !== rowAtPointer())) pointer.held = { ...pointer.at };
     shown = now;
   };
   window.addEventListener('message', e => {

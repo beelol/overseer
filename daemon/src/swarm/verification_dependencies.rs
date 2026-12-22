@@ -159,6 +159,22 @@ pub(super) fn pin(
     }))
 }
 
+/// Inspect the pinned sources, including transitive dependencies. A Cargo
+/// archive mapping is optional and may cover only part of a workspace.
+pub(super) fn require_committed_archives(plan: &Plan) -> Result<()> {
+    for package in &plan.npm {
+        if package.tarballs.iter().any(|t| !t.resolved.starts_with("file:")) {
+            bail!("Local Swarm checks are offline. Use only committed file: tarballs for npm or run a check without dependency preparation.");
+        }
+    }
+    if let Some(cargo) = &plan.cargo {
+        if cargo.packages.iter().any(|p| !matches!(p.archive, cargo::ArchiveSource::Committed { .. })) {
+            bail!("Local Swarm checks are offline. Supply a committed local_crate_archives entry for each Cargo dependency or run a check without dependency preparation.");
+        }
+    }
+    Ok(())
+}
+
 /// Pin one already-reviewed package manifest and lockfile without consulting an
 /// owner repository or npm configuration. This is shared by the Trail Mod's
 /// private installer; registry URLs and every integrity value pass through the
@@ -740,6 +756,30 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    #[test]
+    fn offline_check_allows_committed_archives_but_rejects_partial_coverage() {
+        let mut plan: Plan = serde_json::from_value(serde_json::json!({
+            "npm":[{"package_dir":".","package_json_sha256":"","package_lock_sha256":"",
+                "tarballs":[{"resolved":"file:vendor/dep.tgz","integrity":""}]}],
+            "cargo":{"workspaces":[],"packages":[{"name":"dep","version":"1.0.0","checksum":"",
+                "archive":{"kind":"committed","path":"dep.crate","source_sha256":""}}]}
+        })).unwrap();
+        require_committed_archives(&plan).unwrap();
+        plan.npm[0].tarballs.push(Tarball {
+            resolved: "https://registry.npmjs.org/transitive/-/transitive-1.0.0.tgz".into(),
+            integrity: String::new(),
+        });
+        assert!(require_committed_archives(&plan).is_err());
+        plan.npm[0].tarballs.pop();
+        let packages = &mut plan.cargo.as_mut().unwrap().packages;
+        packages.push(cargo::Package {
+            name: "transitive".into(),
+            archive: cargo::ArchiveSource::CratesIo { url: String::new() },
+            ..packages[0].clone()
+        });
+        assert!(require_committed_archives(&plan).is_err());
     }
 
     #[test]

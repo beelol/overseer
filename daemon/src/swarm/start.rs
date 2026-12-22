@@ -66,6 +66,10 @@ fn account(store: &Store, target: &str, effective: &Value, now: i64) -> Result<V
         return Ok(json!({"target":target,"kind":if fixture { "fixture" } else { "unregistered" },
             "quota":if fixture { "fixture" } else { "unknown" }}));
     };
+    if target == crate::opencode_bridge::LOCAL_PROFILE {
+        return Ok(json!({"target":target,"kind":"local","harness":profile.harness,
+            "label":profile.name,"quota":"local","windows":[]}));
+    }
     let percent = effective["run_allocation_percent"].as_i64().unwrap_or(10);
     let reserve_percent = effective["finishing_reserve_percent"].as_i64().unwrap_or(20);
     let latest = store.latest_auto_quota(target)?;
@@ -231,7 +235,7 @@ fn prepare(d: &Arc<Daemon>, p: &Value) -> Result<Prepared> {
             && selected_harness.as_deref().is_some_and(|harness| !super::audit::qualified(harness)) =>
             Err("audit_source_boundary_unqualified"),
         Err(_) if native_on => native::qualify_director(
-            selected_harness.as_deref().or(requested_harness).unwrap_or("claude"), selected_profile,
+            selected_harness.as_deref().or(requested_harness).unwrap_or("claude"), selected_profile.clone(),
             requested.and_then(|value| value["model"].as_str()),
             requested.and_then(|value| value["effort"].as_str()),
             if source_change_permission == "none" {
@@ -239,6 +243,12 @@ fn prepare(d: &Arc<Daemon>, p: &Value) -> Result<Prepared> {
             } else { requested.and_then(|value| value["permission_mode"].as_str()) }).map(Director::Native),
         Err(reason) => Err(reason),
     };
+    let local_only = selected_profile.as_deref() == Some(crate::opencode_bridge::LOCAL_PROFILE);
+    if local_only && director.is_ok() {
+        if let Err(reason) = super::local::qualify(d, p) {
+            director = Err(reason);
+        }
+    }
     // Read the native director's selected account before freezing the
     // read-back. Launch checks it again; an intervening login change then
     // refuses the start instead of invalidating an immediately confirmed
@@ -286,6 +296,8 @@ fn prepare(d: &Arc<Daemon>, p: &Value) -> Result<Prepared> {
         ("none", "no_accounts")
     } else if workers == 0 {
         ("serial", "no_worker_slots")
+    } else if local_only {
+        ("serial", "one_local_worker")
     } else if accounts.iter().any(|a| a["quota"] == "measured" || a["quota"] == "fixture") {
         ("bounded", "allowance_measured")
     } else {
@@ -302,6 +314,9 @@ fn prepare(d: &Arc<Daemon>, p: &Value) -> Result<Prepared> {
     let summary = match (fanout, &director) {
         (_, Err(_)) => format!("Blocked · no qualified director · {minutes} min"),
         ("none", _) => "Choose the accounts this category may use".to_string(),
+        ("serial", _) if local_only =>
+            format!("Local only · {} · {minutes} min",
+                if workers == 0 { "no worker slots available" } else { "one worker at a time" }),
         ("serial", _) if fanout_reason == "no_worker_slots" =>
             format!("Auto · one agent at a time (no worker slots available) · {minutes} min"),
         ("serial", _) => format!("Auto · one agent at a time (usage unknown) · {minutes} min"),
@@ -351,11 +366,47 @@ fn prepare(d: &Arc<Daemon>, p: &Value) -> Result<Prepared> {
         waiting_reason, repositories })
 }
 
+/// A local director cannot do the worker's job itself. Check both slots on
+/// preview and again for a new confirmation. Replaying a committed request
+/// must not count its own members against the approved start.
+fn local_slot_refusal(d: &Daemon, view: &Value, status: &str) -> Result<Option<Value>> {
+    if view["director"]["profile_id"] != crate::opencode_bridge::LOCAL_PROFILE {
+        return Ok(None);
+    }
+    let (limit, free) = {
+        let store = d.store.lock().unwrap();
+        let limit = store.agent_limit()?;
+        (limit, (limit - store.active_agent_count()?).max(0))
+    };
+    if free >= 2 {
+        return Ok(None);
+    }
+    let reason = "local_worker_slot_unavailable";
+    let mut blocked = view.clone();
+    blocked["director"]["state"] = json!("blocked");
+    blocked["director"]["reason"] = json!(reason);
+    blocked["ceiling"]["workers"] = json!(0);
+    blocked["ceiling"]["agents_max_active"] = json!(limit);
+    blocked["ceiling"]["agents_free"] = json!(free);
+    blocked["fanout_reason"] = json!("no_worker_slots");
+    let advice = if limit < 2 { "Raise the agent limit to at least two" }
+        else { "Wait for other agents to finish or raise the agent limit" };
+    blocked["summary"] = json!(format!(
+        "Local Swarm needs two free agent slots for the director and worker. {free} of {limit} free. {advice}"));
+    let digest = format!("{:x}", Sha256::digest(blocked.to_string().as_bytes()));
+    Ok(Some(json!({"status":status,"reason":reason,"readback":blocked,"readback_sha256":digest})))
+}
+
 /// `swarm.start`: without `confirm_readback_sha256`, the read-back only. With
 /// it (and a `request_id`), the owner's yes to exactly that read-back.
 pub fn start(d: &Arc<Daemon>, p: &Value) -> Result<Value> {
+    let pinned = super::local::prepare(d, p)?;
+    let p = pinned.as_ref().unwrap_or(p);
     let prepared = prepare(d, p)?;
     let Some(confirm) = p.get("confirm_readback_sha256") else {
+        if let Some(blocked) = local_slot_refusal(d, &prepared.readback, "readback")? {
+            return Ok(blocked);
+        }
         return Ok(json!({"status":"readback","readback":prepared.readback,
             "readback_sha256":prepared.digest}));
     };
@@ -373,6 +424,9 @@ pub fn start(d: &Arc<Daemon>, p: &Value) -> Result<Value> {
             "readback":prepared.readback,"readback_sha256":prepared.digest});
         if prepared.needs_selection {
             return Ok(refused("needs_account_selection", None));
+        }
+        if let Some(blocked) = local_slot_refusal(d, &prepared.readback, "blocked")? {
+            return Ok(blocked);
         }
         if confirm != prepared.digest {
             return Ok(refused("readback_changed", None));
@@ -450,6 +504,9 @@ fn director_prompt(readback: &Value) -> String {
         .map(|(index, item)| format!("{}. {item}", index + 1))
         .collect::<Vec<_>>().join("\n");
     let backlog = if backlog.is_empty() { "None supplied".to_string() } else { backlog };
+    if readback["director"]["profile_id"] == crate::opencode_bridge::LOCAL_PROFILE {
+        return super::local::director_prompt(readback, &backlog);
+    }
     format!("You are the director of a Swarm run the owner confirmed.\n\
         Category: {}\nObjective: {}\nSupplied backlog:\n{}\nSource change permission: {}\n\
         Approved targets (the only ones you may dispatch to): {targets}\n\

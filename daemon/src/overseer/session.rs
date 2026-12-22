@@ -66,7 +66,7 @@ pub fn known_repositories(tasks: &[crate::store::Task]) -> Vec<Value> {
         }
     }
     seen.into_iter()
-        .take(20)
+        .take(crate::repos::CHAT_PROJECT_LIMIT)
         .map(|r| json!({"name": Path::new(r).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(), "path": r}))
         .collect()
 }
@@ -180,6 +180,13 @@ fn proposal_failure_line(e: &anyhow::Error) -> String {
 }
 
 
+/// A first local launch can fail before there is a run to bind the message to.
+/// Keep those words visible to the owner but out of history, handoffs and agent
+/// context (all select source='owner') until a local turn actually starts.
+fn visible_source(source: &str) -> &str {
+    if source == "local_draft" { "owner" } else { source }
+}
+
 /// Owner messages kept because their turn could not start: when to try again (AC-248).
 struct Retry {
     attempts: u32,
@@ -260,7 +267,7 @@ impl Daemon {
         // What Overseer's own run waits on (a permission), or that it has gone quiet (own_run.rs).
         let waiting_on = match own_run.as_ref() { Some(r) => super::own_run::waiting_on(&store, r)?, None => Value::Null };
         let quiet = match own_run.as_ref() { Some(r) => super::own_run::quiet(&store, r, &waiting_on)?, None => Value::Null };
-        let queued: i64 = store.conn.query_row("SELECT COUNT(*) FROM overseer_pending WHERE session_id=?1", [&id], |r| r.get(0)).unwrap_or(0);
+        let queued = super::message_queue::pending_ids(&store, &id)?;
         let cursor = store.max_seq()?;
         drop(store);
         self.trouble_cards_now(&mut messages);
@@ -285,14 +292,14 @@ impl Daemon {
             "watchers": self.watches_list(None, false).ok().and_then(|w| w["watches"].as_array().cloned()).unwrap_or_default().iter().filter_map(|w| w["watcher"].as_str().map(str::to_string)).collect::<std::collections::BTreeSet<_>>().into_iter().map(|w| json!({"run_id": w, "usage": self.digest(&w).ok().map(|d| d.usage).unwrap_or(json!("not reported"))})).collect::<Vec<_>>(),
         });
         let goal = super::global_goal::read(self)?;
-        Ok(json!({"id": id, "started_ms": started_ms, "harness": harness, "model": model, "run_id": run_id, "task_id": task_id, "run_status": run_status, "waiting_on": waiting_on, "quiet": quiet, "level": level, "levels": LEVELS, "chat_tools": super::chat_tools::mode(&self.store.lock().unwrap().conn), "messages": messages, "proposals": proposals, "cards": cards, "pending": queued, "last_seq": last_seq, "cursor": cursor, "usage": usage, "goal": goal}))
+        Ok(json!({"id": id, "started_ms": started_ms, "harness": harness, "model": model, "run_id": run_id, "task_id": task_id, "run_status": run_status, "waiting_on": waiting_on, "quiet": quiet, "level": level, "levels": LEVELS, "chat_tools": super::chat_tools::mode(&self.store.lock().unwrap().conn), "messages": messages, "proposals": proposals, "cards": cards, "pending": queued.len(), "pending_ids": queued, "last_seq": last_seq, "cursor": cursor, "usage": usage, "goal": goal}))
     }
 
     fn messages_of(store: &crate::store::Store, session: &str, after: i64, limit: i64) -> Result<Vec<Value>> {
         let mut stmt = store.conn.prepare("SELECT seq, id, ts, source, surface, text, card FROM overseer_messages WHERE session_id=?1 AND seq>?2 ORDER BY seq DESC LIMIT ?3")?;
         let mut rows: Vec<Value> = stmt
             .query_map(rusqlite::params![session, after, limit], |r| {
-                Ok(json!({"seq": r.get::<_, i64>(0)?, "id": r.get::<_, String>(1)?, "ts": r.get::<_, i64>(2)?, "source": r.get::<_, String>(3)?, "surface": r.get::<_, Option<String>>(4)?, "text": r.get::<_, String>(5)?, "card": r.get::<_, Option<String>>(6)?.and_then(|c| serde_json::from_str::<Value>(&c).ok())}))
+                Ok(json!({"seq": r.get::<_, i64>(0)?, "id": r.get::<_, String>(1)?, "ts": r.get::<_, i64>(2)?, "source": visible_source(&r.get::<_, String>(3)?), "surface": r.get::<_, Option<String>>(4)?, "text": r.get::<_, String>(5)?, "card": r.get::<_, Option<String>>(6)?.and_then(|c| serde_json::from_str::<Value>(&c).ok())}))
             })?
             .collect::<rusqlite::Result<_>>()?;
         rows.reverse();
@@ -350,7 +357,7 @@ impl Daemon {
             store.conn.execute("INSERT INTO overseer_messages(id, session_id, ts, source, surface, text, card) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)", rusqlite::params![id, session, now, source, surface, text, card.map(|c| c.to_string())])?;
             store.conn.last_insert_rowid()
         };
-        let mut msg = json!({"seq": seq, "id": id, "ts": now, "source": source, "surface": surface, "text": text, "card": card});
+        let mut msg = json!({"seq": seq, "id": id, "ts": now, "source": visible_source(source), "surface": surface, "text": text, "card": card});
         self.trouble_card_now(&mut msg["card"]);
         // On Overseer's own run, so the surfaces that follow its feed (the docked chat) get it.
         let run_id: Option<String> = {
@@ -365,6 +372,18 @@ impl Daemon {
     /// proposals retain the existing conservative reconciliation.
     pub fn reconcile_overseer(&self) -> Result<()> {
         let store = self.store.lock().unwrap();
+        // A failed launch on an older daemon kept the local harness but cleared
+        // the run. Protect those unsent messages as well, leaving queues intact.
+        store.conn.execute(
+            "UPDATE overseer_messages AS m SET source='local_draft'
+             WHERE session_id IN (SELECT id FROM overseer_sessions
+                 WHERE archived_ms IS NULL AND run_id IS NULL AND harness=?1)
+               AND source='owner'
+               AND NOT EXISTS(SELECT 1 FROM overseer_pending WHERE message_id=m.id)
+               AND NOT EXISTS(SELECT 1 FROM overseer_messages AS r
+                   WHERE r.session_id=m.session_id AND r.source='overseer' AND r.seq>m.seq)",
+            [crate::opencode_bridge::HARNESS],
+        )?;
         // A goal replacement and its revision-history receipt commit together. A crash
         // before goal_set/proposal_answered publication must report that committed effect,
         // rather than invite the owner to ask for the same revision again.
@@ -610,7 +629,7 @@ impl Daemon {
     /// What the model receives with the owner's words: the instructions on the first turn, the
     /// roster (as JSON, so a harness without tools still knows the agents), and the digests of
     /// the agents that changed since Overseer last looked, within the bound.
-    fn compose_turn(&self, session: &Value, text: &str, first: bool) -> Result<String> {
+    fn compose_turn(&self, session: &Value, text: &str, first: bool, harness: &str) -> Result<String> {
         let since = session["last_seq"].as_i64().unwrap_or(0);
         let roster = self.roster()?;
         let (runs, tasks, workspaces) = {
@@ -659,10 +678,15 @@ impl Daemon {
         }
         // The repositories Overseer knows, so a request naming one it cannot place gets a question
         // with the choices (AC-216).
+        let local = harness == crate::opencode_bridge::HARNESS;
+        let projects = self.with_project_states(known_repositories(&tasks), local);
         parts.push("Repositories (JSON):".into());
-        parts.push(serde_json::to_string(&self.with_project_states(known_repositories(&tasks)))?);
+        parts.push(serde_json::to_string(&projects)?);
         parts.push("Agents (JSON):".into());
         parts.push(serde_json::to_string_pretty(&agents)?);
+        if local {
+            parts.push(super::local_route::guide(text).to_string());
+        }
         parts.push(CLOSE.into());
         parts.push(String::new());
         parts.push(text.to_string());
@@ -670,7 +694,8 @@ impl Daemon {
         if out.len() > TURN_BYTES {
             // Drop the digests first, then the JSON's last messages; the owner's words always fit.
             let slim: Vec<Value> = agents.iter().map(|a| json!({"id": a["id"], "title": a["title"], "status": a["status"], "harness": a["harness"], "active": a["active"]})).collect();
-            out = format!("{OPEN}\n{}Repositories (JSON):\n{}\nAgents (JSON):\n{}\n{CLOSE}\n\n{text}", if told { format!("{instructions}\n\n") } else { String::new() }, serde_json::to_string(&self.with_project_states(known_repositories(&tasks)))?, serde_json::to_string(&slim)?);
+            let guide = if local { format!("{}\n", super::local_route::guide(text)) } else { String::new() };
+            out = format!("{OPEN}\n{}Repositories (JSON):\n{}\nAgents (JSON):\n{}\n{guide}{CLOSE}\n\n{text}", if told { format!("{instructions}\n\n") } else { String::new() }, serde_json::to_string(&projects)?, serde_json::to_string(&slim)?);
         }
         if first {
             out = self.with_conversation_so_far(session["id"].as_str().unwrap_or_default(), out, text)?;
@@ -713,11 +738,11 @@ impl Daemon {
     /// Overseer reads `text`; the message records `owner_words` apart, so only the owner's own words
     /// reach a new agent's start context (AC-231).
     pub fn overseer_send_spoken(self: &Arc<Self>, text: &str, owner_words: &str) -> Result<Value> {
-        self.overseer_send_wrapped(text, "voice", None, None, None, false, Some(owner_words), &[])
+        self.overseer_send_wrapped(text, "voice", None, None, None, false, Some(owner_words), &[], None)
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn overseer_send_wrapped(self: &Arc<Self>, text: &str, surface: &str, harness: Option<&str>, profile_id: Option<&str>, model: Option<&str>, steer: bool, owner_words: Option<&str>, images: &[(String, Vec<u8>)]) -> Result<Value> {
+    pub(super) fn overseer_send_wrapped(self: &Arc<Self>, text: &str, surface: &str, harness: Option<&str>, profile_id: Option<&str>, model: Option<&str>, steer: bool, owner_words: Option<&str>, images: &[(String, Vec<u8>)], expected_route: Option<&Value>) -> Result<Value> {
         let text = text.trim();
         if text.is_empty() && images.is_empty() {
             bail!("nothing to send");
@@ -725,7 +750,8 @@ impl Daemon {
         let text = if text.is_empty() { "[Attached image]" } else { text };
         // What needs the owner, handled by conversation with no model turn (AC-227). Spoken
         // words come through Voice Mode, which answers a permission with its own window.
-        if surface != "voice" && images.is_empty() {
+        let plain_chat = surface != "voice" && images.is_empty();
+        if plain_chat && expected_route.is_none() {
             if let Some(handled) = self.needs_handle(text, surface, None, true)? {
                 return Ok(handled);
             }
@@ -745,6 +771,23 @@ impl Daemon {
         let harness = manual.and_then(|v| v["harness"].as_str()).or(harness).map(crate::adapters::canonical_harness);
         let profile_id = manual.and_then(|v| v["account"].as_str()).or(profile_id);
         let model = manual.and_then(|v| v["model"].as_str()).or(model);
+        if let Some(expected) = expected_route {
+            super::message_queue::check_destination(expected, profile_id, harness, model)?;
+            // A guarded Home draft belongs to this account, even when another
+            // agent relayed a question since typing began. Only explicit commands
+            // may bypass the model. Their actions acquire their own turn locks.
+            if plain_chat {
+                if let Some(command) = self.guarded_command(text)? {
+                    drop(guard);
+                    return self.needs_command(text, surface, None, true, command);
+                }
+                if super::away::asks_what_happened(text) {
+                    drop(guard);
+                    return self.answer_what_happened(text, surface);
+                }
+            }
+        }
+        let explicit_local = profile_id == Some(crate::opencode_bridge::LOCAL_PROFILE);
         if manual.is_some() {
             let session = self.overseer_session()?;
             if let Some(run) = session["run_id"].as_str().and_then(|id| self.run(id).ok()) {
@@ -755,8 +798,18 @@ impl Daemon {
         let session = self.overseer_session()?;
         let sid = session["id"].as_str().unwrap().to_string();
         let selected_harness = harness.or(session["harness"].as_str()).unwrap_or("claude");
+        if explicit_local {
+            if let Some(id) = session["run_id"].as_str() {
+                if !crate::continuity::is_local(&self.run(id)?) {
+                    bail!("The destination changed. Choose a local model again before sending.");
+                }
+            }
+        }
         crate::adapters::check_turn_options(selected_harness, None, None, images.len())?;
-        let msg = self.append_message_with_words(&sid, "owner", Some(surface), text, None, None, owner_words)?;
+        let first_local = session["run_id"].is_null() && session["pending"] == 0
+            && (explicit_local || selected_harness == crate::opencode_bridge::HARNESS);
+        let source = if first_local { "local_draft" } else { "owner" };
+        let msg = self.append_message_with_words(&sid, source, Some(surface), text, None, None, owner_words)?;
         self.keep_message_images(msg["id"].as_str().unwrap(), images)?;
         let harness = harness.filter(|h| !h.is_empty()).map(str::to_string).or_else(|| session["harness"].as_str().map(str::to_string)).unwrap_or_else(|| "claude".into());
         let session = self.overseer_session()?;
@@ -787,7 +840,8 @@ impl Daemon {
             Err(e) if crate::account_groups::is_overseer_refusal(&e) => {
                 // With Continuity or Auto routing on, the conversation moves to another account
                 // that is on and answers there; the conversation says which (AC-323).
-                if let Some(run) = run_id.as_deref().and_then(|r| self.run(r).ok()) {
+                // Never hand an explicit local request to a cloud account.
+                if let Some(run) = run_id.as_deref().filter(|_| !explicit_local).and_then(|r| self.run(r).ok()) {
                     // The move's first turn there carries these words (overseer_unanswered_words), so
                     // they are not kept to be sent again after it.
                     if let Ok(Some(successor)) = crate::handoff::switch_overseer(self, &run) {
@@ -828,15 +882,27 @@ impl Daemon {
         let guard = TURN_START.lock().unwrap_or_else(|e| e.into_inner());
         let session = self.overseer_session()?;
         let sid = session["id"].as_str().unwrap().to_string();
-        let (text, ts, kept, answered) = {
+        let (text, ts, kept, answered, local_draft) = {
             use rusqlite::OptionalExtension;
             let store = self.store.lock().unwrap();
-            let row: Option<(String, i64)> = store.conn.query_row("SELECT text, ts FROM overseer_messages WHERE id=?1 AND session_id=?2 AND source='owner'", rusqlite::params![message_id, sid], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
-            let Some((text, ts)) = row else { bail!("that message is not in this conversation") };
+            let row: Option<(String, i64, bool)> = store.conn.query_row(
+                "SELECT text, ts, source='local_draft' FROM overseer_messages
+                 WHERE id=?1 AND session_id=?2 AND source IN ('owner','local_draft')",
+                rusqlite::params![message_id, sid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?;
+            let Some((text, ts, local_draft)) = row else { bail!("that message is not in this conversation") };
             let kept: bool = store.conn.query_row("SELECT EXISTS(SELECT 1 FROM overseer_pending WHERE session_id=?1 AND message_id=?2)", rusqlite::params![sid, message_id], |r| r.get(0))?;
             let answered: bool = store.conn.query_row("SELECT EXISTS(SELECT 1 FROM overseer_messages WHERE session_id=?1 AND source='overseer' AND ts>=?2)", rusqlite::params![sid, ts], |r| r.get(0))?;
-            (text, ts, kept, answered)
+            (text, ts, kept, answered, local_draft)
         };
+        if local_draft {
+            let preferences = crate::client_preferences::read(&self.store.lock().unwrap())?;
+            let manual = &preferences["manual"];
+            if session["run_id"].is_string() || manual["account"] != crate::opencode_bridge::LOCAL_PROFILE
+                || manual["harness"] != crate::opencode_bridge::HARNESS
+            {
+                bail!("Choose a local model to retry this message.");
+            }
+        }
         if answered {
             bail!("Overseer has answered since, so nothing is sent again");
         }
@@ -981,10 +1047,16 @@ impl Daemon {
         let joined = messages.iter().map(|message| message.text).collect::<Vec<_>>().join("\n\n");
         let first = session["run_id"].is_null();
         let run_id = if first {
-            let prompt = self.compose_turn(session, &joined, true)?;
+            let prompt = self.compose_turn(session, &joined, true, harness)?;
             let effort = self.overseer_effort(&preferences, harness, profile_id, model);
             let opts = TurnOpts { model: model.map(str::to_string), effort, images: images.clone(), ..Default::default() };
             let run_id = self.ensure_overseer_run(session, harness, profile_id, &opts, &prompt)?;
+            if profile_id == Some(crate::opencode_bridge::LOCAL_PROFILE) || harness == crate::opencode_bridge::HARNESS {
+                let store = self.store.lock().unwrap();
+                for message in messages {
+                    store.conn.execute("UPDATE overseer_messages SET source='owner' WHERE id=?1 AND source='local_draft'", [message.id])?;
+                }
+            }
             self.chat_mode_told(&sid)?;
             run_id
         } else {
@@ -1190,7 +1262,10 @@ impl Daemon {
     /// An action as the owner reads it; one for an agent still blocked on the owner's permission
     /// says so (AC-241).
     pub(crate) fn describe(&self, a: &Value) -> String {
-        let line = self.describe_action(a);
+        let mut line = self.describe_action(a);
+        if a["local_delivery"]["outside"] == true {
+            line = format!("This sends work outside Local models. {line}");
+        }
         let blocked = a["blocked_on"].as_str().is_some() && a["agent"].as_str().and_then(|id| self.run(id).ok()).as_ref().and_then(blocked_on_permission).is_some();
         match a["blocked_on"].as_str().filter(|_| blocked) {
             Some(b) => format!("{line} ({b}: answer the permission first?)"),
@@ -1206,7 +1281,7 @@ impl Daemon {
                 if a["desktop"]["open_mode"] == "unity_project" { "Unity project" } else { "application or document" }),
             "message" => format!("Send {}: “{}”", who(a["agent"].as_str().unwrap_or("?")), a["text"].as_str().unwrap_or("")),
             "swarm" => match a["op"].as_str().unwrap_or("") {
-                "start" => a["start_readback"]["summary"].as_str().map(str::to_string).unwrap_or_else(|| format!("Start a {} swarm: “{}”", a["category"].as_str().unwrap_or("new"), a["objective"].as_str().unwrap_or(""))),
+                "start" => super::local_swarm::title(a).or_else(|| a["start_readback"]["summary"].as_str().map(str::to_string)).unwrap_or_else(|| format!("Start a {} swarm: “{}”", a["category"].as_str().unwrap_or("new"), a["objective"].as_str().unwrap_or(""))),
                 "limit" => format!("Set the {} swarm's worker limit to {}", a["swarm"].as_str().unwrap_or("?"), a["max_workers"]),
                 "requirements" => format!("Change the {} swarm's requirements: “{}”", a["swarm"].as_str().unwrap_or("?"), a["text"].as_str().unwrap_or("")),
                 op => format!("{} the {} swarm", match op { "pause" => "Pause", "resume" => "Resume", "stop" => "Stop", "off" => "Turn Swarm off for", other => other }, a["swarm"].as_str().unwrap_or("?")),
@@ -1475,7 +1550,7 @@ impl Daemon {
     /// session's first message gets them). Nothing is said to the model about a move; only the owner sees it
     /// (the Continuity card, `overseer_handed_off`).
     pub(crate) fn send_owner_words(self: &Arc<Self>, session: &Value, run_id: &str, words: &str, follow_up: bool, opts: &TurnOpts) -> Result<crate::store::Turn> {
-        let prompt = self.compose_turn(session, words, !follow_up)?;
+        let prompt = self.compose_turn(session, words, !follow_up, &self.run(run_id)?.harness)?;
         let turn = self.start_turn(run_id, &prompt, follow_up, opts)?;
         self.chat_mode_told(session["id"].as_str().unwrap_or_default())?;
         Ok(turn)
@@ -1567,10 +1642,11 @@ impl Daemon {
         use rusqlite::OptionalExtension;
         let (session, cause, turn) = {
             let store = self.store.lock().unwrap();
-            let row: Option<(String, Option<String>, String)> = store.conn.query_row(
-                "SELECT id, run_id, level FROM overseer_sessions WHERE archived_ms IS NULL ORDER BY started_ms DESC LIMIT 1",
-                [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?;
-            let (id, run, level) = row.ok_or_else(|| anyhow!("native action has no active Overseer conversation"))?;
+            type SessionBinding = (String, Option<String>, String, Option<String>, Option<String>);
+            let row: Option<SessionBinding> = store.conn.query_row(
+                "SELECT id, run_id, level, harness, model FROM overseer_sessions WHERE archived_ms IS NULL ORDER BY started_ms DESC LIMIT 1",
+                [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))).optional()?;
+            let (id, run, level, harness, model) = row.ok_or_else(|| anyhow!("native action has no active Overseer conversation"))?;
             if run.as_deref() != Some(caller_run) || store.run(caller_run)?.is_none() {
                 bail!("native action is not from the active Overseer conversation");
             }
@@ -1586,7 +1662,7 @@ impl Daemon {
             let (turn_id, prompt, cause) = origin.ok_or_else(|| anyhow!("native action has no recorded origin for its turn"))?;
             let mut turn = crate::voice::request::captured_turn(&turn_id, &prompt);
             turn["cause"] = json!(cause);
-            (json!({"id": id, "run_id": run, "level": level}), cause, turn)
+            (json!({"id": id, "run_id": run, "level": level, "harness": harness, "model": model}), cause, turn)
         };
         Ok(NativeOrigin { caller_run: caller_run.to_string(), capability_sha: capability.sha.clone(), session, cause, turn })
     }
@@ -1640,6 +1716,9 @@ impl Daemon {
         let list = actions.as_array().cloned().unwrap_or_else(|| vec![actions.clone()]);
         if list.is_empty() {
             bail!("no actions");
+        }
+        if list.len() != 1 && list.iter().any(|a| a["action"] == "swarm" && a["op"] == "start") {
+            bail!("Propose each Swarm start separately so the owner confirms only its read-back.");
         }
         if list.len() != 1 && list.iter().any(|a| a["action"] == "open_app") {
             bail!("Propose each desktop launch separately so Run confirms only that launch");
@@ -1702,19 +1781,17 @@ impl Daemon {
             // Actions whose agent is named another way: the question's sender, the share's
             // destination, the share to withdraw.
             let mut a = a.clone();
-            if kind == "swarm" && a["op"] == "start" {
-                let readback = crate::swarm::start(self, &a)?;
-                if readback["status"] != "readback" || !readback["readback_sha256"].is_string() {
-                    bail!("the swarm start read-back could not be prepared");
-                }
-                a["start_readback"] = readback["readback"].clone();
-                a["start_readback_sha256"] = readback["readback_sha256"].clone();
+            if kind == "swarm" {
+                super::local_swarm::prepare(self, &mut a, session)?;
             }
             if kind == "mod" {
                 checked.push(self.prepare_mod_action(&a)?);
                 continue;
             }
             match kind {
+                "start" if session["harness"] == crate::opencode_bridge::HARNESS => {
+                    self.local_project_name(&mut a)?;
+                }
                 "answer" => {
                     use rusqlite::OptionalExtension;
                     let ask = a["ask"].as_str().unwrap_or("").to_string();
@@ -1793,7 +1870,14 @@ impl Daemon {
                 }
                 // One try per usable account for one stop, whoever asked (offers.rs).
                 if kind == "continue" {
-                    self.check_continue(&a, &run)?;
+                    let account = self.check_continue(&a, &run)?;
+                    if session["harness"] == crate::opencode_bridge::HARNESS {
+                        if account.starts_with("same:") {
+                            bail!("Name the destination account before moving this agent.");
+                        }
+                        a["profile"] = json!(account);
+                        a["profile_id"] = json!(account);
+                    }
                     // Another group only when the owner's message asked (AC-322); never the model's word.
                     if !owner_asked { self.check_continue_group(&a, &run)?; }
                 }
@@ -1813,6 +1897,7 @@ impl Daemon {
                     }
                 }
                 a["title"] = json!(run.title);
+                super::local_route::pin_delivery(self, &mut a, session)?;
                 a["status_then"] = json!(run.status);
                 // An agent waiting on the owner's permission takes no message until it is answered
                 // (AC-241): the proposal says so instead of reporting it sent.
@@ -2038,6 +2123,11 @@ impl Daemon {
     /// own harness on the default account. The action carries the choice and its reason in plain
     /// words, so the card says it and a yes starts exactly that.
     fn start_route(self: &Arc<Self>, a: &mut Value) -> Result<()> {
+        let session = self.overseer_session()?;
+        if session["harness"] == crate::opencode_bridge::HARNESS {
+            let mode = super::modes::saved_task_mode(&self.store.lock().unwrap().conn);
+            return super::local_route::worker(a, &session, mode);
+        }
         let named = |k: &str| a[k].as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
         let (harness, model, effort, mode) = (named("harness"), named("model"), named("effort"), named("permission_mode"));
         let account = named("profile").or_else(|| named("profile_id"));
@@ -2061,7 +2151,7 @@ impl Daemon {
                 }
             }
         };
-        let own = || self.overseer_session().ok().and_then(|s| s["harness"].as_str().map(str::to_string)).unwrap_or_else(|| "claude".into());
+        let own = || session["harness"].as_str().unwrap_or("claude").to_string();
         // Read-only names no route: Auto still picks, among the routes that can run read-only.
         let read_only = mode.as_deref().is_some_and(super::modes::is_read_only);
         if harness.is_some() || model.is_some() || profile.is_some() || effort.is_some() || (mode.is_some() && !read_only) {
@@ -2193,7 +2283,7 @@ impl Daemon {
     /// launch (its booking and admission).
     fn start_on_route(self: &Arc<Self>, a: &Value, proposal: &str, by: &str) -> Result<String> {
         // What Overseer knows goes with the request (AC-231).
-        let context = self.start_context(a["repo"].as_str().unwrap_or(""), a["prompt"].as_str().unwrap_or(""));
+        let context = self.start_context(a["repo"].as_str().unwrap_or(""), a["prompt"].as_str().unwrap_or(""), a["harness"] == crate::opencode_bridge::HARNESS);
         let prompt = [format!("{FROM_OVERSEER}{}", a["prompt"].as_str().unwrap_or("")), context.clone()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n");
         let title = a["title"].as_str().filter(|t| !t.is_empty()).map(str::to_string).unwrap_or_else(|| a["prompt"].as_str().unwrap_or("").chars().take(60).collect());
         // "Use:" is live (AC-321): the accounts Auto may take are cut down to the groups checked
@@ -2719,6 +2809,7 @@ impl Daemon {
 
     /// One swarm action, through the same daemon method the owner's controls use.
     fn swarm_perform(self: &Arc<Self>, a: &Value, proposal: &str, by: &str) -> Result<String> {
+        super::local_swarm::before_action(self, a, proposal, by)?;
         let op = a["op"].as_str().unwrap_or("");
         if op == "start" {
             let digest = a["start_readback_sha256"].as_str()
@@ -2738,9 +2829,15 @@ impl Daemon {
             let director_task = director_run.and_then(|id| self.run(id).ok().map(|director| director.task_id));
             self.emit(director_task.as_deref(), director_run, "overseer_action", "overseer", "exact",
                 json!({"action":"swarm","op":"start","swarm_run_id":run,"proposal":proposal,"by":by}))?;
+            let receipt = super::local_swarm::launch_receipt(&result, run);
+            let delivery = match &receipt {
+                Err(_) => "failed",
+                Ok(_) if status == "waiting" => "held",
+                Ok(_) => "sent",
+            };
             self.dispatch_record(proposal, run, "swarm", "start", a["objective"].as_str().unwrap_or(""),
-                a["why"].as_str().unwrap_or("named"), if status == "started" { "sent" } else { "held" })?;
-            return Ok(format!("started the {run} swarm ({status})"));
+                a["why"].as_str().unwrap_or("named"), delivery)?;
+            return receipt;
         }
         let run = a["swarm"].as_str().unwrap_or("").to_string();
         let current = crate::swarm::get(&self.store.lock().unwrap(), &run)?;
@@ -2908,6 +3005,7 @@ impl Daemon {
     fn perform(self: &Arc<Self>, a: &Value, proposal: &str, by: &str) -> Result<String> {
         let title = a["title"].as_str().unwrap_or("").to_string();
         let kind = a["action"].as_str().unwrap_or("");
+        super::local_route::check_delivery(self, a, proposal, by)?;
         // A start runs where its project is now, or is refused with what is usable.
         let placed;
         let a = if kind == "start" { placed = self.start_placed(a)?; &placed } else { a };
@@ -3197,7 +3295,7 @@ impl Daemon {
                     return Err(refusal.into());
                 }
                 // What Overseer knows goes with the request (AC-231).
-                let context = self.start_context(a["repo"].as_str().unwrap_or(""), a["prompt"].as_str().unwrap_or(""));
+                let context = self.start_context(a["repo"].as_str().unwrap_or(""), a["prompt"].as_str().unwrap_or(""), a["harness"] == crate::opencode_bridge::HARNESS);
                 let prompt = [format!("{FROM_OVERSEER}{}", a["prompt"].as_str().unwrap_or("")), context.clone()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n");
                 let title = a["title"].as_str().map(str::to_string).unwrap_or_else(|| a["prompt"].as_str().unwrap_or("").chars().take(60).collect());
                 let created = self.create_task(&json!({"repo": a["repo"], "harness": harness, "prompt": prompt, "title": title, "profile_id": a["profile_id"], "model": a["model"], "effort": a["effort"], "permission_mode": a["permission_mode"], "workspace_mode": a["workspace_mode"], "started_by": "overseer"}))?;
@@ -3287,6 +3385,7 @@ impl Daemon {
         let _guard = gate.lock().unwrap();
         if self.queue_owner(run_id) != owner { drop(_guard); return self.queue_message(run_id, text, source, detail); }
         let run = self.run(run_id)?;
+        super::message_queue::check_agent(detail["options"].get("expected_route"), &run)?;
         self.validate_follow_up_target(&run)?;
         if run.parent_run_id.is_some() {
             bail!("{} is a native child; it is steered through its parent", run.title);
@@ -3502,6 +3601,9 @@ impl Daemon {
         if goal.is_some() { pending.truncate(1); }
         let detail: Value = serde_json::from_str(&pending[0].3)?;
         let mut opts = TurnOpts::from_message(&detail["options"])?;
+        // This guard checked admission. An earlier accepted message may have
+        // changed the model since then. Preserve the queue's explicit options.
+        opts.expected_route = None;
         // Batch only adjacent messages with matching turn options. Keep attachments with their message.
         let mut count = 1;
         if opts.images.is_empty() {
@@ -4108,6 +4210,12 @@ pub(super) fn queue_event_detail(detail: &Value) -> Value {
     Value::Object(visible)
 }
 
+/// Keep attachments with their own turn, including questions opened after Send.
+/// A reviewed document is already packed into the message text at this point.
+pub(crate) fn plain_answer(options: &Value) -> bool {
+    options["has_document"] != true && options["images"].as_array().is_none_or(Vec::is_empty)
+}
+
 /// Only plain chat messages can answer a question. Briefings, reports and other actions need their own turn.
 fn can_answer_question(source: &str, detail: &Value) -> bool {
     if !matches!(source, "owner" | "user" | "overseer") {
@@ -4121,7 +4229,7 @@ fn can_answer_question(source: &str, detail: &Value) -> bool {
             _ => return false,
         }
     }
-    detail["options"]["images"].as_array().is_none_or(Vec::is_empty)
+    plain_answer(&detail["options"])
 }
 
 /// A briefing can arrive after a voice message while the agent is busy. The chat
@@ -4190,7 +4298,9 @@ fn replace_session_rows(store: &crate::store::Store, old: &str, new: &str, level
     store.conn.execute("UPDATE overseer_proposals SET state='stale', result='the conversation was archived' WHERE session_id=?1 AND state='open'", [old])?;
     store.conn.execute("INSERT INTO overseer_sessions(id, started_ms, level) VALUES(?1, ?2, ?3)", rusqlite::params![new, now, level])?;
     if keep_pending {
-        // Move only accepted undelivered messages, preserving their IDs, sequence,
+        // A failed local launch stays visible for manual retry. It is never queued.
+        store.conn.execute("UPDATE overseer_messages SET session_id=?2 WHERE session_id=?1 AND source='local_draft'", rusqlite::params![old, new])?;
+        // Keep accepted undelivered messages, preserving their IDs, sequence,
         // surfaces and queue order. Answered history remains in the old session.
         store.conn.execute("UPDATE overseer_messages SET session_id=?2 WHERE session_id=?1 AND id IN (SELECT message_id FROM overseer_pending WHERE session_id=?1)", rusqlite::params![old, new])?;
         store.conn.execute("UPDATE overseer_pending SET session_id=?2 WHERE session_id=?1", rusqlite::params![old, new])?;

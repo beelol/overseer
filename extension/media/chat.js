@@ -18,9 +18,19 @@
       this.elementId = name => (opts.idPrefix || '') + name;
       this.runId = undefined; this.msg = undefined; this.view = 'conv'; this.stick = true; this.drafts = new Map(); this.draftsSeen = new Set();
       // Restore once when the agent opens, independently of history and reconnect events.
-      if (opts.restored?.runId && opts.restored.draft) this.drafts.set(opts.restored.runId, { text: opts.restored.draft });
-      this.sending = new Map(); this.sendSeq = 0;
+      if (opts.restored?.runId && opts.restored.draft) this.drafts.set(opts.restored.runId,
+        { text: opts.restored.draft, profile: opts.restored.draftProfile, draftFor: opts.restored.draftFor });
+      // A reply from a previous page must not settle this page's first send.
+      this.sending = new Map(); this.sendSeq = Date.now() * 1000;
       this.latestSend = new Map(); this.unsent = new Map();
+      const saved = opts.restored;
+      if (saved?.runId && Array.isArray(saved.recovery)) {
+        for (const draft of saved.recovery) {
+          if (draft?.runId !== saved.runId || typeof draft.text !== 'string' || !draft.text.trim()) continue;
+          const { runId, text, profile, draftFor } = draft;
+          this.keepDraft(runId, { runId, text, profile, draftFor, uncertain: true });
+        }
+      }
       root.classList.add('chat'); root.dataset.auditView = 'chat';
       this.build();
     }
@@ -81,11 +91,25 @@
         const draft = drafts.shift();
         if (!drafts.length) this.unsent.delete(this.runId);
         this.restoreDraft(draft);
+        if (draft.uncertain) this.notice('Only the text was recovered. Check the chat before sending again.', true);
         this.prompt.focus();
       });
+      this.draftGuard = el('div', 'composer-note warn'); this.draftGuard.hidden = true;
+      this.draftGuard.setAttribute('role', 'status');
+      this.draftHint = el('span');
+      this.repurpose = el('button', 'link'); this.repurpose.type = 'button';
+      this.repurpose.addEventListener('click', () => {
+        // Deliberately separate changing the draft's purpose from sending it.
+        if (this.draftProfile && this.draftProfile !== this.msg.run.profile_id) this.draftProfile = this.msg.run.profile_id;
+        else this.draftFor = this.replyTo;
+        this.renderSend();
+        this.opts.onState?.();
+        this.prompt.focus();
+      });
+      this.draftGuard.append(this.draftHint, ' ', this.repurpose);
       // Plan view: the agent's own live checklist sits just above the composer.
       this.planSlot = el('div', 'plan-slot'); this.planSlot.id = this.elementId('plan');
-      inner.append(this.permBar, this.landBar, this.queuedEl, this.planSlot, this.noticeEl, this.tray, composer, this.restoreBtn); this.bottomInner = inner;
+      inner.append(this.permBar, this.landBar, this.queuedEl, this.planSlot, this.noticeEl, this.draftGuard, this.tray, composer, this.restoreBtn); this.bottomInner = inner;
       // The jump sits on top of the bottom area, whatever it holds (a permission, the land bar, a
       // queue), so it never covers their buttons.
       bottom.append(this.jump, inner);
@@ -110,7 +134,11 @@
         // "/" or @ list takes Esc first (their handlers stop it before it gets here).
         else if (e.key === 'Escape' && !e.isComposing && !e.defaultPrevented && !this.stopBtn.hidden) { e.preventDefault(); this.post({ type: 'interrupt' }); }
       });
-      this.prompt.addEventListener('input', () => { this.grow(); this.renderSend(); this.opts.onState && this.opts.onState(); });
+      this.prompt.addEventListener('input', () => {
+        if (!this.prompt.value) this.draftFor = undefined;
+        else this.draftFor ??= this.replyTo;
+        this.grow(); this.renderSend(); this.opts.onState?.();
+      });
       this.scroll.addEventListener('scroll', () => this.scrolled());
       this.watchSize(col);
     }
@@ -169,13 +197,14 @@
       if (this.runId) {
         const { images, mentions, model, effort, mode } = this.tools.state;
         const selection = [this.prompt.selectionStart, this.prompt.selectionEnd, this.prompt.selectionDirection];
-        this.drafts.set(this.runId, { text: this.prompt.value, selection, harness: this.settingsHarness, tools: { images, mentions, model, effort, mode } });
+        this.drafts.set(this.runId, { text: this.prompt.value, selection, draftFor: this.draftFor, profile: this.draftProfile, harness: this.settingsHarness, tools: { images, mentions, model, effort, mode } });
       }
       const draft = this.drafts.get(runId);
       this.settingsHarness = draft?.harness;
       this.drafts.delete(runId);
       this.tools.reset();
       if (draft) Object.assign(this.tools.state, draft.tools);
+      this.permissionView?.dispose();
       this.conversation?.dispose();
       this.runId = runId; this.all = []; this.labels = new Map(); this.logBuilt = false; this.stick = true; this.restored = false; this.recallAt = undefined;
       this.slash.reset(); this.contextSeq = 0; this.commandsSeq = 0; window.OverseerContextMeter.render(this.contextEl, undefined);
@@ -183,6 +212,8 @@
       this.planSlot.replaceChildren(this.conversation.planEl);
       this.logEl.replaceChildren(); this.rawEl.hidden = true; this.details.hidden = true;
       this.prompt.value = draft?.text || '';
+      this.draftProfile = draft?.profile;
+      this.draftFor = this.prompt.value ? draft.draftFor || '' : undefined;
       if (draft?.selection) this.prompt.setSelectionRange(...draft.selection);
       this.grow();
       this.permBar.hidden = true; this.noticeEl.textContent = '';
@@ -193,7 +224,8 @@
     setRun(msg) {
       if (msg.run.id !== this.runId) this.reset(msg.run.id);
       // Continuity can change the harness in place. A draft keeps its words and attachments.
-      if (this.settingsHarness && this.settingsHarness !== msg.run.harness) {
+      if ((this.settingsHarness && this.settingsHarness !== msg.run.harness) ||
+          (this.draftProfile && this.draftProfile !== msg.run.profile_id)) {
         Object.assign(this.tools.state, { model: undefined, effort: undefined, mode: '' });
       }
       if (this.settingsHarness !== msg.run.harness || this.msg?.run.id !== msg.run.id) {
@@ -223,7 +255,12 @@
       // Its open picker follows what changed: a tick, a sign-in, the account it runs on.
       window.OverseerAccountTree?.taskMenuUpdate(menu, { owner: this, run: run.id, anchor: acct });
       items.push(acct);
-      if (run.model) { const m = el('span', 'meta-item', run.model); m.title = 'Model'; items.push(m); }
+      if (run.model) {
+        const local = msg.modelCatalog?.local && window.OverseerPromptTools.modelEntry(msg.modelCatalog, run.model);
+        const model = el('span', 'meta-item', local?.label || run.model);
+        model.title = 'Model: ' + run.model;
+        items.push(model);
+      }
       if (msg.workspace) {
         const w = el('span', 'meta-item');
         w.append(ui.icon(msg.workspace.kind === 'worktree' ? 'git-branch' : 'repo', 'xs'), el('span', 'ellipsis', msg.workspace.kind === 'worktree' ? ui.basename(msg.workspace.branch) : 'Local'));
@@ -258,6 +295,9 @@
       this.steers = Chat.steers(msg);
       // A permission waits (AC-241): the reply denies it, with the reply as the reason the agent reads.
       this.asking = !child && run.attention && run.attention.kind === 'permission' && !run.attention.typed_native ? run.attention : undefined;
+      // Existing text belongs to the message or request it was written for, even after a switch.
+      const question = run.pending_requests?.find(p => p.family === 'questions' && p.lifecycle === 'pending');
+      this.replyTo = this.asking ? 'permission:' + this.asking.request_id : question?.key ? `question:${question.key}:${question.revision}` : '';
       const canSend = !child && (msg.followUpSupported || !!this.asking) && msg.trusted;
       this.sendBtn.disabled = !canSend; this.prompt.disabled = !canSend;
       this.replyPlaceholder = child ? 'Sub-agents are steered through their parent'
@@ -274,7 +314,7 @@
         this.draftsSeen.add(msg.draft.id);
         const text = window.OverseerPlain ? window.OverseerPlain.turnPrompt(msg.draft.text) : msg.draft.text;
         if (this.emptyDraft()) {
-          this.prompt.value = text; this.grow();
+          this.prompt.value = text; this.draftFor = ''; this.grow();
           if (document.activeElement === document.body) this.prompt.focus();
           this.prompt.setSelectionRange(text.length, text.length);
           this.renderSend();
@@ -285,6 +325,7 @@
       this.renderDetails();
       this.renderGoal();
       this.renderPermBar();
+      this.syncPermissionActions();
       this.renderLand();
       this.opts.onState && this.opts.onState();
     }
@@ -369,6 +410,10 @@
       const run = this.msg && this.msg.run;
       const att = run && run.attention && run.attention.kind === 'permission' && !run.attention.typed_native ? run.attention : undefined;
       this.permBar.hidden = !att;
+      // A status refresh must not take focus away from an answer button.
+      const signature = att && JSON.stringify([run.id, att]);
+      if (this.permissionSignature === signature) return;
+      this.permissionSignature = signature;
       if (!att) { this.permBar.replaceChildren(); return; }
       const d = window.OverseerConversation.describe(att.tool, att.input);
       const text = el('span', 'needs-text', `Allow ${d.pending || d.verb} ${d.target || ''}?`.replace(/\s+\?$/, '?'));
@@ -376,6 +421,51 @@
       const answers = el('span', 'needs-actions');
       answers.append(...window.OverseerConversation.permissionButtons(att.always, m => this.post({ type: 'permission', request_id: att.request_id, ...m })));
       this.permBar.replaceChildren(ui.icon('shield', 'sm'), text, answers);
+    }
+
+    // The pinned alert is always available. Keep the request and its preview in the
+    // transcript, but avoid a second set of identical answers while both fit.
+    syncPermissionActions() {
+      const att = this.asking;
+      const card = att?.request_id && this.conversation.perms.get(att.request_id);
+      const same = card && !card.answer && card.run === this.runId && card.tool === att.tool
+        && card.always?.label === att.always?.label;
+      const row = same && card.el.querySelector('.perm-actions');
+      if (row && row === this.permissionView?.row) return;
+      this.permissionView?.dispose();
+      if (!row || !window.IntersectionObserver) return;
+      let fullCard = false, fullBar = false;
+      const update = () => {
+        if (this.permissionView?.observer !== observer) return;
+        row.hidden = fullCard && fullBar && !row.contains(document.activeElement) && !row.matches(':hover');
+      };
+      const observer = new window.IntersectionObserver(entries => {
+        for (const e of entries) {
+          const { width, height } = e.boundingClientRect;
+          const full = e.isIntersecting && e.intersectionRatio === 1 && width > 0 && height > 0;
+          if (e.target === card.el) fullCard = full;
+          if (e.target === this.permBar) fullBar = full;
+        }
+        update();
+      }, { threshold: 1 });
+      // Tab may be moving between two buttons in the same row.
+      const leave = e => {
+        if (e.type !== 'focusout' || !row.contains(e.relatedTarget)) queueMicrotask(update);
+      };
+      this.permissionView = {
+        row, observer,
+        dispose: () => {
+          this.permissionView = undefined;
+          observer.disconnect();
+          row.removeEventListener('focusout', leave);
+          row.removeEventListener('pointerleave', leave);
+          row.hidden = false;
+        },
+      };
+      row.addEventListener('focusout', leave);
+      row.addEventListener('pointerleave', leave);
+      observer.observe(card.el);
+      observer.observe(this.permBar);
     }
 
     renderDetails() {
@@ -474,18 +564,31 @@
       this.restoreBtn.hidden = !waiting;
       if (waiting) {
         this.restoreBtn.disabled = !canSend || !this.emptyDraft();
-        this.restoreBtn.textContent = waiting.rewind ? 'Restore rewound message' : 'Restore unsent draft';
+        this.restoreBtn.textContent = waiting.uncertain ? 'Review unconfirmed text' : waiting.rewind ? 'Restore rewound message' : 'Restore unsent draft';
         this.restoreBtn.title = this.restoreBtn.disabled ? 'Finish the current draft before restoring another.' : this.restoreBtn.textContent;
       }
-      const stop = !!this.canStop && busy && !this.asking && !this.prompt.value.trim() && !this.tools.state.images.length;
+      if (this.emptyDraft()) this.draftProfile = undefined;
+      else if (this.runId === this.msg.run.id) this.draftProfile ??= this.msg.run.profile_id;
+      const moved = this.draftProfile && this.draftProfile !== this.msg.run.profile_id;
+      const changed = moved || (!!this.prompt.value && (this.draftFor || '') !== this.replyTo);
+      this.draftGuard.hidden = !changed;
+      if (moved) {
+        this.draftHint.textContent = 'The account changed. Your draft is still here.';
+        this.repurpose.textContent = 'Use ' + (this.msg.account?.label || 'this account');
+      } else if (changed) {
+        this.draftHint.textContent = this.asking ? 'Your draft stays here. Grant or deny permission above.'
+          : this.replyTo ? 'Your draft stays here. Answer the question above.' : 'The request closed. Your draft was kept.';
+        this.repurpose.textContent = this.asking ? 'Use as denial note' : this.replyTo ? 'Use as answer' : 'Use as message';
+      }
+      const stop = !changed && !!this.canStop && busy && !this.asking && !this.prompt.value.trim() && !this.tools.state.images.length;
       this.sendBtn.dataset.mode = stop ? 'stop' : 'send';
       this.sendBtn.classList.toggle('stop', stop);
-      this.sendBtn.disabled = stop ? false : !canSend;
+      this.sendBtn.disabled = changed || (!stop && !canSend);
       const words = this.replyAction();
       this.prompt.placeholder = words.placeholder;
       this.sendBtn.replaceChildren(ui.icon(stop ? 'debug-stop' : words.queued ? 'history' : 'arrow-up'));
-      this.sendBtn.title = stop ? 'Stop the agent (⌘.)' : words.title;
-      this.sendBtn.setAttribute('aria-label', stop ? 'Stop' : words.label);
+      this.sendBtn.title = changed ? this.draftHint.textContent : stop ? 'Stop the agent (⌘.)' : words.title;
+      this.sendBtn.setAttribute('aria-label', changed ? 'Draft held' : stop ? 'Stop' : words.label);
     }
 
     /** What Enter does while the agent works: steer (into the running turn), queue (Ctrl+Enter,
@@ -519,20 +622,28 @@
       const { prompt, options } = this.tools.take();
       const sendId = ++this.sendSeq;
       this.latestSend.set(this.runId, sendId);
-      this.sending.set(sendId, { runId: this.runId, text: this.prompt.value, images, mentions, request: this.asking?.request_id });
-      if (this.asking) this.post({ type: 'permission', request_id: this.asking.request_id, allow: false, message: prompt, sendId });
+      const selection = [this.prompt.selectionStart, this.prompt.selectionEnd, this.prompt.selectionDirection];
+      this.sending.set(sendId, { runId: this.runId, text: this.prompt.value, selection, images, mentions, draftFor: this.draftFor, profile: this.draftProfile, request: this.asking?.request_id });
+      let request;
+      if (this.asking) request = { type: 'permission', request_id: this.asking.request_id, allow: false, message: prompt, sendId };
       else {
         const message = prompt || '[Attached image]';
-        if (this.busy) this.post({ type: 'steer', text: message, options, how, sendId });
-        else this.post({ type: 'followUp', text: message, options, sendId });
+        // Compare the destination we saw, separately from a requested model change.
+        const run = this.msg?.run;
+        if (run?.profile_id && run.harness) {
+          options.expected_route = { account: run.profile_id, harness: run.harness, model: run.model || '' };
+        }
+        request = this.busy ? { type: 'steer', text: message, options, how, sendId }
+          : { type: 'followUp', text: message, options, sendId };
       }
       // For Up's recall: what the owner sent from this box, before it shows in the agent's events.
       if (!this.sentHere) this.sentHere = new Map();
       this.sentHere.set(this.runId, [...(this.sentHere.get(this.runId) || []), text].slice(-50));
       this.recallAt = undefined;
-      this.prompt.value = ''; this.grow(); this.stick = true;
+      this.prompt.value = ''; this.draftFor = undefined; this.grow(); this.stick = true;
       this.renderSend();
-      this.opts.onState && this.opts.onState();
+      this.opts.onState?.();
+      this.post(request);
     }
 
     emptyDraft() {
@@ -547,7 +658,10 @@
     }
 
     restoreDraft(draft) {
+      this.draftProfile = draft.profile;
       this.prompt.value = draft.text;
+      if (draft.selection) this.prompt.setSelectionRange(...draft.selection);
+      this.draftFor = draft.text ? draft.draftFor || '' : undefined;
       if (draft.images) this.tools.state.images = draft.images;
       if (draft.mentions) this.tools.state.mentions = draft.mentions;
       this.tools.refresh();
@@ -563,7 +677,7 @@
       this.sending.delete(sendId);
       const latest = sendId === this.latestSend.get(runId);
       if (latest) this.latestSend.delete(runId);
-      if (ok) return;
+      if (ok) { this.opts.onState?.(); return; }
 
       if (latest && this.runId === runId && this.emptyDraft() && sent.request === this.asking?.request_id) {
         this.restoreDraft(sent);
@@ -572,7 +686,9 @@
       const other = this.drafts.get(runId);
       if (latest && !sent.request && other?.tools && !other.text && !other.tools.images.length && !other.tools.mentions.size) {
         other.text = sent.text;
-        delete other.selection;
+        other.draftFor = sent.draftFor;
+        other.profile = sent.profile;
+        other.selection = sent.selection;
         other.tools.images = sent.images;
         other.tools.mentions = sent.mentions;
         return;
@@ -610,6 +726,7 @@
       if (at < 0) return true;
       if (at >= sent.length) { this.recallAt = undefined; this.recallText = undefined; this.prompt.value = ''; }
       else { this.recallAt = at; this.recallText = this.prompt.value = sent[at]; }
+      this.draftFor = '';
       const end = this.prompt.value.length; this.prompt.setSelectionRange(end, end);
       this.prompt.dispatchEvent(new Event('input'));
       return true;
@@ -643,7 +760,14 @@
         // A steer the agent could not take mid-turn says so, and why (`run.steer`).
         const state = el('span', 'muted', q?.paused ? 'Paused' : m.redirect || m.how === 'interrupt' ? 'Stopping, then sending' : m.why ? 'Queued · will be sent after this turn' : 'Queued');
         if (m.why && !q?.paused) { state.title = `Will be sent after this turn: ${m.why}`; row.dataset.why = m.why; }
-        row.append(state, text, button('Remove', 'cancel', m.id)); return row;
+        row.append(state, text);
+        if (m.source === 'owner' && Number.isSafeInteger(m.id)) {
+          const edit = el('button', 'link', 'Edit'); edit.type = 'button';
+          edit.dataset.queueAction = 'edit'; edit.dataset.queueId = String(m.id);
+          edit.onclick = () => ui.editQueued(m.text, change => post({ type: 'queueEdit', id: m.id, ...change }));
+          row.append(edit);
+        }
+        row.append(button('Remove', 'cancel', m.id)); return row;
       });
       const list = el('div', 'queued-items');
       list.tabIndex = 0;
@@ -686,6 +810,7 @@
       this.labels.set(ev.seq, label || '');
       this.all.push(ev); if (this.all.length > 20000) this.all.splice(0, this.all.length - 20000);
       try { this.conversation.add(ev); } catch (error) { console.error('overseer: event not shown', ev && ev.kind, error); }
+      if (ev.kind === 'permission' || ev.kind === 'permission_answered') this.syncPermissionActions();
       // The agent's own latest reports (not a sub-agent's): its commands and its context use.
       if (ev.run_id === this.runId && ev.kind === 'harness_commands' && (ev.seq || 0) >= this.commandsSeq) { this.commandsSeq = ev.seq || 0; this.slash.setReported(ev.payload); }
       if (ev.run_id === this.runId && ev.kind === 'context' && (ev.seq || 0) >= this.contextSeq) { this.contextSeq = ev.seq || 0; window.OverseerContextMeter.render(this.contextEl, ev.payload); }
@@ -730,7 +855,17 @@
       this.logEl.insertBefore(d, after);
       while (this.logEl.children.length > 4000) this.logEl.firstChild.remove();
     }
-    state() { return { runId: this.runId, view: this.view, stick: this.stick, scrollTop: this.scroll.scrollTop, draft: this.prompt.value }; }
+    state() {
+      // Keep the original field only until receipt. Never persist the packed prompt,
+      // attachment bytes, document contents or delivery options with the draft.
+      const recovery = [...(this.unsent.get(this.runId) || []), ...this.sending.values()]
+        .filter(d => d.runId === this.runId && d.text?.trim())
+        .map(({ runId, text, profile, draftFor }) => ({ runId, text, profile, draftFor }));
+      return { runId: this.runId, view: this.view, stick: this.stick, scrollTop: this.scroll.scrollTop, draft: this.prompt.value,
+        ...(recovery.length ? { recovery } : {}),
+        ...(this.prompt.value && this.draftFor ? { draftFor: this.draftFor } : {}),
+        ...(this.prompt.value && this.draftProfile ? { draftProfile: this.draftProfile } : {}) };
+    }
   }
 
   function logText(ev) {

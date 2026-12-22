@@ -193,7 +193,16 @@ impl Daemon {
         let mut profile_id = None;
         let mut effort = None;
         let mut route_trace = None;
-        if watcher.is_none() && !explicitly_routed && self.store.lock().unwrap().auto_mode_enabled()? {
+        // Auto must not attach a paid watcher to deliberately local work.
+        let local = harness == crate::opencode_bridge::HARNESS
+            || (!explicitly_routed && crate::continuity::is_local(&subject_run));
+        if watcher.is_none() && local {
+            harness = crate::opencode_bridge::HARNESS.to_string();
+            profile_id = Some(crate::opencode_bridge::LOCAL_PROFILE.to_string());
+            model = model.or_else(|| session["model"].as_str()
+                .filter(|_| session["harness"] == harness).map(str::to_string))
+                .or_else(|| subject_run.model.clone().filter(|_| crate::continuity::is_local(&subject_run)));
+        } else if watcher.is_none() && !explicitly_routed && self.store.lock().unwrap().auto_mode_enabled()? {
             let repo = self.workspace(&subject_run.workspace_id)?.repo_root;
             let preferred = if crate::daemon::profile_harness(&subject_run.harness) == "claude" {
                 "codex"
@@ -213,7 +222,7 @@ impl Daemon {
                 route_trace = Some(preview["trace"].clone());
             }
         }
-        if !["claude", "codex", "codex-app", "opencode"].contains(&harness.as_str()) && watcher.is_none() {
+        if !["claude", "codex", "codex-app", "opencode", crate::opencode_bridge::HARNESS].contains(&harness.as_str()) && watcher.is_none() {
             bail!("a watcher runs on claude, codex or opencode, not {harness}");
         }
         let budget = p["budget"].as_i64().filter(|b| *b > 0).unwrap_or(DEFAULT_BUDGET);
@@ -428,11 +437,22 @@ impl Daemon {
         Ok(())
     }
 
+    /// Both a new watcher and a Continuity successor use this path. Local
+    /// OpenCode ignores project configuration. Its watcher tools arrive via
+    /// channel_launch_args on every turn, with no credential in the checkout.
+    pub(super) fn watcher_launch(&self, harness: &str, dir: &std::path::Path, run: &str,
+        read_only: bool) -> Result<(Vec<String>, Option<&'static str>)> {
+        if harness == crate::opencode_bridge::HARNESS {
+            return Ok((Vec::new(), Some(if read_only { "plan" } else { "manual" })));
+        }
+        let token = self.overseer_token(run, "watcher")?["token"].as_str().unwrap().to_string();
+        self.tools_launch(harness, dir, &token, "watcher", read_only)
+    }
+
     /// A new watcher: a read-only run of its own (in a folder of the daemon's, or in its copy
     /// when the watch checks), with the watcher's tools, on the first wake.
     fn create_watcher(self: &Arc<Self>, w: &Watch, first_prompt: &str, copy: Option<&str>) -> Result<String> {
         let subject = self.run(&w.subject)?;
-        let token = self.overseer_token(&format!("pending-{}", w.id), "watcher")?["token"].as_str().unwrap().to_string();
         let (dir, read_only) = match copy {
             Some(c) => (std::path::PathBuf::from(c), false),
             None => {
@@ -447,7 +467,7 @@ impl Daemon {
                 (dir, true)
             }
         };
-        let (extra_args, mode) = self.tools_launch(&w.harness, &dir, &token, "watcher", read_only)?;
+        let (extra_args, mode) = self.watcher_launch(&w.harness, &dir, &format!("pending-{}", w.id), read_only)?;
         let mut params = json!({"repo": dir.display().to_string(), "harness": w.harness, "prompt": first_prompt, "title": format!("Watching {}", subject.title), "workspace_mode": "current", "extra_args": extra_args, "role": "watcher", "watch_subject_task": subject.task_id});
         if let Some(m) = &w.model {
             params["model"] = json!(m);

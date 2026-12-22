@@ -509,3 +509,28 @@ fn ordinary_agents_share_the_swarm_broker_and_a_watchers_finding_reaches_the_dir
     let _ = director;
     std::fs::write(&w.gate, "open").unwrap();
 }
+
+#[test]
+fn local_chat_cannot_add_work_to_a_nonlocal_swarm_but_can_stop_it() {
+    let w = world();
+    let (run, director, _) = running_swarm(&w);
+    owner_asked(&w.d);
+    w.d.call("overseer.level", json!({"level":"auto"}));
+    let propose = |op: &str| w.d.try_call("overseer.propose", json!({"source":"test","actions":[{
+        "action":"swarm","swarm":run,"op":op,"text":"Check the sample","max_workers":5
+    }]}));
+    let original = w.d.call("swarm.get", json!({"id":run}));
+    let old = propose("requirements").unwrap();
+    db(&w.d).execute("UPDATE overseer_sessions SET harness='opencode-serve',model='ollama/example'", []).unwrap();
+    for op in ["requirements", "limit", "resume"] {
+        assert!(propose(op).unwrap_err().contains("nonlocal Swarm"), "{op}");
+    }
+    let yes = w.d.call("overseer.answer", json!({"id":old["proposal"],"yes":true}));
+    assert!(yes["result"].as_str().unwrap().contains("nonlocal Swarm"));
+    let current = w.d.call("swarm.get", json!({"id":run}));
+    assert_eq!(current["revision"], original["revision"]);
+    assert_eq!(current["requirement_changes"], original["requirement_changes"]);
+    db(&w.d).execute("UPDATE overseer_sessions SET last_cause='check_in'", []).unwrap();
+    assert_eq!(propose("stop").unwrap()["done"], true);
+    w.d.wait_done(&director, 30);
+}

@@ -2123,11 +2123,8 @@ impl Daemon {
             // Recheck after taking the same publication gate as other native
             // turns. The callback waits on it until checker identity is saved.
             let session = self.overseer_session()?;
-            let Some(overseer) = session["run_id"].as_str() else {
-                return Ok(());
-            };
-            if self.self_started_today() >= self.cap_of()
-                || crate::daemon::ACTIVE.contains(&self.run(overseer)?.status.as_str())
+            if !super::message_queue::can_start_background_turn(&session)
+                || self.self_started_today() >= self.cap_of()
             {
                 return Ok(());
             }

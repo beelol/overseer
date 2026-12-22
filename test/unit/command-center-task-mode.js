@@ -31,5 +31,21 @@ const turn=()=>new Promise(resolve=>setImmediate(resolve));
   assert.equal(shown(),'auto','after reconnecting the Mac shows the mode the phone set while it was away');
   await center.receive({type:'composerData'});await turn();
   assert.equal(posts.filter(m=>m.type==='composerData').at(-1).data.taskMode,'auto','and its composer data is the daemon\'s too');
+  // This window last showed Auto. An unavailable daemon cannot confirm that it still applies.
+  const request=client.request;
+  client.request=async()=>{throw Error('connection interrupted');};
+  client.emit('connected');await turn();
+  assert.equal(shown(),'manual','a failed reconnect asks first');
+  client.request=request;
+  await center.receive({type:'composerData'});await turn();
+  assert.equal(posts.filter(m=>m.type==='composerData').at(-1).data.taskMode,'auto','the fallback is not a saved preference');
+
+  // The phone changes to Ask first before a slow refresh of the old Auto value arrives.
+  let release;
+  client.request=()=>new Promise(resolve=>{release=resolve;});
+  client.emit('connected');await turn();
+  set('manual','phone');
+  release({mode:'auto'});await turn();
+  assert.equal(shown(),'manual','an earlier read cannot undo a live permission change');
   console.log('One permission mode on the Mac follows the phone, live and after reconnecting PASS');
 })().catch(e=>{console.error(e);process.exitCode=1});

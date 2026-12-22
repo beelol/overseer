@@ -56,6 +56,25 @@ module.exports = async function homeLayout(browser, root) {
     await page.locator('#home-conv').evaluate(conversation => { conversation.scrollTop = 0; });
     assert(await page.locator('#task').evaluate(task => task.getBoundingClientRect().bottom <= innerHeight));
     console.log('Home layout at both sizes with 20 messages and Continuity notice PASS');
+    await page.setViewportSize({ width: 590, height: 525 });
+    await page.evaluate(() => {
+      const runs = Array.from({ length: 15 }, (_, i) => ({
+        id: 'review-' + i, title: 'Review ' + (i + 1), status: 'completed', created_ms: 20 - i, harness: 'claude',
+      }));
+      const state = { loaded: true, runs, accounts: [], harnesses: [], attention: [], tasks: [], workspaces: [] };
+      window.dispatchEvent(new MessageEvent('message', { data: { type: 'state', state } }));
+    });
+    await page.locator('#task').fill('Ask @review');
+    for (let i = 0; i < 13; i++) await page.keyboard.press('ArrowDown');
+    const option = page.locator('.agent-mention.active');
+    assert.equal(await option.getAttribute('data-title'), 'Review 14');
+    assert(await option.evaluate(button => {
+      const row = button.getBoundingClientRect();
+      return button.contains(document.elementFromPoint(row.left + 12, row.top + row.height / 2));
+    }), 'the highlighted option is visible and reachable above the conversation composer');
+    await page.keyboard.press('Enter');
+    assert.equal(await page.locator('#task').inputValue(), 'Ask @Review 14 ');
+    console.log('Home mention picker scrolls to an agent beyond the twelfth entry PASS');
   } finally {
     await context.close();
   }

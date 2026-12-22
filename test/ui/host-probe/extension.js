@@ -52,6 +52,13 @@ function start(vscode,config){
   if(message.method==='begin'){
    if(typeof message.command!=='string'||!COMMAND.test(message.command)||!Array.isArray(message.args))throw Error('Unsupported host probe command');
    const ticket=String(++next),job={state:'pending'};jobs.set(ticket,job);
+   // Reload can start the new extension host before the old one disposes its probe.
+   // Release the listener now so the successor is not mistaken for a second window.
+   // The accepted connection still returns its ticket (CDP verifies the new document).
+   if(message.command==='workbench.action.reloadWindow' && listening){
+    listening=false;
+    server.close();
+   }
    Promise.resolve().then(()=>vscode.commands.executeCommand(message.command,...uris(vscode,message.args))).then(()=>{job.state='done'},error=>{job.state='failed';job.error=String(error?.message||error).slice(0,500)});
    return{ticket};
   }

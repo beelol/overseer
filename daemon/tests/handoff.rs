@@ -2123,7 +2123,7 @@ fn ac197_overseers_own_conversation_continues_on_the_local_model_offline() {
     l.d.call("client.preferences.set", manual.clone());
     l.offline();
     l.behave("ok", "network");
-    l.d.call("overseer.send", json!({"text": "What is everyone doing?", "surface": "ctl", "harness": "claude"}));
+    l.d.call("overseer.send", json!({"text": "What is everyone doing?; say Two agents are working;", "surface": "ctl", "harness": "claude"}));
     let conversation = l.d.call("overseer.session", json!({}))["id"].clone();
     let first = l.d.call("overseer.session", json!({}))["run_id"].as_str().unwrap().to_string();
     let next = l.successor(&first);
@@ -2165,7 +2165,7 @@ fn ac197_overseers_own_conversation_continues_on_the_local_model_offline() {
     assert_eq!(l.d.call("overseer.session", json!({}))["id"], conversation, "the conversation is kept");
     // The next words are Overseer's next turn on the local run, in the same conversation.
     let n = l.turns(&next).len();
-    l.d.call("overseer.send", json!({"text": "And now?", "surface": "ctl"}));
+    l.d.call("overseer.send", json!({"text": "And now?; say One agent is working;", "surface": "ctl"}));
     let at = Instant::now();
     while !(hidden(&next)["status"] == "completed" && l.turns(&next).len() == n + 1) {
         assert!(at.elapsed() < Duration::from_secs(30), "the next turn never ran on the local run: {}", hidden(&next));
@@ -2173,7 +2173,7 @@ fn ac197_overseers_own_conversation_continues_on_the_local_model_offline() {
     }
     let after = l.d.call("overseer.session", json!({}));
     assert_eq!((after["id"].clone(), after["run_id"].clone()), (conversation, json!(next)), "the same conversation, on the local run");
-    assert!(after["messages"].as_array().unwrap().iter().any(|m| m["text"] == "What is everyone doing?"), "the earlier words are still on screen");
+    assert!(after["messages"].as_array().unwrap().iter().any(|m| m["text"] == "What is everyone doing?; say Two agents are working;"), "the earlier words are still on screen");
 }
 
 /// A local server that can't show Overseer's chat its tools (here its config hides them) is never

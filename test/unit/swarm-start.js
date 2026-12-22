@@ -1,7 +1,7 @@
 // The normal Swarm start (S0): one read-back, one yes, a one-time account choice only when needed.
 const assert = require('assert');
 const path = require('path');
-const { SwarmControls, describeReadback, directorFromLauncherDefaults } = require(path.resolve(__dirname, '../../extension/src/swarm-controls.js'));
+const { SwarmControls, describeReadback, directorFromLauncherDefaults, localSwarmChoices } = require(path.resolve(__dirname, '../../extension/src/swarm-controls.js'));
 
 const readback = (overrides = {}) => ({
   summary: 'Auto · up to 4 workers · 60 min',
@@ -65,6 +65,48 @@ const readback = (overrides = {}) => ({
   assert.match(calls[1][1].request_id, /^[0-9a-f-]{36}$/);
   assert.equal(refreshed, 1);
 
+  const local = directorFromLauncherDefaults({ account: 'local-ollama', harness: 'opencode-serve',
+    model: 'ollama/fixture:4b', permission_mode: 'manual', effort: 'high' });
+  assert.deepEqual(local, { harness: 'opencode', profile_id: 'local-ollama', model: 'ollama/fixture:4b' });
+  const fits = { tag: 'fixture:4b', installed: true, tools: true, fit: { status: 'fits', bytes: 4294967296 } };
+  const choices = localSwarmChoices({ models: [fits, { ...fits, tag: 'absent', installed: false },
+    { ...fits, tag: 'no-tools', tools: false }, { ...fits, tag: 'large', fit: { status: 'too_big' } }] });
+  assert.equal(choices.length, 1);
+  assert.deepEqual(choices[0].director, local);
+  assert.match(choices[0].description, /4.0 GiB/);
+  const localDetails = describeReadback(readback({ source_change_permission: 'isolated',
+    account_pool: { targets: [local.profile_id], accounts: [{ quota: 'local', label: 'Local models' }] },
+    director: { ...local, state: 'qualified' }, ceiling: { workers: 1, agents_max_active: 4 } }));
+  assert.match(localDetails, /Local only/);
+  assert.match(localDetails, /fixture:4b/);
+  assert.doesNotMatch(localDetails, /%|usage unknown|1 workers/);
+  calls = [];
+  await controls.start({ ...input, director: local, source_change_permission: 'isolated' }, ui);
+  assert.ok(calls.length === 2 && calls.every(([, p]) => p.allowed_targets?.length === 1 &&
+    p.allowed_targets[0] === local.profile_id), 'a local director never inherits other accounts');
+  assert.equal(asked, 0);
+  const busy = readback({ summary: 'Local Swarm needs two free agent slots. 1 free of 2',
+    ceiling: { workers: 0, agents_max_active: 2, agents_free: 1 },
+    director: { ...local, state: 'blocked', reason: 'local_worker_slot_unavailable' } });
+  for (const late of [false, true]) {
+    let approvals = 0;
+    const full = { request: async (_, p) => late && !p.confirm_readback_sha256
+      ? { status: 'readback', readback: readback(), readback_sha256: 'c'.repeat(64) }
+      : { status: late ? 'blocked' : 'readback', reason: busy.director.reason, readback: busy } };
+    const denied = await new SwarmControls(full, () => {}).start(
+      { ...input, director: local, source_change_permission: 'isolated' },
+      { ...ui, confirm: async () => { approvals++; return true; } });
+    assert.equal(approvals, late ? 1 : 0);
+    assert.equal(denied.status, 'blocked');
+    assert.equal(denied.reason, busy.summary);
+  }
+  const refused = { request: async (_, p) => p.confirm_readback_sha256
+    ? { status: 'started', director: { status: 'blocked', reason: 'insufficient_memory' } }
+    : { readback: readback(), readback_sha256: 'f'.repeat(64) } };
+  const offline = await new SwarmControls(refused, () => {}).start(
+    { ...input, source_change_permission: 'isolated', director: local }, ui);
+  assert.equal(offline.status, 'blocked');
+  assert.equal(offline.reason, 'insufficient_memory');
   // No approved accounts: the one-time selection, then the read-back of that selection.
   calls = []; confirmed = [];
   const empty = readback({ account_pool: { targets: [], accounts: [], needs_account_selection: true } });

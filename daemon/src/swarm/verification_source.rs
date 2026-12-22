@@ -334,7 +334,7 @@ fn object_stream<T>(
     result
 }
 
-fn valid_oid(oid: &str) -> bool {
+pub(super) fn valid_oid(oid: &str) -> bool {
     [40, 64].contains(&oid.len()) && oid.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
@@ -846,6 +846,17 @@ pub(crate) fn npm_cli_from_bin(bin: &Path) -> Option<(PathBuf, PathBuf)> {
     Some((package, cli))
 }
 
+/// Cargo resolves rustc and rustdoc via PATH. The Homebrew shims directory
+/// is outside the sandbox, but the approved Cargo installation is readable.
+fn prefer_cargo_bin(program: &Path, bins: &mut Vec<PathBuf>) {
+    if program.file_name().is_some_and(|name| name == "cargo") {
+        if let Some(bin) = program.parent().filter(|dir| dir.join("rustc").is_file()) {
+            bins.retain(|other| other != bin);
+            bins.insert(0, bin.to_path_buf());
+        }
+    }
+}
+
 /// Installation roots only. No model-provided read roots, account/profile env,
 /// owner package caches, rustup settings, npmrc, keychain or Git config.
 pub(crate) fn runtime(
@@ -976,6 +987,7 @@ pub(crate) fn runtime(
     let program_sha256 = if program.starts_with(source) {
         None
     } else {
+        prefer_cargo_bin(&program, &mut bins);
         Some(digest(&fs::read(&program)?))
     };
     let mut env = BTreeMap::new();
@@ -1136,6 +1148,24 @@ pub(crate) fn readonly_policy(source: &Path, scratch: &Path, runtime: &Runtime) 
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cargo_uses_its_canonical_bin_even_when_shims_are_unreadable() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("Cellar/rust/current/bin");
+        let shims = dir.path().join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        fs::create_dir(&shims).unwrap();
+        for name in ["cargo", "rustc"] {
+            fs::write(bin.join(name), "").unwrap();
+            std::os::unix::fs::symlink(bin.join(name), shims.join(name)).unwrap();
+        }
+        let mut bins = vec![shims.clone()];
+        let cargo = fs::canonicalize(shims.join("cargo")).unwrap();
+        prefer_cargo_bin(&cargo, &mut bins);
+        assert_eq!(bins[0], fs::canonicalize(bin).unwrap());
+        assert_eq!(bins[1], shims);
+    }
 
     #[test]
     fn node_discovery_uses_path_and_requires_the_npm_package() {

@@ -7,6 +7,12 @@ export type RunStatus = 'queued' | 'starting' | 'running' | 'waiting_for_user' |
 
 export type Scope = 'full' | 'watch';
 
+export interface ChatDestination {
+  account: string;
+  harness: string;
+  model: string;
+}
+
 export interface Task {
   id: string;
   title: string;
@@ -1092,7 +1098,13 @@ export interface EventPayloads {
     message: unknown;
     turn?: VoiceCapturedTurn | null;
   };
+  overseer_queue_changed: {
+    session: string;
+    message_id: string;
+    action: 'edit' | 'remove';
+  };
   queue_changed: {
+    edited?: number | null;
     paused?: boolean | null;
     removed?: number | null;
     id?: number | null;
@@ -1243,6 +1255,7 @@ export interface Methods {
     manual?: ClientManualSelection | null;
     agent_manual?: ClientManualSelection | null;
     pin?: ClientPinChange | null;
+    confirm_pending_transfer?: string | null;
   }; result: ClientPreferences };
   /** Report focus and the selected local editor URI scheme. The Mac only: Requires the recognized persistent local editor connection. */
   "ui.window": { class: 'mac_only'; params: {
@@ -1613,6 +1626,7 @@ export interface Methods {
   "run.follow_up": { class: 'control'; params: {
     run_id: string;
     prompt: string;
+    expected_route?: ChatDestination | null;
     model?: string | null;
     effort?: string | null;
     permission_mode?: string | null;
@@ -2095,6 +2109,15 @@ export interface Methods {
   "run.steer": { class: 'mac_only'; params: unknown; result: unknown };
   /** An agent's queued messages. */
   "run.queued": { class: 'mac_only'; params: unknown; result: unknown };
+  /** Edit a queued message for an agent. The Mac only: Only the desktop owner may edit queued messages. */
+  "run.queue_edit": { class: 'mac_only'; params: {
+    run_id: string;
+    id: number;
+    original: string;
+    text: string;
+  }; result: {
+    ok: boolean;
+  } };
   /** Remove a queued message. */
   "run.unqueue": { class: 'mac_only'; params: unknown; result: unknown };
   /** The agents' channel. */
@@ -2123,6 +2146,16 @@ export interface Methods {
   "watch.findings": { class: 'mac_only'; params: unknown; result: unknown };
   /** Overseer's session. */
   "overseer.session": { class: 'read'; params: Record<string, never>; result: unknown };
+  /** Edit or remove an undelivered message to Overseer. The Mac only: Only the desktop owner may change the desktop queue. */
+  "overseer.queue_change": { class: 'mac_only'; params: {
+    session_id: string;
+    message_id: string;
+    original: string;
+    action: 'edit' | 'remove';
+    text?: string | null;
+  }; result: {
+    ok: boolean;
+  } };
   /** The conversation with Overseer. */
   "overseer.messages": { class: 'read'; params: {
     after?: number | null;
@@ -2131,6 +2164,7 @@ export interface Methods {
   /** Say something to Overseer. */
   "overseer.send": { class: 'control'; params: {
     text: string;
+    expected_route?: ChatDestination | null;
   }; result: unknown };
   /** Open Talk to Overseer: what happened while you were away leads. */
   "overseer.visit": { class: 'mac_only'; params: unknown; result: unknown };
@@ -2836,6 +2870,7 @@ export const METHOD_CLASS = {
   "run.queue": 'mac_only',
   "run.steer": 'mac_only',
   "run.queued": 'mac_only',
+  "run.queue_edit": 'mac_only',
   "run.unqueue": 'mac_only',
   "channel.messages": 'mac_only',
   "conflicts.list": 'mac_only',
@@ -2848,6 +2883,7 @@ export const METHOD_CLASS = {
   "watch.list": 'mac_only',
   "watch.findings": 'mac_only',
   "overseer.session": 'read',
+  "overseer.queue_change": 'mac_only',
   "overseer.messages": 'read',
   "overseer.send": 'control',
   "overseer.visit": 'mac_only',

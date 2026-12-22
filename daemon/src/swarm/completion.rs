@@ -35,9 +35,15 @@ pub fn get(store: &Store, run: &str) -> Result<Value> {
                 "SELECT reason,resource,created_ms FROM swarm_completion_invalidations WHERE run_id=?1",
                 [run], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)),
             ).optional()?;
+            // A valid report-only completion has no file changes to review.
+            // Use the same artifact ledger as the combined verification gate.
+            let integrated: bool = store.conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM swarm_integrated_artifacts WHERE run_id=?1)",
+                [run], |row| row.get(0),
+            )?;
             Ok(json!({
                 "generation":generation,"revision":revision,"summary":summary,
-                "verification":verification,"checks":serde_json::from_str::<Value>(&checks)?,
+                "verification":verification,"checks":serde_json::from_str::<Value>(&checks)?, "integrated":integrated,
                 "created_ms":created_ms,"valid":invalidation.is_none(),
                 "invalidation":invalidation.map(|(reason,resource,at)|
                     json!({"reason":reason,"resource":resource,"created_ms":at}))
@@ -45,6 +51,44 @@ pub fn get(store: &Store, run: &str) -> Result<Value> {
         },
         None => Ok(Value::Null),
     }
+}
+
+/// Completion already checked the native receipt and snapshot integrity.
+/// Reading the dashboard must not rescan a checkout or run Git under the
+/// shared store lock. Expose only the original repository and pinned result.
+pub(super) fn review(store: &Store, run: &Value) -> Result<Option<Value>> {
+    let done = &run["completion"];
+    if run["status"] != "completed" || done["valid"] != true || done["integrated"] != true
+        || done["generation"] != run["generation"] || done["revision"] != run["revision"]
+        || super::local::confirmed_model(run).is_none()
+    {
+        return Ok(None);
+    }
+    let approved = &run["start"]["readback"]["repositories"][0];
+    let (Some(root), Some(base)) = (approved["repo_root"].as_str(), approved["source_commit"].as_str()) else {
+        return Ok(None);
+    };
+    let latest: Option<(String, String)> = store.conn.query_row(
+        "SELECT i.current_commit,i.branch FROM swarm_integrations i
+         JOIN swarm_verifications v ON v.run_id=i.run_id AND v.commit_sha=i.current_commit
+         WHERE i.run_id=?1 AND i.repo_root=?2 AND i.base_commit=?3
+           AND v.id=(SELECT MAX(id) FROM swarm_verifications WHERE run_id=?1)
+           AND v.generation=?4 AND v.revision=?5 AND v.status='passed' AND v.exit_code=0
+           AND v.finished_ms IS NOT NULL AND v.native_receipt IS NOT NULL
+           AND v.native_spec IS NOT NULL AND v.native_supervisor IS NOT NULL
+           AND EXISTS (SELECT 1 FROM swarm_integrated_artifacts a
+                       WHERE a.run_id=i.run_id AND a.commit_sha=i.current_commit)
+           AND NOT EXISTS (SELECT 1 FROM swarm_integration_intents WHERE run_id=i.run_id)",
+        params![run["id"].as_str(),root,base,done["generation"].as_i64(),done["revision"].as_i64()],
+        |row| Ok((row.get(0)?,row.get(1)?)),
+    ).optional()?;
+    let Some((commit, branch)) = latest else { return Ok(None) };
+    if !super::verification_source::valid_oid(base) || !super::verification_source::valid_oid(&commit)
+        || base.len() != commit.len() || base == commit
+    {
+        return Ok(None);
+    }
+    Ok(Some(json!({"repo_root":root,"base_commit":base,"commit":commit,"branch":branch})))
 }
 
 pub fn partial_get(store: &Store, run: &str) -> Result<Value> {

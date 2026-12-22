@@ -11,7 +11,12 @@ class ClientPreferences {
     this.model.emitter.fire();
     return value;
   }
-  async choose(manual) { if (this.supported) await this.set({ manual }); }
+  async choose(manual, confirmation) {
+    if (!this.supported) return;
+    const params = { manual };
+    if (confirmation) params.confirm_pending_transfer = confirmation;
+    await this.set(params);
+  }
   async chooseAgent(agent_manual) { if (this.supported) await this.set({ agent_manual }); }
 }
 module.exports = { ClientPreferences };

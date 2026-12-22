@@ -3,6 +3,8 @@
 //! brings stuck, failed and limited agents back (AC-239), never drops what it was told (AC-248)
 //! and leads with what happened while the owner was away (AC-253).
 mod common;
+#[path = "common/overseer_routing.rs"]
+mod overseer_routing;
 use common::*;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -11,10 +13,6 @@ use std::time::{Duration, Instant};
 
 fn claude_fixture() -> String {
     repo_root().join("fixtures/fake-harness/claude-fixture.js").display().to_string()
-}
-
-fn codex_app_fixture() -> String {
-    repo_root().join("fixtures/fake-harness/codex-app-fixture.js").display().to_string()
 }
 
 /// The tests that spawn many fixture processes and assert on timing run one at a time.
@@ -167,8 +165,7 @@ fn yes_start(d: &Daemon, proposal: &Value) -> Value {
 fn routing_daemon(r: &tempfile::TempDir) -> (Daemon, std::path::PathBuf, std::path::PathBuf) {
     let checkout = repo(&r.path().join("repo"));
     let mode_file = r.path().join("mode");
-    let codex = codex_app_fixture();
-    let d = overseer_daemon(&mode_file, &[("OVERSEER_CODEX_PATH", &codex), ("FIXTURE_MODE", "managed-models"), ("OVERSEER_HARNESS_ENV_PASSTHROUGH", "CLAUDE_FIXTURE_MODE_FILE,FIXTURE_MODE")]);
+    let d = overseer_routing::start(&mode_file, overseer_daemon);
     d.call("agent.cadence", json!({"cadence": "off", "by": "owner"}));
     let seed = claude_task(&d, &checkout, &mode_file, "echo", "Seed", "look around");
     d.wait_done(&seed, 30);

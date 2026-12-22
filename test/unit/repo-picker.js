@@ -111,6 +111,52 @@ function launcher({ tasks = [], own = '' } = {}) {
     const { l: onlyScratch } = launcher({ own: scratch, tasks: [{ repo_root: scratch, created_ms: 2 }] });
     assert.ok(!(await onlyScratch.repos()).some(r => r.path === scratch), 'with no other project, none is chosen and the composer asks');
 
+    // Browsing from an empty standalone window uses the same project registry as a typed path.
+    const { l: empty, added: registered } = launcher({ tasks: [{ repo_root: site, created_ms: 1 }] });
+    let folder;
+    vscode.window.showOpenDialog = async () => folder ? [{ fsPath: folder }] : undefined;
+    assert.equal(await empty.browse(), undefined);
+    folder = path.join(notes, 'docs');
+    assert.equal((await empty.browse()).path, notes);
+    assert.deepEqual(registered, [notes]);
+
+    // Swarm never infers a target from a past task, a sibling or a parent repository.
+    let choice, rows;
+    vscode.window.showQuickPick = async items => {
+      rows = items;
+      return items.find(item => choice === 'browse' ? item.browse : choice && item.root === choice);
+    };
+    const { l: freshSwarm } = launcher({ tasks: [{ repo_root: site, created_ms: 1 }] });
+    folder = undefined;
+    assert.equal(await freshSwarm.swarmRepo(), undefined);
+    assert.equal(await empty.swarmRepo(), undefined);
+    assert.deepEqual(rows.filter(item => item.root).map(item => item.root), [notes]);
+    choice = 'browse';
+    assert.equal(await empty.swarmRepo(), undefined);
+    const other = repo(path.join(root, 'other'));
+    folder = other;
+    assert.equal(await empty.swarmRepo(), other);
+    choice = notes;
+    assert.equal(await empty.swarmRepo(), notes);
+    assert.deepEqual(rows.filter(item => item.root).map(item => item.root), [other, notes]);
+    const stale = repo(path.join(site, 'nested'));
+    await empty.addRepo(stale);
+    fs.renameSync(path.join(stale, '.git'), path.join(stale, 'old-metadata'));
+    choice = stale;
+    await assert.rejects(empty.swarmRepo(), /no longer/);
+
+    // Existing workspace behavior wins over saved destinations.
+    rows = null;
+    vscode.workspace.workspaceFolders = [site, site].map(fsPath => ({ uri: { fsPath } }));
+    assert.equal(await empty.swarmRepo(), site);
+    assert.equal(rows, null);
+    vscode.workspace.workspaceFolders.push({ uri: { fsPath: other } });
+    choice = undefined;
+    assert.equal(await empty.swarmRepo(), undefined);
+    assert.deepEqual(rows.map(item => item.root), [site, other]);
+    choice = other;
+    assert.equal(await empty.swarmRepo(), other);
+
     // Webview: the fuzzy match (letters in order; a name match beats a path-only match).
     const win = { OverseerUI: { el: () => ({}) } };
     new Function('window', fs.readFileSync(path.join(__dirname, '../../extension/media/composer.js'), 'utf8'))(win);

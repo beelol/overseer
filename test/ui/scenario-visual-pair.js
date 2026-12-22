@@ -38,8 +38,6 @@ const DRAFT = 'Keep this primary draft across every state';
   const go = n => fs.writeFileSync(path.join(barrier, `go-${n}`), '');
   let cdp, host, primary, mainId, repo, env;
 
-  const settingsFile = () => path.join(s.profile, 'User/settings.json');
-  const readSettings = () => JSON.parse(fs.readFileSync(settingsFile(), 'utf8'));
   const workbenchWindows = () => s.quiet.main(`require('electron').BrowserWindow.getAllWindows().filter(w => !w.isDestroyed()).map(w => ({ id: w.id, url: w.webContents.getURL(), opacity: w.getOpacity(), bounds: w.getContentBounds() }))`);
   const findMain = async () => {
     const all = await until(workbenchWindows, w => Array.isArray(w) && w.some(x => /workbench\.html/.test(x.url)), 20000, 200);
@@ -51,9 +49,9 @@ const DRAFT = 'Keep this primary draft across every state';
 
   // The theme as the owner sets it (the settings file), confirmed by the workbench and the primary view.
   async function setTheme(theme) {
-    const cur = readSettings();
-    if (cur['workbench.colorTheme'] !== theme) { cur['workbench.colorTheme'] = theme; fs.writeFileSync(settingsFile(), JSON.stringify(cur, null, 2)); }
-    await cdp.waitFor(`document.querySelector('.monaco-workbench')?.classList.contains(${JSON.stringify(theme === 'Overseer Light' ? 'vs' : 'vs-dark')})`, 15000, 'workbench theme ' + theme);
+    // A restarted workbench can miss the first settings write while its watcher starts.
+    const drawn = `document.querySelector('.monaco-workbench')?.classList.contains(${JSON.stringify(theme === 'Overseer Light' ? 'vs' : 'vs-dark')})`;
+    await s.colorTheme(cdp, theme, drawn, 15000);
     await getPrimary();
     await primary.waitFor(`document.body.dataset.vscodeThemeName === ${JSON.stringify(theme)}`, 15000);
   }

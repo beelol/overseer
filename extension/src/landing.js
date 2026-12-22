@@ -59,15 +59,18 @@ class Landing {
     return entry?.key === this.key(run) ? entry.plan : undefined;
   }
 
-  /** Fetches the merge plan again (in the background unless awaited). */
-  async refresh(runId, { force = false } = {}) {
+  /** maxAge = 0 checks again but shares a pending read. Only force invalidates it. */
+  async refresh(runId, { force = false, maxAge = 20000 } = {}) {
     const run = this.root(runId);
     const ws = run && this.model.workspace(run.workspace_id);
     if (!run || !ws || ws.kind !== 'worktree' || ws.removed_ms || ACTIVE.has(run.status) || !this.client.connected) return undefined;
     const key = this.key(run);
     const had = this.plans.get(ws.id);
     const same = had?.key === key;
-    if (!force && same && (had.loading || Date.now() - had.at < 20000)) return had.loading || had.plan;
+    if (!force && same) {
+      if (had.loading) return had.loading;
+      if (maxAge > 0 && Date.now() - had.at < maxAge) return had.plan;
+    }
 
     // A save, Reject or new turn can supersede an in-flight read of the same worktree.
     const entry = { key, plan: same ? had.plan : undefined };

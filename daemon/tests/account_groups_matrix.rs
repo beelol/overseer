@@ -786,10 +786,9 @@ fn loss_gemini(work: bool) {
     r.finish(&format!("Gemini loss matrix, {}", if work { "Work" } else { "Personal" }));
 }
 
-/// Moves (AC-328) on OpenCode's server, in every mode: its local account off after a turn, with
-/// only its group's Claude account on: the task moves there in the same mode, and the conversation
-/// goes on; then "Use a local model now" moves it back to OpenCode's server in that mode. With its
-/// group off nothing of its group is left: the message fails and nothing starts.
+/// A directly selected local profile stays local even when the owner let Overseer
+/// choose which model fits. Only an explicit owner move may take that task to
+/// the group's Claude account. Both directions keep the mode (AC-328).
 #[test]
 fn matrix_loss_modes_opencode_serve() {
     let l = lab_local();
@@ -821,6 +820,10 @@ fn matrix_loss_modes_opencode_serve() {
             for run in l.task_runs(&task) { let _ = reply(&l.d, "run.interrupt", json!({"run_id": run["id"]})); }
             continue;
         }
+        assert_eq!(l.task_runs(&task).len(), 1, "a local selection moved to another provider without consent");
+        assert_eq!(l.current(&task)["status"], "failed");
+        let requested = reply(&l.d, "run.handoff", json!({"run_id":run, "to":"anthropic"}));
+        assert_eq!(requested["result"]["successor"]["profile_id"], l.id(claude), "{requested}");
         let moved = l.wait("moved", 20, || { let c = l.current(&task); (c["id"] != run.as_str() && c["status"] == "completed").then_some(c) });
         let Some(m) = moved else { r.check(&case, false, format!("did not move: {:?}", l.task_runs(&task).iter().map(|x| (x["harness"].clone(), x["status"].clone(), x["exit_reason"].clone())).collect::<Vec<_>>())); continue };
         r.check(&case, m["profile_id"] == l.id(claude), format!("moved to {}, expected {claude:?}", m["profile_id"]));

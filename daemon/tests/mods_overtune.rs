@@ -86,6 +86,30 @@ fn evidence(name: &str, value: &Value) {
 }
 
 #[test]
+fn mod_updates_off_skips_startup_fetches_and_keeps_installed_bindings() {
+    let t = tmp();
+    let mut d = Daemon::start(&[
+        ("OVERSEER_MOD_UPDATES", "off"),
+        ("OVERSEER_TEST_FLAGSHIP_DEFAULTS", "on"),
+        ("OVERSEER_TEST_AUTO_DISABLED", "1"),
+        ("OVERSEER_TEST_SYSTEM_HOME", t.path().join("sys").to_str().unwrap()),
+    ]);
+    // The local stand-in is still available on explicit request. Check the
+    // cache before opening Mods, which requests missing descriptions itself.
+    let preview = d.call("mods.preview", json!({"source":"bundled:overtune","operation":"install"}));
+    assert!(preview["previous"].as_array().unwrap().is_empty(), "unexpected automatic installation");
+    assert!(!d.home.path().join("mods/catalog").exists(), "unexpected catalog prefetch");
+    let version = d.call("mods.install", json!({"preview_id":preview["id"],"confirm":true}))["version"].clone();
+    d.shutdown();
+    d.spawn();
+    let list = d.call("mods.list", json!({}));
+    let binding = list["bindings"].as_array().unwrap().iter()
+        .find(|b| b["id"] == "flagship-overtune-all-agents").expect("installed binding");
+    assert_eq!(binding["enabled"], true);
+    assert_eq!(binding["fingerprint"], version["fingerprint"]);
+}
+
+#[test]
 fn overtune_is_on_by_default_and_claude_gets_it_in_the_appended_system_prompt() {
     let t = tmp();
     let capture = t.path().join("claude.jsonl");

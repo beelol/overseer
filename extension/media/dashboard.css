@@ -148,10 +148,14 @@ body { overflow: hidden; background: var(--ov-bg); background-image: var(--ov-ba
 .tile.held .tile-head { border-left: 3px solid var(--ov-accent); }
 .tile.conflict .tile-marks .codicon-warning { color: var(--ov-accent); }
 .composer-view .composer.big { position: relative; }
-.agent-mentions { position: absolute; left: var(--ov-space-3); right: var(--ov-space-3); top: 100%; z-index: 5; display: flex; flex-direction: column; margin-top: 4px; padding: 4px; border: 1px solid var(--ov-border-strong); border-radius: var(--ov-radius-card); background: var(--ov-raised); box-shadow: 0 4px 16px var(--ov-shadow); }
+.view-composer > .composer-view:has(.agent-mentions:not([hidden])) { overflow: visible; }
+.agent-mentions { position: absolute; left: var(--ov-space-3); right: var(--ov-space-3); top: calc(100% + 4px); z-index: 5; display: flex; flex-direction: column; max-height: min(260px, var(--available)); overflow-y: auto; overscroll-behavior: contain; padding: 4px; border: 1px solid var(--ov-border-strong); border-radius: var(--ov-radius-card); background: var(--ov-raised); box-shadow: 0 4px 16px var(--ov-shadow); }
+.agent-mentions.above { top: auto; bottom: calc(100% + 4px); }
 .agent-mentions[hidden] { display: none; }
-.agent-mention { display: flex; align-items: center; gap: 8px; padding: 4px 8px; border: 0; background: none; color: var(--ov-text); text-align: left; border-radius: 4px; }
-.agent-mention.active, .agent-mention:hover { background: var(--ov-hover); }
+.agent-mention { display: flex; flex: none; align-items: center; gap: 8px; padding: 4px 8px; border: 0; background: none; color: var(--ov-text); text-align: left; border-radius: 4px; }
+.agent-mention:hover { background: var(--ov-hover); }
+.agent-mention.active { background: var(--ov-accent-soft); }
+.agent-mention-title { overflow-wrap: anywhere; }
 .agent-mention-hint { margin-left: auto; color: var(--ov-muted); font-size: var(--ov-font-xs); }
 /* Voice Mode (Gate R, AC-174): home's voice strip and the marks of spoken requests. */
 .home-head .spacer { flex: 1; }
@@ -205,7 +209,7 @@ body[data-voice="on"] .view-composer .hero-mark, body[data-voice="on"] .view-com
 /* A request's stage, on the owner's words (typed or spoken). */
 .req-stage { display: flex; align-items: center; gap: 6px; max-width: 100%; margin-top: 4px; padding: 0; font: inherit; font-size: var(--ov-font-xs); color: var(--ov-muted); background: none; border: 0; text-align: left; cursor: pointer; }
 .req-stage[hidden] { display: none; }
-.req-stage:disabled { cursor: default; }
+.req-stage:disabled { cursor: default; opacity: 1; }
 .req-stage:not(:disabled):hover .req-stage-text { color: var(--ov-link); text-decoration: underline; }
 .home-msg .req-retry { margin-top: 2px; font-size: var(--ov-font-xs); }
 .home-msg .req-retry[hidden], .home-stop[hidden] { display: none; }

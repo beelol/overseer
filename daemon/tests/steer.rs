@@ -154,6 +154,43 @@ fn steering_an_idle_agent_is_a_normal_follow_up() {
     assert!(kinds(&c.d, &run, "steered").is_empty());
 }
 
+fn agent_destination(d: &Daemon, run: &str) -> Value {
+    let current = d.run(run);
+    json!({
+        "account":current["profile_id"].as_str().unwrap_or_default(),
+        "harness":current["harness"], "model":current["model"].as_str().unwrap_or_default()
+    })
+}
+
+#[test]
+fn stale_agent_destination_cannot_interrupt_queue_or_start_a_turn() {
+    let _one = one();
+    let c = Claude::start("steer", Some("2.1.311"), &[]);
+    let run = c.task("keep working");
+    until("the agent can steer", 30, || !c.at("step").is_empty());
+    let local = json!({"account":"local-ollama","harness":"opencode-serve","model":"ollama/demo:4b"});
+    for method in ["run.steer", "run.queue", "run.redirect"] {
+        let result = c.d.try_call(method, json!({
+            "run_id":run, "text":"private fixture", "options":{"expected_route":local}
+        }));
+        assert!(result.unwrap_err().contains("destination changed"));
+    }
+    assert_eq!(c.d.run(&run)["status"], "running");
+    assert!(queued(&c.d, &run).is_empty());
+    assert!(!c.d.events(&run).iter().any(|e| e.to_string().contains("private fixture")));
+    std::fs::write(&c.mode, "echo").unwrap();
+    c.release();
+    c.d.wait_status(&run, |s| s == "completed", 30);
+    let send = |expected: &Value| c.d.try_call("run.follow_up", json!({
+        "run_id":run, "prompt":"next fixture message", "expected_route":expected, "model":"haiku"
+    }));
+    assert!(send(&local).unwrap_err().contains("destination changed"));
+    assert_eq!(turns(&c.d, &run).len(), 1);
+    send(&agent_destination(&c.d, &run)).unwrap();
+    until("the accepted model change finishes", 30, || second_done(&c.d, &run));
+    assert_eq!(c.d.run(&run)["model"], "haiku");
+}
+
 #[test]
 fn message_options_survive_steer_queue_redirect_and_follow_up() {
     let _one = one();
@@ -163,7 +200,9 @@ fn message_options_survive_steer_queue_redirect_and_follow_up() {
     let message = |method: &str, text: &str, model: &str, effort: &str| {
         c.d.call(
             method,
-            json!({"run_id": run, "text": text, "options": {"model": model, "effort": effort}}),
+            json!({"run_id": run, "text": text, "options": {
+                "model": model, "effort": effort, "expected_route":agent_destination(&c.d, &run)
+            }}),
         )
     };
     c.d.call("run.queue", json!({"run_id": run, "text": "older direction"}));

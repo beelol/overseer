@@ -108,14 +108,13 @@ pub fn preview(p: &Value) -> Result<Value> {
     preview_inner(p, false)
 }
 
-/// Existing native director work creates no new consumer. Its process already
-/// owns the account claim; unknown quota must remain unknown, not a fake booking.
-/// Only the internal, process-bound serial admission path may use this view.
-pub(super) fn preview_existing_director(p: &Value) -> Result<Value> {
+/// The current director already owns its claim. A confirmed Ollama worker
+/// consumes no subscription. Neither should invent quota windows.
+pub(super) fn preview_without_subscription(p: &Value) -> Result<Value> {
     preview_inner(p, true)
 }
 
-fn preview_inner(p: &Value, existing_director: bool) -> Result<Value> {
+fn preview_inner(p: &Value, without_subscription: bool) -> Result<Value> {
     let snapshot: Snapshot = serde_json::from_value(p["snapshot"].clone())
         .map_err(|e| anyhow!("invalid target snapshot: {e}"))?;
     let request: Request = serde_json::from_value(p["request"].clone())
@@ -237,9 +236,8 @@ fn preview_inner(p: &Value, existing_director: bool) -> Result<Value> {
             .is_some_and(|(count, common)| *count > 1 && common.is_empty())
         {
             reason = Some("account_pool_conflict");
-        } else if existing_director {
+        } else if without_subscription {
             // Identity, permission, health and capability checks above still bind.
-            // No additional quota reservation belongs to a job in this process.
         } else if target.pool_ids.is_empty() {
             reason = Some("unknown_quota_pool");
         } else {

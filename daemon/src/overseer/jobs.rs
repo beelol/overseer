@@ -250,8 +250,8 @@ impl Daemon {
         }
 
         let _one_at_a_time = super::session::TURN_START.lock().unwrap_or_else(|e| e.into_inner());
-        let under_way = self.overseer_session()?["run_status"].as_str().is_some_and(|status| ["queued", "starting", "running"].contains(&status));
-        if under_way {
+        let session = self.overseer_session()?;
+        if session["id"] != sid || !super::message_queue::can_start_background_turn(&session) {
             return Ok(true);
         }
         let valid = json!({"projects": self.usable_projects().unwrap_or_default(), "accounts": self.usable_accounts()});
@@ -259,7 +259,7 @@ impl Daemon {
         // The job is in its turn before the turn can act on it.
         let text = prompt(&job, &valid)?;
         self.store.lock().unwrap().conn.execute("UPDATE overseer_jobs SET state='turn', turn_ms=?2 WHERE id=?1", rusqlite::params![job.id, now()])?;
-        let Err(e) = self.overseer_turn_with_cause(session, &text, &harness, session["model"].as_str(), CAUSE) else { return Ok(true) };
+        let Err(e) = self.overseer_turn_with_cause(&session, &text, &harness, session["model"].as_str(), CAUSE) else { return Ok(true) };
 
         crate::log(&format!("jobs: Overseer's turn could not start: {e:#}"));
         self.store.lock().unwrap().conn.execute("UPDATE overseer_jobs SET state='failed', turn_ms=NULL WHERE id=?1", [&job.id])?;

@@ -146,7 +146,7 @@ const { Session, makeRepo, latestVsix, delay, repoRoot, until } = require('./har
     await s.screenshot('needs-item-focuses-agent');
     check('Needs you focuses Agent Chat and preserves the Overseer composer', focusedAgent?.startsWith('Agent: Sessions') && overseerMode === 'composer', { focusedAgent, overseerMode });
 
-    // "Handle what needs me": the one question it needs, then the owner's yes answers it.
+    // Guarded desktop chat requires an explicit command to answer a permission (AC-227).
     await typeToOverseer('Handle what needs me');
     await view.waitFor(`[...document.querySelectorAll('#home-conv .card-needs')].some(c => /Sessions wants to change perm\\.txt\\. Allow it\\?/.test(c.textContent)) && !!document.querySelector('#home-conv .proposal:not(.answered)')`, 15000);
     await s.screenshot('handle-what-needs-me-asks');
@@ -155,11 +155,19 @@ const { Session, makeRepo, latestVsix, delay, repoRoot, until } = require('./har
     const needsCount = () => view.eval(`document.getElementById('home-needs').hidden ? 0 : Number(document.querySelector('.home-needs-count').textContent)`);
     const before = await needsCount();
     await typeToOverseer('yes');
+    await view.waitFor(`[...document.querySelectorAll('.composer-note.error')].some(n => n.checkVisibility() && /proposal buttons/.test(n.textContent))`);
+    check('a bare yes leaves the permission pending and the focused draft intact',
+      runOf(sessions)?.status === 'waiting_for_user' && await needsCount() === before &&
+      await view.eval(`${composerFocused} && document.getElementById('task').value === 'yes'`));
+    await cdp.key('a', process.platform === 'darwin' ? { meta: true } : { ctrl: true });
+    await cdp.type('Tell it yes');
+    await view.waitFor(`document.getElementById('task')?.value === 'Tell it yes'`);
+    await cdp.key('Enter');
     const t0 = Date.now();
     let answeredAt = 0; for (let i = 0; i < 100 && !answeredAt; i++) { if (runOf(sessions)?.status !== 'waiting_for_user') answeredAt = Date.now(); else await delay(50); }
     let clearedAt = 0; for (let i = 0; i < 100 && !clearedAt; i++) { if (await needsCount() < before) clearedAt = Date.now(); else await delay(50); }
     await s.screenshot('handle-what-needs-me-answered');
-    check('"handle what needs me" asks about the waiting permission and the owner\'s yes answers it', stillWaiting === 'waiting_for_user' && answeredAt > 0, { stillWaiting, answered: answeredAt - t0 });
+    check('"Handle what needs me" asks about the waiting permission and "Tell it yes" answers it', stillWaiting === 'waiting_for_user' && answeredAt > 0, { stillWaiting, answered: answeredAt - t0 });
     check('answering an agent\'s permission clears its Needs-you row within a second', clearedAt > 0 && clearedAt - answeredAt <= 1000, { before, after: await needsCount(), ms: clearedAt - answeredAt });
     // An agent that needs the owner and then finishes (it is stopped) leaves Needs you within a second.
     const writer = claude('permission', 'Writer', 'write a file'); await settled(writer);

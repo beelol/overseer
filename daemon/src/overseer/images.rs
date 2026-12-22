@@ -75,6 +75,7 @@ impl Daemon {
             steer,
             None,
             &options.images,
+            params.get("expected_route"),
         )
     }
 }

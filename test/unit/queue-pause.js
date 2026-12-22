@@ -30,6 +30,10 @@ const { Steering, handleRunMessage } = require('../../extension/src/run-actions'
   await handleRunMessage(env, 'a', { type: 'steer', how: 'cancel' }, () => {});
   assert.equal(calls.filter(c => c.method === 'run.unqueue').length, count, 'an unspecified Remove never defaults to the first row');
 
+  const replies = [];
+  await handleRunMessage(env, 'a', { type: 'queueEdit', editId: 'sample', id: 1, original: 'typed direction', text: 'edited' }, m => replies.push(m));
+  assert.deepStrictEqual(calls.find(c => c.method === 'run.queue_edit').params, { run_id: 'a', id: 1, original: 'typed direction', text: 'edited' });
+  assert.deepStrictEqual(replies, [{ type: 'queueEditResult', editId: 'sample', ok: true }]);
   let reads = 0, finish;
   client.request = () => {
     reads++;
