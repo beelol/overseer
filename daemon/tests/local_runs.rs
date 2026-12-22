@@ -495,6 +495,176 @@ fn wait_for_idle_count(db: &rusqlite::Connection, expected: i64) {
     }
 }
 
+// Same fixture sizes and ceiling as the two-agent local chat scenario.
+fn local_chat_models() -> Local {
+    let l = local();
+    l.w.memory(32.0, 24.0, "normal");
+    for (tag, size, parameters) in [
+        ("qwen3.5:4b", 3, 4_000_000_000),
+        ("qwen3.5:2b", 2, 2_000_000_000),
+    ] {
+        l.o.install(ollama::model(
+            tag,
+            "",
+            size * ollama::GIB,
+            "qwen35",
+            32,
+            json!(4),
+            128,
+            parameters,
+            32768,
+            None,
+            &["completion", "tools"],
+        ));
+    }
+    l
+}
+
+fn local_chat_fit(l: &Local, tag: &str) -> Value {
+    let reply = l.d.call("local.models", json!({}));
+    let models = reply["models"].as_array().unwrap();
+    models.iter().find(|model| model["tag"] == tag).unwrap()["fit"].clone()
+}
+
+fn local_chat_agent(l: &Local, tag: &str, prompt: &str) -> Value {
+    l.d.call("task.create", json!({"repo": l.repo, "harness": "opencode-serve", "model":format!("ollama/{tag}"), "prompt":prompt}))
+}
+
+#[test]
+fn local_chat_switches_only_after_the_last_user_and_rechecks_on_launch() {
+    let l = local_chat_models();
+    let go = l.w.file("finish");
+    let first = run_id(&local_chat_agent(
+        &l,
+        "qwen3.5:4b",
+        &format!("until {}; say done", go.display()),
+    ));
+    l.d.wait_status(&first, |s| s == "running", 20);
+    let second = run_id(&local_chat_agent(&l, "qwen3.5:4b", "say done"));
+    assert_eq!(l.done(&second)["status"], "completed");
+    assert_eq!(local_chat_fit(&l, "qwen3.5:2b")["status"], "too_big");
+    let blocked = local_chat_agent(&l, "qwen3.5:2b", "say blocked");
+    assert!(blocked["launch_error"]
+        .as_str()
+        .unwrap()
+        .contains("does not fit beside"));
+    assert!(unloads(&l.o).is_empty());
+
+    std::fs::write(go, "").unwrap();
+    assert_eq!(l.done(&first)["status"], "completed");
+    let db = rusqlite::Connection::open(l.d.home.path().join("overseer.sqlite")).unwrap();
+    wait_for_idle_count(&db, 1);
+    let fit = local_chat_fit(&l, "qwen3.5:2b");
+    assert_eq!(fit["status"], "fits", "{fit}");
+    assert_eq!(fit["context"], 32768);
+    assert_eq!(fit["already_loaded"], false);
+    assert!(l
+        .d
+        .try_call("local.approve", json!({"tag":"qwen3.5:2b","context":32768}))
+        .is_err());
+    assert!(
+        unloads(&l.o).is_empty(),
+        "previewing a model does not release anything"
+    );
+
+    let choice =
+        json!({"harness":"opencode-serve","account":"local-ollama","model":"ollama/qwen3.5:2b"});
+    l.d.call("client.preferences.set", json!({"manual": choice}));
+    let (id, _) = local_chat_prompt(&l, "Check the sample board; say Board ready;");
+    assert_eq!(
+        l.kinds(&id, "local_model")[0]["model"],
+        "ollama/overseer/qwen3.5-2b:32k"
+    );
+    assert_eq!(unloads(&l.o), ["overseer/qwen3.5-4b:32k"]);
+    assert_eq!(l.o.loaded(), ["overseer/qwen3.5-2b:32k"]);
+    let loads = l.o.asked("/api/generate");
+    assert_eq!(loads.len(), 3);
+    assert_eq!(loads[1]["keep_alive"], 0);
+    assert_eq!(loads[2]["options"]["num_ctx"], 32768);
+
+    wait_for_idle_count(&db, 1);
+    let session = l.d.run(&first)["native_id"].clone();
+    l.d.call(
+        "run.follow_up",
+        json!({"run_id": first, "prompt":"say resumed"}),
+    );
+    let resumed = l.done(&first);
+    assert_eq!(resumed["status"], "completed");
+    assert_eq!(resumed["native_id"], session);
+    assert_eq!(l.o.loaded(), ["overseer/qwen3.5-4b:32k"]);
+    assert_eq!(
+        unloads(&l.o),
+        ["overseer/qwen3.5-4b:32k", "overseer/qwen3.5-2b:32k"]
+    );
+}
+
+#[test]
+fn local_chat_switch_never_reclaims_an_unconfirmed_or_renewed_copy() {
+    let l = local_chat_models();
+    let first = run_id(&local_chat_agent(&l, "qwen3.5:4b", "say done"));
+    assert_eq!(l.done(&first)["status"], "completed");
+    let db = rusqlite::Connection::open(l.d.home.path().join("overseer.sqlite")).unwrap();
+    wait_for_idle_count(&db, 1);
+    assert_eq!(local_chat_fit(&l, "qwen3.5:2b")["status"], "fits");
+    for expiry in [Value::Null, json!("2030-01-01T00:00:00Z")] {
+        l.o.state.lock().unwrap().loaded[0]["expires_at"] = expiry;
+        assert_eq!(local_chat_fit(&l, "qwen3.5:2b")["status"], "too_big");
+        let blocked = local_chat_agent(&l, "qwen3.5:2b", "say blocked");
+        assert!(blocked["launch_error"]
+            .as_str()
+            .unwrap()
+            .contains("does not fit beside"));
+        assert!(unloads(&l.o).is_empty());
+    }
+}
+
+#[test]
+fn local_chat_switch_reuses_an_alias_and_preserves_a_copy_that_fits_beside_it() {
+    let l = local_chat_models();
+    let first = run_id(&local_chat_agent(&l, "qwen3.5:4b", "say done"));
+    assert_eq!(l.done(&first)["status"], "completed");
+    let db = rusqlite::Connection::open(l.d.home.path().join("overseer.sqlite")).unwrap();
+    wait_for_idle_count(&db, 1);
+    l.d.call("settings.set", json!({"values":{"contextTarget":16384}}));
+    let same = run_id(&local_chat_agent(&l, "qwen3.5:4b", "say again"));
+    assert_eq!(l.done(&same)["status"], "completed");
+    let selection = &l.kinds(&same, "local_model")[0];
+    assert_eq!(selection["already_loaded"], true);
+    assert_eq!(selection["context"], 16384);
+    assert_eq!(l.o.asked("/api/generate").len(), 1);
+    wait_for_idle_count(&db, 1);
+
+    l.w.memory(64.0, 50.0, "normal");
+    let beside = run_id(&local_chat_agent(&l, "qwen3.5:2b", "say done"));
+    assert_eq!(l.done(&beside)["status"], "completed");
+    assert!(unloads(&l.o).is_empty());
+    assert_eq!(
+        l.o.loaded(),
+        ["overseer/qwen3.5-4b:32k", "overseer/qwen3.5-2b:16k"]
+    );
+}
+
+#[test]
+fn local_chat_switch_requires_actual_room_after_release() {
+    let l = local_chat_models();
+    let first = run_id(&local_chat_agent(&l, "qwen3.5:4b", "say done"));
+    assert_eq!(l.done(&first)["status"], "completed");
+    let db = rusqlite::Connection::open(l.d.home.path().join("overseer.sqlite")).unwrap();
+    wait_for_idle_count(&db, 1);
+
+    // A competing process consumes all the released memory.
+    l.w.memory(32.0, 5.0, "normal");
+    assert_eq!(local_chat_fit(&l, "qwen3.5:2b")["status"], "fits");
+    let blocked = local_chat_agent(&l, "qwen3.5:2b", "say blocked");
+    assert!(blocked["launch_error"]
+        .as_str()
+        .unwrap()
+        .contains("too big to load"));
+    assert_eq!(unloads(&l.o), ["overseer/qwen3.5-4b:32k"]);
+    assert!(l.o.loaded().is_empty());
+    assert_eq!(l.o.asked("/api/generate").len(), 2);
+}
+
 #[test]
 fn a_model_without_a_reported_expiry_is_left_to_ollama() {
     for expiry in [None, Some(""), Some("  ")] {

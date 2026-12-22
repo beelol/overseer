@@ -642,6 +642,62 @@ struct Local {
     measured: local::Measured,
 }
 
+impl Local {
+    fn base(&self, tag: &str) -> String {
+        self.inventory
+            .models
+            .iter()
+            .find(|m| m.tag == tag)
+            .map(|m| m.base.clone())
+            .unwrap_or_else(|| tag.to_string())
+    }
+
+    // Preview only. A real load still has to pass the guard after reclamation.
+    fn fit(
+        &self,
+        tag: &str,
+        context: u64,
+        opts: &local::PickOptions,
+        idle: &BTreeSet<String>,
+    ) -> Result<Value> {
+        let inventory = &self.inventory;
+        let mut memory = sys::memory()?;
+        let current = local::approve_with(
+            &memory,
+            tag,
+            context,
+            &inventory.models,
+            &inventory.loaded,
+            &self.catalogue,
+            &self.measured,
+            opts,
+        );
+        if current.is_ok() || idle.is_empty() {
+            return current;
+        }
+        let base = self.base(tag);
+        let mut kept = Vec::new();
+        for copy in &inventory.loaded {
+            if idle.contains(&copy.tag) && self.base(&copy.tag) != base {
+                memory.available = memory.available.saturating_add(copy.size).min(memory.total);
+            } else {
+                kept.push(copy.clone());
+            }
+        }
+        local::approve_with(
+            &memory,
+            tag,
+            context,
+            &inventory.models,
+            &kept,
+            &self.catalogue,
+            &self.measured,
+            opts,
+        )
+        .or(current)
+    }
+}
+
 /// The inventory, the catalogue and the measured sizes; what Ollama reports for loaded models is
 /// recorded on the way.
 fn gather(d: &Daemon) -> Local {
@@ -692,6 +748,7 @@ pub fn local_models(d: &Daemon) -> Result<Value> {
     opts.download_runtimes = Some(runtimes.clone());
     let memory = l.inventory.memory.clone();
     let budget = memory.as_ref().map(|m| local::budget(m, &opts, 0));
+    let reclaimable = idle::reclaimable(d, &l.inventory.loaded, "")?;
     let mut out = Vec::new();
     let mut seen: BTreeSet<String> = BTreeSet::new();
     let verdict = |base: &str| -> (String, Option<String>) {
@@ -713,7 +770,7 @@ pub fn local_models(d: &Daemon) -> Result<Value> {
         let mut fit = json!({"status": "too_big"});
         let mut refused = None;
         for context in &steps {
-            match local::approve(&m.tag, *context, &l.inventory.models, &l.inventory.loaded, &l.catalogue, &l.measured, &opts) {
+            match l.fit(&m.tag, *context, &opts, &reclaimable) {
                 Ok(a) => {
                     fit = json!({"status": "fits", "context": context, "bytes": a["bytes"], "measured": a["measured"], "already_loaded": a["already_loaded"]});
                     break;
@@ -951,13 +1008,13 @@ pub fn prepare_local_run(d: &Arc<Daemon>, run: &mut crate::store::Run, profile_e
     if memory.pressure == Pressure::Critical {
         bail!("the system reports critical memory pressure; nothing may be loaded and no local turn is started");
     }
-    let fits = |tag: &str, context: u64| local::approve(tag, context, &l.inventory.models, &l.inventory.loaded, &l.catalogue, &l.measured, &opts);
+    let reclaimable = idle::reclaimable(d, &l.inventory.loaded, &run.id)?;
+    let fits = |tag: &str, context: u64| l.fit(tag, context, &opts, &reclaimable);
     let eligible = |base: &str| settings.allow_unverified_models || l.catalogue.iter().any(|e| e.tag == base && e.verified_with(&settings.local_harness));
-    let base_of = |tag: &str| l.inventory.models.iter().find(|m| m.tag == tag).map(|m| m.base.clone()).unwrap_or_else(|| tag.to_string());
+    let base_of = |tag: &str| l.base(tag);
     // The other local agents that are working now, by the tag they run.
     let busy = local_tags_in_use(&d.store.lock().unwrap().runs()?, &run.id, &["starting", "running", "waiting_for_user"]);
-    let ours = local::loaded_by_overseer(&d.store.lock().unwrap().conn);
-    let replaceable = |x: &local::Loaded| ours.contains(&x.tag) && !busy.contains(&x.tag);
+    let replaceable = |x: &local::Loaded| reclaimable.contains(&x.tag);
     let automatic_allowed = |base: &str| automatic.as_ref().is_none_or(|options| options.allowed.as_ref().is_none_or(|allowed| allowed.contains(base)));
     // What the pick would be if the copies that can be replaced were unloaded first.
     let pick_now = || -> Result<(String, String, u64)> {
@@ -978,7 +1035,7 @@ pub fn prepare_local_run(d: &Arc<Daemon>, run: &mut crate::store::Run, profile_e
         let freed: u64 = l.inventory.loaded.iter().filter(|x| replaceable(x)).map(|x| x.size).sum();
         if freed > 0 {
             let mut after = memory.clone();
-            after.available += freed;
+            after.available = after.available.saturating_add(freed).min(after.total);
             let kept: Vec<local::Loaded> = l.inventory.loaded.iter().filter(|x| !replaceable(x)).cloned().collect();
             if let Some(c) = local::pick(&after, &l.inventory.models, &kept, &l.catalogue, &l.measured, automatic).chosen.filter(|c| c.installed) {
                 return Ok((c.tag.clone(), c.tag, c.context));
@@ -1031,15 +1088,25 @@ pub fn prepare_local_run(d: &Arc<Daemon>, run: &mut crate::store::Run, profile_e
     let mut already = l.inventory.loaded.iter().any(|x| x.tag == run_tag && x.context.unwrap_or(0) >= context);
     let mut unloaded: Vec<String> = Vec::new();
     if !already {
-        // A copy of the same model that cannot be replaced is shared instead of loading a second one.
-        if let Some(copy) = l.inventory.loaded.iter().find(|x| base_of(&x.tag) == base && !replaceable(x) && x.context.unwrap_or(0) >= context.min(opts.context_floor)) {
+        // Reuse an existing context alias of the chosen model.
+        if let Some(copy) = l.inventory.loaded.iter().find(|x| base_of(&x.tag) == base && x.context.unwrap_or(0) >= context.min(opts.context_floor)) {
             run_tag = copy.tag.clone();
-            context = copy.context.unwrap_or(context);
+            context = context.min(copy.context.unwrap_or(context));
             already = true;
             again = false;
         } else {
-            // What this load replaces is unloaded first, so that its memory is back before the guard looks.
-            for copy in l.inventory.loaded.iter().filter(|x| replaceable(x) && (base_of(&x.tag) == base || fits(&run_tag, context).is_err())) {
+            if l.inventory.loaded.iter().any(|copy| base_of(&copy.tag) == base) {
+                bail!("{run_tag} is already in use without a sufficient context window. Choose another model or wait for it to finish.");
+            }
+            // Recheck after tag creation and stop as soon as the requested context fits.
+            for copy in l.inventory.loaded.iter().filter(|x| replaceable(x) && base_of(&x.tag) != base) {
+                let loaded = local::loaded()?;
+                if local::approve(&tag, context, &l.inventory.models, &loaded, &l.catalogue, &l.measured, &opts).is_ok() {
+                    break;
+                }
+                if !idle::reclaimable(d, &loaded, &run.id)?.contains(&copy.tag) {
+                    continue;
+                }
                 local::unload(&copy.tag)?;
                 local::note_unloaded(&d.store.lock().unwrap().conn, &copy.tag);
                 unloaded.push(copy.tag.clone());
@@ -1060,7 +1127,8 @@ pub fn prepare_local_run(d: &Arc<Daemon>, run: &mut crate::store::Run, profile_e
         }
         json!({"tag": run_tag, "base": base, "context": context, "bytes": copy.size, "measured": true, "already_loaded": true, "budget": local::budget(&mem, &opts, copy.size)})
     } else {
-        local::approve(&run_tag, context, &l.inventory.models, &l.inventory.loaded, &l.catalogue, &l.measured, &opts).or_else(|_| local::approve(&tag, context, &l.inventory.models, &l.inventory.loaded, &l.catalogue, &l.measured, &opts))?
+        let loaded = local::loaded()?;
+        local::approve(&run_tag, context, &l.inventory.models, &loaded, &l.catalogue, &l.measured, &opts).or_else(|_| local::approve(&tag, context, &l.inventory.models, &loaded, &l.catalogue, &l.measured, &opts))?
     };
     if !already {
         let memory = sys::memory()?;

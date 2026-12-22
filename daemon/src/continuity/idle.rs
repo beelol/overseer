@@ -7,6 +7,7 @@ use crate::store::Run;
 use anyhow::Result;
 use rusqlite::{params, Connection};
 use serde_json::json;
+use std::collections::BTreeSet;
 use std::sync::Mutex;
 
 pub(super) static GATE: Mutex<()> = Mutex::new(());
@@ -99,6 +100,37 @@ fn due(conn: &Connection, before: i64) -> Result<Vec<Idle>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+impl Idle {
+    fn still_loaded(&self, loaded: &[local::Loaded]) -> bool {
+        let Some(expires) = self.expires.as_deref().filter(|s| !s.trim().is_empty()) else {
+            return false;
+        };
+        loaded
+            .iter()
+            .any(|m| m.tag == self.tag && m.expires_at.as_deref() == Some(expires))
+    }
+}
+
+/// A different model may need this memory before the idle timer expires.
+pub(super) fn reclaimable(
+    d: &Daemon,
+    loaded: &[local::Loaded],
+    except: &str,
+) -> Result<BTreeSet<String>> {
+    let mut tags = BTreeSet::new();
+    if loaded.is_empty() {
+        return Ok(tags);
+    }
+    let store = d.store.lock().unwrap();
+    let busy = local_tags_in_use(&store.runs()?, except, ACTIVE);
+    for item in due(&store.conn, i64::MAX)? {
+        if !busy.contains(&item.tag) && item.still_loaded(loaded) {
+            tags.insert(item.tag);
+        }
+    }
+    Ok(tags)
+}
+
 pub(super) fn maintain(d: &Daemon) -> Result<()> {
     let Ok(_gate) = GATE.try_lock() else {
         return Ok(());
@@ -111,14 +143,7 @@ pub(super) fn maintain(d: &Daemon) -> Result<()> {
         for item in pending {
             if busy.contains(&item.tag) {
                 cancel(&d.store.lock().unwrap().conn, &item.tag)?;
-            } else if item
-                .expires
-                .as_deref()
-                .is_some_and(|value| !value.trim().is_empty())
-                && loaded
-                    .iter()
-                    .any(|m| m.tag == item.tag && m.expires_at == item.expires)
-            {
+            } else if item.still_loaded(&loaded) {
                 unload(d, &item, "the last agent has been idle long enough")?;
             } else {
                 // Leave eviction to Ollama if the copy changed or its renewal is unknown.
