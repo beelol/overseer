@@ -17,7 +17,7 @@ class MergeDialog {
   }
 
   /**
-   * Shows the dialog and resolves { strategy, message } on confirm, or undefined.
+   * Resolves the confirmed strategy and message, plus title and body for a PR, or undefined.
    * spec: { mode: 'merge'|'pr', title, confirm, intro, files, untracked, notes, message, source,
    *         strategy, strategies (bool), messageLabel, showMessage, canAsk, agent, workspaceId, runId, target }
    */
@@ -66,7 +66,11 @@ class MergeDialog {
           // No commit to make (an Open PR with nothing uncommitted) has no message to ask for.
           if (!message && spec.showMessage !== false) return;
           const strategy = ['squash', 'merge', 'rebase'].includes(m.strategy) ? m.strategy : undefined;
-          end({ message, strategy });
+          if (spec.mode === 'pr') {
+            const title = String(m.title || '').trim();
+            if (!title || typeof m.body !== 'string') return;
+            end({ message, strategy, title, body: m.body });
+          } else end({ message, strategy });
         } else if (m?.type === 'ask') {
           try {
             const written = await this.askAgent(spec, { closed: () => done, waits });

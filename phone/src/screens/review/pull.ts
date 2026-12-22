@@ -16,7 +16,7 @@ export interface PullRequest {
   /** Set once the pull request is open. */
   readonly opened: Opened | null;
   reload(): Promise<void>;
-  /** Opens it with the title and the description given. An empty description is written by the Mac. */
+  /** Opens it with the title and the description given. An empty description stays empty. */
   open(title: string, body: string): Promise<void>;
 }
 
@@ -69,11 +69,20 @@ export function usePullRequest(workspaceId: string | undefined, onPlan: (plan: P
 
   const open = useCallback(
     async (title: string, body: string): Promise<void> => {
-      if (!workspaceId) return;
+      if (!workspaceId || !plan?.ok) return;
       setOpening(true);
       setError(null);
       try {
-        const answered = opened(await session.request('workspace.pr_open', { workspace_id: workspaceId, title: title.trim(), ...(body.trim() ? { body } : {}) }));
+        const reviewedTitle = title.trim();
+        const answered = opened(
+          await session.request('workspace.pr_open', {
+            workspace_id: workspaceId,
+            review: plan.review,
+            title: reviewedTitle,
+            ...(plan.uncommitted.length ? { message: reviewedTitle } : {}),
+            body,
+          }),
+        );
         if (alive.current) setResult(answered);
       } catch (failure) {
         if (alive.current) setError(sentence(failure));
@@ -81,7 +90,7 @@ export function usePullRequest(workspaceId: string | undefined, onPlan: (plan: P
         if (alive.current) setOpening(false);
       }
     },
-    [session, workspaceId],
+    [session, workspaceId, plan],
   );
 
   return useMemo(() => ({ plan, loading: online && !settled && Boolean(workspaceId), opening, error, opened: result, reload, open }), [plan, online, settled, workspaceId, opening, error, result, reload, open]);

@@ -734,3 +734,114 @@ fn refreshed_revision_never_rebases_a_retained_binding_form_over_owner_edits() {
         "old form fields must never be sent with newly adopted revision 8"
     );
 }
+
+fn pr_review_plan(f: &Fake, app: &mut App) -> (u64, Value) {
+    app.state.runs[0].status = "completed".into();
+    key(app, KeyCode::Char('P'));
+    let (id, _) = f.take("workspace.pr_plan");
+    let mut files = (1..=48)
+        .map(|n| json!({"status":"M", "path":format!("contacts-{n}.txt")}))
+        .collect::<Vec<_>>();
+    files.push(json!({"status":"R","old_path":"former.csv","path":"current.csv"}));
+    (
+        id,
+        json!({
+            "ok":true,"owner":"demo","repo":"contacts","branch":"updates","target":"main",
+            "title":"  Sort contacts  ","review":"review-token","prompt":"private sentinel",
+            "uncommitted":["contacts-1.txt"],"changes":[files[0]],"files":files,
+            "commits":["Newest subject","Oldest subject\nwith controls\u{001b}"]
+        }),
+    )
+}
+
+#[test]
+fn open_pr_review_requires_rendered_pages_and_uses_reviewed_text() {
+    let (f, mut app) = attached();
+    let (id, plan) = pr_review_plan(&f, &mut app);
+    reply(&mut app, id, plan);
+    let mut seen = screen(&mut app, 72, 12);
+    key(&mut app, KeyCode::Char('y'));
+    assert_eq!(
+        f.count("workspace.pr_open"),
+        0,
+        "an incomplete review cannot publish"
+    );
+    for _ in 0..20 {
+        if seen.contains("y publish") {
+            break;
+        }
+        key(&mut app, KeyCode::PageDown);
+        seen.push_str(&screen(&mut app, 72, 12));
+    }
+    for expected in [
+        "demo/contacts",
+        "updates",
+        "original prompt",
+        "Empty description",
+        "Sort contacts",
+        "Newest subject",
+        "Oldest subject\\nwith controls",
+        "former.csv",
+        "current.csv",
+        "y publish",
+    ] {
+        assert!(seen.contains(expected), "missing {expected}");
+    }
+    for n in 1..=48 {
+        assert!(seen.contains(&format!("contacts-{n}.txt")));
+    }
+    assert!(!seen.contains("private sentinel") && !seen.contains('\u{001b}'));
+    key(&mut app, KeyCode::Char('y'));
+    let (_, p) = f.take("workspace.pr_open");
+    assert_eq!(
+        p,
+        json!({"workspace_id":"ws","review":"review-token","title":"Sort contacts",
+        "body":"","message":"Sort contacts"})
+    );
+}
+
+#[test]
+fn open_pr_review_leaves_typing_alone_and_cancels_safely() {
+    let (f, mut app) = attached();
+    let (id, plan) = pr_review_plan(&f, &mut app);
+    app.mode = Mode::Compose;
+    reply(&mut app, id, plan);
+    assert_eq!(
+        app.mode,
+        Mode::Compose,
+        "a late review cannot intercept typing"
+    );
+    app.mode = Mode::Grid;
+    let (id, plan) = pr_review_plan(&f, &mut app);
+    reply(&mut app, id, plan);
+    screen(&mut app, 16, 3);
+    key(&mut app, KeyCode::Char('y'));
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(app.mode, Mode::Grid);
+    assert_eq!(f.count("workspace.pr_open"), 0);
+}
+
+#[test]
+fn open_pr_review_short_plan_is_ready_and_incomplete_plan_is_blocked() {
+    let (f, mut app) = attached();
+    let (id, mut plan) = pr_review_plan(&f, &mut app);
+    plan["files"] = json!([{"status":"A","path":"Contacts.csv"}]);
+    plan["changes"] = json!([]);
+    plan["uncommitted"] = json!([]);
+    plan["commits"] = json!(["Add contacts"]);
+    reply(&mut app, id, plan);
+    let page = screen(&mut app, 100, 30);
+    assert!(page.contains("Title “Sort contacts”. Empty description."));
+    assert!(
+        page.contains("Add contacts")
+            && page.contains("Contacts.csv")
+            && page.contains("y publish")
+    );
+    assert!(!page.contains("New commit"));
+    key(&mut app, KeyCode::Char('n'));
+    let (id, mut broken) = pr_review_plan(&f, &mut app);
+    broken["commits"] = Value::Null;
+    reply(&mut app, id, broken);
+    assert_eq!(app.mode, Mode::Grid);
+    assert_eq!(f.count("workspace.pr_open"), 0);
+}

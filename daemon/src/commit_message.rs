@@ -605,6 +605,34 @@ pub fn strategy(word: Option<&str>) -> Result<Option<&'static str>> {
     }
 }
 
+fn repository_style(repo: &Path, target: &str) -> Style {
+    let subjects: Vec<String> = git::git(
+        repo,
+        &["log", "-n", "40", "--no-merges", "--format=%s", target],
+    )
+    .unwrap_or_default()
+    .lines()
+    .map(str::to_string)
+    .collect();
+    detect_style(&subjects)
+}
+
+/// Only file metadata goes into an Open PR suggestion. A summary may quote private instructions.
+pub(crate) fn publication_title(repo: &Path, target: &str, changes: &[git::Change]) -> String {
+    let style = repository_style(repo, target);
+    let files = changes
+        .iter()
+        .map(|file| FileStat {
+            status: file.status.clone(),
+            path: file.path.clone(),
+            added: 0,
+            removed: 0,
+        })
+        .collect::<Vec<_>>();
+    let (subject, _) = propose(None, &[], &files, &style);
+    subject.replace(['\n', '\r'], " ")
+}
+
 impl Daemon {
     /// The repository's remembered strategy (Squash until the owner picks another).
     pub(crate) fn merge_strategy(&self, repo: &str) -> String {
@@ -711,15 +739,7 @@ impl Daemon {
         let target = self
             .merge_target(repo, task.target_ref.as_deref())
             .unwrap_or_else(|| "HEAD".into());
-        let subjects: Vec<String> = git::git(
-            repo,
-            &["log", "-n", "40", "--no-merges", "--format=%s", &target],
-        )
-        .unwrap_or_default()
-        .lines()
-        .map(str::to_string)
-        .collect();
-        let style = detect_style(&subjects);
+        let style = repository_style(repo, &target);
         let files = self.landing_stats(path, &target);
         let can_ask = root.as_ref().is_some_and(|r| r.harness != "generic");
         if let (Some(after), Some(run)) = (after_seq, root.as_ref()) {

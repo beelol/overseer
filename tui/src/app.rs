@@ -150,7 +150,7 @@ pub enum Confirm {
     /// Archive a finished agent (T-34): it leaves the list and the grid, here and in VS Code.
     Archive { task: String, text: String },
     /// Commit, push the agent's branch and open a GitHub pull request with `gh`.
-    OpenPr { run: String, text: String },
+    OpenPr { run: String, text: String, title: String, review: String, scroll: usize, ready: bool },
     /// Turn phone access off while phones are connected.
     PhoneOff { text: String },
     /// Pairing was asked for with phone access off: turn it on first.
@@ -159,6 +159,49 @@ pub enum Confirm {
     Revoke { id: String, name: String, text: String },
     /// A phone asks to pair: the owner's decision.
     Pair { request: String, text: String },
+}
+
+/// Only render fields the daemon includes in the publication plan. File names and
+/// Git subjects can contain terminal controls or newlines that look like buttons.
+fn pr_confirmation(run: String, plan: &Value) -> Option<Confirm> {
+    let review = plan["review"].as_str()?.to_owned();
+    let title = plan["title"].as_str()?.trim().to_owned();
+    let field = |name: &str| Some(plan[name].as_str()?.escape_debug().to_string());
+    let changes = plan["changes"].as_array()?;
+    let commits = plan["commits"].as_array()?;
+    let files = plan["files"].as_array()?;
+    if review.is_empty() || title.is_empty() || files.is_empty() {
+        return None;
+    }
+    let mut lines = vec![
+        format!("Open a pull request on {}/{}?", field("owner")?, field("repo")?),
+        format!("Push {} → {}", field("branch")?, field("target")?),
+        format!("Title “{}”. Empty description.", title.escape_debug()),
+        "An existing PR keeps its own title and description.".into(),
+        "Overseer does not attach the original prompt or chat.".into(),
+        "Git publishes the full history, including authors, emails, commit messages and deleted files.".into(),
+        "Check the diff and history for private content, including copies of your prompt.".into(),
+        "Only subjects and paths are listed below. Special characters are escaped.".into(),
+    ];
+    if !changes.is_empty() {
+        lines.push(format!("New commit “{}”", title.escape_debug()));
+        review_paths(&mut lines, changes)?;
+    }
+    lines.push(format!("Existing commit subjects ({})", commits.len()));
+    for subject in commits {
+        lines.push(format!("  • {}", subject.as_str()?.escape_debug()));
+    }
+    lines.push(format!("Final changes ({})", files.len()));
+    review_paths(&mut lines, files)?;
+    Some(Confirm::OpenPr { run, text: lines.join("\n"), title, review, scroll: 0, ready: false })
+}
+
+fn review_paths(lines: &mut Vec<String>, files: &[Value]) -> Option<()> {
+    for file in files {
+        let old = file["old_path"].as_str().map(|p| format!("{} → ", p.escape_debug())).unwrap_or_default();
+        lines.push(format!("  {}  {old}{}", file["status"].as_str()?.escape_debug(), file["path"].as_str()?.escape_debug()));
+    }
+    Some(())
 }
 
 /// What a pending request was for.
@@ -199,9 +242,7 @@ enum Pending {
     Cleanup,
     StopAll,
     PrPlan { run: String },
-    PrPrepare { run: String, plan: Value },
-    PrPublish { run: String },
-    PrOpened,
+    PrPublish,
     PhoneStatus,
     PhoneSwitch { on: bool, then_pair: bool },
     PairStart,
@@ -595,11 +636,6 @@ pub struct App {
     pub bell: bool,
     /// Agents and daemon were stopped on purpose; `r` starts the daemon again.
     pub stopped: bool,
-    /// Where background jobs (a push, `gh`) report back, as replies with their own ids.
-    jobs: Option<std::sync::mpsc::Sender<Msg>>,
-    next_job: u64,
-    /// The last Open PR plan (kept between the confirmation and the prepare step).
-    pr_plan: Option<Value>,
     /// Phone access as the daemon reports it (`O`, Ctrl-O).
     pub phone: Phone,
     /// The pairing this terminal started, while its panel is open.
@@ -703,9 +739,6 @@ impl App {
             waiting: HashSet::new(),
             bell: false,
             stopped: false,
-            jobs: None,
-            next_job: 1 << 60,
-            pr_plan: None,
             phone: Phone::default(),
             pairing: None,
             confirm_back: None,
@@ -723,30 +756,6 @@ impl App {
             voice_asking: false,
             voice_plan: None,
             voice_seen: Vec::new(),
-        }
-    }
-
-    /// Lets background jobs report to the event loop (their replies arrive like daemon replies).
-    pub fn set_jobs(&mut self, tx: std::sync::mpsc::Sender<Msg>) {
-        self.jobs = Some(tx);
-    }
-
-    /// Runs slow work (network) off the event loop; its result arrives as a reply.
-    fn job(&mut self, why: Pending, work: impl FnOnce() -> Result<Value, String> + Send + 'static) {
-        self.next_job += 1;
-        let id = self.next_job;
-        self.pending.insert(id, why);
-        match self.jobs.clone() {
-            Some(tx) => {
-                std::thread::spawn(move || {
-                    let _ = tx.send(Msg::Reply { id, result: work() });
-                });
-            }
-            None => {
-                let result = work();
-                let why = self.pending.remove(&id).unwrap();
-                self.on_reply(why, result);
-            }
         }
     }
 
@@ -1780,34 +1789,25 @@ impl App {
                 self.mode = Mode::Confirm(Confirm::Cleanup { run, text, discard: !files.is_empty() });
             }
             (Pending::PrPlan { run }, Ok(plan)) => {
+                // A delayed plan must never capture a keystroke from another conversation.
+                if !matches!(self.mode, Mode::Grid | Mode::Zoom { .. }) || self.focused().is_none_or(|r| r.id != run) {
+                    return;
+                }
                 if plan["ok"] != true {
                     self.say(format!("Open PR is unavailable: {}", plan["reason"].as_str().unwrap_or("unknown reason")), true);
                     return;
                 }
-                let n = plan["uncommitted"].as_array().map(|a| a.len()).unwrap_or(0);
-                let commit = if n > 0 { format!("commit {n} worktree file{}, ", if n == 1 { "" } else { "s" }) } else { String::new() };
-                let text = format!(
-                    "Open a pull request on {}/{}: {} → {}? This will {commit}push {} to {} with your Git credentials and create it with gh. Nothing is merged.",
-                    plan["owner"].as_str().unwrap_or_default(), plan["repo"].as_str().unwrap_or_default(), plan["branch"].as_str().unwrap_or_default(),
-                    plan["target"].as_str().unwrap_or_default(), plan["branch"].as_str().unwrap_or_default(), plan["remote"].as_str().unwrap_or("origin"));
-                self.pr_plan = Some(plan);
-                self.mode = Mode::Confirm(Confirm::OpenPr { run, text });
-            }
-            (Pending::PrPrepare { run, plan }, Ok(prep)) => {
-                let ws = self.state.run(&run).and_then(|r| self.state.workspace(&r.workspace_id)).map(|w| w.path.clone()).unwrap_or_default();
-                let body = pr_body(&plan, &prep);
-                self.say("Pushing and opening the pull request…", false);
-                self.job(Pending::PrPublish { run }, move || publish_pr(&ws, &plan, &body));
-            }
-            (Pending::PrPublish { run }, Ok(pr)) => {
-                let url = pr["url"].as_str().unwrap_or_default().to_string();
-                let number = pr["number"].as_i64().unwrap_or(0);
-                if let Some(ws) = self.state.run(&run).map(|r| r.workspace_id.clone()) {
-                    self.request("workspace.pr_opened", json!({ "workspace_id": ws, "url": url, "number": number }), Pending::PrOpened);
+                match pr_confirmation(run, &plan) {
+                    Some(confirm) => self.mode = Mode::Confirm(confirm),
+                    None => self.say("The pull request review is incomplete. Update Overseer and try again.", true),
                 }
-                self.say(format!("Pull request #{number} is open: {url} (nothing was merged)"), false);
             }
-            (Pending::PrOpened, Ok(_)) => {}
+            (Pending::PrPublish, Ok(pr)) => {
+                let url = pr["url"].as_str().unwrap_or_default();
+                let number = pr["number"].as_i64().unwrap_or(0);
+                let detail = if pr["reused"] == true { "existing title and description kept" } else { "nothing was merged" };
+                self.say(format!("Pull request #{number} is open: {url} ({detail})"), false);
+            }
             (Pending::Seen, Ok(_)) => {}
             (Pending::StopAll, Ok(v)) => {
                 let n = v["stopped"].as_array().map(|a| a.len()).unwrap_or(0);
@@ -2791,6 +2791,23 @@ impl App {
             self.try_quit();
             return;
         }
+        if let Mode::Confirm(Confirm::OpenPr { scroll, ready, .. }) = &mut self.mode {
+            let page = usize::from(self.size.1.saturating_sub(3).max(1));
+            let delta = match k.code {
+                KeyCode::Down | KeyCode::Char('j') => Some(1),
+                KeyCode::Up | KeyCode::Char('k') => Some(-1),
+                KeyCode::PageDown => Some(page as isize),
+                KeyCode::PageUp => Some(-(page as isize)),
+                KeyCode::Char('y' | 'Y') if *ready && !k.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) => None,
+                KeyCode::Esc | KeyCode::Char('n' | 'N') => { self.mode = Mode::Grid; return; }
+                _ => return,
+            };
+            if let Some(delta) = delta {
+                *scroll = scroll.saturating_add_signed(delta);
+                *ready = false; // The last page must actually render before y publishes.
+                return;
+            }
+        }
         if k.code == KeyCode::Char('Q') && matches!(self.mode, Mode::Grid | Mode::Zoom { .. } | Mode::Changes) {
             if let Some(run) = self.focused() {
                 self.queue_message = run.queue["messages"][0]["id"].as_i64();
@@ -2828,10 +2845,11 @@ impl App {
                                 self.request("workspace.merge_prepare", json!({ "workspace_id": ws, "handoff": true }), Pending::MergePrepare { run });
                             }
                         }
-                        Confirm::OpenPr { run, .. } => {
-                            if let (Some(ws), Some(plan)) = (self.state.run(&run).map(|r| r.workspace_id.clone()), self.pr_plan.take()) {
+                        Confirm::OpenPr { run, title, review, .. } => {
+                            if let Some(ws) = self.state.run(&run).map(|r| r.workspace_id.clone()) {
                                 self.say("Committing and pushing…", false);
-                                self.request("workspace.pr_prepare", json!({ "workspace_id": ws }), Pending::PrPrepare { run, plan });
+                                let params = json!({"workspace_id": ws, "review": review, "title": title, "message": title, "body": ""});
+                                self.request("workspace.pr_open", params, Pending::PrPublish);
                             }
                         }
                         Confirm::StopAll { .. } => {
@@ -3334,63 +3352,6 @@ impl App {
             self.editing_repo = false;
         }
     }
-}
-
-/// The pull request description, as the Mac's Open PR writes it: the task, commits and files. No
-/// attribution (no tool, run or model line and no footer), as the owner's no-watermarks rule asks.
-pub fn pr_body(plan: &Value, prep: &Value) -> String {
-    let mut out = String::new();
-    if let Some(p) = plan["prompt"].as_str().filter(|p| !p.trim().is_empty()) {
-        out.push_str("**Task**\n\n");
-        for l in p.chars().take(1500).collect::<String>().lines() {
-            out.push_str(&format!("> {l}\n"));
-        }
-        out.push('\n');
-    }
-    let commits: Vec<&str> = prep["commits"].as_array().map(|a| a.iter().filter_map(|x| x.as_str()).collect()).unwrap_or_default();
-    if !commits.is_empty() {
-        out.push_str("**Commits**\n\n");
-        for c in commits.iter().take(30) {
-            out.push_str(&format!("- {c}\n"));
-        }
-        out.push('\n');
-    }
-    let files = prep["files"].as_array().cloned().unwrap_or_default();
-    if !files.is_empty() {
-        out.push_str(&format!("**Files changed** ({})\n\n", files.len()));
-        for f in files.iter().take(50) {
-            out.push_str(&format!("- `{}` {}\n", f["status"].as_str().unwrap_or("M"), f["path"].as_str().unwrap_or_default()));
-        }
-        out.push('\n');
-    }
-    out.trim_end().to_string()
-}
-
-/// Pushes the branch with the user's own Git credentials and creates the pull request with
-/// their GitHub CLI. No token passes through Overseer. Reuses an existing pull request.
-fn publish_pr(ws: &str, plan: &Value, body: &str) -> Result<Value, String> {
-    let s = |k: &str| plan[k].as_str().unwrap_or_default().to_string();
-    let (remote, branch, target, repo) = (s("remote"), s("branch"), s("target"), format!("{}/{}", s("owner"), s("repo")));
-    let push = std::process::Command::new("git").args(["-C", ws, "push", "--no-verify", &remote, &format!("HEAD:refs/heads/{branch}")]).env("GIT_TERMINAL_PROMPT", "0").output().map_err(|e| e.to_string())?;
-    if !push.status.success() {
-        return Err(format!("git push failed: {}", String::from_utf8_lossy(&push.stderr).trim()));
-    }
-    let gh = std::env::var("OVERSEER_GH").unwrap_or_else(|_| "gh".into());
-    let created = std::process::Command::new(&gh).args(["pr", "create", "--repo", &repo, "--head", &branch, "--base", &target, "--title", &s("title"), "--body", body]).output()
-        .map_err(|e| format!("GitHub CLI (gh) not found ({e}); install it and run gh auth login, or use Open PR in VS Code"))?;
-    let out = String::from_utf8_lossy(&created.stdout).to_string();
-    let err = String::from_utf8_lossy(&created.stderr).to_string();
-    let url = if created.status.success() {
-        out.lines().rev().find(|l| l.starts_with("https://")).map(str::to_string)
-    } else if err.contains("already exists") {
-        // Reuse the open pull request for this branch.
-        err.lines().chain(out.lines()).find_map(|l| l.split_whitespace().find(|w| w.starts_with("https://")).map(str::to_string))
-    } else {
-        return Err(format!("gh pr create failed: {}", err.trim()));
-    };
-    let url = url.ok_or_else(|| "gh did not report the pull request URL".to_string())?;
-    let number = url.rsplit('/').next().and_then(|n| n.parse::<i64>().ok()).unwrap_or(0);
-    Ok(json!({ "url": url, "number": number }))
 }
 
 /// Grid shape (rows, columns) for `n` agents on a page (T-37): 1, 1×2, 1×3, 2×2, 2×3, 3×3,

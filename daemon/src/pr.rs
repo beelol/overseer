@@ -45,6 +45,49 @@ pub fn without_userinfo(url: &str) -> String {
     }
 }
 
+/// The local branch often contains the task title. Only reuse the branch of
+/// a recorded PR on this same repository. Fresh publications get a neutral name.
+fn publication_branch(workspace: &str, landing: &Value, owner: &str, repo: &str) -> String {
+    let prefix = format!("https://github.com/{owner}/{repo}/pull/");
+    if let (Some(url), Some(branch)) = (landing["url"].as_str(), landing["branch"].as_str()) {
+        if landing["state"] == "pr" && url.starts_with(&prefix) {
+            return branch.to_owned();
+        }
+    }
+    let suffix = blake3::hash(workspace.as_bytes()).to_hex();
+    format!("overseer/pr-{}", &suffix[..16])
+}
+
+/// Git can have a separate push URL or even several. Recheck after commit
+/// hooks, immediately before pushing, using the repository the user reviewed.
+fn push_destination(path: &Path, remote: &str, owner: &str, repo: &str) -> Result<String> {
+    let destination = git::git(path, &["remote", "get-url", "--push", "--all", remote])
+        .map_err(|_| anyhow!("Could not check the Git push destination. Check your remote."))?;
+    if destination.lines().count() != 1 {
+        bail!("Open PR needs a single Git push destination.");
+    }
+    let same_repo = github_repo(&destination)
+        .is_some_and(|(name, project)| name == owner && project == repo);
+    let local_fixture = crate::test_hooks::ENABLED && Path::new(&destination).is_absolute();
+    if !same_repo && !local_fixture {
+        bail!("The push destination differs from the pull request repository. Check your Git remote.");
+    }
+    Ok(destination)
+}
+
+/// A missing description stays empty. Reject oversize input before committing.
+fn reviewed_text(params: &Value) -> Result<(&str, &str)> {
+    let title = params["title"].as_str().unwrap_or_default().trim();
+    let body = params["body"].as_str().unwrap_or_default();
+    if title.is_empty() || title.chars().count() > 200 || title.contains(['\n', '\r', '\0']) {
+        bail!("Give the pull request a single-line title of up to 200 characters.");
+    }
+    if body.chars().count() > 20_000 || body.contains('\0') {
+        bail!("Use a pull request description of up to 20,000 characters without null characters.");
+    }
+    Ok((title, body))
+}
+
 impl Daemon {
     pub fn pr_plan(&self, workspace_id: &str) -> Result<Value> {
         let ws = self.workspace(workspace_id)?;
@@ -65,7 +108,15 @@ impl Daemon {
             return refuse(format!("The run is still {} — wait for it to finish or interrupt it before opening a pull request.", active.status.replace('_', " ")));
         }
         let path = Path::new(&ws.path);
-        let branch = ws.branch.clone().ok_or_else(|| anyhow!("worktree has no branch"))?;
+        let local = ws
+            .branch
+            .as_deref()
+            .ok_or_else(|| anyhow!("worktree has no branch"))?;
+        if git::head_branch(path).as_deref() != Some(local) {
+            return refuse(
+                "The worktree is on another branch. Switch it back before publishing.".into(),
+            );
+        }
         let remotes: Vec<String> = git::git(path, &["remote"])?.lines().map(str::to_string).collect();
         let Some(remote) = remotes.iter().find(|r| *r == "origin").or(remotes.first()).cloned() else {
             // AC-232: the surfaces offer the local merge (or Publish to GitHub) instead, by `why`.
@@ -75,6 +126,12 @@ impl Daemon {
         let url = git::git(path, &["config", "--get", &format!("remote.{remote}.url")])?;
         let Some((owner, repo)) = github_repo(&url) else {
             return Ok(json!({"ok": false, "why": "not_github", "reason": format!("The remote {remote} ({}) is not on GitHub; Open PR only supports github.com remotes.", without_userinfo(&url))}));
+        };
+        let landing = crate::merge::landing(&self.store.lock().unwrap().conn, workspace_id);
+        let branch = publication_branch(workspace_id, &landing, &owner, &repo);
+        let destination = match push_destination(path, &remote, &owner, &repo) {
+            Ok(value) => value,
+            Err(error) => return refuse(error.to_string()),
         };
         let target = task.target_ref.clone().filter(|t| !t.is_empty() && !t.contains("..")).and_then(|t| {
             let local = git::git(Path::new(&task.repo_root), &["show-ref", "--verify", "--quiet", &format!("refs/heads/{t}")]).is_ok();
@@ -91,48 +148,123 @@ impl Daemon {
         // would publish the conflict markers.
         let open = crate::merge::unresolved(path)?;
         if !open.is_empty() {
-            return refuse(format!("Merging {target} into {branch} is unfinished: {} still {} conflicts. Resolve them, or cancel the merge back, before opening a pull request.", open.join(", "), if open.len() == 1 { "has" } else { "have" }));
+            return refuse(format!("Merging {target} into {local} is unfinished: {} still {} conflicts. Resolve them, or cancel the merge back, before opening a pull request.", open.join(", "), if open.len() == 1 { "has" } else { "have" }));
         }
         // Resolved but not finished is still the middle of a merge (AC-243): finish or cancel it first.
         if crate::merge::merging(path) {
-            return refuse(format!("Merging {target} into {branch} is still in progress in the worktree. Finish the merge, or cancel it, before opening a pull request."));
+            return refuse(format!("Merging {target} into {local} is still in progress in the worktree. Finish the merge, or cancel it, before opening a pull request."));
         }
-        let st = git::status(path)?;
-        let uncommitted: Vec<String> = st.staged.iter().chain(st.unstaged.iter()).map(|c| c.path.clone()).chain(st.untracked.iter().cloned()).collect();
-        // Each file as the commit would record it, for the confirmation (A, M, D, R).
         let changes = git::uncommitted_changes(path)?;
-        let base = git::merge_base(path, "HEAD", &base_ref);
-        let commits: Vec<String> = base.as_ref().map(|b| git::git(path, &["log", "--format=%s", &format!("{b}..HEAD")]).unwrap_or_default().lines().map(str::to_string).collect()).unwrap_or_default();
-        if uncommitted.is_empty() && commits.is_empty() {
-            return refuse(format!("Nothing to propose: {branch} has no changes that are not already on {target}."));
+        let uncommitted: Vec<_> = changes.iter().map(|change| &change.path).collect();
+        let snapshot = git::capture_trees(path, &crate::paths::data_dir().join("tmp"))?;
+        let head = snapshot
+            .head
+            .ok_or_else(|| anyhow!("No commit on the worktree branch."))?;
+        let tree = snapshot.worktree_tree;
+        if snapshot.index_tree != tree && crate::merge::partially_staged(&git::status(path)?) {
+            return refuse(crate::merge::PARTIAL_STAGE.into());
         }
-        let root = runs.iter().find(|r| r.parent_run_id.is_none());
+        let base = git::merge_base(path, &head, &base_ref).ok_or_else(|| {
+            anyhow!("Cannot compare this branch with {target}. Check the base branch.")
+        })?;
+        let log = git::git(path, &["log", "--format=%s", &format!("{base}..{head}")])?;
+        let commits: Vec<_> = log.lines().collect();
+        if uncommitted.is_empty() && commits.is_empty() {
+            return refuse(format!(
+                "Nothing to propose: {branch} has no changes that are not already on {target}."
+            ));
+        }
+
+        let files = git::diff_trees(path, &base, &tree)?;
+        if files.is_empty() {
+            return refuse(format!("No files would change on {target}."));
+        }
+        let title = crate::commit_message::publication_title(path, &base_ref, &files);
+        let can_ask = runs
+            .iter()
+            .any(|r| r.parent_run_id.is_none() && r.harness != "generic");
+        // Bind approval to the destination, history and exact file contents, even after a delay.
+        let inputs = (
+            workspace_id,
+            &remote,
+            &url,
+            &destination,
+            &branch,
+            &target,
+            &base,
+            &head,
+            &snapshot.index_tree,
+            &tree,
+            &title,
+        );
+        let review = blake3::hash(&serde_json::to_vec(&inputs)?)
+            .to_hex()
+            .to_string();
         Ok(json!({
-            "ok": true, "workspace": ws, "run_id": root.map(|r| r.id.clone()), "title": root.map(|r| r.title.clone()).unwrap_or_else(|| task.title.clone()),
-            "prompt": task.prompt, "harness": root.map(|r| r.harness.clone()), "model": root.and_then(|r| r.model.clone()),
-            "remote": remote, "remote_url": without_userinfo(&url), "owner": owner, "repo": repo, "branch": branch, "target": target, "base_ref": base_ref,
-            "uncommitted": uncommitted, "changes": changes, "commits": commits,
+            "ok": true, "title": title, "can_ask": can_ask,
+            "remote": remote, "owner": owner, "repo": repo, "branch": branch, "target": target, "base_ref": base_ref,
+            "uncommitted": uncommitted, "changes": changes, "commits": commits, "files": files,
+            "head": head, "tree": tree, "review": review,
         }))
     }
 
     /// Commits the worktree's uncommitted work to the run's branch; returns the head to push.
     pub fn pr_prepare(&self, workspace_id: &str, message: Option<&str>) -> Result<Value> {
+        let plan = self.ready_pr_plan(workspace_id)?;
+        self.prepare_plan(workspace_id, plan, message)
+    }
+
+    fn ready_pr_plan(&self, workspace_id: &str) -> Result<Value> {
         let plan = self.pr_plan(workspace_id)?;
         if plan["ok"] != true {
-            bail!("{}", plan["reason"].as_str().unwrap_or("cannot open a pull request"));
+            bail!(
+                "{}",
+                plan["reason"]
+                    .as_str()
+                    .unwrap_or("cannot open a pull request")
+            );
         }
+        Ok(plan)
+    }
+
+    fn prepare_plan(
+        &self,
+        workspace_id: &str,
+        plan: Value,
+        message: Option<&str>,
+    ) -> Result<Value> {
         let ws = self.workspace(workspace_id)?;
         let path = Path::new(&ws.path);
-        // The owner's message, or the proposed one in the repository's style (never "Overseer: <prompt>").
-        let message = message.map(str::trim).filter(|m| !m.is_empty()).map(str::to_string)
-            .or_else(|| self.merge_message(workspace_id, None).ok().and_then(|m| m["message"].as_str().map(str::to_string)))
-            .unwrap_or_else(|| plan["title"].as_str().unwrap_or("Update the branch").to_string());
-        let committed = crate::merge::commit_worktree(path, &message)?;
+        let proposed = plan["title"].as_str().unwrap_or("Update the branch");
+        let message = message
+            .map(str::trim)
+            .filter(|m| !m.is_empty())
+            .unwrap_or(proposed);
+        let committed = crate::merge::commit_worktree(path, message)?;
         let head = git::head(path).ok_or_else(|| anyhow!("no HEAD"))?;
-        let base = git::merge_base(path, "HEAD", plan["base_ref"].as_str().unwrap_or("HEAD"));
-        let files: Vec<Value> = match &base { Some(b) => serde_json::to_value(git::diff_trees(path, b, &head)?)?.as_array().cloned().unwrap_or_default(), None => vec![] };
-        let commits: Vec<String> = base.as_ref().map(|b| git::git(path, &["log", "--format=%s", &format!("{b}..HEAD")]).unwrap_or_default().lines().map(str::to_string).collect()).unwrap_or_default();
-        Ok(json!({"plan": plan, "committed": committed, "head": head, "files": files, "commits": commits}))
+
+        // A Git hook or concurrent editor can change a commit after the review.
+        let tree = git::git(path, &["rev-parse", &format!("{head}^{{tree}}")])?;
+        let previous = if committed {
+            git::git(path, &["show", "-s", "--format=%P", &head])?
+        } else {
+            head.clone()
+        };
+        if plan["tree"] != tree || plan["head"] != previous {
+            bail!("The branch changed after review. Check the local commit before opening the pull request again.");
+        }
+        let mut commits = plan["commits"].as_array().cloned().unwrap_or_default();
+        if committed {
+            let written = git::git(path, &["show", "-s", "--format=%B", &head])?;
+            if written != message {
+                bail!("The commit message changed after review. Check the local commit before publishing.");
+            }
+            let subject = git::git(path, &["show", "-s", "--format=%s", &head])?;
+            commits.insert(0, Value::String(subject));
+        }
+        Ok(
+            json!({"plan": plan, "committed": committed, "head": head, "files": plan["files"], "commits": commits}),
+        )
     }
 
     /// Opens the pull request from the daemon (Gate N): commits, pushes the branch with the
@@ -154,21 +286,48 @@ impl Daemon {
         if !quiet(&["auth", "status", "--hostname", "github.com"]) {
             return Err(crate::server::ProtoError::new("mac_setup", GH_SIGNED_OUT).into());
         }
-        let prepared = self.pr_prepare(workspace_id, p["message"].as_str())?;
+        let (title, body) = reviewed_text(p)?;
+        let plan = self.ready_pr_plan(workspace_id)?;
+        if plan["review"] != p["review"] {
+            bail!("The files, staging, history or destination changed. Open the pull request again to review them.");
+        }
+        // Clients without a separate commit editor may have changed the
+        // suggested title. Commit only the reviewed wording in that case.
+        let message = p["message"]
+            .as_str()
+            .filter(|m| !m.trim().is_empty())
+            .unwrap_or(title);
+        let prepared = self.prepare_plan(workspace_id, plan, Some(message))?;
         let plan = &prepared["plan"];
         let text = |k: &str| plan[k].as_str().unwrap_or_default().to_string();
         let ws = self.workspace(workspace_id)?;
-        let (remote, branch, target, repo) = (text("remote"), text("branch"), text("target"), format!("{}/{}", text("owner"), text("repo")));
-        let title: String = p["title"].as_str().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string).unwrap_or_else(|| text("title")).chars().take(200).collect();
-        let body = match p["body"].as_str().filter(|b| !b.trim().is_empty()) {
-            Some(b) => b.chars().take(20_000).collect::<String>(),
-            None => pr_body(&prepared, p["message"].as_str()),
-        };
-        let push = std::process::Command::new("git").args(["-C", &ws.path, "push", &remote, &format!("HEAD:refs/heads/{branch}")]).env("GIT_TERMINAL_PROMPT", "0").output()?;
+        let (remote, branch, target, repo) = (
+            text("remote"),
+            text("branch"),
+            text("target"),
+            format!("{}/{}", text("owner"), text("repo")),
+        );
+        let head = prepared["head"]
+            .as_str()
+            .ok_or_else(|| anyhow!("no prepared commit"))?;
+        let refspec = format!("{head}:refs/heads/{branch}");
+        push_destination(Path::new(&ws.path), &remote, &text("owner"), &text("repo"))?;
+        let push = std::process::Command::new("git")
+            .args([
+                "-C",
+                &ws.path,
+                "push",
+                "--no-follow-tags",
+                "--",
+                &remote,
+                &refspec,
+            ])
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .output()?;
         if !push.status.success() {
             bail!("git push failed: {}", crate::redact::redact(String::from_utf8_lossy(&push.stderr).trim()));
         }
-        let mut args = vec!["pr", "create", "--repo", &repo, "--head", &branch, "--base", &target, "--title", &title, "--body", &body];
+        let mut args = vec!["pr", "create", "--repo", &repo, "--head", &branch, "--base", &target, "--title", title, "--body", body];
         if p["draft"].as_bool() == Some(true) {
             args.push("--draft");
         }
@@ -184,82 +343,52 @@ impl Daemon {
         };
         let url = url.ok_or_else(|| anyhow!("gh did not report the pull request's address"))?;
         let number = url.rsplit('/').next().and_then(|n| n.parse::<i64>().ok()).unwrap_or(0);
-        self.pr_opened(workspace_id, &url, number)?;
-        Ok(json!({"url": url, "number": number, "reused": reused, "branch": branch, "target": target, "repo": repo, "committed": prepared["committed"], "head": prepared["head"]}))
+        self.record_pr(workspace_id, &url, number, &branch)?;
+        Ok(
+            json!({"url": url, "number": number, "reused": reused, "branch": branch, "target": target, "repo": repo, "committed": prepared["committed"], "head": prepared["head"]}),
+        )
     }
 
-    /// Records the PR the extension created (URL and number only).
+    /// Records the PR the extension created. No prompt or transcript is stored.
     pub fn pr_opened(&self, workspace_id: &str, url: &str, number: i64) -> Result<Value> {
+        let ws = self.workspace(workspace_id)?;
+        self.record_pr(
+            workspace_id,
+            url,
+            number,
+            ws.branch.as_deref().unwrap_or_default(),
+        )
+    }
+
+    fn record_pr(&self, workspace_id: &str, url: &str, number: i64, branch: &str) -> Result<Value> {
         let ws = self.workspace(workspace_id)?;
         let (task_id, run_id) = {
             let store = self.store.lock().unwrap();
-            let task = store.tasks()?.into_iter().find(|t| t.workspace_id == ws.id).map(|t| t.id);
-            let run = store.runs()?.into_iter().find(|r| r.workspace_id == ws.id && r.parent_run_id.is_none()).map(|r| r.id);
+            let task = store
+                .tasks()?
+                .into_iter()
+                .find(|t| t.workspace_id == ws.id)
+                .map(|t| t.id);
+            let run = store
+                .runs()?
+                .into_iter()
+                .find(|r| r.workspace_id == ws.id && r.parent_run_id.is_none())
+                .map(|r| r.id);
             (task, run)
         };
         if !url.starts_with("https://") && !url.starts_with("http://127.0.0.1") && !url.starts_with("http://localhost") {
             bail!("not a pull request URL");
         }
-        crate::merge::set_landing(&self.store.lock().unwrap().conn, &ws.id, "pr", None, ws.branch.as_deref(), None, Some(url), &[])?;
-        self.emit(task_id.as_deref(), run_id.as_deref(), "pull_request", "user", "exact", json!({"url": url, "number": number, "branch": ws.branch}))?;
+        crate::merge::set_landing(&self.store.lock().unwrap().conn, &ws.id, "pr", None, Some(branch), None, Some(url), &[])?;
+        self.emit(task_id.as_deref(), run_id.as_deref(), "pull_request", "user", "exact", json!({"url": url, "number": number, "branch": branch}))?;
         if let Err(e) = self.recheck_open_proposals() { crate::log(&format!("open proposals not rechecked after a pull request: {e}")); }
         Ok(json!({"recorded": true}))
     }
 }
 
-/// What a pull request says when the owner wrote no description: the commit message's body (what
-/// changed and why), the task, the commits and the files. No attribution (no tool, model or footer
-/// line), as the owner's no-watermarks rule asks.
-fn pr_body(prepared: &Value, message: Option<&str>) -> String {
-    let plan = &prepared["plan"];
-    let mut out = String::new();
-    let why = message.unwrap_or_default().lines().skip(1).collect::<Vec<_>>().join("\n");
-    if !why.trim().is_empty() {
-        out.push_str(why.trim());
-        out.push_str("\n\n");
-    }
-    let prompt = plan["prompt"].as_str().unwrap_or_default().trim();
-    if !prompt.is_empty() {
-        out.push_str("**Task**\n\n");
-        for line in prompt.lines().take(40) {
-            out.push_str(&format!("> {line}\n"));
-        }
-        out.push('\n');
-    }
-    let commits = prepared["commits"].as_array().cloned().unwrap_or_default();
-    if !commits.is_empty() {
-        out.push_str(&format!("**Commits** ({})\n\n", commits.len()));
-        for c in commits.iter().take(50) {
-            out.push_str(&format!("- {}\n", c.as_str().unwrap_or_default()));
-        }
-        out.push('\n');
-    }
-    let files = prepared["files"].as_array().cloned().unwrap_or_default();
-    if !files.is_empty() {
-        out.push_str(&format!("**Files changed** ({})\n\n", files.len()));
-        for f in files.iter().take(50) {
-            out.push_str(&format!("- `{}` {}\n", f["status"].as_str().unwrap_or("M"), f["path"].as_str().unwrap_or_default()));
-        }
-        out.push('\n');
-    }
-    out.trim_end().to_string()
-}
-
 #[cfg(test)]
 mod tests {
     use super::github_repo;
-    #[test]
-    fn pull_request_body_has_no_attribution() {
-        let prepared = serde_json::json!({"plan": {"prompt": "Add a health check", "harness": "claude", "model": "opus", "run_id": "r-1"},
-            "commits": ["feat: add a health check"], "files": [{"status": "A", "path": "src/health.js"}]});
-        let body = super::pr_body(&prepared, Some("feat: add a health check\n\nIt answers before the session check."));
-        assert!(body.starts_with("It answers before the session check.\n\n"), "the commit message's body leads: {body}");
-        assert!(body.contains("> Add a health check") && body.contains("- feat: add a health check") && body.contains("`A` src/health.js"), "{body}");
-        for word in ["Overseer", "Agent:", "claude", "opus", "r-1"] {
-            assert!(!body.contains(word), "{word} in {body}");
-        }
-        assert_eq!(body, body.trim_end(), "no trailing blank lines");
-    }
     #[test]
     fn parses_github_remotes_only() {
         let ok = |u: &str| github_repo(u).map(|(o, r)| format!("{o}/{r}"));

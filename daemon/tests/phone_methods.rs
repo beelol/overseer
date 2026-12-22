@@ -347,7 +347,13 @@ async fn ac127_everything_else_overseer_has() {
     assert!(std::process::Command::new("git").args(["init", "-q", "--bare"]).arg(&bare).status().unwrap().success());
     git(&repo, &["remote", "add", "origin", "https://github.com/test-owner/pr-demo.git"]);
     git(&repo, &["config", &format!("url.{}.insteadOf", bare.display()), "https://github.com/test-owner/pr-demo.git"]);
-    let (created, ws, _) = edited(&d, &repo, "printf 'notes\\n' > NOTES.md; echo wrote notes");
+    let document = include_str!("../../fixtures/mock-github/attached-document.txt");
+    let created = d.call("task.create", json!({
+        "repo":repo, "workspace_mode":"worktree", "harness":"generic", "program":"/bin/sh",
+        "args":["-c", "printf 'notes\\n' > NOTES.md; echo wrote notes"], "prompt":document
+    }));
+    d.wait_done(&run_id(&created), 20);
+    let ws = ws_path(&d, &created);
     let wsid = created["workspace"]["id"].as_str().unwrap().to_string();
 
     // A pull request, opened by the daemon with the Mac's Git and GitHub CLI.
@@ -355,15 +361,15 @@ async fn ac127_everything_else_overseer_has() {
     assert_eq!(plan["ok"], true, "{plan}");
     assert_eq!(plan["uncommitted"], json!(["NOTES.md"]));
     let main_before = git(&repo, &["rev-parse", "main"]);
-    let opened = p.act("workspace.pr_open", json!({"workspace_id": wsid, "title": "Add notes (from the phone)"})).await;
+    let opened = p.act("workspace.pr_open", json!({"workspace_id": wsid, "review": plan["review"], "title": "Add notes (from the phone)"})).await;
     assert!(opened.get("error").is_none(), "{opened}");
     assert_eq!(opened["result"]["url"], "https://github.com/test-owner/pr-demo/pull/7");
     assert_eq!(opened["result"]["number"], 7);
     let args: Vec<String> = serde_json::from_str(&std::fs::read_to_string(&gh_log).unwrap()).unwrap();
     let branch = plan["branch"].as_str().unwrap();
     assert_eq!(&args[..10], ["pr", "create", "--repo", "test-owner/pr-demo", "--head", branch, "--base", "main", "--title", "Add notes (from the phone)"]);
-    // The body is the work, with no attribution: no tool, model or footer line (no-watermarks).
-    assert!(args[11].contains("NOTES.md") && !args[11].contains("Overseer") && !args[11].contains("Agent:"), "{}", args[11]);
+    assert_eq!(&args[10..], ["--body", ""], "nothing is added to a blank description");
+    assert!(!args.join(" ").contains("CONTEXT_TEST_DOCUMENT_8137"));
     let pushed = String::from_utf8(std::process::Command::new("git").arg("-C").arg(&bare).args(["log", "--format=%s", "-1", branch]).output().unwrap().stdout).unwrap();
     assert!(!pushed.trim().is_empty(), "the branch was pushed");
     assert_eq!(git(&repo, &["rev-parse", "main"]), main_before, "nothing was merged");

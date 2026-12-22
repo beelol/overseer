@@ -487,6 +487,19 @@ impl Daemon {
     }
 }
 
+/// Staging everything would replace one version of a partially staged file.
+/// A staged deletion followed by a new file at the same path counts too.
+pub(crate) fn partially_staged(st: &git::Status) -> bool {
+    let staged: std::collections::HashSet<_> = st.staged.iter().map(|change| &change.path).collect();
+    st.unstaged
+        .iter()
+        .map(|change| &change.path)
+        .chain(&st.untracked)
+        .any(|path| staged.contains(path))
+}
+
+pub(crate) const PARTIAL_STAGE: &str = "A file has both staged and unstaged changes. Save both versions or commit the staged changes separately before continuing.";
+
 /// Commits all of a worktree's uncommitted work to its branch (merge back and Open PR), with the
 /// owner's message (or the proposed one) as it is.
 pub fn commit_worktree(path: &Path, message: &str) -> Result<bool> {
@@ -499,11 +512,17 @@ pub fn commit_worktree(path: &Path, message: &str) -> Result<bool> {
     if st.staged.is_empty() && st.unstaged.is_empty() && st.untracked.is_empty() {
         return Ok(false);
     }
+    if partially_staged(&st) {
+        bail!(PARTIAL_STAGE);
+    }
+    // Restore exactly the staged contents if a hook refuses the commit. read-tree
+    // without -u leaves all working files alone, including newly created files.
+    let index = git::git(path, &["write-tree"])?;
     git::git(path, &["add", "-A"])?;
-    // Git's hooks run (AC-243): a secret-scanning pre-commit hook can refuse the commit, and then
-    // the files stay uncommitted (unstaged again) with the hook's words in the error.
     if let Err(e) = git::git(path, &["commit", "-q", "--cleanup=whitespace", "-m", message]) {
-        let _ = git::git(path, &["reset", "-q"]);
+        if let Err(restore) = git::git(path, &["read-tree", &index]) {
+            bail!("Committing failed: {e}. Could not restore the staged files from {index}: {restore}");
+        }
         bail!("Committing the agent's work was refused (a Git hook may have stopped it): {e}");
     }
     Ok(true)

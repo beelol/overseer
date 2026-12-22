@@ -110,10 +110,8 @@ fn main() -> Result<()> {
             }
         }
     });
-    let jobs = dtx.clone();
     let client = Arc::new(Client::start(Some(daemon), socket, dtx));
     let mut app = App::new(client.clone());
-    app.set_jobs(jobs);
     app.cwd_repo = git_root();
     app.dashboard = dashboard;
     app.grid_only = grid_only;

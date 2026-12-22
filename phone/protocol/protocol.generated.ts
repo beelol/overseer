@@ -1667,7 +1667,8 @@ export interface Methods {
   /** Open the pull request with the Mac's Git and GitHub credentials. */
   "workspace.pr_open": { class: 'control'; params: {
     workspace_id: string;
-    title?: string | null;
+    review: string;
+    title: string;
     body?: string | null;
     draft?: boolean | null;
     message?: string | null;

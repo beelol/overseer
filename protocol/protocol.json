@@ -1853,7 +1853,8 @@
       "phone": "available",
       "params": {
         "workspace_id": "string",
-        "title": "string?",
+        "review": "string",
+        "title": "string",
         "body": "string?",
         "draft": "boolean?",
         "message": "string?"
