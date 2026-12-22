@@ -37,9 +37,15 @@ Module._load = load;
   for (const file of ['ui.js', 'agent-grid-state.js', 'agent-grid.js']) {
     w.eval(fs.readFileSync(path.join(__dirname, '../../extension/media', file), 'utf8'));
   }
-  const state = { runs: [{ id: 'one', created_ms: 2 }, { id: 'two', created_ms: 1 }] };
+  const task = { id: 'crm' };
+  const state = { runs: [{ id: 'one', task_id: task.id, created_ms: 2 }, { id: 'two', created_ms: 1 }] };
+  let changed;
   const grid = new AgentGridSurfaces({ workspaceState: { get: (_, d) => d } }, {},
-    { state, run: id => state.runs.find(r => r.id === id) }, {}, () => {});
+    {
+      state, run: id => state.runs.find(r => r.id === id),
+      task: id => id === task.id ? task : undefined,
+      onDidChange(fn) { changed = fn; return { dispose() { changed = undefined; } }; },
+    }, {}, () => {});
   const sent = [], subscriptions = [];
   const center = Object.assign(Object.create(CommandCenter.prototype), {
     gridOnly: true, handlers: { surfaces: grid },
@@ -82,6 +88,19 @@ Module._load = load;
       await center.receive({ type: 'agentSurfaceAction', runId: 'one', key, message: { type: 'review' } });
     }
     assert.deepEqual(messages, ['review'], 'only the current host key can send actions');
+    // Deliberately hold back the new selection. The model already knows the task is archived.
+    changed?.();
+    assert.equal(grid.resources().sessions, 1, 'an ordinary change leaves the session alone');
+    task.archived_ms = 10;
+    changed?.();
+    assert.equal(grid.resources().sessions, 0, 'archive releases the session before the next grid message');
+    assert.equal(sent.at(-1).value.entries, 0);
+    await sync();
+    assert.equal(grid.resources().sessions, 0, 'an old selection cannot reopen an archived task');
+    delete task.archived_ms;
+    changed?.();
+    await sync();
+    assert.equal(grid.resources().sessions, 1, 'restoring the task permits a new session');
     state.runs = [];
     view.onState();
     await sync();
@@ -89,4 +108,5 @@ Module._load = load;
     assert.equal(sent.at(-1).value.sessions, 0);
     console.log('Grid remount after a missed page, stale messages, and final release PASS');
   } finally { grid.dispose(); w.close(); }
+  assert.equal(changed, undefined);
 })().catch(error => { console.error(error); process.exitCode = 1; });
