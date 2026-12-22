@@ -56,7 +56,11 @@
    try { tile.frame.contentWindow.dispatchEvent(new Event('pagehide')); const state=tile.frame.contentWindow.__overseerSurfaceState?.(); if(state)states={...states,[id]:state}; } catch {}
    saveStates(states);
   }
-  function subscribe(){post({type:'agentSurfaces',runIds:visible?selection?.runs.map(r=>r.id)||[]:[],states});}
+  function subscribe(){
+   const runIds=visible?selection?.runs.map(r=>r.id)||[]:[];
+   const mounts=Object.fromEntries(runIds.map(id=>[id,tiles.get(id).mountId]));
+   post({type:'agentSurfaces',runIds,mounts,states});
+  }
   function make(run){
    const tile=el('section','agent-grid-tile');tile.dataset.run=run.id;tile.setAttribute('aria-label',run.title||'Agent');tile.setAttribute('aria-busy','true');
    const head=el('header','agent-grid-tile-head');const name=el('strong','ellipsis');const detail=el('span','ellipsis agent-grid-detail');
@@ -73,7 +77,9 @@
    pin.addEventListener('click',()=>post({type:'pin',runId:run.id,on:!(getState()?.pinned||[]).includes(run.id)}));
    const mark=el('span','agent-grid-harness');mark.append(ui.harnessMark(run.harness));const voice=el('span','tile-voice');voice.append(ui.icon('mic','sm'));voice.title='Open voice request';voice.setAttribute('aria-label','Open voice request');voice.hidden=!voiceTargets.has(run.id);head.append(mark,name,voice,detail,expand,pin);
    const frame=document.createElement('iframe');frame.className='agent-surface';frame.title=`Agent: ${run.title||'Agent'}`;frame.setAttribute('sandbox','allow-scripts allow-same-origin');const retry=el('button','btn sm','Retry');retry.hidden=true;retry.addEventListener('click',()=>{retry.hidden=true;frame.hidden=false;post({type:'agentSurfaceRetry',runId:run.id,key:tiles.get(run.id)?.key});});const remove=el('button','btn sm remove-agent');remove.hidden=true;remove.addEventListener('click',()=>post({type:'removeAgent',runId:run.id}));tile.append(head,frame,retry,remove);board.append(tile);
-   return {tile,name,detail,mark,voice,harness:run.harness,expand,pin,frame,retry,remove,key:undefined,ready:false,pending:[]};
+   // The same run can come back in a new iframe before the host sees it leave.
+   const mountId=crypto.getRandomValues(new Uint32Array(4)).join('-');
+   return {tile,mountId,name,detail,mark,voice,harness:run.harness,expand,pin,frame,retry,remove,key:undefined,ready:false,pending:[]};
   }
   function render(){
    if(!visible)return;
@@ -100,6 +106,7 @@
   function deliver(tile,message){if(tile.ready)tile.frame.contentWindow?.postMessage({key:tile.key,message},'*');else tile.pending.push(message);}
   function surface(message){
    const tile=tiles.get(message.runId);if(!tile||!visible)return;
+   if(message.mountId!==undefined&&message.mountId!==tile.mountId)return;
    if(message.type==='agentSurfaceHTML'){tile.problem=undefined;delete tile.tile.dataset.problem;tile.retry.hidden=true;tile.remove.hidden=true;tile.frame.hidden=false;tile.key=message.key;tile.ready=false;tile.pending=[];
     // Match VS Code's own webview loader: srcdoc clients have no resource-routing id.
     const url=new URL('./fake.html',location.href);url.search=new URLSearchParams({id:new URL(location.href).searchParams.get('id')||''});

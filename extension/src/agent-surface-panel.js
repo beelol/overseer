@@ -28,7 +28,8 @@ function bridge(config) {
   addEventListener('message',event=>{if(event.source!==parent||event.data?.key!==config.key)return;if(event.data.message)dispatchEvent(new MessageEvent('message',{data:event.data.message}));});
 }
 class SurfacePanel {
-  constructor(parent,id,getState=()=>({})) {
+  constructor(parent,id,getState=()=>({}),mountId) {
+    this.mountId=mountId;
     this.parent=parent;this.id=id;this.key=randomBytes(18).toString('hex');this.getState=getState;this.events=new EventEmitter();this.disposed=false;this.ready=new Promise(resolve=>{this.resolveReady=resolve;});
     this.webview={cspSource:parent.webview.cspSource,asWebviewUri:uri=>parent.webview.asWebviewUri(uri),postMessage:message=>this.post('agentSurfaceData',{message}),onDidReceiveMessage:listener=>this.listen('message',listener)};
     Object.defineProperty(this.webview,'html',{set:html=>{
@@ -46,7 +47,7 @@ class SurfacePanel {
   onDidDispose(listener){return this.listen('dispose',listener);}
   onDidChangeViewState(listener){return this.listen('view',listener);}
   reveal(){} // Opening a full Agent pane is an explicit grid header action.
-  post(type,values){if(this.disposed)return Promise.resolve(false);return Promise.resolve(this.parent.webview.postMessage({type,runId:this.id,key:this.key,...values}));}
+  post(type,values){if(this.disposed)return Promise.resolve(false);return Promise.resolve(this.parent.webview.postMessage({type,runId:this.id,mountId:this.mountId,key:this.key,...values}));}
   async receive(value){if(this.disposed||value?.key!==this.key)return;if(value.message?.type==='ready'){this.loaded=true;this.resolveReady(true);}for(const listener of this.events.listeners('message'))await listener(value.message);}
   dispose(){if(this.disposed)return;this.disposed=true;this.resolveReady(false);this.events.emit('dispose');this.events.removeAllListeners();}
 }
