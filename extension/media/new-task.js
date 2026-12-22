@@ -8,7 +8,7 @@
   const C = window.OverseerContinuity; // Gate L: local models, and what cannot be reached
   const saved = vscode.getState() || {};
   let data = { repos: [], harnesses: [], accounts: [], branches: {}, trusted: true };
-  const form = { repo: saved.repo, routing: saved.routing || 'manual', preferredHarness: saved.preferredHarness || '', harness: saved.harness, account: saved.account, mode: saved.mode || 'worktree', ref: saved.ref || '', model: saved.model || '', effort: saved.effort || '', custom: saved.custom || false, approval: saved.approval || 'on-request', prompt: saved.prompt || '', program: saved.program || '', args: saved.args || '[]' };
+  const form = { piMode: saved.piMode === 'plan' ? 'plan' : 'manual', repo: saved.repo, routing: saved.routing || 'manual', preferredHarness: saved.preferredHarness || '', harness: saved.harness, account: saved.account, mode: saved.mode || 'worktree', ref: saved.ref || '', model: saved.model || '', effort: saved.effort || '', custom: saved.custom || false, approval: saved.approval || 'on-request', prompt: saved.prompt || '', program: saved.program || '', args: saved.args || '[]' };
   const $ = id => document.getElementById(id);
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
   const persist = () => vscode.setState({ ...form });
@@ -75,13 +75,15 @@
         if (v !== form.harness || form.routing === 'auto') resetModel();
         form.routing = v === '__auto__' ? 'auto' : 'manual';
         if (v !== '__auto__') form.harness = v;
-        if (local()) chooseAccount(C.LOCAL_ACCOUNT);
+        if (local()) chooseAccount(pi() ? undefined : C.LOCAL_ACCOUNT);
         else if (!compatible().some(a => a.id === form.account && available(a))) chooseAccount(compatible().find(available)?.id);
         persist(); render();
       });
     const accounts = compatible();
     $('account-section').hidden = form.routing === 'auto' || !form.harness || form.harness === 'generic' || local();
     renderLocal();
+    $('pi-options').hidden = !pi();
+    $('pi-mode').value = form.piMode;
     $('generic-section').hidden = form.routing === 'auto' || form.harness !== 'generic';
     $('approval-section').hidden = form.routing === 'auto' || !['codex', 'codex-app'].includes(form.harness);
     $('auto-preference').hidden = form.routing !== 'auto';
@@ -152,12 +154,18 @@
   }
 
   // ---- Continuity (Gate L) ----
-  const local = () => !!C && form.routing !== 'auto' && form.harness === C.LOCAL;
+  const pi = () => form.routing !== 'auto' && form.harness === 'pi';
+  const local = () => !!C && form.routing !== 'auto' && (form.harness === C.LOCAL || pi());
+  const piModels = choices => choices.models.filter(m => m.installed && m.tools);
   const blocked = harness => (C ? C.blocked(harness, data) : undefined);
   /** Why a local agent cannot start now, or ''. */
   function localProblem() {
     const c = C.choices(data);
+    if (pi() && !data.harnesses.some(h => h.harness === 'pi' && h.installed)) return 'Pi is unavailable. Choose another agent.';
     if (!c.running) return c.ollama;
+    if (pi() && !piModels(c).some(m => form.model === 'ollama/' + m.tag)) {
+      return piModels(c).length ? 'Choose an installed Ollama model' : 'Pi needs an installed Ollama model with tool support';
+    }
     const chosen = form.model && c.models.find(m => `ollama/${m.tag}` === form.model);
     if (form.model && !chosen) return `${form.model.replace(/^ollama\//, '')} is not installed in Ollama`;
     if (chosen && !chosen.badge.usable) return chosen.badge.detail;
@@ -173,9 +181,9 @@
     const c = C.choices(data);
     const items = [{ value: '', title: 'Best fit', icon: 'sparkle', sub: c.pick ? `${c.pick.label} · ${c.pick.runtimeLabel} · ${Math.round(c.pick.context / 1024)}k` : 'none fits now', tip: c.pick ? 'The best verified model that fits the memory free now' : c.why_no_pick, disabled: !c.pick, why: c.pick ? '' : (c.why_no_pick || 'No model fits'),
       status: c.pick ? { cls: 'ok', text: 'fits' } : { cls: 'off', text: 'none fits' } },
-      ...c.models.map(m => ({ value: `ollama/${m.tag}`, title: m.tag, icon: 'server', sub: [m.badge.badge, m.badge.mark].filter(Boolean).join(' · '), tip: m.badge.detail, disabled: !m.badge.usable, why: m.badge.usable ? '' : m.badge.detail,
+      ...(pi() ? piModels(c) : c.models).map(m => ({ value: `ollama/${m.tag}`, title: m.tag, icon: 'server', sub: [m.badge.badge, m.badge.mark].filter(Boolean).join(' · '), tip: m.badge.detail, disabled: !m.badge.usable, why: m.badge.usable ? '' : m.badge.detail,
         status: m.badge.usable ? { cls: m.badge.tone === 'ok' ? 'ok' : 'warn', text: m.badge.badge } : { cls: 'off', text: m.badge.badge }, hints: [m.badge.badge, m.badge.mark].filter(Boolean) }))];
-    tiles($('local-models'), 'Local model', items, form.model || '', v => { form.model = v; persist(); render(); });
+    tiles($('local-models'), 'Local model', pi() ? items.slice(1) : items, form.model || '', v => { form.model = v; persist(); render(); });
     const why = $('local-why'); why.hidden = c.running; why.textContent = c.running ? '' : `${c.ollama}.`;
   }
   if (C) C.watch(() => { if (data.continuity !== undefined || C.data()) render(); });
@@ -186,6 +194,7 @@
     persist(); render();
     if (form.custom) $('custom-model').focus();
   });
+  $('pi-mode').addEventListener('change', () => { form.piMode = $('pi-mode').value; persist(); });
   $('effort').addEventListener('change', () => { form.effort = $('effort').value; persist(); });
   for (const [id, key] of [['custom-model', 'model'], ['prompt', 'prompt'], ['program', 'program'], ['args', 'args']]) {
     $(id).value = form[key];
@@ -197,7 +206,7 @@
   $('start').addEventListener('click', () => {
     if ($('start').disabled) return;
     const { effort, custom, ...task } = form;
-    vscode.postMessage({ type: 'start', form: { ...task, model: task.model.trim(), options: { effort: effort || undefined } } });
+    vscode.postMessage({ type: 'start', form: { ...task, model: task.model.trim(), options: pi() ? { permission_mode: form.piMode } : { effort: effort || undefined } } });
   });
   $('prompt').addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); $('start').click(); } });
   window.addEventListener('message', e => {

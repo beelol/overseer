@@ -815,7 +815,7 @@
         } });
       }
       for (const harness of data.harnesses) {
-        if (harness.harness === 'generic' || harness.harness === 'opencode-serve' || (harness.harness === 'codex-app' && !data.showAppServer)) continue;
+        if (harness.harness === 'generic' || harness.harness === 'pi' || harness.harness === 'opencode-serve' || (harness.harness === 'codex-app' && !data.showAppServer)) continue;
         const children = groups.get(groupFor(harness.harness)); if (!children) continue;
         const why = window.OverseerContinuity?.blocked(harness.harness, data);
         const blocked = missing(harness) || (why ? { disabled: true, why, hint: 'offline' } : {});
@@ -1081,7 +1081,7 @@
         }
         // No remembered agent: prefer an installed harness with a signed-in account.
         if (!d.harnesses.some(h => h.harness === form.harness && (h.installed || pinnedTool(h)))) {
-          const usable = d.harnesses.filter(h => (h.installed || pinnedTool(h)) && !h.unavailable && h.harness !== 'generic' && h.harness !== 'codex-app');
+          const usable = d.harnesses.filter(h => (h.installed || pinnedTool(h)) && !h.unavailable && h.harness !== 'generic' && h.harness !== 'pi' && h.harness !== 'codex-app');
           form.harness = (usable.find(h => d.accounts.some(a => a.signedIn && (a.harnesses || []).includes(h.harness))) || usable[0] || {}).harness;
         }
         const compatible = d.accounts.filter(a => (a.harnesses || []).includes(form.harness));

@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/overseer-shared", "crates/desktop-open", "daemon", "tui", "voice"]
+members = ["crates/overseer-shared", "crates/desktop-open", "crates/pi-rpc", "daemon", "tui", "voice"]
 resolver = "2"
 
 # Voice Mode: audio analysis and speech recognition are far too slow unoptimized, also in tests.

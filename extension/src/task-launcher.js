@@ -229,6 +229,11 @@ class TaskLauncher {
     if (f.routing === 'auto') {
       if (!String(f.prompt || '').trim()) throw new Error('Describe the task.');
       if (f.options?.images?.length) throw new Error('Auto starts cannot include images yet. Choose a manual agent for this task.');
+    } else if (harness === 'pi') {
+      if (!/^ollama\/.+/.test(f.model || '') || !['manual', 'plan'].includes(f.options?.permission_mode)) {
+        throw new Error('Pi needs an installed model and either Ask before each edit or Read only.');
+      }
+      if (f.account || f.options.effort || f.options.images?.length) throw new Error('Pi only accepts a local model and text.');
     } else if (harness === 'generic') {
       program = String(f.program || '');
       if (!path.isAbsolute(program)) throw new Error('Use an absolute path for the program.');
@@ -242,9 +247,10 @@ class TaskLauncher {
     }
     const prompt = String(f.prompt || '');
     if (f.routing === 'auto') return this.startAuto(f, repo, prompt);
-    const created = await this.client.request('task.create', { repo, harness, profile_id: harness === 'generic' ? undefined : f.account, workspace_mode: f.mode === 'current' ? 'current' : 'worktree',
-      ...(f.mode === 'current' ? {} : worktreeSetup(repo)),
-      target_ref: f.mode !== 'current' && f.ref ? f.ref : undefined, model: f.model || undefined, prompt, title: titleFor(prompt, program), program, args,
+    const pi = harness === 'pi';
+    const created = await this.client.request('task.create', { repo, harness, profile_id: harness === 'generic' || pi ? undefined : f.account, workspace_mode: f.mode === 'current' ? 'current' : 'worktree',
+      ...(f.mode === 'current' || pi ? {} : worktreeSetup(repo)),
+      target_ref: f.mode !== 'current' && f.ref ? f.ref : undefined, model: f.model || undefined, prompt, title: titleFor(prompt, program), program, args: pi ? undefined : args,
       // Codex's app server takes Overseer's mode as its policy (AC-328) unless approvals were picked by hand.
       approval_policy: ['codex', 'codex-app'].includes(harness) && f.approval ? f.approval : undefined, unsaved: unsaved.map(d => path.relative(repo, d.uri.fsPath)),
       effort: f.options?.effort, permission_mode: harness === 'generic' ? undefined : f.options?.permission_mode, images: f.options?.images })
@@ -253,9 +259,9 @@ class TaskLauncher {
     if (created.launch_error) throw new Error(`Could not start ${harness}: ${created.launch_error}`);
     // A temporary offline task must not replace the shared or per-window agent default.
     const temporaryLocal = f.beforeOffline && harness === 'opencode-serve' && f.account === 'local-ollama';
-    const agent = temporaryLocal ? {} : { routing: 'manual', harness, account: f.account, model: f.model || '', effort: f.options?.effort || '' };
-    await this.saveDefaults({ repo, ...agent, permission_mode: f.options?.permission_mode || '',
-      mode: WorkspaceChoice.normal(f.mode), modeByRepo: WorkspaceChoice.remember(this.defaults().modeByRepo, repo, f.mode), ...(f.approval ? { approval: f.approval } : {}) });
+    const agent = temporaryLocal || pi ? {} : { routing: 'manual', harness, account: f.account, model: f.model || '', effort: f.options?.effort || '' };
+    await this.saveDefaults({ repo, ...agent, ...(pi ? {} : { permission_mode: f.options?.permission_mode || '' }),
+      mode: WorkspaceChoice.normal(f.mode), modeByRepo: WorkspaceChoice.remember(this.defaults().modeByRepo, repo, f.mode), ...(!pi && f.approval ? { approval: f.approval } : {}) });
     await this.model.refresh();
     return created.run.id;
   }
