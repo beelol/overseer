@@ -61,13 +61,19 @@ pub fn release_unused_model(d: &Daemon, run: &Run, rejected: bool) -> Result<()>
         "INSERT OR IGNORE INTO local_idle(tag, task, run, since, expires) VALUES(?1,?2,?3,?4,?5)",
         params![item.tag, item.task, item.run, now(), item.expires],
     )?;
-    if inserted == 1 && (rejected || under_pressure()) {
+    if inserted == 0 {
+        return Ok(());
+    }
+    if rejected || under_pressure() {
         let reason = if rejected {
             "the local launch was refused"
         } else {
             "memory is below the reserve"
         };
         unload(d, &item, reason)?;
+    } else {
+        // Refresh model availability without adding a message to any conversation.
+        d.emit(None, None, "local_idle", "daemon", "exact", json!({}))?;
     }
     Ok(())
 }

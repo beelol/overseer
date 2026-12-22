@@ -594,6 +594,7 @@ fn local_chat_switches_only_after_the_last_user_and_rechecks_on_launch() {
         .unwrap()
         .contains("does not fit beside"));
     assert!(unloads(&l.o).is_empty());
+    assert!(all_events(&l.d, "local_idle").is_empty());
 
     std::fs::write(go, "").unwrap();
     assert_eq!(l.done(&first)["status"], "completed");
@@ -611,6 +612,11 @@ fn local_chat_switches_only_after_the_last_user_and_rechecks_on_launch() {
         unloads(&l.o).is_empty(),
         "previewing a model does not release anything"
     );
+
+    let signals = all_events(&l.d, "local_idle");
+    assert_eq!(signals.len(), 1);
+    assert!(signals[0]["task_id"].is_null() && signals[0]["run_id"].is_null());
+    assert_eq!(signals[0]["payload"], json!({}));
 
     let choice =
         json!({"harness":"opencode-serve","account":"local-ollama","model":"ollama/qwen3.5:2b"});

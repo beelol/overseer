@@ -52,5 +52,29 @@ function snapshot(excludedProfiles) {
   clearTimeout(controller.timer);
   pending[0](snapshot([]));await beforeMutation;
   assert.deepEqual(controller.data.settings,confirmed.settings,'a read started before a confirmed settings event cannot reallow an excluded account');
+  // A warm model can change availability without a load or unload.
+  const { catalog } = require('../../extension/src/local-chat');
+  const calls = [];
+  function inventory(status) {
+    const state = snapshot([]);
+    state.local.ollama = { running: true };
+    state.local.models = [{ tag: 'sample:2b', tools: true, installed: true, fit: { status, context: 32768 } }];
+    return state;
+  }
+  let update, next;
+  controller.soon = () => { update = controller.refresh(); };
+  client.request = async method => { calls.push(method); return inventory(next); };
+  controller.data = inventory('too_big');
+  const disabled = () => catalog(controller.snapshot()).models[0].disabled;
+  assert.equal(disabled(), true);
+  next = 'fits';
+  client.emit('event', { kind: 'local_idle', payload: {} });
+  await update;
+  assert.equal(disabled(), false, 'the last agent finishing makes another model selectable');
+  next = 'too_big';
+  client.emit('event', { kind: 'local_model', payload: {} });
+  await update;
+  assert.equal(disabled(), true, 'resuming the warm model updates the picker again');
+  assert.deepEqual(calls, ['continuity.ui', 'continuity.ui'], 'only read inventory, never send a chat or alert');
   console.log('Continuity refresh preserves the latest confirmed state');
 })().catch(error => { console.error(error); process.exitCode = 1; });
