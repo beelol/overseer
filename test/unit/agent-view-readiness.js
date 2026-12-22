@@ -32,6 +32,7 @@ Module._load = load;
     w.requestAnimationFrame = () => 0;
     w.ResizeObserver = class { observe() {} disconnect() {} };
     // Stub only the editing and statistics modules, which are unrelated to the chat tab.
+    w.checksView = require('../../extension/branch-diff/review/checks-view').checksView;
     w.StatisticsWorker = class {}; w.__BRANCH_DIFF_STATISTICS_SOURCE__ = '';
     w.EditingClient = class { state() { return {}; } };
     for (const script of [...chatScripts,'agent-chat.js','agent-activity.js']) w.eval(fs.readFileSync(require.resolve('../../extension/media/' + script), 'utf8'));

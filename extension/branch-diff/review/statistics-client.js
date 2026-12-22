@@ -2,7 +2,7 @@
 // and algorithm code that does not yield to Monaco's internal budget checks.
 export class StatisticsWorker {
   constructor(source) { this.url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' })); this.next = 0; }
-  compute(original, modified) {
+  compute(original, modified, path) {
     if (this.pending) throw new Error('A statistics computation is already running.');
     if (this.disposed) return Promise.resolve({ reason: 'Diff classification was closed.' });
     return new Promise(resolve => {
@@ -18,7 +18,7 @@ export class StatisticsWorker {
         if (!this.worker) this.worker = new Worker(this.url, { name: 'Branch Diff statistics' });
         this.worker.onmessage = event => { if (event.data?.id === id) finish(event.data); };
         this.worker.onerror = event => { event.preventDefault(); finish({ reason: 'Diff classification worker failed. Counts are unavailable.' }, true); };
-        this.worker.postMessage({ id, original, modified });
+        this.worker.postMessage({ id, original, modified, path });
       } catch { finish({ reason: 'Diff classification worker could not start. Counts are unavailable.' }, true); }
     });
   }

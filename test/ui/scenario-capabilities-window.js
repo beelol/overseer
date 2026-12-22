@@ -27,7 +27,12 @@ const PAGE_WINDOW = /Harness capabilities|Overseer — Files/i;
     await s.openOverseerView();
     const windows = () => s.quiet.main(`require('electron').BrowserWindow.getAllWindows().filter(w => !w.isDestroyed() && w.isVisible()).map(w => ({ id: w.id, title: w.getTitle() }))`);
     const mainTitle = () => cdp.evalWorkbench('document.title');
-    const before = { slots: await s.editorSlots(), title: await mainTitle() };
+    // The sidebar can be ready before the main editor exists. Compare the actual
+    // Overseer layout before and after opening the page.
+    const ready = groups => groups?.flat().includes('*Overseer');
+    const slots = await until(() => s.editorSlots(), ready, 15000, 150);
+    if (!ready(slots)) throw new Error('The main Overseer editor did not open');
+    const before = { slots, title: await mainTitle() };
     const mainIds = (await windows()).map(w => w.id);
 
     // ---------- The Hierarchy's … menu, Show Harness Capabilities (a menu drawn in the window).
@@ -35,27 +40,34 @@ const PAGE_WINDOW = /Harness capabilities|Overseer — Files/i;
     const ITEMS = `(() => { const out = []; const walk = root => { for (const e of root.querySelectorAll('*')) { if (e.classList && e.classList.contains('action-label') && e.closest('.monaco-menu') && e.getBoundingClientRect().width > 0) out.push(e); if (e.shadowRoot) walk(e.shadowRoot); } }; walk(document); return out; })()`;
     const CAPS = `${ITEMS}.find(a => /^Show Harness Capabilities/.test(a.getAttribute('aria-label') || a.textContent.trim()))`;
     const at = `(() => { const a = ${CAPS}; if (!a) return null; const r = a.getBoundingClientRect(); return { x: r.left + 20, y: r.top + r.height / 2 }; })()`;
-    // The … button can miss a click while the view settles: open its menu again until it shows the item.
-    let item = null;
-    for (let attempt = 0; attempt < 4 && !item; attempt++) {
-      if (attempt) { s.note('the … menu did not show Show Harness Capabilities; opening it again', await cdp.evalWorkbench(`${ITEMS}.map(a => a.getAttribute('aria-label') || a.textContent.trim())`)); await cdp.key('Escape'); await delay(500); }
+    // Startup can dismiss the menu after its item first appears. Reopen only
+    // before choosing the item. A missing window after a choice must still fail.
+    const focusState = `(() => {
+      const a = ${CAPS};
+      if (!a) return 'gone';
+      return a.closest('.action-item')?.classList.contains('focused') ? 'focused' : null;
+    })()`;
+    let chosen = false;
+    for (let attempt = 0; attempt < 4 && !chosen; attempt++) {
+      if (attempt && await cdp.evalWorkbench(`${ITEMS}.length > 0`)) await cdp.key('Escape');
       const more = await cdp.waitFor(`(() => { const p = ${pane}; const a = p && [...p.querySelectorAll('.pane-header .actions .action-label')].find(a => /More Actions/.test(a.getAttribute('aria-label') || ''));
         if (!a) return null; const r = a.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`, 10000, 'the … menu');
-      await cdp.move(more.x, more.y); await delay(200); await cdp.click(more.x, more.y);
-      item = await until(() => cdp.evalWorkbench(at), Boolean, 4000, 150);
+      await cdp.move(more.x, more.y);
+      await cdp.click(more.x, more.y);
+      const item = await until(() => cdp.evalWorkbench(at), Boolean, 4000, 150);
+      if (!item) continue;
+      await cdp.move(item.x, item.y);
+      const state = await until(() => cdp.evalWorkbench(focusState), Boolean, 2600, 100);
+      if (state === 'gone') continue;
+      if (state === 'focused') await cdp.key('Enter');
+      else {
+        const now = await cdp.evalWorkbench(at);
+        if (!now) continue;
+        await cdp.click(now.x, now.y);
+      }
+      chosen = true;
     }
-    if (!item) throw new Error('the … menu never showed Show Harness Capabilities');
-    // The menu settles (it can move once it is laid out) and ignores a click that comes too soon: point
-    // at the item where it is now, and choose it with Enter once it is the menu's focused item.
-    const focused = `!!${CAPS}?.closest('.action-item')?.classList.contains('focused')`;
-    let pointed = false;
-    for (let attempt = 0; attempt < 4 && !pointed; attempt++) {
-      await delay(400);
-      const now = await cdp.evalWorkbench(at);
-      if (now) { await cdp.move(now.x, now.y); await delay(250); pointed = await cdp.evalWorkbench(focused); }
-    }
-    if (pointed) await cdp.key('Enter');
-    else { s.note('Show Harness Capabilities never took the pointer; clicking it'); const now = await cdp.evalWorkbench(at); if (now) await cdp.click(now.x, now.y); }
+    if (!chosen) throw new Error('Could not choose Show Harness Capabilities in the … menu');
     if (!(await until(() => cdp.evalWorkbench(`${ITEMS}.length === 0`), Boolean, 3000, 100))) s.note('the menu stayed open after choosing Show Harness Capabilities');
     const page = await until(async () => (await s.hostProbe.tabs()).find(t => /Harness capabilities/i.test(t.label)), Boolean, 15000, 250);
     const own = w => (w || []).find(x => !mainIds.includes(x.id) && PAGE_WINDOW.test(x.title));

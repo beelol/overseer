@@ -2,6 +2,8 @@
   "../src/shared/file-match.js",
   "review/browser.css",
   "review/browser.js",
+  "review/change-checks.js",
+  "review/checks-view.js",
   "review/editing-client.js",
   "review/file-change.js",
   "review/file-filter.js",

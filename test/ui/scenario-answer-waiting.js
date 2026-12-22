@@ -103,9 +103,18 @@ const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
     await cdp.command('Overseer: Toggle Agent Grid');
     const grid = await s.editorView(`document.body.dataset.gridOnly === '1' && !!document.querySelector('.agent-grid-board')`);
     const tileSel = `.agent-grid-tile[data-run=${JSON.stringify(tileAgent)}] iframe`;
-    await grid.waitFor(`!!document.querySelector(${JSON.stringify(tileSel)})?.contentDocument?.querySelector('#view-mode [data-view="chat"]')`, 20000);
-    await grid.eval(`document.querySelector(${JSON.stringify(tileSel)}).contentDocument.querySelector('#view-mode [data-view="chat"]').click()`);
-    await grid.waitFor(`!!document.querySelector(${JSON.stringify(tileSel)})?.contentDocument?.querySelector('#perm:not([hidden])')`, 15000);
+    // The toolbar can paint before the tile's scripts enable Chat and bind its click handler.
+    const tileDocument = `document.querySelector(${JSON.stringify(tileSel)})?.contentDocument`;
+    await grid.waitFor(`(() => {
+      const d = ${tileDocument};
+      return d?.body?.dataset.runId === ${JSON.stringify(tileAgent)} && d.body.dataset.rendererState === 'ready'
+        && !!d.querySelector('#view-mode [data-view="chat"]:enabled');
+    })()`, 20000);
+    await grid.eval(`${tileDocument}.querySelector('#view-mode [data-view="chat"]').click()`);
+    await grid.waitFor(`(() => {
+      const d = ${tileDocument};
+      return d?.body?.dataset.view === 'chat' && !!d.querySelector('#perm:not([hidden])');
+    })()`, 15000);
     const tile = await grid.eval(`(() => { const d = document.querySelector(${JSON.stringify(tileSel)}).contentDocument; const i = d.querySelector('#agent-chat-view #prompt'); return { disabled: i.disabled, placeholder: i.placeholder, buttons: [...d.querySelectorAll('#perm [data-permission]')].map(b => b.dataset.permission + ':' + b.textContent) }; })()`);
     await s.screenshot('grid-tile-waiting');
     check('the shared Agent grid tile accepts a reply while its permission waits', tile.disabled === false && /Deny with a note/.test(tile.placeholder) && tile.buttons.join() === 'allow:Allow once,deny:Deny', tile);
