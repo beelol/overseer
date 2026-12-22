@@ -145,8 +145,9 @@ function scenario(name, options = {}) {
         assert.equal(posts.at(-1).form.account, 'local-ollama');
         assert.deepEqual({ ...posts.at(-1).form.beforeOffline }, shared);
       }
-      if (options.nextDraft) type('Still local');
+      if (options.nextDraft === 'during') type('Still local');
       view.notice({ kind: 'started', runId: 'first', sendId: posts.at(-1).sendId });
+      if (options.nextDraft === 'after') type('Still local');
       if (options.reconnectAfter) {
         view.data({ ...discover(), sendTo: 'agent' });
         assert.match(target.textContent, /OpenCode.*demo:4b/);
@@ -155,6 +156,12 @@ function scenario(name, options = {}) {
       if (options.nextDraft) {
         assert.equal(task.value, 'Still local');
         assert.match(target.textContent, /OpenCode.*demo:4b/);
+        view.data({ ...discover(), sendTo: 'agent' });
+        assert.equal(task.value, 'Still local');
+        assert.match(target.textContent, /OpenCode.*demo:4b/);
+        type('');
+        assert.match(target.textContent, /Codex.*small/, 'clearing the second draft restores the online route');
+        assert.equal(posts.filter(m => m.type === 'start').length, 1);
       } else assert.match(target.textContent, /Codex.*small/, 'only a fresh task can return to the previous online choice');
     } else assert.equal(message.form.beforeOffline, undefined, 'a local menu choice stays local');
     if (options.changed) {
@@ -180,7 +187,8 @@ scenario('an automatic offline default can return online for a fresh task', { im
 scenario('explicit offline local fix is honored on immediate send', { offlineFix: true, best: true });
 scenario('explicit offline local fix survives reconnection', { offlineFix: true, best: true, refresh: true });
 scenario('one-click offline start before typing returns online only for a fresh task', { offlineFix: true, best: true, empty: true, reconnectAfter: true });
-scenario('a second draft typed while starting stays local on reconnect', { offlineFix: true, best: true, reconnectAfter: true, nextDraft: true });
+scenario('a second draft typed while starting stays local on reconnect', { offlineFix: true, best: true, reconnectAfter: true, nextDraft: 'during' });
+scenario('a second draft typed after launch stays local until cleared', { offlineFix: true, best: true, reconnectAfter: true, nextDraft: 'after' });
 scenario('failed offline start keeps its destination and remains temporary on retry', { offlineFix: true, best: true, failed: true });
 scenario('a draft waits for its original repository after discovery drops it', { lostProject: true });
 scenario('a different repository requires an explicit choice', { lostProject: true, reselect: true });

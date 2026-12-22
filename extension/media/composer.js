@@ -867,7 +867,7 @@
       info = '';
       if (sent && sent.phase === 'started' && task.value) endSent();
       grow();
-      if ((targetChip.dataset.target === 'overseer') !== toOverseer()) render();
+      if ((form.beforeOffline && emptyDraft()) || (targetChip.dataset.target === 'overseer') !== toOverseer()) render();
       renderMentions();
       validate();
     });
@@ -1040,6 +1040,7 @@
         // Discovery and reconnects republish the same saved default while a draft is being edited.
         const before = agentRoute();
         const keepLocal = localDraft();
+        const chosenHere = form.chosenHere;
         const beforeOffline = form.routing === 'manual' && form.harness === window.OverseerContinuity?.LOCAL && form.beforeOffline;
         const sameDefault = data && sameChoice(data.sharedManual, d.sharedManual);
         const keepChoice = sameDefault
@@ -1059,7 +1060,8 @@
         if (emptyDraft() && form.repo && !selectedRepo()) chooseRepo(d.repos[0]?.path);
         // A local agent's profile may not exist until it first starts. Never substitute a login.
         if (keepLocal || (beforeOffline && sameDefault)) {
-          form.chosenHere = !!keepLocal;
+          // A draft can hold a temporary destination without pinning it for the next task.
+          form.chosenHere = chosenHere;
           if (beforeOffline) form.beforeOffline = beforeOffline;
           render(); grow();
           return;
@@ -1103,6 +1105,8 @@
         if ((m.kind === 'started' || m.kind === 'startFailed') && m.sendId && m.sendId !== sent?.sendId) return;
         if (m.kind === 'started') {
           starting = false;
+          // The one-shot choice was consumed. A second draft still protects its own route.
+          if (form.beforeOffline && form.beforeOffline === sent?.draft?.beforeOffline) delete form.chosenHere;
           if (!emptyDraft() || (sent?.draft && sent.draft.revision !== draftRevision)) { endSent(); validate(); persistDraft(); return; }
           delete form.chosenHere;
           program.value = ''; target = remembered; explicit = false; showSent('started');
