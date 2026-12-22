@@ -800,7 +800,11 @@ fn mixed_rotation(tools: &[&str], uses: usize) {
     });
     let ollama = ollama::Ollama::start();
     ollama.install(ollama::qwen3_coder_30b());
+    // Give the simulated model a simulated memory budget across both daemon restarts.
+    let memory = t.path().join("memory.json");
+    ollama.machine(&memory, 128.0, 16.0);
     let mut d = Daemon::start(&[
+        ("OVERSEER_TEST_MEMORY", memory.to_str().unwrap()),
         ("OVERSEER_OLLAMA_URL", &ollama.url()),
         ("OVERSEER_OLLAMA_CANDIDATES", "/nonexistent/ollama"),
         ("OVERSEER_TEST_AUTO_DISABLED", "1"),

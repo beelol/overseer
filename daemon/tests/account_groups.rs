@@ -1117,6 +1117,8 @@ fn unticking_an_agents_account_moves_it_at_its_next_turn_and_the_last_one_stays(
     let left = d.call("run.accounts.allow", json!({"run_id": run, "kind": "account", "id": a, "allowed": false}));
     assert_eq!(left["accounts"], json!([b]), "{left}");
     until("the running turn finished on Claude A", 30, || d.events(&run).iter().any(|e| e["kind"] == "turn_done"));
+    // turn_done precedes process exit. The next turn can switch accounts only once the run is idle.
+    assert_eq!(d.wait_done(&run, 30)["status"], "completed");
     assert_eq!(d.runs().into_iter().find(|r| r["id"] == run.as_str()).unwrap()["profile_id"], a.as_str(), "never moved mid-turn");
     assert!(d.call("account.list", json!({}))["accounts"].as_array().unwrap().iter().any(|x| x["id"] == a.as_str() && x["enabled"] != false), "A stays on globally");
     // The last one can't be unticked: a typed refusal, and nothing changes.
