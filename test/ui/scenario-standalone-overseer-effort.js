@@ -2,7 +2,7 @@
 // paid turns). Beside Overseer's model and account, a "Reasoning effort" menu (the one every composer
 // has) lists the efforts of the model Overseer is on now, from its account's own list: this Mac's
 // Claude Code sign-in, the levels the pinned Claude Code documents (low to max); this Mac's Codex
-// sign-in, its default model's own efforts as the pinned Codex 0.177.4 reports them through
+// sign-in, its default model's own efforts as the pinned Codex 0.179.0 reports them through
 // the app server's model/list (gpt-6.3-astra: low to persistent, fixtures/codex-models). Choosing an effort
 // keeps it in the daemon's shared choice per harness and model; changing account shows that account's
 // efforts and its own choice; the choice is still there after the window reloads. Crops of the head
@@ -29,7 +29,7 @@ const { Session, makeRepo, latestVsix, repoRoot } = require('./harness');
   // This Mac's Codex sign-in, and the model/list rows the pinned app server reported (its own recording).
   fs.writeFileSync(next, 'desk:pro');
   cp.execFileSync(cli, ['login'], { env: { ...process.env, OVERSEER_TEST_SYSTEM_HOME: sys, FIXTURE_LOGIN_ACCOUNT_FILE: next } });
-  const pinned = JSON.parse(fs.readFileSync(path.join(repoRoot, 'fixtures/codex-models/model-list-0.177.4.json'), 'utf8'));
+  const pinned = JSON.parse(fs.readFileSync(path.join(repoRoot, 'fixtures/codex-models/model-list-0.179.0.json'), 'utf8'));
   fs.writeFileSync(path.join(catalogs, 'desktop-home'), JSON.stringify(pinned.data));
   const CLAUDE = ['Default', 'low', 'medium', 'high', 'xhigh', 'max'];
   const CODEX = ['Default', ...pinned.data.find(m => m.isDefault).supportedReasoningEfforts.map(e => e.reasoningEffort)];

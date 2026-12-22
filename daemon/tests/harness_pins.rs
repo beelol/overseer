@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-const CODEX: &str = "0.177.4";
+const CODEX: &str = "0.179.0";
 const CLAUDE: &str = "2.1.332";
 const OPENCODE: &str = "1.19.6";
 const PNPM_URL: &str = "https://github.com/pnpm/pnpm/releases/download/v12.24.0/pnpm-darwin-arm64.tar.gz";

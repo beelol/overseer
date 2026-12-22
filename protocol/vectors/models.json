@@ -3,7 +3,7 @@
   "spec": "docs/rfcs/phone-remote-protocol.md",
   "vectors": [
     {
-      "from": "fixtures/codex-models/model-list-0.177.4.json",
+      "from": "fixtures/codex-models/model-list-0.179.0.json",
       "name": "codex",
       "params": {
         "profile_id": "system-codex"

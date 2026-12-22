@@ -130,7 +130,7 @@ SPDX-FileCopyrightText = ["2026 Artem Kotov", "2026 the Branch Diff (Local) auth
 SPDX-License-Identifier = "MIT"
 
 # Codex's model/list at the pinned version, recorded from the pinned app server's bundled catalog
-# (codex-rs/models-manager/models.json at rust-v0.177.4; fixtures/codex-models/README.md).
+# (codex-rs/models-manager/models.json at rust-v0.179.0; fixtures/codex-models/README.md).
 [[annotations]]
 path = "fixtures/codex-models/model-list-*.json"
 precedence = "override"

@@ -7,8 +7,8 @@ reply asks Codex to `cat` a SKILL.md, and `probe.py` runs one turn in a throwawa
 Rerun: `PORT=<port> LOG=<file> SKILL_FILE=<SKILL.md> node mock.js & python3 -I probe.py <codex> <empty home> <port>`.
 
 Codex parses the command itself: `commandActions` holds `{"type":"read","path":…}` with the
-absolute path. The pinned Codex 0.177.4 schema has the same `ReadCommandAction`
-(`../codex-instructions/schema-0.177.4`). Overseer counts a read of a SKILL.md it serves as one use.
+absolute path. The pinned Codex 0.179.0 schema has the same `ReadCommandAction`
+(`../codex-instructions/schema-0.179.0`). Overseer counts a read of a SKILL.md it serves as one use.
 
 `compound-read-item.json` is the same item from a live Codex 0.174.0 turn (`gpt-6-luna`, low)
 through a dev Overseer, home folders replaced by `/probe`. The model printed the served SKILL.md

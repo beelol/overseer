@@ -640,9 +640,9 @@ mod tests {
     /// `OVERSEER_WRITE_VECTORS=1 cargo test -p overseerd model_list_vectors`.
     fn model_list_vectors() -> Value {
         const AT: i64 = 1_790_000_000_000;
-        let pinned = "fixtures/codex-models/model-list-0.177.4.json";
+        let pinned = "fixtures/codex-models/model-list-0.179.0.json";
         let raw: Value = serde_json::from_str(include_str!(
-            "../../fixtures/codex-models/model-list-0.177.4.json")).unwrap();
+            "../../fixtures/codex-models/model-list-0.179.0.json")).unwrap();
         let codex = parse_codex_catalog(&raw, AT).unwrap();
         json!({"spec": "docs/rfcs/phone-remote-protocol.md", "method": "auto.models.list", "vectors": [
             {"name": "codex", "from": pinned, "params": {"profile_id": "system-codex"},
@@ -671,7 +671,7 @@ mod tests {
     #[test]
     fn an_accounts_model_list_is_its_tools_own() {
         let raw: Value = serde_json::from_str(include_str!(
-            "../../fixtures/codex-models/model-list-0.177.4.json")).unwrap();
+            "../../fixtures/codex-models/model-list-0.179.0.json")).unwrap();
         let listed: Vec<&str> = raw["data"].as_array().unwrap().iter().filter(|m| m["hidden"] != true)
             .map(|m| m["model"].as_str().unwrap()).collect();
         let codex = account_model_list("work", "codex", Some(parse_codex_catalog(&raw, 1_000).unwrap()), 2_000);
@@ -708,7 +708,7 @@ mod tests {
     fn the_pinned_codex_catalog_becomes_the_refreshed_route_list() {
         use crate::auto_select::select;
         let raw: Value = serde_json::from_str(include_str!(
-            "../../fixtures/codex-models/model-list-0.177.4.json")).unwrap();
+            "../../fixtures/codex-models/model-list-0.179.0.json")).unwrap();
         let catalog = parse_codex_catalog(&raw, 1_000).unwrap();
         assert!(catalog.models.iter().any(|m| m.model == "gpt-5.6-luna"), "the catalog still lists the old models");
         let routes = codex_auto_routes(&catalog, &browser_tools(), None, "system-codex", 1_000);

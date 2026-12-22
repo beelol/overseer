@@ -59,8 +59,11 @@ openai/codex tag `rust-v0.165.0-alpha.1.2`, commit `720fec862a608ae1e5878d1eecb0
   difference in what the source says above: 0.174 no longer maps every spend cap to
   `usageLimitExceeded`; an API key's, project's or organization's spend limit has its own value
   (`fixtures/harness-errors/README.md`). The recorded turns themselves are still the 0.165 recording.
-- Codex 0.177.4 (the pin now; tag `rust-v0.177.4`, commit `50c90d2e9294930c2a5ee77eb106498f1e2a096e`) builds the same
+- Codex 0.177.4 (tag `rust-v0.177.4`, commit `50c90d2e9294930c2a5ee77eb106498f1e2a096e`) builds the same
   limit lines: its `Display` differs only in adding three workspace plans to the Team branch.
+- Codex 0.179.0 (the pin now; tag `rust-v0.179.0`, commit `def35dcf1e9d26e96d542cbe87d9db15d088cb6b`) builds the
+  same limit lines. A gateway spend limit is no longer one of them: it has its own value,
+  `gatewaySpendLimitExceeded` (`fixtures/harness-errors/README.md`).
 
 `codex/limit.app-server.jsonl` is the same limit on the app server (Overseer's Ask first and Accept
 edits modes): an `error` notification, then `turn/completed` with the turn `failed`. Its `error` is
