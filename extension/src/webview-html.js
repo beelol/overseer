@@ -6,7 +6,7 @@ const { randomBytes } = require('crypto');
 
 const SHARED_CSS = ['vendor/codicons/codicon.css', 'tokens.css', 'base.css'];
 const SHARED_JS = ['ui.js', 'logos.js', 'automatic-accounts.js', 'workspace-choice.js', 'notice-model.js', 'notice-card.js'];
-const CHAT_JS = ['vendor/marked.umd.js', 'vendor/purify.min.js', 'vendor/highlight.min.js', 'vendor/genui-validate.js', 'genui.js', 'markdown.js', 'plain-words.js', 'account-groups-text.js', 'account-tree.js', 'goal-text.js', 'landing-text.js', 'continuity-text.js', 'continuity.js', 'pending-requests.js', 'conversation-text.js', 'conversation.js', 'prompt-tools.js', 'slash-menu.js', 'context-meter.js', 'chat.js'];
+const CHAT_JS = ['vendor/marked.umd.js', 'vendor/purify.min.js', 'vendor/highlight.min.js', 'vendor/genui-validate.js', 'genui.js', 'markdown.js', 'plain-words.js', 'account-groups-text.js', 'account-tree.js', 'goal-text.js', 'landing-text.js', 'continuity-text.js', 'continuity.js', 'pending-requests.js', 'conversation-text.js', 'conversation.js', 'prompt-documents.js', 'prompt-tools.js', 'slash-menu.js', 'context-meter.js', 'chat.js'];
 
 function page(webview, extensionUri, { title, css = [], js = [], body = '', bodyAttrs = '', chat = false, script = '', agentFrames = false }) {
   const media = vscode.Uri.joinPath(extensionUri, 'media');

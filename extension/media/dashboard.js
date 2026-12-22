@@ -181,6 +181,7 @@
       case 'overseerNotice': if (m.id) home.proposalStatus(m.id, m.message); else composer.notice(m); break;
       case 'composerTarget': setMode('composer'); composer.setTarget(m.target); post({ type: 'composerTargetSeen' }); break;
       case 'askOverseer': setMode('composer'); composer.askOverseer(m.text || '', { focus: !(m.focusBy < Date.now()) }); post({ type: 'askOverseerSeen' }); break;
+      case 'documentText': window.OverseerDocuments.receive(m); break;
       case 'mentionFiles': if (m.scope === 'composer') composer.mentionFiles(m); else chat.mentionFiles(m); break;
       case 'slashCommands': if (m.scope === 'composer') composer.slashCommands(m); else chat.slashCommands(m); break;
       case 'queueEditResult': ui.queueEditResult(m); break;

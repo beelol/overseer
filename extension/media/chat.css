@@ -476,3 +476,14 @@ pre.code.error { color: var(--ov-failed); }
 .home-notice { margin: var(--ov-space-2) 0; }
 .home-notice .notice-card { margin: 0; }
 .notice-card.error-block { align-items: flex-start; }
+
+/* The review opens only on request. Loading a file leaves the prompt focused. */
+.document-chip { max-width: 100%; }
+.document-chip .chip-label { font-weight: var(--ov-weight-medium); }
+.document-chip .chip-label:hover { text-decoration: underline; }
+.document-review { width: min(560px, 92vw); max-height: 90vh; padding: var(--ov-space-4); color: var(--ov-text); background: var(--ov-bg); border: 1px solid var(--ov-border-strong); border-radius: var(--ov-radius-control); }
+.document-review h2 { margin: 0; font-size: var(--ov-font-lg); }
+.document-review p { color: var(--ov-muted); line-height: 1.5; overflow-wrap: anywhere; }
+.document-review textarea { width: 100%; height: min(42vh, 340px); padding: var(--ov-space-2); resize: vertical; line-height: 1.5; }
+.document-review .review-footer { margin-top: var(--ov-space-3); display: flex; flex-wrap: wrap; align-items: center; gap: var(--ov-space-2); }
+.document-review .review-footer span { color: var(--ov-muted); margin-right: auto; }

@@ -58,8 +58,8 @@ async function test(w) {
   await center.receive(send());
   assert.deepEqual(requests[0].params.expected_route, local);
   assert.equal(field.value, 'Keep these notes local', 'daemon refusal restores the plain draft');
-  await center.receive({ ...first, images: [{ mime: 'image/png' }] });
-  assert.deepEqual(requests[1].params.expected_route, local, 'images carry the same guard');
+  await center.receive({ ...first, reviewed: { account: local.account, model: local.model }, images: [{ mime: 'image/png' }] });
+  assert.deepEqual(requests[1].params.expected_route, local, 'documents and images carry the same guard');
 
   // A second window updates the visible selection while the owner is typing.
   field.focus();
