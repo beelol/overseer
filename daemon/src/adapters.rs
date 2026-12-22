@@ -1628,6 +1628,9 @@ pub fn context_payload(harness: &str, model: Option<&str>, used: u64, window: u6
             p["compact_at"] = json!(compact);
             p["warn_at"] = json!(warn);
         }
+    } else if harness == crate::opencode_bridge::HARNESS {
+        let reserved = crate::opencode_bridge::response_reserve(window);
+        p["compact_at"] = json!(window - 2 * reserved);
     }
     p
 }

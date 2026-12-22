@@ -879,7 +879,7 @@ pub fn local_codex_profile(d: &Daemon) -> Result<crate::store::Profile> {
 /// Memory is looked at again for every turn. A copy that is loaded and no longer fits is
 /// replaced by a smaller context or a smaller model, but only a copy Overseer loaded itself and
 /// no other agent is working on; any other copy is shared as it is, which loads nothing.
-pub fn prepare_local_run(d: &Arc<Daemon>, run: &mut crate::store::Run, profile_env: &BTreeMap<String, String>) -> Result<()> {
+pub fn prepare_local_run(d: &Arc<Daemon>, run: &mut crate::store::Run, profile_env: &mut BTreeMap<String, String>) -> Result<()> {
     let opencode_config_home = if run.harness == "codex-app" {
         profile_env.get("CODEX_HOME").ok_or_else(|| anyhow!(
             "local Codex runs use Overseer's own profile, never your ChatGPT login; this run has no private Codex folder"
@@ -895,7 +895,12 @@ pub fn prepare_local_run(d: &Arc<Daemon>, run: &mut crate::store::Run, profile_e
         if own {
             bail!("local runs use Overseer's own OpenCode profile, never your own OpenCode configuration");
         }
-        Some(std::path::PathBuf::from(crate::opencode_bridge::env_for(profile_env)?))
+        crate::opencode_bridge::env_for(profile_env)?;
+        // Only configuration is per run. OpenCode still resumes from the same
+        // session database when a different agent starts or the window changes.
+        let config = crate::paths::runs_dir().join(&run.id).join("opencode-config");
+        profile_env.insert("XDG_CONFIG_HOME".into(), config.display().to_string());
+        Some(config)
     };
     let settings = settings();
     let mut l = gather(d);
@@ -943,7 +948,7 @@ pub fn prepare_local_run(d: &Arc<Daemon>, run: &mut crate::store::Run, profile_e
                 .ok_or_else(|| anyhow!("{} was downloaded, but it no longer fits the current memory budget", choice.model))?;
         }
         crate::mlx_runtime::start(d, &choice.model)?;
-        crate::opencode_bridge::write_config_for(config_home, "mlx", "MLX-LM (local)", std::slice::from_ref(&choice.model), &choice.model, &crate::mlx_runtime::url()?)?;
+        crate::opencode_bridge::write_config_for(config_home, "mlx", "MLX-LM (local)", std::slice::from_ref(&choice.model), &choice.model, &crate::mlx_runtime::url()?, choice.context)?;
         let model = format!("mlx/{}", choice.model);
         if run.model.as_deref() != Some(&model) {
             d.store.lock().unwrap().conn.execute("UPDATE runs SET model=?2 WHERE id=?1", rusqlite::params![run.id, model])?;
@@ -1017,28 +1022,24 @@ pub fn prepare_local_run(d: &Arc<Daemon>, run: &mut crate::store::Run, profile_e
                 again = true;
                 pick_now()?
             } else {
-            let context = match model.configured_context {
-                Some(c) => Some(c).filter(|c| fits(tag, *c).is_ok()),
-                // A tag that sets no context gets the longest one that fits.
-                None => local::context_steps(opts.context_target, opts.context_floor, model.max_context.unwrap_or(local::COMFORTABLE_CONTEXT)).into_iter().find(|c| fits(tag, *c).is_ok()),
-            };
-            let loaded_as_named = l.inventory.loaded.iter().find(|x| x.tag == tag && x.context.unwrap_or(0) >= opts.context_floor);
-            match (context, loaded_as_named) {
-                (Some(c), _) => (tag.to_string(), model.base.clone(), c),
-                // It is loaded and another agent works on it, or it is not Overseer's to unload:
-                // it is used as it is, which loads nothing.
-                (None, Some(copy)) if !replaceable(copy) || !auto => (tag.to_string(), model.base.clone(), copy.context.unwrap_or(0)),
-                // Overseer's own earlier choice no longer fits: it chooses again, and says so once.
-                (None, _) if auto => {
-                    again = true;
-                    pick_now()?
+                let context = local::named_context(model, &l.inventory.models, &l.catalogue, &opts, |c| fits(tag, c));
+                let loaded_as_named = l.inventory.loaded.iter().find(|x| x.tag == tag && x.context.unwrap_or(0) >= opts.context_floor);
+                match (context, loaded_as_named) {
+                    (Ok(c), _) => (tag.to_string(), model.base.clone(), c),
+                    // An active or externally loaded copy can be shared without allocating more memory.
+                    (Err(_), Some(copy)) if !replaceable(copy) || !auto => (tag.to_string(), model.base.clone(), copy.context.unwrap_or(0)),
+                    (Err(_), _) if auto => {
+                        again = true;
+                        pick_now()?
+                    }
+                    (Err(e), _) => return Err(e),
                 }
-                _ => return Err(fits(tag, model.configured_context.unwrap_or(opts.context_floor)).unwrap_err()),
-            }
             }
         }
         None => pick_now()?,
     };
+    // Reuse of a resident copy can bypass the load guard, but never the model's context limits.
+    local::validate_context(&tag, context, &l.inventory.models, &l.catalogue, &opts)?;
     let mut run_tag = local::ensure_tag(&l.inventory.models, &tag, &base, context)?;
     let mut already = l.inventory.loaded.iter().any(|x| x.tag == run_tag && x.context.unwrap_or(0) >= context);
     let mut unloaded: Vec<String> = Vec::new();
@@ -1046,10 +1047,13 @@ pub fn prepare_local_run(d: &Arc<Daemon>, run: &mut crate::store::Run, profile_e
         // A copy of the same model that cannot be replaced is shared instead of loading a second one.
         if let Some(copy) = l.inventory.loaded.iter().find(|x| base_of(&x.tag) == base && !replaceable(x) && x.context.unwrap_or(0) >= context.min(opts.context_floor)) {
             run_tag = copy.tag.clone();
-            context = copy.context.unwrap_or(context);
+            context = context.min(copy.context.unwrap_or(context));
             already = true;
             again = false;
         } else {
+            if l.inventory.loaded.iter().any(|copy| copy.tag == run_tag && !replaceable(copy)) {
+                bail!("{run_tag} is already in use without a sufficient context window. Choose another model or wait for it to finish.");
+            }
             // What this load replaces is unloaded first, so that its memory is back before the guard looks.
             for copy in l.inventory.loaded.iter().filter(|x| replaceable(x) && (base_of(&x.tag) == base || fits(&run_tag, context).is_err())) {
                 local::unload(&copy.tag)?;
@@ -1081,13 +1085,24 @@ pub fn prepare_local_run(d: &Arc<Daemon>, run: &mut crate::store::Run, profile_e
         d.emit(Some(&run.task_id), Some(&run.id), "local_load", "daemon", "exact", json!({"tag": tag, "run_tag": run_tag, "context": context, "approved": approved, "memory_before": {"available": memory.available, "pressure": memory.pressure}, "memory_after": after.inventory.memory.as_ref().map(|m| json!({"available": m.available, "pressure": m.pressure})), "measured": after.inventory.loaded.iter().find(|x| x.tag == run_tag), "error": loaded.as_ref().err().map(|e| e.to_string())}))?;
         loaded?;
         local::note_loaded(&d.store.lock().unwrap().conn, &run_tag, now());
+        // Ollama can grant a smaller window than requested. Do not advertise
+        // more tokens than this copy actually has, or raise our memory budget.
+        if let Some(copy) = after.inventory.loaded.iter().find(|m| m.tag == run_tag) {
+            context = context.min(copy.context.unwrap_or(context));
+        }
+        if let Err(error) = local::validate_context(&tag, context, &l.inventory.models, &l.catalogue, &opts) {
+            // The launch failure handler needs the actual alias to release our
+            // copy, while leaving copies still in use by another agent alone.
+            run.model = Some(format!("ollama/{run_tag}"));
+            return Err(error);
+        }
     }
     let mut tags: Vec<String> = l.inventory.models.iter().filter(|m| m.capabilities.iter().any(|c| c == "tools")).map(|m| m.tag.clone()).collect();
     if !tags.contains(&run_tag) {
         tags.push(run_tag.clone());
     }
     if let Some(config_home) = opencode_config_home {
-        crate::opencode_bridge::write_config(&config_home, &tags, &run_tag, &local::ollama_url()?)?;
+        crate::opencode_bridge::write_config(&config_home, &tags, &run_tag, &local::ollama_url()?, context)?;
     }
     let model = if run.harness == "codex-app" { run_tag.clone() } else { format!("ollama/{run_tag}") };
     let note = (again && Some(&model) != named.as_ref()).then(|| {

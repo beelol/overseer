@@ -7,6 +7,8 @@ const { Session, makeRepo, latestVsix } = require('./harness');
 (async () => {
   if (!process.env.OVERSEER_STANDALONE_TEST_BUILD) throw new Error('This scenario requires the standalone test app.');
   const s = new Session('standalone-desktop-launch');
+  const result = { checks: [] };
+  const pass = name => result.checks.push({ name, ok: true });
   try {
     const repo = makeRepo(path.join(s.root, 'repo'), { dirty: false });
     s.install(latestVsix());
@@ -46,27 +48,39 @@ const { Session, makeRepo, latestVsix } = require('./harness');
       await view.eval(`desktopShow('open')`);
       const target = await view.eval(`document.querySelector('.desktop-launch .notice-line').textContent`);
       assert.equal(target, 'Application: /Applications/Editors/6000.3/Unity.app\nProject: /Users/example/Projects/Example Game\nOpen as a Unity project');
+      pass(`launch details are shown in ${theme}`);
       await s.screenshot(`desktop-launch-${theme.endsWith('Light') ? 'light' : 'dark'}`);
     }
     await key('[data-notice-action="run"]', 'Enter', 'Enter', 13);
     await view.waitFor(`desktopMessages.some(m => m.type === 'overseerAnswer' && m.id === 'example-launch' && m.yes === true)`);
+    pass('Enter activates Run and sends approval');
     assert.equal(await view.eval(`document.querySelector('.desktop-launch [role="status"]').textContent`), 'Opening…');
     assert(await view.eval(`[...document.querySelectorAll('.desktop-launch button')].every(b => b.disabled)`));
+    pass('a submitted launch shows Opening and disables the action buttons');
     await view.eval(`desktopShow('answering')`);
     assert.equal(await view.eval(`document.querySelector('.desktop-launch [role="status"]').textContent`), 'Opening…');
+    pass('an answering launch still shows Opening');
     await view.eval(`desktopShow('yes', 'LaunchServices accepted opening the editor. Application readiness, project loading and licensing have not been verified')`);
     assert.equal(await view.eval(`document.querySelectorAll('.desktop-launch button').length`), 0);
+    pass('an accepted launch removes the action buttons');
     await s.screenshot('desktop-launch-result');
     await view.eval(`desktopShow('open')`);
     await key('[data-notice-action="cancel"]', ' ', 'Space', 32);
     await view.waitFor(`desktopMessages.some(m => m.type === 'overseerAnswer' && m.yes === false)`);
+    pass('Space activates Cancel and sends a decline');
     await view.eval(`desktopShow('yes', 'No supported desktop host is connected. Open Overseer on this Mac.', 'not_done')`);
     assert.equal(await view.eval(`document.querySelector('.desktop-launch .notice-title').textContent`), 'Desktop launch not completed');
+    pass('an unsuccessful launch shows the incomplete-launch notice');
     await s.screenshot('desktop-launch-failure');
-    console.log('SCENARIO PASSED', s.root);
+    console.log('SCENARIO PASSED');
+  } catch (error) {
+    result.error = 'Standalone desktop launch scenario did not complete.';
+    s.log.push(error.stack || String(error));
+    throw error;
   } finally {
     try { await s.quit(); } catch {}
     try { await s.stopDaemonAndWait(); } catch {}
+    s.writeScenarioResult(result);
     s.writeLog();
   }
-})().catch(error => { console.error(error); process.exitCode = 1; });
+})().catch(() => { console.error('SCENARIO FAILED: Standalone desktop launch.'); process.exitCode = 1; });

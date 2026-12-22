@@ -204,6 +204,8 @@ fn ac87_an_mlx_pick_runs_through_the_isolated_opencode_provider() {
     let requests: Vec<Value> = requests.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
     let started = requests.iter().find(|request| request["start"] == true).unwrap();
     assert_eq!((started["config"]["enabled_providers"].clone(), started["config"]["model"].as_str()), (json!(["mlx"]), Some("mlx/qwen-test-7b-4bit")));
+    assert_eq!(started["config"]["provider"]["mlx"]["models"][model]["limit"],
+        json!({"context": 32768, "input": 28672, "output": 4096}));
     let prompt = requests.iter().find(|request| request["path"].as_str().is_some_and(|path| path.ends_with("/prompt_async"))).unwrap();
     assert_eq!(prompt["body"]["model"], json!({"providerID": "mlx", "modelID": model}));
     let session = m.d.run(&run)["native_id"].as_str().unwrap().to_string();

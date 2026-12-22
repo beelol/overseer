@@ -151,7 +151,10 @@ fn completion_rejects_unrecognized_check_fields_and_secret_request_ids() {
 /// redaction marker.
 #[test]
 fn no_file_in_the_daemon_home_holds_a_credential_sent_through_swarm_text() {
-    let d = Daemon::start(&[]);
+    use std::os::unix::fs::FileTypeExt;
+
+    // Catalog prefetch removes scratch directories while the live WAL and logs are scanned.
+    let d = Daemon::start(&[("OVERSEER_MOD_UPDATES", "off")]);
     let created = d.call("swarm.create", json!({"category":"Credential sweep","objective":"Audit a local route",
         "allowed_targets":["fixture"]}));
     let run = created["id"].as_str().unwrap().to_string();
@@ -237,10 +240,17 @@ fn no_file_in_the_daemon_home_holds_a_credential_sent_through_swarm_text() {
     let mut scanned = 0;
     while let Some(dir) = stack.pop() {
         for entry in std::fs::read_dir(&dir).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() { stack.push(path); continue; }
-            if path.extension().is_some_and(|e| e == "sock") { continue; }
-            let Ok(bytes) = std::fs::read(&path) else { continue };
+            let entry = entry.unwrap();
+            let kind = entry.file_type().unwrap();
+            if kind.is_dir() {
+                stack.push(entry.path());
+                continue;
+            }
+            if kind.is_socket() {
+                continue;
+            }
+            let path = entry.path();
+            let bytes = std::fs::read(&path).expect("read every file in the fixture daemon home");
             scanned += 1;
             let found = |needle: &str| bytes.windows(needle.len()).any(|w| w == needle.as_bytes());
             assert!(!found(secret) && !found(bearer), "{} holds the credential (revise {revised:?}, conflict {conflict:?}, complete {completed:?})", path.display());

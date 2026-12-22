@@ -261,7 +261,7 @@ class CommandCenter {
       if (['select', 'track'].includes(m.type)) { if (typeof m.runId === 'string' && m.runId) await this.handlers.openAgent?.(m.runId); return; }
       if (m.type === 'focusComposer') { await this.handlers.openComposer?.(); return; }
       if (m.type === 'gridEmpty') return;
-      if (m.type === 'agentSurfaces') { await this.handlers.surfaces?.show(this.panel, m.runIds, m.states); return; }
+      if (m.type === 'agentSurfaces') { await this.handlers.surfaces?.show(this.panel, m.runIds, m.states, m.mounts); return; }
       if (m.type === 'agentSurfaceRetry') { await this.handlers.surfaces?.retry(m); return; }
       if (m.type === 'agentSurfaceAction') { await this.handlers.surfaces?.receive(m); return; }
     }

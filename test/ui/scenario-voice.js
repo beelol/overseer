@@ -7,7 +7,7 @@
 // three Overseer themes and in grayscale.
 const fs = require('fs');
 const path = require('path');
-const { Session, makeRepo, latestVsix, delay, repoRoot } = require('./harness');
+const { Session, makeRepo, latestVsix, delay, repoRoot, until: waitUntil } = require('./harness');
 const { auditExpression } = require('./audit');
 
 (async () => {
@@ -333,7 +333,11 @@ const { auditExpression } = require('./audit');
     const gridFrame = await cdp.webview(`document.body.dataset.gridOnly === '1' && !!document.querySelector('.agent-grid-tile')`, 15000).catch(() => null);
     const gridMarked = gridFrame ? await gridFrame.eval(`[...document.querySelectorAll('.agent-grid-tile')].some(t => /Continuity/.test(t.querySelector('.agent-grid-tile-head strong')?.textContent || '') && t.querySelector('.tile-voice') && !t.querySelector('.tile-voice').hidden)`) : false;
     await s.screenshot('voice-mark-grid');
-    await cdp.command('Overseer: Toggle Agent Grid'); await delay(800);
+    // The standalone test driver maps the named Toggle command to open, even on a second call.
+    // Restore the original layout before checking keyboard input and New Agent focus.
+    await s.hostProbe.command('overseer.toggleGrid', [{ close: true }]);
+    const gridClosed = await waitUntil(async () => !(await s.hostProbe.tabs()).some(t => t.viewType?.endsWith('overseer.grid')), Boolean, 15000);
+    if (!gridClosed) throw new Error('Agent grid remained open after checking the voice mark');
     // The mark goes when the request closes (it goes out after its window).
     await untilState(cancelId, ['sent', 'cancelled'], 30000);
     const unmarked = await (async () => { for (let i = 0; i < 20; i++) { const r = await s.agentRows(); if (!r.some(x => x.label === 'Continuity' && /voice/.test(x.description))) return true; await delay(250); } return false; })();

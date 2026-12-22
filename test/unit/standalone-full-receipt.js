@@ -10,6 +10,9 @@ const built={app,connection:'isolated',base:{codeOssCommit:'a'.repeat(40),sha256
 fs.mkdirSync(path.join(app,'Contents/MacOS'));fs.writeFileSync(path.join(app,'Contents/MacOS/Fixture'),'fixture executable');built.appName='Fixture';built.executableSha256=shared.sha('fixture executable');fs.writeFileSync(path.join(app,'Contents/Resources/app/product.json'),JSON.stringify({commit:built.base.codeOssCommit}));
 const bundled=path.join(app,'Contents/Resources/app/extensions/overseer');fs.mkdirSync(path.join(bundled,'bin'),{recursive:true});fs.writeFileSync(path.join(bundled,'package.json'),'{}');fs.writeFileSync(path.join(bundled,'standalone.json'),JSON.stringify({mode:'isolated'})+'\n');fs.writeFileSync(path.join(bundled,'bin/overseer-dev-instance'),require('../../standalone/shell').INSTANCE+'\n');
 fs.writeFileSync(path.join(bundled,'agent.js'),'current Agent source');artifact.members.push({path:'extension/agent.js',bytes:Buffer.byteLength('current Agent source'),sha256:shared.sha('current Agent source'),mode:0o100644,attributes:0,creator:3});
+// Creation modes are filtered by the caller's umask. Reproduce the declared
+// archive permissions before checking the payload and deliberately tampering with it.
+for(const member of artifact.members)fs.chmodSync(path.join(bundled,member.path.slice('extension/'.length)),member.mode&0o777);
 const host={id:'tabs',nativePaths:['overseer-native/coordinator.mjs'],vsixMembers:['extension/package.json'],driverPaths:['driver.js'],requiredChecks:['actual tab belongs to selected Agent','private processes stopped']};
 const map={schema:1,review:{status:'approved',evidence:['synthetic unit source review']},requiredHostIds:['tabs'],hosts:[host],caseMappings:[{id:'ui:scenario',kind:'native',hostIds:['tabs']},{id:'browser:cell',kind:'shared',nativeBoundaries:[],reason:'pure renderer cell'}]};
 const gate={identity:{inventory:{cases:{ui:['scenario'],browser:['cell']}}}};

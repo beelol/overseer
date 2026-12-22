@@ -28,6 +28,10 @@ try {
   assert.equal(M.reading({ harness: 'codex-app', used: 250000, window: 272000 }).tone, 'full');
   assert.match(M.reading({ harness: 'claude', compacted: true, pre_tokens: 165000 }).tip, /compacted the conversation from 165k tokens/);
   assert.match(M.reading({ harness: 'claude', compacted: true, trigger: 'auto', pre_tokens: 180412, post_tokens: 30218 }).tip, /compacted the conversation from 180k to 30k tokens\./);
+  r = M.reading({ harness: 'opencode-serve', used: 12953, window: 16384, compact_at: 12288 });
+  assert.equal(r.percent, 79);
+  assert.match(r.tip, /OpenCode automatically summarizes near 12,288 tokens \(75%\)/);
+  assert.doesNotMatch(r.tip, /\/compact/);
   // Unknown: hidden, never guessed.
   for (const p of [undefined, null, {}, { used: 5 }, { used: 5, window: 0 }, { used: -1, window: 10 }, { used: 1.5, window: 10 }]) assert.equal(M.reading(p), null, JSON.stringify(p));
   const node = window.document.getElementById('m');
@@ -36,6 +40,12 @@ try {
   assert.equal(node.querySelector('.context-label').textContent, '75% context');
   assert.equal(node.querySelector('.context-fill').style.width, '75%');
   assert.equal(node.getAttribute('aria-valuenow'), '75');
+  M.render(node, { harness: 'opencode-serve', compacted: true });
+  assert.equal(node.getAttribute('role'), 'status');
+  assert.equal(node.hasAttribute('aria-valuenow'), false);
+  M.render(node, { harness: 'opencode-serve', used: 7943, window: 16384, compact_at: 12288 });
+  assert.equal(node.getAttribute('role'), 'meter');
+  assert.equal(node.getAttribute('aria-valuenow'), '48');
   M.render(node, undefined); assert.equal(node.hidden, true);
   console.log('PASS the context meter reads the harness\'s numbers, warns at its own points and hides when unknown');
 } finally { dom.window.close(); }
