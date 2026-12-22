@@ -205,12 +205,14 @@ evidence/tui (`docs/verification/evidence/tui/README.md`).
   **Verify:** two running agents: the prompt names them; after `y` the daemon exits and is not
   respawned; `r` brings it back and both agents show as interrupted.
 - [x] **T-22 — Open a pull request.** `P` on a finished agent uses the daemon's Open PR plan
-  (the same checks as VS Code: GitHub remote, not running, something to propose), says what will
-  happen, and after y/n commits the worktree (daemon), pushes the branch with the user's own Git
-  credentials and creates the pull request with the user's GitHub CLI (`gh`), with VS Code's
-  generated description (run, task, commits, files, never merges). No token passes through
-  Overseer; an existing pull request is reused; the URL and number are recorded on the run; the
-  push and `gh` run off the event loop. **Verify:** against a local stand-in for github.com and a
+  and shows the remote branch, target, proposed title, uncommitted changes, commit subjects
+  and final paths. Scroll with the arrows or Page Up and Page Down. Esc cancels. On the last
+  page, `y` commits any pending changes with the reviewed title and pushes the branch using
+  the user's Git credentials. The user's GitHub CLI (`gh`) opens a PR with an empty description
+  or reuses an existing PR with its metadata intact. Overseer attaches no original prompt or
+  transcript. Check the full Git history for private content, including deleted files, commit
+  bodies and author emails. The URL and number are recorded on the run. Nothing merges.
+  **Verify:** against a local stand-in for github.com and a
   recording `gh`: the branch on the remote equals the worktree HEAD, `gh` got the repository,
   head, base, title and body, the run has a `pull_request` event, and the target is unchanged.
 - [x] **T-23 — Audio Mode from the terminal.** `S` opens Audio Mode (Gate O in the main RFC). It

@@ -89,6 +89,29 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     if app.size != (area.width, area.height) {
         app.size = (area.width, area.height);
     }
+    if let Mode::Confirm(Confirm::OpenPr { text, scroll, ready, .. }) = &mut app.mode {
+        // The ordinary confirmation bar is capped at eight rows. Keep publication controls
+        // outside the scrollable Git text and compute the last page at the current width.
+        *ready = false;
+        if area.width < 40 || area.height < 5 {
+            f.render_widget(Paragraph::new("Esc cancels. Enlarge to 40 × 5 to review.").wrap(Wrap { trim: false }), area);
+            return;
+        }
+        let [header, body, footer] = Layout::vertical([Constraint::Length(1), Constraint::Min(1), Constraint::Length(1)]).areas(area);
+        let mut rows = Vec::new();
+        wrap(vec![], &[(text.clone(), Style::new())], body.width as usize, &mut rows);
+        let height = body.height as usize;
+        let last = rows.len().saturating_sub(height);
+        *scroll = (*scroll).min(last);
+        *ready = *scroll == last;
+        let range = format!("PR review  {}–{} of {}", *scroll + 1, (*scroll + height).min(rows.len()), rows.len());
+        let keys = if *ready { "↑↓ PgUp/PgDn   Esc cancel   y publish" } else { "↑↓ PgUp/PgDn   Esc cancel   More below" };
+        let bar = Style::new().fg(waiting()).add_modifier(Modifier::BOLD);
+        f.render_widget(Paragraph::new(range).style(bar), header);
+        f.render_widget(Paragraph::new(rows.into_iter().skip(*scroll).take(height).collect::<Vec<_>>()), body);
+        f.render_widget(Paragraph::new(keys).style(bar), footer);
+        return;
+    }
     // The page follows the focused agent when the room changes (a resize, the list, a conversation).
     app.settle_focus();
     let composing = matches!(app.mode, Mode::Compose) || matches!(app.mode, Mode::Confirm(_));

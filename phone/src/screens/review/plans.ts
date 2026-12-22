@@ -91,6 +91,8 @@ export interface PullRefused {
 }
 
 export interface PullReady {
+  readonly review: string;
+  readonly files: readonly string[];
   readonly ok: true;
   readonly title: string;
   readonly branch: string;
@@ -109,10 +111,22 @@ export type PullPlan = PullRefused | PullReady;
 export function pullPlan(value: unknown): PullPlan {
   const p = record(value);
   if (p['ok'] !== true) return { ok: false, reason: text(p['reason']) ?? '' };
+  const review = text(p['review']);
+  if (!review) return { ok: false, reason: 'Update Overseer on the Mac before publishing a pull request.' };
+  const files = Array.isArray(p['files'])
+    ? p['files'].map((file) => {
+        const entry = record(file);
+        const path = text(entry['path']) ?? '';
+        const old = text(entry['old_path']);
+        return old ? `${old} → ${path}` : path;
+      })
+    : [];
   const owner = text(p['owner']) ?? '';
   const repo = text(p['repo']) ?? '';
   return {
     ok: true,
+    review,
+    files,
     title: text(p['title']) ?? '',
     branch: text(p['branch']) ?? '',
     target: text(p['target']) ?? '',

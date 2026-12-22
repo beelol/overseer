@@ -2149,6 +2149,10 @@ fn ac50_pr_plan_targets_the_branch_name_in_a_fresh_clone() {
     std::process::Command::new("git").args(["clone", "-q", "--bare", src.to_str().unwrap(), bare.to_str().unwrap()]).status().unwrap();
     let clone = r.path().join("clone");
     std::process::Command::new("git").args(["clone", "-q", bare.to_str().unwrap(), clone.to_str().unwrap()]).status().unwrap();
+    // A fresh clone does not inherit the source fixture's local commit identity.
+    git(&clone, &["config", "user.name", "Fixture"]);
+    git(&clone, &["config", "user.email", "fixture@example.invalid"]);
+    git(&clone, &["config", "commit.gpgsign", "false"]);
     git(&clone, &["remote", "set-url", "origin", "https://github.com/test-owner/test-repo.git"]);
     git(&clone, &["config", &format!("url.{}.insteadOf", bare.display()), "https://github.com/test-owner/test-repo.git"]);
     assert_eq!(git(&clone, &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]), "origin/main");

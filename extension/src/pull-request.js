@@ -34,31 +34,31 @@ class PullRequests {
     // in the window instead, never as a system alert.
     if (!plan.ok && ['no_remote', 'not_github'].includes(plan.why) && this.landing) return this.landing.offerLocal(run.id, plan.reason);
     if (!plan.ok) { vscode.window.showWarningMessage('Open PR is unavailable.', { modal: true, detail: Plain.plain(plan.reason, 300) }); return; }
-    // G6: the commit Open PR makes carries the owner's message (proposed in the repository's style,
-    // editable), never "Overseer: <prompt>"; its subject is the pull request's title.
-    const commits = plan.changes.length > 0;
-    const proposed = commits ? await this.client.request('workspace.merge_message', { workspace_id: run.workspace_id }).catch(error => { this.log('PR message: ' + error.message); return null; }) : null;
-    const agent = Plain.harness(run.harness);
-    const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+    // An older daemon fills a blank description with the user's private prompt.
+    if (!plan.review) throw new Error('Update the Overseer daemon before publishing a pull request.');
+    const hasCommit = plan.changes.length > 0;
+    const count = plan.changes.length;
+    const files = plan.files.map(file => ({
+      status: file.status,
+      path: file.old_path ? `${file.old_path} → ${file.path}` : file.path,
+    }));
     const answer = await this.dialog.ask({
-      mode: 'pr', title: `Open a pull request for ${plan.branch}?`, confirm: 'Open PR', target: plan.target,
-      intro: `${plan.owner}/${plan.repo}: ${plan.branch} → ${plan.target}. ${commits ? `Commits ${count(plan.changes.length, 'uncommitted file', 'uncommitted files')} to ${plan.branch} first:` : `${count(plan.commits.length, 'commit', 'commits')} on ${plan.branch}.`}`,
-      // Each file as git's own status codes it (A new, M modified, D deleted, R renamed).
-      files: commits ? plan.changes.map(c => ({ status: c.status, path: c.old_path ? `${c.old_path} → ${c.path}` : c.path })) : [], strategies: false, showMessage: commits,
-      messageLabel: 'Commit message (its first line is the pull request\'s title)',
-      message: proposed?.message || '', source: proposed?.source || 'files', canAsk: !!proposed?.can_ask, agent,
-      notes: [`Pushes ${plan.branch} to ${plan.remote} with your Git sign-in and opens the pull request with your GitHub CLI (gh). Nothing is merged.`],
+      mode: 'pr', title: 'Review pull request', confirm: 'Open PR', target: plan.target,
+      intro: `${plan.owner}/${plan.repo} · ${plan.branch} → ${plan.target}`,
+      files, commits: plan.commits, strategies: false, showMessage: hasCommit, prTitle: plan.title,
+      messageLabel: `Commit message for ${count} uncommitted ${count === 1 ? 'file' : 'files'}`,
+      message: hasCommit ? plan.title : '', source: 'files', canAsk: hasCommit && plan.can_ask, agent: Plain.harness(run.harness),
+      notes: [`Pushes the branch to ${plan.remote} with your Git sign-in and opens the pull request with your GitHub CLI (gh). Nothing is merged.`],
       workspaceId: run.workspace_id, runId: run.id,
     });
     if (!answer) return;
-    const message = commits ? answer.message : undefined;
-    const title = message ? message.split('\n')[0].trim() : plan.title;
+    const { title, body, message } = answer;
     // The progress ends before any answer is shown, whatever the outcome: a dialog never sits
     // under a status that still says the pull request is being opened.
     let pr, failure;
     await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `Opening a pull request on ${plan.owner}/${plan.repo}…` }, async () => {
       try {
-        pr = await this.client.request('workspace.pr_open', { workspace_id: run.workspace_id, title, ...(message ? { message } : {}) });
+        pr = await this.client.request('workspace.pr_open', { workspace_id: run.workspace_id, review: plan.review, title, body, ...(hasCommit ? { message } : {}) });
       } catch (error) { failure = error; }
     });
     if (failure) {
@@ -76,7 +76,14 @@ class PullRequests {
       return undefined;
     }
     this.log(`pull request ${pr.url}${pr.reused ? ' (already open)' : ''}`);
-    vscode.window.showInformationMessage(`Pull request #${pr.number} is open.`, { modal: true, detail: `${pr.url}\n\nNothing was merged.` }, 'Open on GitHub').then(choice => { if (choice) vscode.env.openExternal(vscode.Uri.parse(pr.url)); });
+    const actions = ['Open on GitHub'];
+    if (pr.reused) actions.push('Copy Draft');
+    const notice = pr.reused ? 'The branch was pushed. GitHub kept the existing title and description. ' : '';
+    const detail = `${pr.url}\n\n${notice}Nothing was merged.`;
+    vscode.window.showInformationMessage(`Pull request #${pr.number} is open.`, { modal: true, detail }, ...actions).then(choice => {
+      if (choice === 'Open on GitHub') vscode.env.openExternal(vscode.Uri.parse(pr.url));
+      if (choice === 'Copy Draft') vscode.env.clipboard.writeText([title, body].filter(Boolean).join('\n\n'));
+    });
     return pr;
   }
 }

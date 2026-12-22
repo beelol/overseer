@@ -22,9 +22,6 @@ const useStyles = makeStyles((theme) => ({
   said: { paddingHorizontal: theme.space[4], paddingTop: theme.space[5], gap: theme.space[1] },
 }));
 
-/** As many commits as the plan names. */
-const NAMED = 20;
-
 /**
  * Pull request (phone/docs/app-spec.md): the Mac's plan, a title and a description, Open.
  * Once it is open: its address, to open in the browser or to copy.
@@ -121,6 +118,14 @@ export function PullRequestScreen() {
                 <Txt kind="label" tone="muted">
                   {WORDS.pr.nothingMerged}
                 </Txt>
+                {opened.reused && !watching ? (
+                  <>
+                    <Txt>{WORDS.pr.draftHint}</Txt>
+                    <Txt testID="pr.draft" selectable>
+                      {[title.trim(), body].filter(Boolean).join('\n\n')}
+                    </Txt>
+                  </>
+                ) : null}
               </View>
               <Section title={WORDS.pr.address}>
                 <Row testID="pr.url" label={opened.url} tone="link" icon="link-external" onPress={browse} />
@@ -128,20 +133,35 @@ export function PullRequestScreen() {
             </>
           ) : null}
 
-          <Section title={WORDS.pr.plan} {...(plan.uncommitted.length > 0 && !opened ? { note: WORDS.pr.commitFirst(plan.uncommitted.length, plan.branch) } : {})}>
+          <Section title={WORDS.pr.plan} {...(!opened ? { note: WORDS.pr.historyHint } : {})}>
             <Row testID="pr.plan.branch" label={WORDS.pr.branch} value={plan.branch} icon="git-branch" />
             <Row testID="pr.plan.base" label={WORDS.pr.base} value={plan.target} icon="git-merge" divided />
             <Row testID="pr.plan.remote" label={WORDS.pr.remote} value={plan.remote} detail={plan.repo} icon="repo" divided />
             <Row testID="pr.plan.commits" label={WORDS.pr.commits} value={plan.commits.length > 0 ? String(plan.commits.length) : WORDS.pr.noCommits} icon="git-commit" divided />
-            {plan.commits.slice(0, NAMED).map((subject, index) => (
+            {plan.commits.map((subject, index) => (
               <Row key={`${index}:${subject}`} testID={`pr.commit.${index}`} label={subject} divided />
             ))}
             {watching && !opened ? <Row testID="pr.plan.title" label={WORDS.pr.titleField} detail={plan.title} divided /> : null}
           </Section>
 
+          {plan.files.length > 0 ? (
+            <Section title={WORDS.pr.changedFiles}>
+              {plan.files.map((file, index) => (
+                <Row key={file} testID={`pr.file.${index}`} label={file} divided />
+              ))}
+            </Section>
+          ) : null}
+
           {!opened && !watching ? (
             <View style={styles.fields}>
-              <Field testID="pr.field.title" label={WORDS.pr.titleField} titled value={title} onChangeText={writeTitle} />
+              <Field
+                testID="pr.field.title"
+                label={WORDS.pr.titleField}
+                titled
+                value={title}
+                onChangeText={writeTitle}
+                {...(plan.uncommitted.length > 0 ? { hint: WORDS.pr.commitFirst(plan.uncommitted.length) } : {})}
+              />
               <Field testID="pr.field.body" label={WORDS.pr.bodyField} titled multiline value={body} onChangeText={setBody} hint={WORDS.pr.bodyHint} />
             </View>
           ) : null}

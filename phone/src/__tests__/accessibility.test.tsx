@@ -99,7 +99,7 @@ function review(app: TestApp): void {
     worktree_uncommitted: [], conflicts: [], source_branch: 'main', source_dirty: [], blockers: [], can_complete: true,
   });
   answers['workspace.pr_plan'] = () => ({
-    ok: true, workspace, run_id: RUN, title: 'Fix the cart', prompt: 'Fix the cart total', harness: 'claude', model: 'sonnet',
+    ok: true, review: 'test-review', title: 'Fix the cart', files: [{status: 'M', path: 'src/tax.ts'}],
     remote: 'origin', remote_url: 'https://github.com/owner/shop.git', owner: 'owner', repo: 'shop', branch: workspace.branch, target: 'main', base_ref: 'main',
     uncommitted: [], commits: ['Add the tax to the total'],
   });

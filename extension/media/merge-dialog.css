@@ -27,10 +27,15 @@ body { background: var(--ov-bg); }
 .merge-tile-title { font-weight: var(--ov-weight-medium); }
 .merge-tile-text { color: var(--ov-muted); font-size: var(--ov-font-sm); overflow-wrap: anywhere; }
 .merge-message[hidden] { display: none; }
-#merge-message { display: block; width: 100%; box-sizing: border-box; min-height: 120px; resize: vertical; padding: var(--ov-space-2) var(--ov-space-3); border-radius: var(--ov-radius-control); border: 1px solid var(--ov-border); background: var(--ov-input-bg); color: var(--ov-input-fg); font-family: var(--ov-mono); font-size: var(--ov-font-md); line-height: 1.45; }
-#merge-message:focus { outline: 1px solid var(--ov-focus); outline-offset: -1px; border-color: var(--ov-focus); }
+#merge-message, .publication-input { display: block; width: 100%; box-sizing: border-box; resize: vertical; padding: var(--ov-space-2) var(--ov-space-3); border-radius: var(--ov-radius-control); border: 1px solid var(--ov-border); background: var(--ov-input-bg); color: var(--ov-input-fg); font-family: var(--ov-mono); font-size: var(--ov-font-md); line-height: 1.45; }
+#merge-message:focus, .publication-input:focus { outline: 1px solid var(--ov-focus); outline-offset: -1px; border-color: var(--ov-focus); }
 .merge-hint { margin: var(--ov-space-1) 0 0; color: var(--ov-muted); font-size: var(--ov-font-sm); }
 .merge-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ov-space-2); margin-top: var(--ov-space-2); }
 .merge-tools .merge-hint { margin: 0; }
 .merge-notes { margin: var(--ov-space-4) 0 0; }
 .merge-actions { position: sticky; bottom: 0; display: flex; justify-content: flex-end; gap: var(--ov-space-2); margin-top: var(--ov-space-5); padding: var(--ov-space-3) 0; background: var(--ov-bg); }
+.publication-review { margin: 0 0 var(--ov-space-4); color: var(--ov-waiting); }
+.publication-input { font-family: inherit; }
+#pr-title { margin-bottom: var(--ov-space-3); resize: none; }
+.publication-fields, .publication-history { margin-bottom: var(--ov-space-4); }
+.publication-history summary { cursor: pointer; display: list-item; }

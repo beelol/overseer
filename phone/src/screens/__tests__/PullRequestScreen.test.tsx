@@ -3,7 +3,7 @@ import * as Clipboard from 'expo-clipboard';
 import * as Linking from 'expo-linking';
 
 import { PullRequestScreen } from '@/screens/PullRequestScreen';
-import { draw, letLongTimersGo, refusal, RUN, stateWith, WORKSPACE, workspace } from '@/screens/review/testing';
+import { draw, letLongTimersGo, refusal, RUN, stateWith, WORKSPACE } from '@/screens/review/testing';
 import { createTestApp, type TestApp } from '@/testing';
 import { router } from '@/testing/router';
 
@@ -15,7 +15,7 @@ const ADDRESS = 'https://github.com/owner/shop/pull/12';
 
 /** What the daemon's `pr_plan` answers (daemon/src/pr.rs). */
 const PLAN = {
-  ok: true, workspace, run_id: RUN, title: 'Fix the cart', prompt: 'Fix the cart total', harness: 'claude', model: 'sonnet',
+  ok: true, review: 'test-review', title: 'Fix the cart', files: [{status: 'M', path: 'src/tax.ts'}],
   remote: 'origin', remote_url: 'https://github.com/owner/shop.git', owner: 'owner', repo: 'shop', branch: 'overseer/fix-cart', target: 'main', base_ref: 'main',
   uncommitted: ['src/tax.ts'], commits: ['Add the tax to the total', 'Sum the items'],
 };
@@ -44,9 +44,10 @@ describe('a pull request', () => {
     expect(screen.getByTestId('pr.plan.remote')).toHaveTextContent(/owner\/shop/);
     expect(screen.getByTestId('pr.plan.commits')).toHaveTextContent(/Commits/);
     expect(screen.getByTestId('pr.plan.commits')).toHaveTextContent(/2/);
+    expect(screen.getByTestId('pr.file.0')).toHaveTextContent('src/tax.ts');
     expect(screen.getByTestId('pr.commit.0')).toHaveTextContent('Add the tax to the total');
     expect(screen.getByTestId('pr.commit.1')).toHaveTextContent('Sum the items');
-    expect(screen.getByText('1 file will be committed to overseer/fix-cart first.')).toBeTruthy();
+    expect(screen.getByText('The title is also the commit message for 1 file.')).toBeTruthy();
 
     expect(screen.getByTestId('pr.field.title').props.value).toBe('Fix the cart');
     expect(screen.getByTestId('pr.field.body').props.value).toBe('');
@@ -63,7 +64,7 @@ describe('a pull request', () => {
     await fireEvent.press(screen.getByTestId('pr.open'));
     await app.settle();
 
-    expect(app.connection.calls('workspace.pr_open')).toEqual([{ workspace_id: WORKSPACE, title: 'Cart: add the tax', body: 'The total now holds the tax.' }]);
+    expect(app.connection.calls('workspace.pr_open')).toEqual([{ workspace_id: WORKSPACE, review: PLAN.review, title: 'Cart: add the tax', message: 'Cart: add the tax', body: 'The total now holds the tax.' }]);
     expect(screen.getByTestId('pr.opened')).toHaveTextContent('Pull request #12 is open.');
     expect(screen.getByText('Nothing was merged.')).toBeTruthy();
     expect(screen.getByTestId('pr.url')).toHaveTextContent(new RegExp(ADDRESS.replace(/[/.]/g, '\\$&')));
@@ -79,12 +80,23 @@ describe('a pull request', () => {
     expect(screen.getByTestId('pr.copy')).toHaveTextContent(/Copied$/);
   });
 
-  test('an empty description is left to the Mac to write', async () => {
+  test('an empty description stays empty, without a prompt or task title', async () => {
     const app = await open();
     await draw(app, <PullRequestScreen />);
     await fireEvent.press(screen.getByTestId('pr.open'));
     await app.settle();
-    expect(app.connection.calls('workspace.pr_open')).toEqual([{ workspace_id: WORKSPACE, title: 'Fix the cart' }]);
+    expect(app.connection.calls('workspace.pr_open')).toEqual([{ workspace_id: WORKSPACE, review: PLAN.review, title: 'Fix the cart', message: 'Fix the cart', body: '' }]);
+  });
+
+  test('a committed rename shows both paths and needs no new commit', async () => {
+    const app = await open();
+    app.connection.answers['workspace.pr_plan'] = () => ({ ...PLAN, uncommitted: [], files: [{ status: 'R', old_path: 'old.ts', path: 'new.ts' }] });
+    await draw(app, <PullRequestScreen />);
+    expect(screen.getByTestId('pr.file.0')).toHaveTextContent('old.ts → new.ts');
+    expect(screen.queryByText(/also the commit message/)).toBeNull();
+    await fireEvent.press(screen.getByTestId('pr.open'));
+    await app.settle();
+    expect(app.connection.calls('workspace.pr_open')).toEqual([{ workspace_id: WORKSPACE, review: PLAN.review, title: 'Fix the cart', body: '' }]);
   });
 
   test('a title the owner wrote is not replaced when the plan arrives again', async () => {
@@ -106,9 +118,13 @@ describe('a pull request', () => {
     const app = await open();
     app.connection.answers['workspace.pr_open'] = () => ({ ...OPENED, reused: true });
     await draw(app, <PullRequestScreen />);
+    await fireEvent.changeText(screen.getByTestId('pr.field.body'), 'Both checks passed.');
     await fireEvent.press(screen.getByTestId('pr.open'));
     await app.settle();
     expect(screen.getByTestId('pr.opened')).toHaveTextContent('Pull request #12 was open already.');
+    expect(screen.getByText(/kept the existing title and description/)).toBeTruthy();
+    expect(screen.getByTestId('pr.draft')).toHaveTextContent('Fix the cart Both checks passed.');
+    expect(screen.getByTestId('pr.draft').props.selectable).toBe(true);
   });
 
   test('a failure is said in the words of the Mac, and Open can be pressed again', async () => {

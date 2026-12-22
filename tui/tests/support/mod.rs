@@ -169,10 +169,8 @@ impl Tui {
     fn attach_opts(d: &Daemon, w: u16, h: u16, spawn: bool, focus: Option<String>) -> Tui {
         let (tx, rx) = channel();
         let daemon = spawn.then(|| overseer_tui::locate::Daemon { binary: d.bin.clone(), home: Some(d.home.path().to_path_buf()) });
-        let jobs = tx.clone();
         let client = Arc::new(Client::start(daemon, d.socket.clone(), tx));
         let mut app = App::new(client.clone() as Arc<dyn Requests>);
-        app.set_jobs(jobs);
         app.focus_on = focus;
         let mut t = Tui { app, client, rx, term: Terminal::new(TestBackend::new(w, h)).unwrap() };
         t.until(10, |a| a.connected);

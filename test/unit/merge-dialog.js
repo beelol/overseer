@@ -60,12 +60,60 @@ const spec = {
   w.close();
 }
 {
-  // A pull request with nothing uncommitted: no strategy, no message field, no commit.
-  const { d, posts, w } = page({ mode: 'pr', title: 'Open a pull request for x?', confirm: 'Open PR', target: 'main', files: [], strategies: false, showMessage: false, message: '' });
+  // Already committed work still gets the full review, including a genuinely empty body.
+  const files = Array.from({ length: 201 }, (_, i) => ({ status: 'A', path: 'notes-' + i + '.md' }));
+  const { d, posts, w } = page({ mode: 'pr', title: 'Open a pull request?', prTitle: 'Add notes', confirm: 'Open PR',
+    files, commits: ['Add notes'], strategies: false, showMessage: false });
   assert.equal(d.querySelector('.merge-tile'), null);
   assert.equal(d.querySelector('.merge-message').hidden, true);
+  assert.equal(d.querySelectorAll('#merge-files li').length, files.length);
+  assert.equal(d.querySelector('#merge-files li:last-child').dataset.path, 'notes-200.md');
+  assert.equal(d.getElementById('pr-title').value, 'Add notes');
+  assert.equal(d.getElementById('pr-body').value, '');
+  assert.ok(d.getElementById('pr-commits').textContent.includes('Add notes'));
   d.getElementById('merge-confirm').click();
-  assert.deepEqual({ ...posts.at(-1) }, { type: 'confirm', message: '', strategy: undefined });
+  assert.deepEqual({ ...posts.at(-1) }, { type: 'confirm', message: '', strategy: undefined, title: 'Add notes', body: '' });
+  w.close();
+}
+{
+  const { d, posts, w } = page({ ...spec, mode: 'pr', prTitle: 'Health check', strategies: false });
+  const title = d.getElementById('pr-title'), body = d.getElementById('pr-body');
+  const edit = (input, value) => { input.value = value; input.dispatchEvent(new w.Event('input')); };
+  edit(title, '   ');
+  assert.equal(d.getElementById('merge-confirm').disabled, true);
+  d.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', metaKey: true }));
+  assert.equal(posts.length, 0);
+  edit(title, 'Check readiness');
+  edit(body, '## Evidence\n\nHealth check passed.');
+  assert.equal(d.getElementById('merge-confirm').disabled, false);
+  d.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', metaKey: true }));
+  assert.deepEqual({ ...posts.at(-1) }, { type: 'confirm', message: spec.message, strategy: undefined, title: title.value, body: body.value });
+  w.close();
+}
+for (const choice of ['publish', 'keep', 'use']) {
+  const { d, posts, w, send } = page({ ...spec, mode: 'pr', prTitle: 'Check readiness', strategies: false });
+  const commit = d.getElementById('merge-message'), body = d.getElementById('pr-body');
+  const mine = 'Reviewed commit', suggestion = 'Suggested commit\n\nSynthetic canary';
+  d.getElementById('merge-ask').click();
+  commit.value = mine;
+  commit.dispatchEvent(new w.Event('input'));
+  body.value = 'Fixture checks passed';
+  body.focus();
+  body.setSelectionRange(0, 7);
+  send({ type: 'asked', message: suggestion, source: 'agent' });
+  assert.equal(commit.value, mine, 'a late reply cannot replace the reviewed commit');
+  assert.equal(d.activeElement, body);
+  assert.deepEqual([body.selectionStart, body.selectionEnd], [0, 7]);
+  assert.equal(d.getElementById('pr-suggestion').value, suggestion);
+  assert.equal(d.getElementById('pr-suggestion').readOnly, true);
+  if (choice !== 'publish') {
+    d.getElementById('pr-' + choice).click();
+    assert.equal(d.getElementById('pr-suggestion'), null);
+    assert.equal(d.getElementById('merge-ask').disabled, false);
+  }
+  d.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', metaKey: true }));
+  assert.equal(posts.at(-1).message, choice === 'use' ? suggestion : mine);
+  assert.equal(posts.at(-1).body, 'Fixture checks passed');
   w.close();
 }
 console.log('PASS the merge dialog lists the files, offers Squash / Merge commit / Rebase and an editable message');
@@ -129,8 +177,8 @@ process.on('exit', () => { if (!hostDone) { console.error('FAIL the dialog host 
   const dialog = new MergeDialog({ context: { extensionUri: 'ext' }, client: {}, model: {} });
   let answer = dialog.ask({ mode: 'pr', showMessage: false, message: '' });
   await tick();
-  handler({ type: 'confirm', message: '' });
-  assert.deepEqual(await answer, { message: '', strategy: undefined });
+  handler({ type: 'confirm', message: '', title: 'Add notes', body: '' });
+  assert.deepEqual(await answer, { message: '', strategy: undefined, title: 'Add notes', body: '' });
   answer = dialog.ask({ mode: 'merge', strategies: true });
   await tick();
   let settled = false; answer.then(() => { settled = true; });
