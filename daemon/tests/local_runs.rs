@@ -468,6 +468,51 @@ fn a_model_idles_only_after_its_last_agent_and_reloads_on_resume() {
 }
 
 #[test]
+fn the_runtime_can_grant_less_context_than_requested() {
+    let l = local();
+    l.o.state.lock().unwrap().context_cap = Some(32768);
+    let first = run_id(&l.start("say done", None));
+    assert_eq!(l.done(&first)["status"], "completed");
+    assert_eq!(l.kinds(&first, "local_model")[0]["context"], 32768);
+    assert_eq!(l.kinds(&first, "context")[0]["window"], 32768);
+
+    l.o.state.lock().unwrap().context_cap = Some(8192);
+    let refused = l.d.call("task.create", json!({
+        "repo": l.repo, "harness": "opencode-serve", "model": "ollama/qwen2.5-coder:14b",
+        "prompt": "say done", "title": "Too small"
+    }));
+    assert!(refused["launch_error"].as_str().unwrap_or_default().contains("below the configured minimum"));
+    assert!(l.o.loaded().is_empty(), "release the rejected alias");
+}
+
+#[test]
+fn shared_model_reports_its_smaller_window_to_opencode() {
+    let l = local();
+    let tag = "qwen3-coder:30b-64k";
+    l.o.set_loaded(tag, 25_411_736_042, 32768);
+    let created = l.d.call("task.create", json!({
+        "repo": l.repo, "harness": "opencode-serve", "model": format!("ollama/{tag}"),
+        "prompt": "say done", "title": "Shared window"
+    }));
+    let run = run_id(&created);
+    assert_eq!(l.done(&run)["status"], "completed");
+    assert_eq!(l.kinds(&run, "local_model")[0]["context"], 32768);
+
+    let requests = l.asked_of_opencode();
+    let start = requests.iter().find(|r| r["start"] == true).unwrap();
+    let config = &start["config"];
+    assert_eq!(config["provider"]["ollama"]["models"][tag]["limit"],
+        json!({"context": 32768, "input": 28672, "output": 4096}));
+    assert_eq!(config["compaction"]["reserved"], 4096);
+    assert_eq!(config["compaction"]["auto"], true);
+    let readings = l.kinds(&run, "context");
+    assert_eq!(readings[0]["window"], 32768);
+    assert_eq!(readings[0]["used"], 120);
+    assert_eq!(readings[0]["compact_at"], 24576);
+    assert!(l.o.asked("/api/generate").is_empty());
+}
+
+#[test]
 fn a_model_overseer_did_not_load_stays_loaded() {
     let l = local_with_idle("150");
     l.o.set_loaded("qwen3-coder:30b-64k", 25_411_736_042, 65536);

@@ -538,9 +538,52 @@ pub fn context_steps(target: u64, floor: u64, max: u64) -> Vec<u64> {
     let mut c = target.min(max);
     while c >= floor && c > 0 {
         steps.push(c);
-        c /= 2;
+        if c == floor {
+            break;
+        }
+        c = (c / 2).max(floor);
     }
     steps
+}
+
+/// A derived tag may omit the training window. Its num_ctx is a request, never proof of capacity.
+fn context_limit(tag: &str, models: &[Model], catalogue: &[Entry]) -> u64 {
+    let model = models.iter().find(|m| m.tag == tag).or_else(|| models.iter().find(|m| m.base == tag));
+    let base = model.map_or(tag, |m| m.base.as_str());
+    model.and_then(|m| m.max_context)
+        .or_else(|| models.iter().find(|m| m.tag == base).and_then(|m| m.max_context))
+        .or_else(|| catalogue.iter().find(|e| e.tag == base).map(|e| e.max_context))
+        .unwrap_or(COMFORTABLE_CONTEXT)
+}
+
+pub fn validate_context(tag: &str, context: u64, models: &[Model], catalogue: &[Entry], opts: &PickOptions) -> Result<()> {
+    let limit = context_limit(tag, models, catalogue);
+    if context < opts.context_floor {
+        bail!("{tag} has a {context}-token context, below the configured minimum of {} tokens", opts.context_floor);
+    }
+    if context > limit {
+        bail!("{tag} needs a {context}-token context, above the known limit of {limit} tokens");
+    }
+    Ok(())
+}
+
+/// Respect a named tag's explicit window. For a bare tag, try the longest window first and
+/// keep the last refusal so a failed selection never needs a second memory reading.
+pub fn named_context(model: &Model, models: &[Model], catalogue: &[Entry], opts: &PickOptions, fits: impl Fn(u64) -> Result<Value>) -> Result<u64> {
+    if let Some(context) = model.configured_context {
+        validate_context(&model.tag, context, models, catalogue, opts)?;
+        fits(context)?;
+        return Ok(context);
+    }
+    let limit = context_limit(&model.tag, models, catalogue);
+    let mut refusal = None;
+    for context in context_steps(opts.context_target, opts.context_floor, limit) {
+        match fits(context) {
+            Ok(_) => return Ok(context),
+            Err(e) => refusal = Some(e),
+        }
+    }
+    Err(refusal.unwrap_or_else(|| anyhow!("{} supports {limit} tokens, below the configured minimum of {} tokens", model.tag, opts.context_floor)))
 }
 
 struct Candidate {
@@ -601,7 +644,7 @@ pub fn pick_with_runtimes(mem: &Memory, models: &[Model], loaded: &[Loaded], run
             tier,
             order: order.unwrap_or_else(|| u64::MAX - first.and_then(|m| m.parameters).or(entry.and_then(|e| e.parameters)).unwrap_or(0)),
             weights: runtime_model.as_ref().map(|m| m.size).filter(|s| *s > 0).or_else(|| first.map(|m| m.size).filter(|s| *s > 0)).or_else(|| variant.map(|v| v.disk_bytes)).or(entry.map(|e| e.disk_bytes)).unwrap_or(0),
-            max_context: runtime_model.as_ref().and_then(|m| m.max_context).or_else(|| first.and_then(|m| m.max_context)).or_else(|| variant.map(|v| v.max_context)).or(entry.map(|e| e.max_context)).unwrap_or(COMFORTABLE_CONTEXT),
+            max_context: runtime_model.as_ref().and_then(|m| m.max_context).or_else(|| variant.map(|v| v.max_context)).unwrap_or_else(|| context_limit(tag, models, catalogue)),
             geometry: runtime_model.as_ref().and_then(|m| m.geometry.clone()).or_else(|| first.and_then(|m| m.geometry.clone())).or_else(|| variant.and_then(|v| v.geometry.clone())).or_else(|| entry.and_then(|e| e.geometry.clone())),
             tools: runtime_model.as_ref().map(|m| m.capabilities.iter().any(|c| c == "tools")).or_else(|| first.map(|m| m.capabilities.iter().any(|c| c == "tools"))).unwrap_or(true),
             verified: verified.is_some_and(|v| v[&opts.harness]["status"] == "passed"),
@@ -781,6 +824,7 @@ pub fn approve_with(mem: &Memory, tag: &str, context: u64, models: &[Model], loa
     if ollama_inventory::cloud_tag(tag) {
         bail!("Ollama cloud models cannot run locally");
     }
+    validate_context(tag, context, models, catalogue, opts)?;
     let model = models.iter().find(|m| m.tag == tag);
     let base = model.map(|m| m.base.clone()).unwrap_or_else(|| tag.to_string());
     let entry = catalogue.iter().find(|e| e.tag == base);
@@ -1110,6 +1154,53 @@ mod tests {
         assert_eq!(context_steps(65536, 16384, 32768), vec![32768, 16384]);
         assert_eq!(context_steps(131072, 16384, 262144), vec![131072, 65536, 32768, 16384]);
         assert!(context_steps(65536, 16384, 8192).is_empty());
+        assert_eq!(context_steps(65536, 16384, 24576), vec![24576, 16384]);
+    }
+
+    #[test]
+    fn an_explicit_context_must_fit_the_model_even_when_memory_is_plentiful() {
+        let cat = runtime_catalogue();
+        let mut model = installed(&cat[0].tag, &cat[0]);
+        model.max_context = Some(32768);
+        let opts = PickOptions::default();
+        let measured = Measured::new();
+        for (context, valid) in [(0, false), (8192, false), (16384, true), (32768, true), (65536, false), (u64::MAX, false)] {
+            model.configured_context = Some(context);
+            let models = std::slice::from_ref(&model);
+            let fits = |c| approve_with(&idle(128), &model.tag, c, models, &[], &cat, &measured, &opts);
+            assert_eq!(fits(context).is_ok(), valid, "guard at {context}");
+            assert_eq!(named_context(&model, models, &cat, &opts, fits).ok(), valid.then_some(context));
+        }
+    }
+
+    #[test]
+    fn named_and_automatic_selection_respect_a_shorter_installed_window() {
+        let cat = runtime_catalogue();
+        let mut model = installed(&cat[0].tag, &cat[0]);
+        let opts = PickOptions::default();
+        for (max, expected) in [(8192, None), (24576, Some(24576))] {
+            model.max_context = Some(max);
+            let models = std::slice::from_ref(&model);
+            let chosen = pick(&idle(128), models, &[], &cat, &Measured::new(), &opts).chosen;
+            assert_eq!(chosen.map(|c| c.context), expected);
+            let named = named_context(&model, models, &cat, &opts, |_| Ok(Value::Null));
+            assert_eq!(named.ok(), expected);
+        }
+    }
+
+    #[test]
+    fn derived_tags_inherit_missing_limits_from_the_base_then_the_catalogue() {
+        let cat = runtime_catalogue();
+        let mut base = installed(&cat[0].tag, &cat[0]);
+        base.max_context = Some(24576);
+        let mut alias = installed("test:context", &cat[0]);
+        alias.max_context = None;
+        let opts = PickOptions::default();
+        assert!(validate_context(&alias.tag, 32768, &[base, alias.clone()], &cat, &opts).is_err());
+        let models = std::slice::from_ref(&alias);
+        assert!(validate_context(&alias.tag, 65536, models, &cat, &opts).is_ok());
+        assert!(validate_context(&alias.tag, 65537, models, &cat, &opts).is_err());
+        assert!(validate_context(&alias.tag, 65536, models, &[], &opts).is_err());
     }
 
     /// The RFC's worked examples: machine profiles with memory otherwise free and a 40% ceiling.

@@ -20,6 +20,8 @@ pub struct State {
     pub loaded: Vec<Value>,
     /// Bytes a tag takes once loaded (by tag); otherwise its size on disk plus 6 GiB.
     pub loaded_size: HashMap<String, u64>,
+    /// Simulate a runtime granting less context than requested.
+    pub context_cap: Option<u64>,
     /// How long a load takes.
     pub load_ms: u64,
     /// The next load can be held until a test has observed actual daemon memory samples.
@@ -345,7 +347,8 @@ fn respond(method: &str, path: &str, body: &Value, state: &Arc<Mutex<State>>) ->
             }
             let disk = s.tags.iter().find(|t| t["name"] == tag.as_str()).and_then(|t| t["size"].as_u64()).unwrap_or(0);
             let bytes = s.loaded_size.get(&tag).copied().unwrap_or(disk + 6 * GIB);
-            let context = body["options"]["num_ctx"].as_u64().unwrap_or(4096);
+            let requested = body["options"]["num_ctx"].as_u64().unwrap_or(4096);
+            let context = requested.min(s.context_cap.unwrap_or(requested));
             s.loaded.retain(|m| m["name"] != tag.as_str());
             s.loaded.push(json!({"name": tag, "model": tag, "size": bytes, "size_vram": bytes, "context_length": context, "expires_at": "2026-09-27T00:00:00Z"}));
             s.write_memory();

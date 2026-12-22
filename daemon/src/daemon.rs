@@ -3021,7 +3021,7 @@ impl Daemon {
                 crate::opencode_bridge::isolate_provider(&mut profile_env);
             }
             // The guard, the context and the profile of a local run (Continuity, AC-138 and AC-140).
-            if let Err(e) = crate::continuity::prepare_local_run(self, &mut run, &profile_env) {
+            if let Err(e) = crate::continuity::prepare_local_run(self, &mut run, &mut profile_env) {
                 // A refused local run ends with its reason; it is never left waiting to launch.
                 self.mark_ended(&run, "failed", &format!("not launched: {e}"))?;
                 return Err(e);
