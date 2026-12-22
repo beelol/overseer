@@ -221,6 +221,9 @@ const { Session, makeRepo, latestVsix, delay, until, repoRoot } = require('./har
     await cdp.command('Overseer: Open Review');
     const l5 = await until(layout, l => kind(l) === 'review+chat', 30000, 200);
     check('Open Review brings the review back beside the chat', kind(l5) === 'review+chat', l5);
+    // The opening shell already has the Agent title. Wait for the native renderer
+    // to save the selected run's identity before reloading the window.
+    await s.agentView(direct.id);
 
     // Survives a reload. Opening Overseer intentionally remembers its side bar for future windows;
     // no unrelated setting changes.
@@ -228,6 +231,8 @@ const { Session, makeRepo, latestVsix, delay, until, repoRoot } = require('./har
     await cdp.waitFor(`[...document.querySelectorAll('.statusbar-item')].some(e => /Overseer/.test(e.textContent))`, 60000, 'after reload');
     const l6 = await until(layout, l => kind(l) === 'review+chat' && l[0].share >= 0.6, 30000, 200);
     check('the arrangement survives a window reload (review left, chat right)', kind(l6) === 'review+chat' && l6[0].share >= 0.6, l6);
+    // Observe the same restored Agent without selecting it or changing its view.
+    await s.agentView(direct.id);
     await s.screenshot('after-reload');
     // Narrow hosts honor their native minimum (AC-73): ask the real window for 640 px; it opens at
     // 640 or at its own declared minimum, the review stays left of the chat and both fit, then the
