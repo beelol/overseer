@@ -844,7 +844,7 @@ pub fn release_unused_model(d: &Daemon, run: &crate::store::Run, why: &str) -> R
 
 /// Is this a run on a local model?
 pub fn is_local(run: &crate::store::Run) -> bool {
-    run.harness == crate::opencode_bridge::HARNESS
+    run.harness == crate::opencode_bridge::HARNESS || run.harness == crate::pi::HARNESS
         || (run.harness == "opencode"
             && run.profile_id.as_deref() == Some(crate::opencode_bridge::LOCAL_PROFILE))
         || (matches!(run.harness.as_str(), "codex" | "codex-app")
@@ -873,14 +873,19 @@ pub fn local_codex_profile(d: &Daemon) -> Result<crate::store::Profile> {
 }
 
 /// Before a local turn is launched: the model is chosen if none was, given a context, passed
-/// through the guard, loaded under the watchdog, and named in Overseer's own OpenCode profile.
+/// through the guard, loaded under the watchdog, and prepared for the selected harness.
 /// A refusal is an error with its reason, and nothing is launched.
 ///
 /// Memory is looked at again for every turn. A copy that is loaded and no longer fits is
 /// replaced by a smaller context or a smaller model, but only a copy Overseer loaded itself and
 /// no other agent is working on; any other copy is shared as it is, which loads nothing.
 pub fn prepare_local_run(d: &Arc<Daemon>, run: &mut crate::store::Run, profile_env: &mut BTreeMap<String, String>) -> Result<()> {
-    let opencode_config_home = if run.harness == "codex-app" {
+    let pi = run.harness == crate::pi::HARNESS;
+    let opencode_config_home = if pi {
+        crate::pi::model(run.model.as_deref())?;
+        crate::pi::require_endpoint()?;
+        None
+    } else if run.harness == "codex-app" {
         profile_env.get("CODEX_HOME").ok_or_else(|| anyhow!(
             "local Codex runs use Overseer's own profile, never your ChatGPT login; this run has no private Codex folder"
         ))?;
@@ -915,7 +920,7 @@ pub fn prepare_local_run(d: &Arc<Daemon>, run: &mut crate::store::Run, profile_e
     // Was this run's model chosen by Overseer? Then Overseer may choose again when memory is tighter.
     let chosen_before: Option<(String, u64, bool)> = d.store.lock().unwrap().events_after(0, Some(&run.id), 5000)?.into_iter().rev().find(|e| e.kind == "local_model").map(|e| (e.payload["model"].as_str().unwrap_or_default().to_string(), e.payload["context"].as_u64().unwrap_or(0), e.payload["auto"] == true));
     let named = run.model.clone().filter(|m| !m.is_empty());
-    let auto = named.is_none() || chosen_before.as_ref().is_some_and(|(m, _, a)| *a && Some(m) == named.as_ref());
+    let auto = !pi && (named.is_none() || chosen_before.as_ref().is_some_and(|(m, _, a)| *a && Some(m) == named.as_ref()));
     let automatic = auto.then(|| settings.automatic_pick_options(downloads_allowed).map(|mut options| { options.download_runtimes = Some(runtimes); options })).flatten();
     if auto && automatic.is_none() {
         bail!("local fallback is off; no local model is selected automatically");
@@ -1018,6 +1023,9 @@ pub fn prepare_local_run(d: &Arc<Daemon>, run: &mut crate::store::Run, profile_e
     let (tag, base, mut context) = match asked.as_deref() {
         Some(tag) => {
             let model = l.inventory.models.iter().find(|m| m.tag == tag).ok_or_else(|| anyhow!("{tag} is not installed in Ollama"))?;
+            if pi && !model.capabilities.iter().any(|capability| capability == "tools") {
+                bail!("Pi requires an installed Ollama model with tool support");
+            }
             if auto && !automatic_allowed(&model.base) {
                 again = true;
                 pick_now()?
@@ -1087,8 +1095,13 @@ pub fn prepare_local_run(d: &Arc<Daemon>, run: &mut crate::store::Run, profile_e
         local::note_loaded(&d.store.lock().unwrap().conn, &run_tag, now());
         // Ollama can grant a smaller window than requested. Do not advertise
         // more tokens than this copy actually has, or raise our memory budget.
-        if let Some(copy) = after.inventory.loaded.iter().find(|m| m.tag == run_tag) {
-            context = context.min(copy.context.unwrap_or(context));
+        let measured = after.inventory.loaded.iter().find(|model| model.tag == run_tag)
+            .and_then(|copy| copy.context);
+        if let Some(measured) = measured {
+            context = context.min(measured);
+        } else if pi {
+            run.model = Some(format!("ollama/{run_tag}"));
+            bail!("Ollama did not report the running context window for Pi");
         }
         if let Err(error) = local::validate_context(&tag, context, &l.inventory.models, &l.catalogue, &opts) {
             // The launch failure handler needs the actual alias to release our
@@ -1103,6 +1116,13 @@ pub fn prepare_local_run(d: &Arc<Daemon>, run: &mut crate::store::Run, profile_e
     }
     if let Some(config_home) = opencode_config_home {
         crate::opencode_bridge::write_config(&config_home, &tags, &run_tag, &local::ollama_url()?, context)?;
+    }
+    if pi {
+        let run_dir = crate::paths::runs_dir().join(&run.id);
+        crate::paths::ensure_private_dir(&run_dir)?;
+        let state = run_dir.join("pi");
+        profile_env.insert(crate::pi::STATE_ENV.into(), state.display().to_string());
+        profile_env.insert(crate::pi::CONTEXT_ENV.into(), context.to_string());
     }
     let model = if run.harness == "codex-app" { run_tag.clone() } else { format!("ollama/{run_tag}") };
     let note = (again && Some(&model) != named.as_ref()).then(|| {

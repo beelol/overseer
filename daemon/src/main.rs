@@ -62,6 +62,7 @@ mod ollama_install;
 mod harness_pins;
 mod mlx_runtime;
 mod opencode_bridge;
+mod pi;
 mod gemini_bridge;
 mod antigravity;
 mod overseer;
@@ -226,6 +227,7 @@ fn main() {
             }
         }
         // The bridge between a run's supervisor and `opencode serve` (the opencode-serve harness).
+        Some("pi-bridge") => std::process::exit(pi::main(&args[2..])),
         Some("opencode-bridge") => std::process::exit(opencode_bridge::main(&args[2..])),
         // The bridge between a run's supervisor and `gemini --acp` (the gemini harness).
         Some("gemini-bridge") => std::process::exit(gemini_bridge::main(&args[2..])),

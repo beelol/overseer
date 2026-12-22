@@ -103,6 +103,7 @@ pub(super) fn saved_task_mode(conn: &rusqlite::Connection) -> Option<&'static st
 /// a harness default Overseer didn't set.
 pub fn overseer_mode(harness: &str, raw: Option<&str>) -> &'static str {
     match (harness, raw) {
+        (crate::pi::HARNESS, None) => "manual",
         (_, None) => "auto",
         (_, Some("plan" | "read-only")) => "plan",
         ("codex" | "codex-app", Some("workspace-write")) => "auto",
@@ -122,6 +123,7 @@ pub fn honours(harness: &str, mode: &str) -> bool {
         "codex" => matches!(mode, "auto" | "plan"),
         // OpenCode's command line takes no permission mode and does not ask: Auto only.
         "opencode" => mode == "auto",
+        crate::pi::HARNESS => matches!(mode, "manual" | "plan"),
         // Antigravity asks Overseer over its protocol; Auto runs as Accept edits where agy does not
         // offer its own Auto (gemini_bridge::agy_session_mode).
         "antigravity" => all,
@@ -188,13 +190,14 @@ impl Daemon {
     /// shows it). None for a run that has no Overseer mode (a program, a Swarm audit).
     pub fn run_overseer_mode(&self, run_id: &str) -> Option<&'static str> {
         let run = self.run(run_id).ok()?;
-        if !matches!(run.harness.as_str(), "claude" | "codex" | "codex-app" | "opencode" | "opencode-serve") {
+        if !matches!(run.harness.as_str(), "claude" | "codex" | "codex-app" | "opencode" | "opencode-serve" | crate::pi::HARNESS) {
             return None;
         }
         let store = self.store.lock().unwrap();
         let launch: Value = store.conn.query_row("SELECT launch FROM runs WHERE id=?1", [run_id], |r| r.get::<_, Option<String>>(0)).ok().flatten().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
         let kept = crate::handoff::mode_in_launch(&run.harness, &launch);
-        Some(overseer_mode(&run.harness, kept.as_deref().or(Some(task_default(&store.conn)))))
+        let default = if run.harness == crate::pi::HARNESS { "manual" } else { task_default(&store.conn) };
+        Some(overseer_mode(&run.harness, kept.as_deref().or(Some(default))))
     }
 
     /// `permission.run_mode`: a run's mode in the owner's words, null for a run that has none.
@@ -343,12 +346,19 @@ impl Daemon {
     /// still gets the daemon's answers. Without `mode`, the run's mode.
     pub fn owner_run_mode(self: &Arc<Self>, run_id: &str, mode: Option<&str>) -> Result<Value> {
         let run = self.run(run_id)?;
+        let pi = run.harness == crate::pi::HARNESS;
         let Some(words) = mode.filter(|m| !m.is_empty()) else {
-            let current = self.store.lock().unwrap().run_approval(run_id);
-            let level_auto = current.is_none() && self.store.lock().unwrap().overseer_level_auto();
+            let current = if pi { self.run_overseer_mode(run_id).map(str::to_string) }
+                else { self.store.lock().unwrap().run_approval(run_id) };
+            let level_auto = !pi && current.is_none() && self.store.lock().unwrap().overseer_level_auto();
             return Ok(json!({"run_id": run_id, "mode": current, "label": current.as_deref().map(label), "from_level": level_auto}));
         };
         let mode = normalize(words).ok_or_else(|| anyhow!("{words:?} is not a mode; choose Ask first, Accept edits or Auto"))?;
+        // Pi has no standing write grant. Never fall back to the daemon's
+        // automatic answers when the harness refuses this mode.
+        if pi && !honours(&run.harness, mode) {
+            bail!("Pi requires approval for each workspace change. Choose Ask first.");
+        }
         if crate::adapters::check_turn_options(&run.harness, None, Some(mode), 0).is_ok() {
             return self.set_agent_mode(run_id, mode, json!({"by": "owner", "cause": "owner"}));
         }
@@ -452,6 +462,11 @@ impl crate::store::Store {
     /// for an agent left in its default mode, Overseer's level Auto. Never for Overseer's own run,
     /// a Swarm member or a read-only (audit) run, whose permissions are fixed by their launch.
     pub fn approval_covers(&self, run: &crate::store::Run, tool: &str) -> Option<&'static str> {
+        // Pi edits always need an individual decision, including edits that
+        // were waiting when the owner enabled Auto.
+        if run.harness == crate::pi::HARNESS {
+            return None;
+        }
         let launch: Value = self.conn.query_row("SELECT launch FROM runs WHERE id=?1", [&run.id], |r| r.get::<_, Option<String>>(0)).ok().flatten().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null);
         let generic = launch.get("generic").unwrap_or(&launch);
         if generic["audit_read_only"] == true || generic["swarm_worker"] == true || !generic["swarm_tools"].is_null() || generic["sandbox"] == "read-only" {

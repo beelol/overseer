@@ -1907,12 +1907,14 @@ fn dispatch_inner(d: &Arc<Daemon>, method: &str, p: &Value) -> Result<Value> {
         "voice.read_back" => crate::voice::request::read_back(d, p)?,
         "voice.answer" => crate::voice::request::answer(d, p)?,
         "harness.list" => {
-            let programs = ["codex-app", "claude", "opencode", "opencode-serve", "gemini", "antigravity", "generic"]
+            let programs = ["codex-app", "claude", "opencode", "opencode-serve", "gemini", "antigravity", crate::pi::HARNESS, "generic"]
                 .map(|h| (h, crate::adapters::resolve_program(h)));
-            let versions = crate::adapters::version::for_picker(programs.iter().filter_map(|(_, p)| p.as_deref()));
+            let versions = crate::adapters::version::for_picker(programs.iter().filter(|(h, _)| *h != crate::pi::HARNESS).filter_map(|(_, p)| p.as_deref()));
             let list: Vec<Value> = programs.iter()
+                .filter(|(h, program)| *h != crate::pi::HARNESS || program.is_some())
                 .map(|(h, program)| {
-                    let version = program.as_deref().and_then(|p| versions.get(p)).map(String::as_str);
+                    let version = if *h == crate::pi::HARNESS { program.as_ref().map(|_| pi_rpc::VERSION) }
+                        else { program.as_deref().and_then(|p| versions.get(p)).map(String::as_str) };
                     let capabilities = crate::adapters::capabilities_for(h, version);
                     let pin = crate::harness_pins::tool_for(h).filter(|t| !crate::harness_pins::overridden(t)).map(crate::harness_pins::status);
                     // Codex has one harness, its app server, listed under the name accounts and
@@ -3359,6 +3361,12 @@ fn dispatch_inner(d: &Arc<Daemon>, method: &str, p: &Value) -> Result<Value> {
                     return Ok(json!({"delivery": "answered", "told": told}));
                 }
             }
+            let current = d.run(run_id)?;
+            let pi = current.harness == crate::pi::HARNESS;
+            if pi {
+                let opts = crate::daemon::TurnOpts::from_message(p)?;
+                crate::pi::require_message(&current, s(p, "prompt")?, &opts)?;
+            }
             let queue = d.queued_messages(run_id)?;
             if queue["paused"] == true {
                 // After Stop with nothing queued, the owner's next message is sent, as in Claude
@@ -3385,6 +3393,9 @@ fn dispatch_inner(d: &Arc<Daemon>, method: &str, p: &Value) -> Result<Value> {
             // While the task's account group is off, the owner's message fails the task with
             // "Not allowed to use this account" (AC-314) once its running turn is over, unless another
             // account that is on takes it.
+            if pi && crate::daemon::ACTIVE.contains(&d.run(run_id)?.status.as_str()) {
+                return Ok(json!({"delivery":d.queue_message(run_id, s(p, "prompt")?, "owner", json!({"options":p}))?}));
+            }
             let current = d.run(run_id)?;
             if let Some(pid) = current.profile_id.as_deref() {
                 if let Err(e) = d.require_run_account_usable(run_id, pid) {

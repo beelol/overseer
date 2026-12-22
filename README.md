@@ -95,6 +95,24 @@ Rules for agents working on this repository are in [AGENTS.md](AGENTS.md).
 
 **No backward compatibility yet.** Overseer has not had a stable release, so old formats, old install paths and migrations are deleted rather than kept.
 
+### Try the Pi harness
+
+Pi is an experimental macOS daemon option for individual tasks on an installed Ollama
+model with tool support. Install Pi 1.11.0 through your own package manager and put its
+Node runtime on the daemon's PATH. Set `OVERSEER_ENABLE_PI=1` and `OVERSEER_PI_PATH` to
+the absolute path of that `pi` executable in the daemon's environment. Use
+`overseerd ctl harness.list` to check that the daemon reports Pi as installed.
+
+In New Agent, choose **Pi · Local**, select an installed Ollama model, then choose
+**Ask before each edit** or **Read only**. This option appears only when the daemon
+detects the supported Pi version. It does not replace the default agent.
+
+From a client, create a task with `harness: "pi"` and `model: "ollama/<installed-tag>"`. Choose
+`permission_mode: "plan"` for workspace reads only, or `"manual"` to approve each workspace
+file edit. Follow-ups use the task's private Pi session. The route uses IPv4 loopback
+Ollama without a provider login. Shell tools, Auto, Swarm, and automatic Continuity
+handoffs are outside the Pi route.
+
 ### How Overseer runs
 
 - **Production is the only unpaired process.** The production daemon runs on its own. Quitting

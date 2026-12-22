@@ -1162,9 +1162,10 @@ impl Daemon {
         let asked_harness = p["harness"].as_str().unwrap_or("codex");
         let exec_alias = asked_harness == "codex";
         let harness = if exec_alias { "codex-app" } else { asked_harness };
-        if !["codex-app", "claude", "opencode", "opencode-serve", "gemini", "antigravity", "generic"].contains(&harness) {
+        if !["codex-app", "claude", "opencode", "opencode-serve", "gemini", "antigravity", crate::pi::HARNESS, "generic"].contains(&harness) {
             bail!("unknown harness {harness}");
         }
+        if harness == crate::pi::HARNESS { crate::pi::require_task(p, swarm_identity.is_some())?; }
         // A tool whose install failed starts nothing until the owner's Try again.
         crate::harness_pins::refuse_failed(harness)?;
         // Gemini has no desktop login Overseer follows: a Gemini task names one of its own accounts.
@@ -1272,7 +1273,7 @@ impl Daemon {
         // mod experiments keep their worktrees as they are.
         let ordinary = swarm_identity.is_none() && p["role"].is_null()
             && p.get("mod_experiment").is_none_or(Value::is_null);
-        let setup = if ordinary && mode == "worktree" {
+        let setup = if ordinary && mode == "worktree" && harness != crate::pi::HARNESS {
             crate::worktree_setup::declared_setup(&self.store.lock().unwrap(), &repo, p)?
         } else { None };
         let mut include_report = None;
@@ -1296,6 +1297,7 @@ impl Daemon {
             // A task Overseer starts without naming an account takes one it may use (AC-321):
             // the Mac's default login when it is in "Use:", else the first usable,
             // signed-in account of that harness there. Never a refused default login.
+            None if harness == crate::pi::HARNESS => None,
             None if harness != "generic" && chosen_groups.is_some() && p["role"] != "overseer" =>
                 Some(self.allowed_account(harness, chosen_groups.as_deref().unwrap_or_default(), overseer_accounts.as_deref())?),
             None if harness != "generic" => Some(self.default_account(harness)?),
@@ -1521,7 +1523,7 @@ impl Daemon {
                 }
                 let (path, branch) = git::worktree_add_planned(
                     &repo, &planned_path, &planned_branch, &start_sha)?;
-                if ordinary {
+                if ordinary && harness != crate::pi::HARNESS {
                     include_report = Some(crate::worktree_setup::copy_included(&repo, &path)
                         .unwrap_or_else(|error| crate::worktree_setup::IncludeReport { declared: true,
                             refused: vec![(crate::worktree_setup::INCLUDE_FILE.into(), redact(&error.to_string()))],
@@ -1602,6 +1604,7 @@ impl Daemon {
         let program = p["program"].as_str().map(str::to_string);
         let version = match harness {
             "generic" => None,
+            crate::pi::HARNESS => Some(pi_rpc::VERSION.to_string()),
             h => adapters::resolve_program(h).and_then(|prog| adapters::version_of(&prog)),
         };
         let run = Run {
@@ -2524,6 +2527,19 @@ impl Daemon {
         let _deploy_permit = self.deploy_admission.enter()?;
         let initial = self.run(run_id)?;
         require_bridge_profile(&initial.harness, initial.profile_id.as_deref())?;
+        let pi = initial.harness == crate::pi::HARNESS;
+        if pi {
+            if initial.parent_run_id.is_some() || initial.relation_source.is_some()
+                || self.run_role(run_id) != "agent" || swarm_identity.is_some()
+                || opts.handoff || opts.auto_result_delivery || opts.goal.is_some()
+            {
+                bail!("Pi turns require an individual local task");
+            }
+            crate::pi::require_message(&initial, prompt, opts)?;
+            crate::pi::model(initial.model.as_deref())?;
+            crate::pi::require_endpoint()?;
+            if crate::pi::program().is_none() { bail!("the qualified Pi runtime is unavailable"); }
+        }
         crate::overseer::message_queue::check_agent(opts.expected_route.as_ref(), &initial)?;
         // A pinned agent tool is checked before every launch and installed or repaired first.
         if let Some(tool) = crate::harness_pins::pinned(&initial.harness) {
@@ -2538,7 +2554,7 @@ impl Daemon {
             && !opts.auto_result_delivery;
         crate::account_selection::require_run(&self.store.lock().unwrap().conn,
             &initial.id, owner_manual)?;
-        if follow_up && !continuity && !opts.auto_result_delivery
+        if follow_up && !continuity && !opts.auto_result_delivery && !pi
             && swarm_identity.is_none() && initial.parent_run_id.is_none() {
             // Continuity may route this message to a successor, recursively
             // calling start_turn. Do that before taking either Auto admission
@@ -2666,6 +2682,12 @@ impl Daemon {
             store.conn.query_row("SELECT launch FROM runs WHERE id=?1", [run_id], |r| r.get::<_, Option<String>>(0))?.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null)
         };
         let mut generic_meta = launch_meta.get("generic").cloned().unwrap_or(launch_meta.clone());
+        if pi && (generic_meta["auto_routing"] == true || generic_meta["auto_selected"] == true
+            || generic_meta["swarm_native_director"] == true || generic_meta["swarm_worker"] == true
+            || !generic_meta["swarm_tools"].is_null() || !generic_meta["mod_experiment"].is_null())
+        {
+            bail!("Pi cannot receive automatic or managed launch settings");
+        }
         // Compare arms are one frozen attempt. Reject additions/retries before
         // changing route options, snapshots or an existing turn's status.
         if let Some(meta) = generic_meta.get("mod_experiment").filter(|value| !value.is_null()) {
@@ -3033,7 +3055,7 @@ impl Daemon {
         }
         let policy_of = |part: &str| chat_policy.as_ref().and_then(|policy| policy[part].as_str()).map(str::to_string);
         let sandbox = policy_of("sandbox").unwrap_or(sandbox);
-        if let Some(mods) = &mut turn_mods {
+        if let Some(mods) = turn_mods.as_mut().filter(|_| !pi) {
             crate::mods::transform::configure(self, &run, &turn.id, &mut mods.saved)?;
             crate::mods::skills::configure(self, &run, &turn.id, &mut mods.saved)?;
         }
@@ -3091,7 +3113,7 @@ impl Daemon {
         // Mods v2 hooks: what before_launch and session_start add to this launch. Their steps were
         // checked against the blocklist at install and are checked again here; a refused or
         // failing step sits out and is recorded, and the launch goes ahead (MODHOOK-AC-03/05).
-        if let Some(mods) = &turn_mods {
+        if let Some(mods) = turn_mods.as_ref().filter(|_| !pi) {
             let added = crate::mods::hooks::at_turn(self, &run.id, &turn.id, &run.harness, &mods.saved, true, resume.is_some(), &turn.prompt);
             if !added.args.is_empty() {
                 let at = launch.args.iter().position(|a| a == "--").unwrap_or(launch.args.len());
@@ -5656,12 +5678,14 @@ impl Daemon {
                 if let Some(goal) = goals.get(&id) { run["goal"] = goal.clone(); }
                 run["queue"] = crate::overseer::session::stored_queue(&store, &id)?;
                 // The Overseer mode it runs in, the same on every harness (AC-328).
-                if matches!(run["harness"].as_str(), Some("claude" | "codex" | "codex-app" | "opencode" | "opencode-serve" | "antigravity")) {
+                if matches!(run["harness"].as_str(), Some("claude" | "codex" | "codex-app" | "opencode" | "opencode-serve" | "antigravity" | crate::pi::HARNESS)) {
                     let launch: Value = store.conn.query_row("SELECT launch FROM runs WHERE id=?1", [&id], |r| r.get::<_, Option<String>>(0)).ok().flatten()
                         .and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
                     let harness = run["harness"].as_str().unwrap_or_default().to_string();
                     let kept = crate::handoff::mode_in_launch(&harness, &launch);
-                    let m = crate::overseer::modes::overseer_mode(&harness, kept.as_deref().or(Some(crate::overseer::modes::task_default(&store.conn))));
+                    let default = if harness == crate::pi::HARNESS { "manual" }
+                        else { crate::overseer::modes::task_default(&store.conn) };
+                    let m = crate::overseer::modes::overseer_mode(&harness, kept.as_deref().or(Some(default)));
                     run["permission_mode"] = json!({"mode": m, "label": crate::overseer::modes::label(m)});
                 }
                 // While its account's group is off, the task waits with this notice (AC-314).
@@ -5973,6 +5997,9 @@ fn require_delegation_route(profile: Option<&str>, automatic: bool) -> Result<()
 /// The local bridge writes its provider config before a turn. A regular
 /// OpenCode profile may have its own provider, credentials and sessions.
 fn require_bridge_profile(harness: &str, profile: Option<&str>) -> Result<()> {
+    if harness == crate::pi::HARNESS && profile.is_some() {
+        bail!("Pi does not take an account profile");
+    }
     if harness == crate::opencode_bridge::HARNESS && profile != Some(crate::opencode_bridge::LOCAL_PROFILE) {
         bail!("Local models must use the isolated local profile.");
     }

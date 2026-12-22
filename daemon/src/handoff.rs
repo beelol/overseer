@@ -175,6 +175,7 @@ pub fn harness_name(harness: &str) -> &'static str {
         "opencode" | "opencode-serve" => "OpenCode",
         "gemini" => "Gemini",
         "antigravity" => "Antigravity",
+        crate::pi::HARNESS => "Pi",
         _ => "the agent",
     }
 }
@@ -1634,6 +1635,9 @@ fn handoff_with_goal(
     goal_authority: Option<(i64, &str, &str, Option<&str>, Option<&str>)>,
     successor_id: Option<&str>,
 ) -> Result<Run> {
+    if predecessor.harness == crate::pi::HARNESS || target.harness == crate::pi::HARNESS {
+        bail!("Pi sessions start and stay on their individual local Ollama route");
+    }
     // Every account switch, by the owner or by Overseer, is a line in the chat (AC-318).
     let by = switch_by(reason);
     if goal_authority.is_none() && successor_id.is_none() {
@@ -3155,10 +3159,9 @@ fn valve(d: &Arc<Daemon>) -> Result<()> {
         std::fs::write(&marker, now().to_string())?;
         d.emit(Some(&run.task_id), Some(&run.id), "memory_valve", "daemon", "exact", json!({"pressure": "critical", "action": "paused by Overseer; the message is kept", "model": run.model}))?;
         if let Ok(sock) = d.control_socket(run) {
-            let _ = crate::shim::control(
-                &sock,
-                &json!({"op": "stdin", "data": opencode_bridge::abort_line()}),
-            );
+            let data = if run.harness == crate::pi::HARNESS { crate::pi::abort_line() }
+                else { opencode_bridge::abort_line() };
+            let _ = crate::shim::control(&sock, &json!({"op": "stdin", "data": data}));
             let _ = crate::shim::control(&sock, &json!({"op": "signal", "sig": libc::SIGINT}));
         }
         if let Some(tag) = run.model.as_deref().map(opencode_bridge::tag_of) {

@@ -222,7 +222,7 @@ class Model {
   }
 }
 
-const HARNESS_NAME = { claude: 'Claude Code', codex: 'Codex', 'codex-app': 'Codex', opencode: 'OpenCode', 'opencode-serve': 'Local model', antigravity: 'Antigravity', generic: 'Program' };
+const HARNESS_NAME = { claude: 'Claude Code', codex: 'Codex', 'codex-app': 'Codex', opencode: 'OpenCode', 'opencode-serve': 'Local model', pi: 'Pi · Local', antigravity: 'Antigravity', generic: 'Program' };
 /** A state word the daemon may add later, never as snake_case (AC-245). */
 const plainStatus = s => String(s || '').replace(/_/g, ' ');
 const STATUS_TEXT = { queued: 'queued', starting: 'starting', running: 'working', waiting_for_user: 'needs you', completed: 'done', failed: 'failed', interrupted: 'stopped', disconnected: 'disconnected', unknown: 'unknown' };
@@ -975,7 +975,7 @@ class AgentsProvider {
     if (!node.task || !this.continuity) return [];
     return this.earlierAgents(node.run).map(({ run, reason }) => {
       const why = { offline: 'the connection was lost', back_online: 'Overseer switched it back to a cloud account', user: 'moved by you' }[reason] || String(reason).replace(/^provider_unreachable:(.*)$/, (m, p) => `${{ openai: 'OpenAI', anthropic: 'Claude' }[p] || p} could not be reached`);
-      const name = { claude: 'Claude Code', codex: 'Codex', 'codex-app': 'Codex', opencode: 'OpenCode', 'opencode-serve': 'Local model', antigravity: 'Antigravity' }[run.harness] || run.harness;
+      const name = { claude: 'Claude Code', codex: 'Codex', 'codex-app': 'Codex', opencode: 'OpenCode', 'opencode-serve': 'Local model', pi: 'Pi · Local', antigravity: 'Antigravity' }[run.harness] || run.harness;
       const item = new vscode.TreeItem(`Earlier: ${name}`);
       item.id = 'earlier:' + run.id;
       item.iconPath = this.icon(run.harness);

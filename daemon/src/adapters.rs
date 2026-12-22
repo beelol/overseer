@@ -293,6 +293,7 @@ fn which(name: &str) -> Option<PathBuf> {
 /// Overseer's own folder (`harness_pins`), never the Mac's PATH or another app's bundle. A pinned
 /// tool that is not installed yet is "not installed" while the daemon installs it.
 pub fn resolve_program(harness: &str) -> Option<PathBuf> {
+    if harness == crate::pi::HARNESS { return crate::pi::program(); }
     // codex-app is a transport of the Codex binary: it shares OVERSEER_CODEX_PATH.
     // opencode-serve is a transport of the OpenCode binary: it shares OVERSEER_OPENCODE_PATH.
     let family = match harness {
@@ -346,6 +347,10 @@ pub fn version_of(program: &Path) -> Option<String> {
 }
 
 pub fn capabilities(harness: &str) -> Value {
+    if harness == crate::pi::HARNESS {
+        let version = crate::pi::program().as_ref().map(|_| pi_rpc::VERSION);
+        return capabilities_for(harness, version);
+    }
     let version = resolve_program(harness).as_deref().and_then(version_of);
     capabilities_for(harness, version.as_deref())
 }
@@ -396,6 +401,7 @@ pub fn capabilities_for(harness: &str, version: Option<&str>) -> Value {
             "account_login": "none: Overseer's own OpenCode profile with the local Ollama provider only",
             "verification": "transport verified by the AC-139 spike with OpenCode 1.15.13 and a local model"
         }),
+        crate::pi::HARNESS => crate::pi::capabilities(),
         "gemini" => json!({
             "transport": "gemini --acp (Agent Client Protocol over stdio, through overseerd gemini-bridge; one process per turn)",
             "launch": "supported", "output": "supported (session/update message chunks, tool calls)", "follow_up": "supported (session/load of the same session)",
@@ -504,6 +510,7 @@ fn user_settings_off(mods: Option<&crate::mods::delivery::TurnMods>) -> Option<&
 }
 
 pub fn launch(harness: &str, req: &LaunchReq) -> Result<Launch> {
+    if harness == crate::pi::HARNESS { return crate::pi::launch(req); }
     // The turn's Mods text, apart from the message: the daemon already put it ahead of the message
     // for a harness without an instructions channel; Claude Code takes it here.
     let mod_text = req.mods.map(|mods| mods.text()).transpose()?;
@@ -853,6 +860,7 @@ pub fn check_turn_options(harness: &str, effort: Option<&str>, mode: Option<&str
     let (efforts, modes, can_images): (&[&str], &[&str], bool) = match harness {
         "claude" => (CLAUDE_EFFORTS, &["acceptEdits", "plan", "auto", "manual"], true),
         "opencode-serve" => (&[], crate::opencode_bridge::MODES, false),
+        crate::pi::HARNESS => (&[], crate::pi::MODES, false),
         "gemini" => (&[], crate::gemini_bridge::MODES, false),
         "antigravity" => (&[], crate::antigravity::MODES, true),
         _ => (&[], &[], false),
@@ -882,6 +890,7 @@ pub fn check_turn_options(harness: &str, effort: Option<&str>, mode: Option<&str
 pub fn interrupt_plan(harness: &str) -> InterruptPlan {
     match harness {
         "opencode-serve" => InterruptPlan::StdinThenSignal(crate::opencode_bridge::abort_line()),
+        crate::pi::HARNESS => InterruptPlan::StdinThenSignal(crate::pi::abort_line()),
         "gemini" | "antigravity" => InterruptPlan::StdinThenSignal(crate::gemini_bridge::abort_line()),
         "claude" => InterruptPlan::StdinThenSignal(format!("{}\n", json!({"type": "control_request", "request_id": format!("overseer-int-{}", uuid::Uuid::new_v4().simple()), "request": {"subtype": "interrupt"}}))),
         _ => InterruptPlan::Signal,
@@ -1008,6 +1017,7 @@ pub fn permission_reply_always(harness: &str, request_id: &str, allow: bool, inp
             Some(format!("{}\n", json!({"id": id, "result": {"decision": decision}})))
         }
         "opencode-serve" => Some(crate::opencode_bridge::permission_line(request_id, allow, message)),
+        crate::pi::HARNESS => Some(crate::pi::permission_line(request_id, allow)),
         "gemini" | "antigravity" => Some(crate::gemini_bridge::permission_line(request_id, allow, always.is_some())),
         "claude" => {
             let response = match always {
@@ -1209,6 +1219,7 @@ pub fn parse(harness: &str, stream: &str, line: &str) -> Vec<Norm> {
         "claude" => parse_claude(&v),
         "opencode" => parse_opencode(&v),
         "opencode-serve" => crate::opencode_bridge::parse(&v),
+        crate::pi::HARNESS => crate::pi::parse(&v),
         "gemini" => crate::gemini_bridge::parse(&v),
         "antigravity" => crate::gemini_bridge::parse(&v),
         _ => vec![Norm::Unparsed(truncate(line, 8192))],
@@ -1628,7 +1639,7 @@ pub fn context_payload(harness: &str, model: Option<&str>, used: u64, window: u6
             p["compact_at"] = json!(compact);
             p["warn_at"] = json!(warn);
         }
-    } else if harness == crate::opencode_bridge::HARNESS {
+    } else if matches!(harness, crate::opencode_bridge::HARNESS | crate::pi::HARNESS) {
         let reserved = crate::opencode_bridge::response_reserve(window);
         p["compact_at"] = json!(window - 2 * reserved);
     }

@@ -4,7 +4,7 @@ const vscode = require('vscode');
 const { webviewCommand } = require('./webview-commands');
 const { page, localRoots } = require('./webview-html');
 
-const LABELS = { codex: 'Codex', 'codex-app': 'Codex', claude: 'Claude Code', opencode: 'OpenCode', 'opencode-serve': 'Local model', antigravity: 'Antigravity', generic: 'Program' };
+const LABELS = { pi: 'Pi · Local', codex: 'Codex', 'codex-app': 'Codex', claude: 'Claude Code', opencode: 'OpenCode', 'opencode-serve': 'Local model', antigravity: 'Antigravity', generic: 'Program' };
 
 class NewTaskPanel {
   constructor(context, client, model, { selectRun, launcher }) {
@@ -43,6 +43,10 @@ class NewTaskPanel {
 </section>
 <section id="local-section" hidden><h2 id="local-h" class="sec">Local model</h2><div id="local-models" class="tiles" aria-labelledby="local-h"></div>
 <p id="local-why" class="empty" hidden></p></section>
+<section id="pi-options" class="row" hidden>
+<div><label for="pi-mode">Pi permissions</label><select id="pi-mode">
+<option value="manual">Ask before each edit</option><option value="plan">Read only</option>
+</select></div><p class="empty">Local files only. Shell commands are off.</p></section>
 <section id="generic-section" hidden><h2 class="sec">Program</h2><div class="row"><div><label for="program">Executable</label><input id="program" placeholder="/absolute/path/to/program"></div>
 <div><label for="args">Arguments (JSON)</label><input id="args" value="[]"></div></div></section>
 <section><h2 id="modes-h" class="sec">Workspace</h2><div id="modes" class="tiles" aria-labelledby="modes-h"></div>
@@ -90,7 +94,7 @@ class NewTaskPanel {
     } else if (m.type === 'start') {
       const form = m.form || {};
       // An account can disappear between the last refresh and clicking Start.
-      if (form.routing !== 'auto' && !['generic', 'opencode-serve'].includes(form.harness)) {
+      if (form.routing !== 'auto' && !['generic', 'opencode-serve', 'pi'].includes(form.harness)) {
         const account = this.launcher.accounts().find(a => a.id === form.account && a.harnesses?.includes(form.harness));
         if (!account?.signedIn || account.unusable) throw new Error('Choose an available signed-in account before starting.');
       }

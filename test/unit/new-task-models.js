@@ -94,6 +94,41 @@ Module._load = load;
     assert.equal(created.effort, 'low');
     assert.equal(created.profile_id, 'one');
     assert.equal(created.workspace_mode, 'current');
+    // An enabled Pi runtime is a separate, explicit local route. It cannot inherit
+    // the previous account, model, approval policy, reasoning effort or setup hooks.
+    field('prompt').value = 'Review deals';
+    field('prompt').dispatchEvent(new w.Event('input'));
+    const local = { ollama: { running: true }, models: [
+      { tag: 'sample:4b', tools: true, installed: true, verified: 'passed', fit: { status: 'fits', context: 32768 } },
+      { tag: 'sample:other', tools: false, installed: true, fit: { status: 'no_tools' } },
+    ] };
+    harnesses.push({ harness: 'pi', installed: true });
+    const refresh = () => panel.webview.postMessage({ type: 'data', data: { harnesses, continuity: { local } } });
+    refresh();
+    pick('harnesses', 'pi');
+    assert.ok(field('model-wrap').hidden && field('account-section').hidden);
+    assert.ok(field('start').disabled && !field('pi-options').hidden);
+    assert.equal(field('pi-mode').value, 'manual');
+    assert.equal(field('local-models').querySelector('[data-value=""]'), null);
+    pick('local-models', 'ollama/sample:4b');
+    assert.equal(field('prompt').value, 'Review deals');
+    assert.equal(saved.effort, '');
+    assert.ok(!field('start').disabled);
+    choose('pi-mode', 'plan');
+    pick('modes', 'worktree');
+    const pi = submit();
+    assert.equal(pi.form.options.permission_mode, 'plan');
+    await host.receive(pi);
+    assert.equal(created.harness, 'pi');
+    assert.equal(created.model, 'ollama/sample:4b');
+    assert.equal(created.permission_mode, 'plan');
+    for (const key of ['args', 'program', 'profile_id', 'worktree_setup', 'effort', 'approval_policy']) {
+      assert.equal(created[key], undefined, 'unexpected Pi option ' + key);
+    }
+    await assert.rejects(host.receive({ ...pi, form: { ...pi.form, options: { permission_mode: 'auto' } } }), /Pi/);
+    harnesses.pop();
+    refresh();
+    assert.ok(field('start').disabled, 'a vanished Pi runtime cannot start');
     assert.deepEqual(errors, []);
     console.log('PASS New Agent model, effort, custom choices, account refresh and launch');
   } finally { w.close(); }
