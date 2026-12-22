@@ -48,13 +48,6 @@ const L=require('./overseer-window-helpers');
     };
     context.subscriptions.push(vscode.window.tabGroups.onDidChangeTabs(publish));
     context.subscriptions.push(vscode.window.tabGroups.onDidChangeTabGroups(publish));
-    const reload=file+'.reload';
-    const timer=setInterval(()=>{
-     if (!fs.existsSync(reload)) return;
-     fs.unlinkSync(reload);
-     vscode.commands.executeCommand('workbench.action.reloadWindow');
-    },100);
-    context.subscriptions.push({dispose:()=>clearInterval(timer)});
     publish();
    };
   `);
@@ -101,8 +94,9 @@ const L=require('./overseer-window-helpers');
   await grid.eval(`const q=document.querySelector('[aria-label="Filter agents"]');q.value='Workspace';q.dispatchEvent(new Event('input'))`);await grid.waitFor(`window.overseerApi.getState().gridQuery?.search==='Workspace'`,15000);
   const beforeReload=await nativeTabs();
   check('workspace grid remains separate from native Agent and primary',separate(beforeReload?.labels||[]),beforeReload);
-  fs.writeFileSync(inventoryPath+'.reload','');
-  await until(()=>!fs.existsSync(inventoryPath+'.reload'),Boolean,10000);await delay(500);cdp=await s.connect();connections.push(cdp);grid=await s.editorView(gridProbe,60000);
+  // Reload through the host probe so its successor can own the socket before
+  // the old host finishes shutting down. Keep the independent tab inventory.
+  cdp=await s.reload();connections.push(cdp);grid=await s.editorView(gridProbe,60000);
   await grid.waitFor(`document.querySelector('[aria-label="Filter agents"]').value==='Workspace'&&document.querySelector('.agent-grid-tile')?.dataset.run===${JSON.stringify(made.run.id)}&&!!document.querySelector('iframe')?.contentDocument?.querySelector('#view-mode')`,60000);
   const afterReload=await nativeTabs(beforeReload.pid);
   check('workspace reload preserves grid identity and query',afterReload?.pid!==beforeReload.pid&&separate(afterReload?.labels||[]),afterReload);
