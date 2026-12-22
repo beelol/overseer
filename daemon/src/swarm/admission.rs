@@ -315,14 +315,10 @@ fn admit_inner(
     ) {
         return Ok(blocked("uncontrolled_native_delegation"));
     }
-    // Fixture processes are isolated test inputs. In an audit only a native
-    // harness with a qualified read-only boundary is admitted (Claude in its
-    // read-only mode, checked after the attempt); do not reserve quota for
-    // any other.
-    // Native director audit results need a process-bound source check before
-    // they can be accepted. Other native audit boundaries remain refused.
+    // A director doing its own audit also needs a process-bound source
+    // check and continuation. Worker eligibility alone is insufficient.
     if native_self && current["source_change_permission"] == "none"
-        && !super::audit::qualified(candidate["harness"].as_str().unwrap_or("")) {
+        && !super::serial_audit::qualified(candidate["harness"].as_str().unwrap_or("")) {
         return Ok(blocked("director_audit_boundary_unqualified"));
     }
     if current["source_change_permission"] == "none" && candidate["harness"] != "generic"
@@ -524,12 +520,18 @@ fn admit_inner(
              AND r.ended_ms IS NULL",
             params![run,generation], |r| Ok((r.get(0)?,r.get(1)?)),
         ).optional()?;
-        if linked.as_ref().map(|(_,harness)| harness.as_str()) != candidate["harness"].as_str() {
+        // A Codex profile is named "codex" but its process runs as
+        // "codex-app". Compare the transport, then verify the exact route.
+        let Some((process, harness)) = linked.as_ref() else {
+            return Ok(blocked("director_route_not_linked"));
+        };
+        if candidate["harness"].as_str().map(crate::adapters::canonical_harness)
+            != Some(crate::adapters::canonical_harness(harness))
+        {
             return Ok(blocked("director_route_not_linked"));
         }
         if native_self {
             if workers != 0 { return Ok(blocked("serial_requires_no_active_attempts")); }
-            let process = &linked.as_ref().unwrap().0;
             let (profile, model, effort): (Option<String>,Option<String>,Option<String>) = tx.query_row(
                 "SELECT profile_id,model,effort FROM runs WHERE id=?1", [process],
                 |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;

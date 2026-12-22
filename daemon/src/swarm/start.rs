@@ -119,6 +119,43 @@ fn account(store: &Store, target: &str, effective: &Value, now: i64) -> Result<V
         "observed_ms":observed_ms,"windows":windows}))
 }
 
+/// An unbooked director occupies its whole account. Without another
+/// reviewed account or a known director draw, no review worker can launch.
+/// This is advisory only for quota. Admission still checks both bookings.
+fn review_worker_available(
+    store: &Store,
+    route: &native::QualifiedDirector,
+    rows: &Value,
+    now: i64,
+) -> Result<bool> {
+    let profiles = rows
+        .as_array()
+        .ok_or_else(|| anyhow!("invalid account selection"))?;
+    let Some(director) = profiles.iter().find(|row| row["id"] == route.profile_id) else {
+        return Ok(false);
+    };
+    if profiles.iter().any(|row| {
+        row["fingerprint"].is_string()
+            && row["fingerprint"] != director["fingerprint"]
+            && row["harness"].as_str().is_some_and(super::audit::qualified)
+    }) {
+        return Ok(true);
+    }
+    // Match SharedStart::automatic and the director's normalized launch options.
+    let bucket = crate::upper_draw::DrawBucket {
+        task_class: "swarm/director".into(),
+        ..crate::upper_draw::DrawBucket::agent(
+            "codex-app",
+            (route.model != "default").then_some(route.model.as_str()),
+            (route.effort != "default").then_some(route.effort.as_str()),
+        )
+    };
+    Ok(matches!(
+        crate::account_booking::preview_account_fit(&store.conn, &route.profile_id, &bucket, now)?,
+        crate::account_booking::AccountFitPreview::Windows { .. }
+    ))
+}
+
 struct Prepared {
     readback: Value,
     digest: String,
@@ -210,11 +247,14 @@ fn prepare(d: &Arc<Daemon>, p: &Value) -> Result<Prepared> {
         } else {
             Some(profile_id.to_string())
         }
-    } else if requested_harness.is_none_or(|harness| harness == "claude") {
-        native::director_profile(&store, &targets, "claude")?
+    } else if let Some(harness) = requested_harness {
+        native::director_profile(&store, &targets, harness)?
+    } else if let Some(claude) = native::director_profile(&store, &targets, "claude")? {
+        Some(claude)
     } else {
-        targets.iter().find_map(|target| store.profile(target).ok().flatten()
-            .filter(|profile| profile.harness == requested_harness.unwrap()).map(|_| target.clone()))
+        // Automatic routing only. Never replace an explicit route or retry
+        // a failed qualification on a different account.
+        native::director_profile(&store, &targets, "codex")?
     };
     let selected_harness = selected_profile.as_deref().and_then(|id| store.profile(id).ok().flatten())
         .map(|profile| profile.harness);
@@ -267,16 +307,15 @@ fn prepare(d: &Arc<Daemon>, p: &Value) -> Result<Prepared> {
                 }
             }
         }
-        // If this Codex account is the only possible worker route, its
-        // model/tool metadata is part of the read-back's account evidence.
-        // Failure blocks before confirmation can commit a run or consume a
-        // director turn. A wider pool keeps its other approved worker routes.
-        let worker_metadata_required = qualified.harness == "codex" && workers > 0
-            && targets.as_slice() == [qualified.profile_id.as_str()];
-        if worker_metadata_required {
+        // Discover the director's account before freezing the selection, even
+        // in a mixed pool. First discovery during launch can otherwise change
+        // its generation and invalidate the owner's just-confirmed choice.
+        if qualified.harness == "codex" && (workers > 0 || source_change_permission == "isolated") {
             match runtime::preflight_codex_director(d, &qualified.profile_id, &repositories[0]) {
                 Ok(preflight) => director_preflight = Some(preflight),
-                Err(_) => director = Err("worker_model_discovery_unavailable"),
+                Err(_) if workers > 0 && targets.as_slice() == [qualified.profile_id.as_str()] =>
+                    director = Err("worker_model_discovery_unavailable"),
+                Err(_) => {} // No worker needed, or other approved accounts can supply one.
             }
         }
     }
@@ -287,6 +326,13 @@ fn prepare(d: &Arc<Daemon>, p: &Value) -> Result<Prepared> {
     // Discovery immediately above may have recorded a newer quota reading;
     // evaluate it against a timestamp taken after that read.
     let now = crate::daemon::now();
+    if source_change_permission == "none" && workers > 0 && !fixture_target {
+        if let Ok(Director::Native(route)) = &director {
+            if route.harness == "codex" && !review_worker_available(&d.store.lock().unwrap(), route, &rows, now)? {
+                director = Err("codex_review_worker_account_unavailable");
+            }
+        }
+    }
     let accounts = {
         let store = d.store.lock().unwrap();
         targets.iter().map(|target| account(&store, target, effective, now))
@@ -312,6 +358,8 @@ fn prepare(d: &Arc<Daemon>, p: &Value) -> Result<Prepared> {
     } else { None };
     let minutes = deadline_ms / 60_000;
     let summary = match (fanout, &director) {
+        (_, Err("codex_review_worker_account_unavailable")) =>
+            "Codex review needs a separate worker. This account cannot share its quota yet. Approve another account for the worker or choose a Claude Code director.".to_string(),
         (_, Err(_)) => format!("Blocked · no qualified director · {minutes} min"),
         ("none", _) => "Choose the accounts this category may use".to_string(),
         ("serial", _) if local_only =>
@@ -366,13 +414,17 @@ fn prepare(d: &Arc<Daemon>, p: &Value) -> Result<Prepared> {
         waiting_reason, repositories })
 }
 
-/// A local director cannot do the worker's job itself. Check both slots on
+/// Some directors must dispatch a separate worker. Check both slots on
 /// preview and again for a new confirmation. Replaying a committed request
 /// must not count its own members against the approved start.
-fn local_slot_refusal(d: &Daemon, view: &Value, status: &str) -> Result<Option<Value>> {
-    if view["director"]["profile_id"] != crate::opencode_bridge::LOCAL_PROFILE {
+fn worker_slot_refusal(d: &Daemon, view: &Value, status: &str) -> Result<Option<Value>> {
+    let (reason, label) = if view["director"]["profile_id"] == crate::opencode_bridge::LOCAL_PROFILE {
+        ("local_worker_slot_unavailable", "Local Swarm")
+    } else if super::serial_audit::requires_worker(view) {
+        ("codex_review_worker_slot_unavailable", "Codex review")
+    } else {
         return Ok(None);
-    }
+    };
     let (limit, free) = {
         let store = d.store.lock().unwrap();
         let limit = store.agent_limit()?;
@@ -381,7 +433,6 @@ fn local_slot_refusal(d: &Daemon, view: &Value, status: &str) -> Result<Option<V
     if free >= 2 {
         return Ok(None);
     }
-    let reason = "local_worker_slot_unavailable";
     let mut blocked = view.clone();
     blocked["director"]["state"] = json!("blocked");
     blocked["director"]["reason"] = json!(reason);
@@ -392,7 +443,7 @@ fn local_slot_refusal(d: &Daemon, view: &Value, status: &str) -> Result<Option<V
     let advice = if limit < 2 { "Raise the agent limit to at least two" }
         else { "Wait for other agents to finish or raise the agent limit" };
     blocked["summary"] = json!(format!(
-        "Local Swarm needs two free agent slots for the director and worker. {free} of {limit} free. {advice}"));
+        "{label} needs two free agent slots for the director and worker. {free} of {limit} free. {advice}"));
     let digest = format!("{:x}", Sha256::digest(blocked.to_string().as_bytes()));
     Ok(Some(json!({"status":status,"reason":reason,"readback":blocked,"readback_sha256":digest})))
 }
@@ -404,7 +455,7 @@ pub fn start(d: &Arc<Daemon>, p: &Value) -> Result<Value> {
     let p = pinned.as_ref().unwrap_or(p);
     let prepared = prepare(d, p)?;
     let Some(confirm) = p.get("confirm_readback_sha256") else {
-        if let Some(blocked) = local_slot_refusal(d, &prepared.readback, "readback")? {
+        if let Some(blocked) = worker_slot_refusal(d, &prepared.readback, "readback")? {
             return Ok(blocked);
         }
         return Ok(json!({"status":"readback","readback":prepared.readback,
@@ -425,7 +476,7 @@ pub fn start(d: &Arc<Daemon>, p: &Value) -> Result<Value> {
         if prepared.needs_selection {
             return Ok(refused("needs_account_selection", None));
         }
-        if let Some(blocked) = local_slot_refusal(d, &prepared.readback, "blocked")? {
+        if let Some(blocked) = worker_slot_refusal(d, &prepared.readback, "blocked")? {
             return Ok(blocked);
         }
         if confirm != prepared.digest {
@@ -507,6 +558,47 @@ fn director_prompt(readback: &Value) -> String {
     if readback["director"]["profile_id"] == crate::opencode_bridge::LOCAL_PROFILE {
         return super::local::director_prompt(readback, &backlog);
     }
+    let serial = if super::serial_audit::requires_worker(readback) {
+        "Use swarm_dispatch to dispatch a separate read-only worker for each review job. \
+        If no worker is available, report the blocker and wait. Do not perform the audit yourself."
+    } else {
+        "When worker admission is unavailable, \
+        swarm_work_here can claim a job for you to do in your existing isolated workspace using your \
+        normal coding tools. Wait for admitted, do one job, submit evidence with swarm_result_here, \
+        then review it with swarm_decide before claiming another. The claim creates no worker or quota \
+        reservation. Claude audit only: after swarm_result_here, end your turn immediately so the \
+        daemon can check the pinned source and resume the same session for review; do not poll for \
+        your own exit. Codex/OpenCode isolated work: after swarm_result_here, call swarm_decide in \
+        this same turn; do not end while submitted evidence is awaiting your decision. \
+        swarm_complete in a Claude audit also requires you to end the turn; completion waits for \
+        that final review process to exit cleanly. Checks cover this workspace only, not external \
+        writes or detached services."
+    };
+    let patch = if readback["source_change_permission"] == "isolated" {
+        "Submit code changes as patch evidence whose content is the raw output of \
+        `git diff --binary --no-ext-diff -- <paths>`; file contents and `*** Begin Patch` \
+        blocks are refused. \
+        After accepting each patch, swarm_integrate applies it in the approved repository's private \
+        integration worktree. swarm_status shows its path and commit. Multiple repositories are not \
+        yet supported by this integration tool. Use swarm_verify with a stable request_id, argv, \
+        relative cwd, bounded timeout_ms, and optionally dependencies.npm.package_dirs or dependencies.cargo.package_dirs to execute the objective's combined checks on the \
+        acknowledged integration commit. Read its actual receipt with swarm_status; repeat identical \
+        input only to read back that same request, never to rerun it. The confirmed isolated-code \
+        scope authorizes these checks without another prompt. Checks support at most 2 GiB and 20,000 \
+        committed files with UTF-8 paths. They use a private committed snapshot and private HOME/cache; \
+        no owner credentials, .git metadata, owner caches, submodules or detached services are available. \
+        Optional npm preparation accepts package-lock v2/v3 package directories. Optional Cargo preparation \
+        accepts Cargo.lock v4 crates.io workspaces, with SHA-256-pinned public archives or committed local \
+        crate archives. Across both managers archives are capped at 128 MiB each, 512 total and 1 GiB compressed; \
+        Cargo vendor output is capped at 2 GiB expanded and 100,000 filesystem entries, with a 100,000 \
+        physical-header cap and bounded decompressed archives. npm install lifecycle scripts are \
+        disabled, and project check processes have no network access. Private registries and git dependencies \
+        remain unsupported. Missing dependencies or \
+        unsupported runtime requirements remain a verification failure. A current real successful receipt is required for patch \
+        completion; report failures or unavailable checks honestly. "
+    } else {
+        ""
+    };
     format!("You are the director of a Swarm run the owner confirmed.\n\
         Category: {}\nObjective: {}\nSupplied backlog:\n{}\nSource change permission: {}\n\
         Approved targets (the only ones you may dispatch to): {targets}\n\
@@ -531,38 +623,7 @@ fn director_prompt(readback: &Value) -> String {
         endpoint, caller permission, object ownership, source revision, reproduction command, expected \
         and observed results, root cause, fix direction, and separate coverage for unresolved work. \
         Missing report fields remain visible; reporting does not complete the run. \
-        When worker admission is unavailable, \
-        swarm_work_here can claim a job for you to do in your existing isolated workspace using your \
-        normal coding tools. Wait for admitted, do one job, submit evidence with swarm_result_here, \
-        then review it with swarm_decide before claiming another. The claim creates no worker or quota \
-        reservation. Claude audit only: after swarm_result_here, end your turn immediately so the \
-        daemon can check the pinned source and resume the same session for review; do not poll for \
-        your own exit. Codex/OpenCode isolated work: after swarm_result_here, call swarm_decide in \
-        this same turn; do not end while submitted evidence is awaiting your decision. \
-        swarm_complete in a Claude audit also requires you to end the turn; completion waits for \
-        that final review process to exit cleanly. Checks cover this workspace only, not external \
-        writes or detached services. \
-        Submit code changes as patch evidence whose content is the raw output of \
-        `git diff --binary --no-ext-diff -- <paths>`; file contents and `*** Begin Patch` \
-        blocks are refused. \
-        after accepting each patch, swarm_integrate applies it in the approved repository's private \
-        integration worktree. swarm_status shows its path and commit. Multiple repositories are not \
-        yet supported by this integration tool. Use swarm_verify with a stable request_id, argv, \
-        relative cwd, bounded timeout_ms, and optionally dependencies.npm.package_dirs or dependencies.cargo.package_dirs to execute the objective's combined checks on the \
-        acknowledged integration commit. Read its actual receipt with swarm_status; repeat identical \
-        input only to read back that same request, never to rerun it. The confirmed isolated-code \
-        scope authorizes these checks without another prompt. Checks support at most 2 GiB and 20,000 \
-        committed files with UTF-8 paths. They use a private committed snapshot and private HOME/cache; \
-        no owner credentials, .git metadata, owner caches, submodules or detached services are available. \
-        Optional npm preparation accepts package-lock v2/v3 package directories. Optional Cargo preparation \
-        accepts Cargo.lock v4 crates.io workspaces, with SHA-256-pinned public archives or committed local \
-        crate archives. Across both managers archives are capped at 128 MiB each, 512 total and 1 GiB compressed; \
-        Cargo vendor output is capped at 2 GiB expanded and 100,000 filesystem entries, with a 100,000 \
-        physical-header cap and bounded decompressed archives. npm install lifecycle scripts are \
-        disabled, and project check processes have no network access. Private registries and git dependencies \
-        remain unsupported. Missing dependencies or \
-        unsupported runtime requirements remain a verification failure. A current real successful receipt is required for patch \
-        completion; report failures or unavailable checks honestly. swarm_complete finishes with one check per \
+        {serial} {patch}swarm_complete finishes with one check per \
         job. Do not start agents or subagents yourself.",
         readback["category"].as_str().unwrap_or_default(), readback["objective"].as_str().unwrap_or_default(), backlog,
         readback["source_change_permission"].as_str().unwrap_or_default(),

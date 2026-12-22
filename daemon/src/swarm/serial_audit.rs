@@ -14,6 +14,19 @@ use std::{
 
 pub(super) const BOUNDARY: &str = "Claude audit: plan mode and source-editing tools denied; each work and final review turn must exit before its pinned-source check. Same session and selected route. Checks cover this workspace and registered native descendants only, not external writes or detached shell/services. Codex/OpenCode serial audits remain unsupported.";
 
+/// Serial review requires a process-bound source receipt and a same-session
+/// continuation. A harness eligible as a read-only worker may still lack both.
+pub(super) fn qualified(harness: &str) -> bool {
+    harness == "claude"
+}
+
+pub(super) fn requires_worker(readback: &Value) -> bool {
+    readback["source_change_permission"] == "none"
+        && readback["director"]["harness"]
+            .as_str()
+            .is_some_and(|harness| super::audit::qualified(harness) && !qualified(harness))
+}
+
 fn director(conn: &Connection, run: &str) -> Result<Option<(String, i64)>> {
     Ok(conn
         .query_row(

@@ -254,13 +254,30 @@ pub enum Holder {
     Worker { run: String, job: String, attempt: String, revision: i64, token: String },
 }
 
+/// A client may cache an older tool list. Check the confirmed scope both
+/// when advertising self-work and when either tool is actually called.
+fn self_work_refusal(readback: &Value) -> Option<&'static str> {
+    if readback["director"]["profile_id"] == crate::opencode_bridge::LOCAL_PROFILE {
+        Some("dispatch a worker for this local job")
+    } else if super::serial_audit::requires_worker(readback) {
+        Some("This review needs a separate worker. Use swarm_dispatch.")
+    } else {
+        None
+    }
+}
+
 impl Holder {
     pub(crate) fn offered_tools(&self, store: &Store) -> Result<Vec<Value>> {
         let mut tools = tool_list(self.role());
-        if super::local::is_local_start(store, self.run())? {
+        let confirmation = super::start::confirmation(store, self.run())?;
+        let readback = &confirmation["readback"];
+        let local = readback["director"]["profile_id"] == crate::opencode_bridge::LOCAL_PROFILE;
+        if matches!(self, Holder::Director { .. }) && self_work_refusal(readback).is_some() {
+            tools.retain(|tool| !matches!(tool["name"].as_str(), Some("swarm_work_here" | "swarm_result_here")));
+        }
+        if local {
             match self {
                 Holder::Director { .. } => {
-                    tools.retain(|tool| !matches!(tool["name"].as_str(), Some("swarm_work_here" | "swarm_result_here")));
                     super::local::serial_tool_schemas(&mut tools);
                 }
                 Holder::Worker { .. } => {
@@ -517,14 +534,15 @@ const IDENTITY_KEYS: [&str; 5] = ["run_id", "token", "owner_token", "generation"
 /// One tool call from a Swarm member. A refusal is a tool error the model can read.
 pub fn call(d: &Arc<Daemon>, holder: &Holder, name: &str, arguments: &Value) -> Result<Value> {
     let role = holder.role();
-    // Only the assigned worker submits work in a local Swarm. Both compact
-    // tools still use the existing authenticated, atomic result transaction.
-    let local = matches!(name, "swarm_dispatch" | "swarm_finding" | "swarm_patch" | "swarm_result"
-        | "swarm_result_here" | "swarm_work_here" | "swarm_integrate" | "swarm_verify" | "swarm_complete")
-        && super::local::is_local_start(&d.store.lock().unwrap(), holder.run())?;
-    if local && matches!(name, "swarm_work_here" | "swarm_result_here") {
-        return Ok(refused(d, holder, name, "dispatch a worker for this local job"));
+    if matches!(name, "swarm_work_here" | "swarm_result_here") {
+        let confirmation = super::start::confirmation(&d.store.lock().unwrap(), holder.run())?;
+        if let Some(reason) = self_work_refusal(&confirmation["readback"]) {
+            return Ok(refused(d, holder, name, reason));
+        }
     }
+    let local = matches!(name, "swarm_dispatch" | "swarm_finding" | "swarm_patch" | "swarm_result"
+        | "swarm_integrate" | "swarm_verify" | "swarm_complete")
+        && super::local::is_local_start(&d.store.lock().unwrap(), holder.run())?;
     if local && name == "swarm_result" && arguments["evidence"].as_array()
         .is_some_and(|items| items.iter().any(|item| item["kind"] == "patch")) {
         return Ok(refused(d, holder, name, "use swarm_patch with summary and files so Git captures the exact change"));

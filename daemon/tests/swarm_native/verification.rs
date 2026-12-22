@@ -1115,3 +1115,111 @@ fn native_checks_run_dependency_free_node_npm_python_and_cargo_subprocesses() {
     }
     w.d.call("swarm.stop", json!({"run_id":run}));
 }
+
+/// One scripted Codex app-server process exercises the normal director tools.
+/// The patch is a real diff from its isolated workspace and the check runs on
+/// the resulting integration commit. No worker or second booking is needed.
+#[test]
+fn codex_director_integrates_and_verifies_serial_work_in_its_only_slot() {
+    let w = world(&[
+        ("OVERSEER_SWARM_FIXTURE_API", "0"),
+        (
+            "OVERSEER_HARNESS_ENV_PASSTHROUGH",
+            "FIXTURE_MODE,FIXTURE_TURN_DELAY_MS",
+        ),
+        ("FIXTURE_MODE", "managed-models"),
+        ("FIXTURE_TURN_DELAY_MS", "45000"),
+    ]);
+    w.d.call("agents.limit.set", json!({"max_active":1}));
+    w.d.call(
+        "swarm.policy.set",
+        json!({"scope":"application","allowed_targets":["system-codex"]}),
+    );
+    let original = fingerprint(&w.checkout);
+    let mut params = start_params(&w, "isolated");
+    params["objective"] = json!("Change a.txt to done and verify the result.");
+    params["director"] = json!({"harness":"codex","profile_id":"system-codex",
+        "model":"gpt-5.6-luna","effort":"low","permission_mode":"workspace-write"});
+    let preview = w.d.call("swarm.start", params.clone());
+    params["request_id"] = json!("serial-codex");
+    params["confirm_readback_sha256"] = preview["readback_sha256"].clone();
+    let started = w.d.call("swarm.start", params);
+    assert_eq!(started["director"]["status"], "launched", "{started}");
+    let director = started["director"]["overseer_run_id"].as_str().unwrap();
+    let run = started["run"]["id"].as_str().unwrap();
+    let running = w.d.wait_status(director, |status| status == "running", 15);
+    assert_eq!(running["harness"], "codex-app");
+    let token = member_token(&w.d, director);
+    ok(
+        &w,
+        &token,
+        "swarm_plan",
+        json!({"jobs":[
+            {"id":"a","title":"Edit a.txt","acceptance":"Verified patch","deps":[]}
+        ]}),
+    );
+    let claim = ok(&w, &token, "swarm_work_here", json!({"job_id":"a"}));
+    assert_eq!(claim["status"], "admitted", "{claim}");
+    assert_eq!(claim["executor_run_id"], director);
+    assert_eq!(active(&w.d), 1);
+    let path: String = db(&w.d)
+        .query_row(
+            "SELECT w.path FROM runs r JOIN workspaces w ON w.id=r.workspace_id WHERE r.id=?1",
+            [director],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let workspace = Path::new(&path);
+    assert_ne!(workspace, w.checkout);
+    std::fs::write(workspace.join("a.txt"), "done\n").unwrap();
+    let diff = git(
+        workspace,
+        &["diff", "--binary", "--no-ext-diff", "--", "a.txt"],
+    ) + "\n";
+    let result = ok(
+        &w,
+        &token,
+        "swarm_result_here",
+        json!({"job_id":"a","summary":"Ready",
+        "evidence":[{"id":"a-patch","kind":"patch","content":diff}]}),
+    );
+    assert_eq!(result["status"], "submitted", "{result}");
+    ok(
+        &w,
+        &token,
+        "swarm_decide",
+        json!({"job_id":"a","decision":"accept","evidence":["a-patch"]}),
+    );
+    let integrated = ok(
+        &w,
+        &token,
+        "swarm_integrate",
+        json!({"job_id":"a","artifact_id":"a-patch"}),
+    );
+    drain(&w, &token, run);
+    let check = command("check", &["/usr/bin/grep", "-qx", "done", "a.txt"], 10_000);
+    let started = ok(&w, &token, "swarm_verify", check);
+    assert_eq!(started["commit"], integrated["commit"]);
+    let checked = wait_check(&w, run, "check");
+    assert_eq!(checked["status"], "passed", "{checked}");
+    let done = completion(&w, &token);
+    assert_eq!(done["status"], "completed", "{done}");
+    assert_eq!(
+        count(
+            &w.d,
+            "SELECT COUNT(*) FROM swarm_attempts WHERE run_id=?1 AND executor='director'",
+            run
+        ),
+        1
+    );
+    assert_eq!(
+        count(
+            &w.d,
+            "SELECT COUNT(*) FROM swarm_attempts WHERE run_id=?1",
+            run
+        ),
+        1
+    );
+    assert_eq!(fingerprint(&w.checkout), original);
+    end_run(&w.d, director);
+}

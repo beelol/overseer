@@ -8,6 +8,8 @@
 //! provider account is used and no paid turn is made.
 
 mod common;
+#[path = "swarm_native/accounts.rs"]
+mod accounts_tests;
 #[path = "common/ollama.rs"]
 mod ollama;
 #[path = "swarm_native/local.rs"]
@@ -327,7 +329,7 @@ fn s0_native_director_runs_end_to_end_with_the_gate_on() {
 /// (then a start is blocked `no_qualified_director` and no Swarm run can be
 /// created) and on again; Overseer's conversation can read it but never set
 /// it. The daemon's qualification refuses an older version, a build without
-/// the flags, a missing harness and a pool without a Claude account.
+/// the flags, a missing harness and an empty account pool.
 #[test]
 fn native_director_is_on_by_default_and_the_owner_can_turn_it_off() {
     let w = world(&[("OVERSEER_SWARM_FIXTURE_API", "0")]);
@@ -433,7 +435,7 @@ fn native_director_is_on_by_default_and_the_owner_can_turn_it_off() {
     assert_eq!(reason(&[("CLAUDE_FIXTURE_VERSION", "2.1.245")], json!(["system-claude"])), "director_version_unqualified");
     assert_eq!(reason(&[("CLAUDE_FIXTURE_HELP", "bare")], json!(["system-claude"])), "director_tools_unqualified");
     assert_eq!(reason(&[("OVERSEER_CLAUDE_PATH", "/nonexistent/claude")], json!(["system-claude"])), "director_harness_missing");
-    assert_eq!(reason(&[], json!(["system-codex"])), "no_director_account");
+    assert_eq!(reason(&[], json!([])), "no_director_account");
     assert_eq!(reason(&[("OPENCODE_FIXTURE_VERSION", "1.15.12")], json!(["system-opencode"])), "director_version_unqualified");
     assert_eq!(reason(&[("OPENCODE_FIXTURE_HELP", "bare")], json!(["system-opencode"])), "director_tools_unqualified");
 }
@@ -467,8 +469,9 @@ fn selected_codex_director_launches_with_private_swarm_tools_and_no_native_agent
             "CLAUDE_FIXTURE_MODE,CLAUDE_FIXTURE_VERSION,CLAUDE_FIXTURE_HELP,CLAUDE_FIXTURE_SWARM_SCRIPT,CLAUDE_FIXTURE_SWARM_WORKERS,OPENCODE_FIXTURE_VERSION,OPENCODE_FIXTURE_HELP,FIXTURE_MODE"),
         ("FIXTURE_MODE", "managed-models")]);
     w.d.call("swarm.policy.set", json!({"scope":"application",
-        "allowed_targets":["system-codex"]}));
+        "allowed_targets":["system-codex","system-claude"]}));
     fixture_account_booking(&w.d, "system-codex", "codex-director-account", 0.0, 1);
+    fixture_account_booking(&w.d, "system-claude", "worker-account", 0.0, 1);
     let mut params = start_params(&w, "none");
     params["director"] = json!({"harness":"codex","profile_id":"system-codex",
         "model":"gpt-5.6-luna","effort":"low","permission_mode":"workspace-write"});
@@ -482,8 +485,8 @@ fn selected_codex_director_launches_with_private_swarm_tools_and_no_native_agent
     let prompt: String = db(&w.d).query_row(
         "SELECT t.prompt FROM tasks t JOIN runs r ON r.task_id=t.id WHERE r.id=?1",
         [director], |row| row.get(0)).unwrap();
-    assert!(prompt.contains("Codex/OpenCode isolated work: after swarm_result_here, call swarm_decide in this same turn"),
-        "the selected director needs an unambiguous same-turn review instruction: {prompt}");
+    assert!(prompt.contains("dispatch a separate read-only worker"), "{prompt}");
+    assert!(!prompt.contains("swarm_work_here") && !prompt.contains("swarm_result_here"));
     w.d.wait_status(director, |status| status == "completed", 30);
     let run = w.d.run(director);
     assert_eq!((run["harness"].as_str(), run["profile_id"].as_str(), run["model"].as_str(),
@@ -524,8 +527,9 @@ fn selected_codex_director_can_launch_for_tool_free_jobs_when_optional_mcp_inven
             "CLAUDE_FIXTURE_MODE,CLAUDE_FIXTURE_VERSION,CLAUDE_FIXTURE_HELP,CLAUDE_FIXTURE_SWARM_SCRIPT,CLAUDE_FIXTURE_SWARM_WORKERS,OPENCODE_FIXTURE_VERSION,OPENCODE_FIXTURE_HELP,FIXTURE_MODE,FIXTURE_TOOL_MODE_FILE"),
         ("FIXTURE_MODE", "managed-models"), ("FIXTURE_TOOL_MODE_FILE", tool_mode.as_str())]);
     w.d.call("swarm.policy.set", json!({"scope":"application",
-        "allowed_targets":["system-codex"]}));
+        "allowed_targets":["system-codex","system-claude"]}));
     fixture_account_booking(&w.d, "system-codex", "codex-director-account", 0.0, 1);
+    fixture_account_booking(&w.d, "system-claude", "worker-account", 0.0, 1);
     let mut params = start_params(&w, "none");
     params["director"] = json!({"harness":"codex","profile_id":"system-codex",
         "model":"gpt-5.6-luna","effort":"low","permission_mode":"workspace-write"});

@@ -7,19 +7,42 @@ const QUOTA = { measured: 'measured', stale: 'reading stale', unknown: 'usage un
 const LOCAL = 'local-ollama';
 const HARNESS = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode' };
 
+// The daemon still qualifies the chosen accounts and enforces account groups.
+// Local models require a pinned tag and must never join a cloud account pool.
+function swarmAccountChoices(profiles, readback) {
+  const local = readback.director?.profile_id === LOCAL;
+  return profiles.filter(profile => {
+    if (local || profile.id === LOCAL) return local && profile.id === LOCAL;
+    if (profile.harness === 'opencode') return readback.source_change_permission === 'isolated';
+    if (profile.harness === 'generic') return readback.director?.kind === 'fixture_scripted';
+    return profile.harness === 'codex' || profile.harness === 'claude';
+  });
+}
+
+function capacityRefusal(reason) {
+  return reason === 'local_worker_slot_unavailable' || reason === 'codex_review_worker_slot_unavailable' ||
+    reason === 'codex_review_worker_account_unavailable';
+}
+
 /** Build the Swarm director route only from launcher defaults. Chat settings are deliberately absent. */
 function directorFromLauncherDefaults(defaults) {
   if (defaults.account === LOCAL) {
     return { harness: 'opencode', profile_id: LOCAL, model: defaults.model };
   }
-  const selectedHarness = defaults.routing === 'auto' ? defaults.preferredHarness : defaults.harness;
-  return selectedHarness ? {
-    harness: selectedHarness === 'codex-app' ? 'codex' : selectedHarness,
+  // Auto saves only a harness preference. A prior manual account, model
+  // and effort can belong to another provider and must stay out of this route.
+  const automatic = defaults.routing === 'auto';
+  const selectedHarness = automatic ? defaults.preferredHarness : defaults.harness;
+  if (!selectedHarness) return undefined;
+  const harness = selectedHarness === 'codex-app' ? 'codex' : selectedHarness;
+  if (automatic) return { harness };
+  return {
+    harness,
     ...(defaults.account ? { profile_id: defaults.account } : {}),
     ...(defaults.model ? { model: defaults.model } : {}),
     ...(defaults.effort ? { effort: defaults.effort } : {}),
     ...(defaults.permission_mode ? { permission_mode: defaults.permission_mode } : {}),
-  } : undefined;
+  };
 }
 
 // Swarm has its own scope confirmation. It can use an installed local model
@@ -87,10 +110,11 @@ class SwarmControls {
       const profiles = await this.client.request('profile.list');
       const reviewed = run.account_selection?.reviewed_targets;
       if (!Array.isArray(reviewed)) throw new Error('This Swarm has no saved account selection.');
-      const targets = await pickAccounts(run, reviewed.map(id => ({
-        ...(profiles.find(profile => profile.id === id) || { id, name: id }),
-        picked: (run.allowed_targets || []).includes(id)
-      })));
+      const eligible = swarmAccountChoices(profiles, run.start?.readback || run);
+      const targets = await pickAccounts(run, reviewed
+        .map(id => eligible.find(profile => profile.id === id))
+        .filter(Boolean)
+        .map(profile => ({ ...profile, picked: (run.allowed_targets || []).includes(profile.id) })));
       if (!targets) return { status: 'cancelled' };
       return await this.client.request('swarm.targets.set', { run_id: runId,
         request_id: randomUUID(), expected_control_revision: run.control_revision,
@@ -144,14 +168,14 @@ class SwarmControls {
       if (back.readback.director.state !== 'qualified') {
         const reason = back.readback.director.reason;
         return { status: 'blocked', readback: back.readback,
-          reason: reason === 'local_worker_slot_unavailable' ? back.readback.summary : reason };
+          reason: capacityRefusal(reason) ? back.readback.summary : reason };
       }
       if (!await ui.confirm(back.readback, describeReadback(back.readback))) return { status: 'cancelled' };
       const result = await this.client.request('swarm.start', { ...params, request_id: requestId,
         confirm_readback_sha256: back.readback_sha256 });
       if (result.status !== 'readback_changed') {
         await this.refresh();
-        if (result.status === 'blocked' && result.reason === 'local_worker_slot_unavailable') {
+        if (result.status === 'blocked' && capacityRefusal(result.reason)) {
           return { ...result, reason: result.readback.summary };
         }
         if (result.status === 'started' && result.director && result.director.status !== 'launched') {
@@ -172,4 +196,4 @@ class SwarmControls {
   }
 }
 
-module.exports = { SwarmControls, describeReadback, directorFromLauncherDefaults, localSwarmChoices };
+module.exports = { SwarmControls, describeReadback, directorFromLauncherDefaults, localSwarmChoices, swarmAccountChoices };

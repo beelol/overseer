@@ -1,7 +1,7 @@
 // The normal Swarm start (S0): one read-back, one yes, a one-time account choice only when needed.
 const assert = require('assert');
 const path = require('path');
-const { SwarmControls, describeReadback, directorFromLauncherDefaults, localSwarmChoices } = require(path.resolve(__dirname, '../../extension/src/swarm-controls.js'));
+const { SwarmControls, describeReadback, directorFromLauncherDefaults, localSwarmChoices, swarmAccountChoices } = require(path.resolve(__dirname, '../../extension/src/swarm-controls.js'));
 
 const readback = (overrides = {}) => ({
   summary: 'Auto · up to 4 workers · 60 min',
@@ -28,6 +28,9 @@ const readback = (overrides = {}) => ({
   const director = directorFromLauncherDefaults(launcherDefaults);
   assert.deepEqual(director, { harness: 'codex', profile_id: 'personal-codex', model: 'default',
     effort: 'low', permission_mode: 'acceptEdits' });
+  assert.deepEqual(directorFromLauncherDefaults({ ...launcherDefaults, routing: 'auto',
+    preferredHarness: 'claude' }), { harness: 'claude' }, 'Auto must not reuse a prior manual profile');
+  assert.equal(directorFromLauncherDefaults({ ...launcherDefaults, routing: 'auto' }), undefined);
   const talkToOverseerHarness = 'claude';
   assert.equal(talkToOverseerHarness, 'claude');
   assert.deepEqual(directorFromLauncherDefaults(launcherDefaults), director,
@@ -65,6 +68,16 @@ const readback = (overrides = {}) => ({
   assert.match(calls[1][1].request_id, /^[0-9a-f-]{36}$/);
   assert.equal(refreshed, 1);
 
+  const profiles = ['gemini', 'claude', 'codex', 'antigravity', 'opencode', 'generic', 'unknown']
+    .map(harness => ({ id: harness, harness }));
+  profiles.push({ id: 'local-ollama', harness: 'opencode' });
+  const choicesFor = (permission, director = {}) => swarmAccountChoices(profiles,
+    { source_change_permission: permission, director }).map(p => p.id);
+  assert.deepEqual(choicesFor('none'), ['claude', 'codex']);
+  assert.deepEqual(choicesFor('isolated'), ['claude', 'codex', 'opencode']);
+  assert.deepEqual(choicesFor('none', { kind: 'fixture_scripted' }), ['claude', 'codex', 'generic']);
+  assert.deepEqual(choicesFor('isolated', { profile_id: 'local-ollama' }), ['local-ollama']);
+
   const local = directorFromLauncherDefaults({ account: 'local-ollama', harness: 'opencode-serve',
     model: 'ollama/fixture:4b', permission_mode: 'manual', effort: 'high' });
   assert.deepEqual(local, { harness: 'opencode', profile_id: 'local-ollama', model: 'ollama/fixture:4b' });
@@ -88,17 +101,26 @@ const readback = (overrides = {}) => ({
   const busy = readback({ summary: 'Local Swarm needs two free agent slots. 1 free of 2',
     ceiling: { workers: 0, agents_max_active: 2, agents_free: 1 },
     director: { ...local, state: 'blocked', reason: 'local_worker_slot_unavailable' } });
-  for (const late of [false, true]) {
-    let approvals = 0;
-    const full = { request: async (_, p) => late && !p.confirm_readback_sha256
-      ? { status: 'readback', readback: readback(), readback_sha256: 'c'.repeat(64) }
-      : { status: late ? 'blocked' : 'readback', reason: busy.director.reason, readback: busy } };
-    const denied = await new SwarmControls(full, () => {}).start(
-      { ...input, director: local, source_change_permission: 'isolated' },
-      { ...ui, confirm: async () => { approvals++; return true; } });
-    assert.equal(approvals, late ? 1 : 0);
-    assert.equal(denied.status, 'blocked');
-    assert.equal(denied.reason, busy.summary);
+  const codex = { harness: 'codex', profile_id: 'system-codex' };
+  const reviewBusy = readback({ summary: 'Codex review needs two free agent slots. 1 free of 2',
+    director: { ...codex, state: 'blocked', reason: 'codex_review_worker_slot_unavailable' } });
+  const reviewAccount = readback({ summary: 'Approve another account for the review worker.',
+    director: { ...codex, state: 'blocked', reason: 'codex_review_worker_account_unavailable' } });
+  for (const [blocked, director, scope] of [
+    [busy, local, 'isolated'], [reviewBusy, codex, 'none'], [reviewAccount, codex, 'none']
+  ]) {
+    for (const late of [false, true]) {
+      let approvals = 0;
+      const full = { request: async (_, p) => late && !p.confirm_readback_sha256
+        ? { status: 'readback', readback: readback(), readback_sha256: 'c'.repeat(64) }
+        : { status: late ? 'blocked' : 'readback', reason: blocked.director.reason, readback: blocked } };
+      const denied = await new SwarmControls(full, () => {}).start(
+        { ...input, director, source_change_permission: scope },
+        { ...ui, confirm: async () => { approvals++; return true; } });
+      assert.equal(approvals, late ? 1 : 0);
+      assert.equal(denied.status, 'blocked');
+      assert.equal(denied.reason, blocked.summary);
+    }
   }
   const refused = { request: async (_, p) => p.confirm_readback_sha256
     ? { status: 'started', director: { status: 'blocked', reason: 'insufficient_memory' } }
