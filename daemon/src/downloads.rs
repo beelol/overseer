@@ -97,7 +97,7 @@ pub fn may_pull(d: &Daemon, tag: &str, by: &str, confirm: bool) -> Result<Value>
     if !settings.allow_model_downloads {
         bail!("{tag} is not installed, and model downloads are off (overseer.continuity.allowModelDownloads)");
     }
-    if by == "prefetch" && !settings.prefetch {
+    if by == "prefetch" && (!settings.enabled || !settings.prefetch) {
         bail!("prefetch is off");
     }
     match continuity::status() {
@@ -356,7 +356,7 @@ fn paid_turn_running(d: &Daemon) -> bool {
 /// allowed and confirmed, the pick that still needs a download is fetched. Returns what it did.
 pub fn prefetch(d: &Arc<Daemon>) -> Option<String> {
     let settings = continuity::settings();
-    if !settings.prefetch || !settings.allow_model_downloads || !confirmed(d) {
+    if !settings.enabled || !settings.prefetch || !settings.allow_model_downloads || !confirmed(d) {
         return None;
     }
     if continuity::status().is_none_or(|s| s.state != Conn::Online) || active().is_some() || paid_turn_running(d) {

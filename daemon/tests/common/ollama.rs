@@ -39,6 +39,8 @@ pub struct State {
     /// While set, a pull waits before its last step: a test acts during the download, however
     /// long a loaded machine takes, without the download finishing first.
     pub pull_held: bool,
+    /// Simulate an external client renewing a copy as a replacement alias is created.
+    pub renew_on_create: Option<String>,
     /// The machine whose memory follows what is loaded here, when a test asks for that.
     pub machine: Option<Machine>,
 }
@@ -308,6 +310,10 @@ fn respond(method: &str, path: &str, body: &Value, state: &Arc<Mutex<State>>) ->
             }
             s.show.insert(name, show);
             s.tags.push(entry);
+            if let Some(tag) = s.renew_on_create.take() {
+                let copy = s.loaded.iter_mut().find(|m| m["name"] == tag).unwrap();
+                copy["expires_at"] = json!("2030-01-01T00:00:00Z");
+            }
             (200, json!({"status": "success"}))
         }
         ("POST", "/api/generate") => {

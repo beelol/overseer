@@ -13,7 +13,7 @@ const ECHO_MS = 15000;
 /** Account lists are sets: the same accounts in another order are the same value. */
 const canonical = value => JSON.stringify(Array.isArray(value) ? [...value].sort() : value ?? null);
 
-const REFRESH_ON = new Set(['connection', 'continuity_settings', 'retry', 'handoff', 'local_download', 'ollama_install', 'ollama_server', 'local_load', 'attention', 'memory_valve']);
+const REFRESH_ON = new Set(['connection', 'continuity_settings', 'retry', 'handoff', 'local_download', 'ollama_install', 'ollama_server', 'local_load', 'local_model', 'local_idle', 'attention', 'memory_valve']);
 
 class Continuity {
   /** views(): { center, outputs, agents, agentsView, newTaskPanel } once they exist. */

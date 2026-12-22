@@ -1524,9 +1524,9 @@ fn ac93_twenty_seconds_steady_switches_the_agent_back_once_after_its_turn() {
     let left = l.d.run(&local);
     assert_eq!((left["status"].as_str(), left["exit_reason"].as_str()), (Some("handed_off"), Some(format!("handed off to {back} (back_online)").as_str())));
     assert!(l.d.events(&local).iter().chain(l.d.events(&back).iter()).all(|e| e["kind"] != "back_online"), "no Back online offer");
-    // Back on the cloud account, no agent uses the local model: Overseer unloaded it.
-    assert!(l.o.loaded().is_empty(), "{:?}", l.o.loaded());
-    assert!(l.kinds(&local, "local_load").iter().any(|e| e["unloaded"] == true), "{:?}", l.kinds(&local, "local_load"));
+    // A handoff starts the same grace period as a completed turn.
+    assert_eq!(l.o.loaded(), ["qwen3-coder:30b-64k"]);
+    assert!(l.kinds(&local, "local_load").iter().all(|e| e["unloaded"] != true));
 }
 
 #[test]
@@ -1768,13 +1768,13 @@ fn ac96_a_memory_squeeze_shrinks_the_next_pick_and_leaves_the_turn_alone() {
     assert_eq!((picked[1]["context"].as_u64(), picked[1]["replaced"].clone(), picked[1]["auto"].clone()), (Some(32768), json!([]), json!(true)));
     let asked: Vec<Value> = l.o.asked("/api/generate");
     let order: Vec<(String, bool)> = asked.iter().map(|b| (b["model"].as_str().unwrap().to_string(), b["keep_alive"] == 0)).collect();
-    assert_eq!(order, [("qwen3-coder:30b-64k".to_string(), false), ("qwen3-coder:30b-64k".to_string(), true), ("overseer/qwen3-coder-30b:32k".to_string(), false), ("overseer/qwen3-coder-30b:32k".to_string(), true)], "each copy unloaded when its turn ended");
+    assert_eq!(order, [("qwen3-coder:30b-64k".to_string(), false), ("qwen3-coder:30b-64k".to_string(), true), ("overseer/qwen3-coder-30b:32k".to_string(), false)], "only the copy below the memory reserve is released immediately");
     let notes = |l: &Lab| -> Vec<String> { l.said(&run, "system").into_iter().filter(|t| t.starts_with("Memory is tighter")).collect() };
     assert_eq!(notes(&l), ["Memory is tighter now (35 GiB available). This turn uses qwen3-coder:30b at a 32k context instead of a 64k context."]);
     // The same memory at the turn after that: the same copy, and no second note.
     let third = l.follow_up(&run, "write four.txt 4; say done");
     assert_eq!((third["status"].as_str(), third["model"].as_str()), (Some("completed"), Some("ollama/overseer/qwen3-coder-30b:32k")));
-    assert_eq!((notes(&l).len(), l.loads().len()), (1, 3));
+    assert_eq!((notes(&l).len(), l.loads().len()), (1, 2), "the smaller copy stays warm");
 
     // A copy the user loaded in their own Ollama is never unloaded to make room.
     let l = lab();
@@ -1830,7 +1830,7 @@ fn ac140_critical_pressure_pauses_local_runs_and_resumes_them() {
     assert_eq!(sent.len(), 2, "once before the pause and once after it");
     assert_eq!(sent[0]["path"], sent[1]["path"], "the same session");
     assert_eq!(l.loads(), ["qwen3-coder:30b-64k", "qwen3-coder:30b-64k"], "loaded again through the guard");
-    assert!(l.o.loaded().is_empty(), "unloaded once the run ended");
+    assert_eq!(l.o.loaded(), ["qwen3-coder:30b-64k"], "the resumed turn gets a fresh grace period");
 }
 
 // ---------------------------------------------------------------- AC-138 (an OpenCode without a server)

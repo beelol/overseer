@@ -258,7 +258,25 @@ fn log_unreachable(error: &str) {
 
 pub fn loaded() -> Result<Vec<Loaded>> {
     let ps = get("/api/ps", 5)?;
-    Ok(ps["models"].as_array().map(|a| a.iter().map(|m| Loaded { tag: m["name"].as_str().unwrap_or_default().to_string(), size: m["size"].as_u64().unwrap_or(0), size_vram: m["size_vram"].as_u64(), context: m["context_length"].as_u64(), expires_at: text(&m["expires_at"]) }).collect()).unwrap_or_default())
+    // An unreadable inventory cannot establish that the server is empty.
+    if !ps["error"].is_null() {
+        bail!("Ollama could not list its loaded models");
+    }
+    let models = ps["models"]
+        .as_array()
+        .context("Ollama did not report its loaded models")?;
+    let mut loaded = Vec::with_capacity(models.len());
+    for model in models {
+        let tag = text(&model["name"]).context("Ollama reported a loaded model without a name")?;
+        loaded.push(Loaded {
+            tag,
+            size: model["size"].as_u64().unwrap_or(0),
+            size_vram: model["size_vram"].as_u64(),
+            context: model["context_length"].as_u64(),
+            expires_at: text(&model["expires_at"]),
+        });
+    }
+    Ok(loaded)
 }
 
 mod ollama_inventory;
@@ -735,7 +753,11 @@ pub fn pick_with_runtimes(mem: &Memory, models: &[Model], loaded: &[Loaded], run
 pub fn ensure_tables(conn: &rusqlite::Connection) -> Result<()> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS local_models_measured(tag TEXT NOT NULL, ctx INTEGER NOT NULL, bytes INTEGER NOT NULL, ollama_version TEXT, at INTEGER NOT NULL, PRIMARY KEY(tag, ctx));
-         CREATE TABLE IF NOT EXISTS local_loads(tag TEXT PRIMARY KEY, at INTEGER NOT NULL);",
+         CREATE TABLE IF NOT EXISTS local_loads(tag TEXT PRIMARY KEY, at INTEGER NOT NULL);
+         CREATE TABLE IF NOT EXISTS local_idle(
+             tag TEXT PRIMARY KEY REFERENCES local_loads(tag) ON DELETE CASCADE,
+             task TEXT NOT NULL, run TEXT NOT NULL, since INTEGER NOT NULL, expires TEXT
+         );",
     )?;
     Ok(())
 }
