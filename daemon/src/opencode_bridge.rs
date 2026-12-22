@@ -10,7 +10,7 @@
 //! - standard input, one JSON object per line: `{"op":"start",…}` first, then
 //!   `{"op":"permission","id":…,"reply":"once"|"reject"}` and `{"op":"abort"}`;
 //! - standard output, one JSON object per line with a `b` field (`ready`, `session`, `text`,
-//!   `tool`, `permission`, `child`, `usage`, `compacted`, `todo`, `error`, `note`, `turn_done`), which
+//!   `tool`, `permission`, `child`, `usage`, `context`, `compacted`, `todo`, `error`, `note`, `turn_done`), which
 //!   `parse` turns into the daemon's normalized events.
 //!
 //! The user's own OpenCode configuration is never read or written: a local run always uses
@@ -68,12 +68,25 @@ pub fn carried_mode(from_harness: &str, mode: Option<&str>) -> &'static str {
 
 // ------------------------------------------------------------------ the profile's configuration
 
+/// Keep the model's answer and an extra tool step inside the selected window.
+pub fn response_reserve(context: u64) -> u64 {
+    (context / 8).min(8192)
+}
+
 /// OpenCode's configuration for Overseer's local profile: one OpenAI-compatible provider on
 /// loopback with the given models, and nothing else enabled, so a local run can never reach an
 /// online model, not even to name a session.
-pub fn config_for(provider: &str, name: &str, tags: &[String], model: &str, url: &str) -> Value {
+pub fn config_for(provider: &str, name: &str, tags: &[String], model: &str, url: &str, context: u64) -> Value {
+    // OpenCode disables automatic compaction for providers with no context limit.
+    // Leave space for a reply and another step (e.g. a tool result). In OpenCode
+    // 1.19 the trigger is limit.input minus compaction.reserved.
+    let output = response_reserve(context);
+    let input = context - output;
     let models: serde_json::Map<String, Value> = tags.iter().map(|tag| {
         let mut entry = json!({"name": tag, "tool_call": true});
+        if tag == model {
+            entry["limit"] = json!({"context": context, "input": input, "output": output});
+        }
         // Qwen3.5 4B can spend the whole response thinking after a tool runs.
         // OpenCode maps reasoningEffort to Ollama's reasoning_effort option.
         let managed = tag.strip_prefix("overseer/qwen3.5-4b:")
@@ -88,6 +101,7 @@ pub fn config_for(provider: &str, name: &str, tags: &[String], model: &str, url:
         "$schema": "https://opencode.ai/config.json",
         "provider": {provider: {"npm": "@ai-sdk/openai-compatible", "name": name, "options": {"baseURL": format!("{url}/v1")}, "models": models}},
         "enabled_providers": [provider],
+        "compaction": {"auto": true, "reserved": output},
         "model": format!("{provider}/{model}"),
         "small_model": format!("{provider}/{model}"),
         "autoupdate": false,
@@ -95,19 +109,21 @@ pub fn config_for(provider: &str, name: &str, tags: &[String], model: &str, url:
     })
 }
 
-pub fn config(tags: &[String], model: &str, ollama_url: &str) -> Value {
-    config_for(PROVIDER, "Ollama (local)", tags, model, ollama_url)
+#[cfg(test)]
+fn config(tags: &[String], model: &str, ollama_url: &str, context: u64) -> Value {
+    config_for(PROVIDER, "Ollama (local)", tags, model, ollama_url, context)
 }
 
-pub fn write_config(config_home: &Path, tags: &[String], model: &str, ollama_url: &str) -> Result<PathBuf> {
-    write_config_for(config_home, PROVIDER, "Ollama (local)", tags, model, ollama_url)
+pub fn write_config(config_home: &Path, tags: &[String], model: &str, ollama_url: &str, context: u64) -> Result<PathBuf> {
+    write_config_for(config_home, PROVIDER, "Ollama (local)", tags, model, ollama_url, context)
 }
 
-pub fn write_config_for(config_home: &Path, provider: &str, name: &str, tags: &[String], model: &str, url: &str) -> Result<PathBuf> {
+pub fn write_config_for(config_home: &Path, provider: &str, name: &str, tags: &[String], model: &str, url: &str, context: u64) -> Result<PathBuf> {
     let dir = config_home.join("opencode");
     crate::paths::ensure_private_dir(&dir)?;
     let path = dir.join("opencode.json");
-    std::fs::write(&path, serde_json::to_vec_pretty(&config_for(provider, name, tags, model, url))?)?;
+    let config = config_for(provider, name, tags, model, url, context);
+    std::fs::write(&path, serde_json::to_vec_pretty(&config)?)?;
     Ok(path)
 }
 
@@ -249,6 +265,7 @@ pub fn parse(v: &Value) -> Vec<Norm> {
             only_if_known: false,
             evidence: format!("opencode server: session.created for {} with parent {}", text(&v["id"]), v["parent"].as_str().unwrap_or("the root session")),
         }],
+        "context" => vec![Norm::Context(json!({"used": v["used"], "window": v["window"]}))],
         "usage" => vec![Norm::Usage(json!({"tokens": v["tokens"], "cost": v["cost"], "model": v["model"], "agent": v["agent"], "local": true}))],
         // OpenCode compacted the root session; `auto` is its compaction part's own flag, when seen.
         "compacted" => vec![Norm::Context(crate::adapters::compaction(v["auto"].as_bool().map(|a| if a { "auto" } else { "manual" }), None, None))],
@@ -293,9 +310,70 @@ pub struct Turn {
     pub last_reply: String,
     pub failed: Option<(String, String)>,
     pub model: String,
+    window: Option<u64>,
+    context: ContextRecovery,
     /// The root session's compaction under way: its `compaction` part's `auto`, until OpenCode
     /// says `session.compacted`.
     compaction_auto: Option<bool>,
+}
+
+/// OpenCode may report a context error before it summarizes and retries.
+/// Keep this state per prompt. Only a completed tool gives a long-running
+/// task another chance to compact without getting stuck on the same input.
+#[derive(Default)]
+struct ContextRecovery {
+    overflow: bool,
+    compacted: bool,
+    stalled: bool,
+    answered: bool,
+    continuation: bool,
+}
+
+impl ContextRecovery {
+    fn over_limit(&mut self) {
+        self.overflow = true;
+        self.stalled = self.compacted;
+    }
+
+    fn compacted(&mut self) {
+        self.stalled |= self.compacted;
+        self.compacted = true;
+        self.overflow = false;
+    }
+
+    // A completed answer can cross the threshold by itself. OpenCode then
+    // sends its own "continue" prompt. Don't show a second unsolicited reply.
+    // An overflow replay or unfinished tool call still needs its real answer.
+    fn note_continuation(&mut self, part: &Value) {
+        if self.answered && !self.overflow && part["synthetic"] == true
+            && part["metadata"]["compaction_continue"] == true
+        {
+            self.continuation = true;
+        }
+    }
+}
+
+// A context reading describes one completed request, including cached input.
+// OpenCode may omit the total. Match its compaction counter in that case.
+fn context_used(tokens: &Value) -> Option<u64> {
+    if let Some(total) = tokens["total"].as_u64().filter(|n| *n > 0) {
+        return Some(total);
+    }
+    let input = tokens["input"].as_u64()?;
+    let output = tokens["output"].as_u64()?;
+    let cache = &tokens["cache"];
+    let read = cache["read"].as_u64().unwrap_or(0);
+    let write = cache["write"].as_u64().unwrap_or(0);
+    let total = input.saturating_add(output).saturating_add(read).saturating_add(write);
+    (total > 0).then_some(total)
+}
+
+fn configured_window(provider: &str, model: &str) -> Option<u64> {
+    let home = PathBuf::from(std::env::var_os("XDG_CONFIG_HOME")?);
+    let bytes = std::fs::read(home.join("opencode/opencode.json")).ok()?;
+    let config: Value = serde_json::from_slice(&bytes).ok()?;
+    let limits = &config["provider"][provider]["models"][model]["limit"];
+    limits["context"].as_u64().filter(|n| *n > 0)
 }
 
 impl Turn {
@@ -310,6 +388,7 @@ impl Turn {
         self.tools_called = 0;
         self.last_reply.clear();
         self.failed = None;
+        self.context = ContextRecovery::default();
     }
 
     fn scope(&self, session: &str) -> Option<Option<String>> {
@@ -365,6 +444,10 @@ impl Turn {
             "session.error" => {
                 let (class, message) = describe_error(&p["error"]);
                 if child.is_none() {
+                    if class == "context_window" {
+                        self.context.over_limit();
+                        return Vec::new();
+                    }
                     self.failed = Some((class.clone(), message.clone()));
                 }
                 vec![with_child(json!({"b": "error", "class": class, "message": message}))]
@@ -372,13 +455,28 @@ impl Turn {
             "message.updated" => {
                 let info = &p["info"];
                 let id = text(&info["id"]);
-                self.roles.insert(id.clone(), text(&info["role"]));
+                // A private handoff summary is not the answer to the user. It must
+                // neither enter the transcript nor satisfy the final-reply check.
+                let summary = info["summary"] == true || info["agent"] == "compaction";
+                let role = if summary { "internal".to_owned() } else { text(&info["role"]) };
+                self.roles.insert(id.clone(), role);
                 let mut out = Vec::new();
                 if info["role"] == "assistant" && info["time"]["completed"].is_number() && self.reported.insert(id) {
                     if child.is_none() {
                         out.push(json!({"b": "usage", "tokens": info["tokens"], "cost": info["cost"], "model": format!("{}/{}", text(&info["providerID"]), text(&info["modelID"])), "agent": info["agent"]}));
+                        if !summary {
+                            self.context.answered = info["finish"] == "stop" && !self.last_reply.is_empty();
+                            if let (Some(window), Some(used)) = (self.window, context_used(&info["tokens"])) {
+                                out.push(json!({"b": "context", "used": used, "window": window}));
+                            }
+                        }
                         if !info["error"].is_null() && self.failed.is_none() {
-                            self.failed = Some(describe_error(&info["error"]));
+                            let failure = describe_error(&info["error"]);
+                            if failure.0 == "context_window" {
+                                self.context.over_limit();
+                            } else {
+                                self.failed = Some(failure);
+                            }
                         }
                     }
                 }
@@ -389,6 +487,9 @@ impl Turn {
                 let role = self.roles.get(part["messageID"].as_str().unwrap_or_default()).cloned().unwrap_or_default();
                 match part["type"].as_str().unwrap_or_default() {
                     "text" | "reasoning" => {
+                        if child.is_none() && role == "user" {
+                            self.context.note_continuation(part);
+                        }
                         let body = text(&part["text"]);
                         if role != "assistant" || !part["time"]["end"].is_number() || body.trim().is_empty() || part["synthetic"] == true {
                             return Vec::new();
@@ -413,6 +514,9 @@ impl Turn {
                             return Vec::new();
                         }
                         if child.is_none() && done {
+                            if status == "completed" {
+                                self.context = ContextRecovery::default();
+                            }
                             self.tools_called += 1;
                             // A preamble before a tool is not the final answer.
                             self.last_reply.clear();
@@ -437,6 +541,7 @@ impl Turn {
             // OpenCode compacted the root session (fixtures/harness-compaction/opencode-serve). A
             // child session's compaction is its own.
             "session.compacted" if child.is_none() => {
+                self.context.compacted();
                 let auto = self.compaction_auto.take();
                 vec![json!({"b": "compacted", "auto": auto})]
             }
@@ -460,6 +565,9 @@ impl Turn {
 /// fields only (`adapters::opencode_error_class`), never from its message.
 pub fn describe_error(error: &Value) -> (String, String) {
     let name = error["name"].as_str().unwrap_or("UnknownError");
+    if name == "ContextOverflowError" {
+        return ("context_window".into(), CONTEXT_FULL.into());
+    }
     let message = error["data"]["message"].as_str().or(error["message"].as_str()).unwrap_or(name).to_string();
     let class = match crate::adapters::opencode_error_class(error) {
         // The provider is this machine's own local model: failing to reach it is a local failure.
@@ -468,6 +576,8 @@ pub fn describe_error(error: &Value) -> (String, String) {
     };
     (class.to_string(), format!("{name}: {message}"))
 }
+
+const CONTEXT_FULL: &str = "The local model ran out of context. Send a smaller excerpt or select a larger context window.";
 
 // ------------------------------------------------------------------ the bridge process
 
@@ -697,6 +807,7 @@ fn turn(server: &mut Server, rx: &mpsc::Receiver<Msg>, tx: mpsc::Sender<Msg>, st
     let send = |server: &Server, body: &str| server.call("POST", &format!("/session/{session}/prompt_async"), Some(&json!({"model": {"providerID": provider, "modelID": model}, "agent": agent, "parts": [{"type": "text", "text": body}]})));
     send(server, prompt)?;
     let mut state = Turn::new(&session, model);
+    state.window = configured_window(provider, model);
     let mut nudged = false;
     let mut aborted = false;
     let mut quiet_since = Instant::now();
@@ -747,6 +858,21 @@ fn turn(server: &mut Server, rx: &mpsc::Receiver<Msg>, tx: mpsc::Sender<Msg>, st
                 }
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => bail!("the bridge lost its own channels"),
+        }
+        // A successful answer triggered compaction. Stop OpenCode's synthetic
+        // follow-up as soon as we observe it on an already answered turn.
+        if !aborted && state.failed.is_none() && state.context.continuation && state.context.compacted {
+            let _ = server.call("POST", &format!("/session/{session}/abort"), None);
+            say(&json!({"b": "turn_done", "ok": true, "summary": Value::Null}));
+            return Ok(());
+        }
+        if !aborted && state.failed.is_none() && (state.context.stalled || (state.idle && state.context.overflow)) {
+            if !state.idle {
+                let _ = server.call("POST", &format!("/session/{session}/abort"), None);
+            }
+            say(&json!({"b": "error", "class": "context_window", "message": CONTEXT_FULL}));
+            say(&json!({"b": "turn_done", "ok": false, "summary": CONTEXT_FULL}));
+            return Ok(());
         }
         if !state.idle {
             continue;
@@ -992,10 +1118,63 @@ mod tests {
     }
 
     #[test]
+    fn usage_counts_cached_context_once() {
+        let tokens = json!({"input": 25, "output": 15, "cache": {"read": 500, "write": 10}});
+        assert_eq!(context_used(&tokens), Some(550));
+        assert_eq!(context_used(&json!({"total": 500, "input": 25, "output": 15})), Some(500));
+        assert_eq!(context_used(&json!({"total": 0, "input": 0, "output": 0})), None);
+        assert_eq!(context_used(&Value::Null), None);
+    }
+
+    #[test]
+    fn compaction_is_private_and_keeps_the_last_real_answer() {
+        let mut turn = Turn::new("root", "local");
+        let event = |kind: &str, mut props: Value| {
+            props["sessionID"] = json!("root");
+            json!({"type": kind, "properties": props})
+        };
+        turn.last_reply = "Done".into();
+        turn.lines(&event("message.updated", json!({"info": {
+            "id": "a", "role": "assistant", "finish": "stop", "time": {"completed": 12}
+        }})));
+        turn.lines(&event("message.updated", json!({"info": {
+            "id": "s", "role": "assistant", "summary": true, "agent": "compaction"
+        }})));
+        let text = turn.lines(&event("message.part.updated", json!({"part": {
+            "messageID": "s", "type": "text", "text": "internal handoff", "time": {"end": 15}
+        }})));
+        assert!(text.is_empty());
+        assert_eq!(turn.last_reply, "Done");
+        let continuation = json!({"synthetic": true, "metadata": {"compaction_continue": true}});
+        turn.context.note_continuation(&continuation);
+        turn.context.compacted();
+        assert!(turn.context.continuation && turn.context.compacted);
+        turn.next_prompt();
+        turn.context.note_continuation(&continuation);
+        assert!(!turn.context.continuation, "an unfinished tool turn still needs an answer");
+    }
+
+    #[test]
+    fn overflow_can_recover_once_without_retrying_forever() {
+        let mut turn = Turn::new("root", "local");
+        let error = json!({"type": "session.error", "properties": {
+            "sessionID": "root", "error": {"name": "ContextOverflowError"}
+        }});
+        assert!(turn.lines(&error).is_empty(), "a recoverable error must not alert the user");
+        assert!(turn.context.overflow && !turn.context.stalled);
+        turn.lines(&json!({"type":"session.compacted", "properties":{"sessionID":"root"}}));
+        assert!(!turn.context.overflow && turn.failed.is_none());
+        turn.lines(&error);
+        assert!(turn.context.stalled);
+        turn.next_prompt();
+        assert!(!turn.context.stalled && !turn.context.overflow);
+    }
+
+    #[test]
     fn small_hybrid_qwen_gets_a_visible_answer_without_extended_thinking() {
         let tags: Vec<String> = ["qwen3.5:4b", "overseer/qwen3.5-4b:32k", "qwen3-coder:30b", "qwen3.5:4b-custom"]
             .iter().map(|s| s.to_string()).collect();
-        let c = config(&tags, &tags[0], "http://127.0.0.1:11434");
+        let c = config(&tags, &tags[0], "https://models.example.invalid", 32768);
         let models = &c["provider"]["ollama"]["models"];
         for tag in &tags[..2] {
             assert_eq!(models[tag]["options"]["reasoningEffort"], "none");
@@ -1007,25 +1186,27 @@ mod tests {
 
     #[test]
     fn the_profile_names_only_the_local_provider() {
-        let c = config(&["qwen3-coder:30b-64k".into(), "overseer/qwen2.5-coder-14b:16k".into()], "qwen3-coder:30b-64k", "http://127.0.0.1:11434");
+        let c = config(&["qwen3-coder:30b-64k".into(), "overseer/qwen2.5-coder-14b:16k".into()], "qwen3-coder:30b-64k", "https://models.example.invalid", 65536);
         assert_eq!(c["enabled_providers"], json!(["ollama"]));
         assert_eq!((c["model"].as_str(), c["small_model"].as_str()), (Some("ollama/qwen3-coder:30b-64k"), Some("ollama/qwen3-coder:30b-64k")));
-        assert_eq!(c["provider"]["ollama"]["options"]["baseURL"], "http://127.0.0.1:11434/v1");
+        assert_eq!(c["provider"]["ollama"]["options"]["baseURL"], "https://models.example.invalid/v1");
         assert_eq!(c["provider"]["ollama"]["models"].as_object().unwrap().len(), 2);
         assert_eq!((c["autoupdate"].clone(), c["share"].clone()), (json!(false), json!("disabled")));
         assert!(c.get("permission").is_none(), "rules travel with the session, not with the file");
         let dir = tempfile::tempdir().unwrap();
-        let path = write_config(dir.path(), &["a:1".into()], "a:1", "http://127.0.0.1:11434").unwrap();
+        let path = write_config(dir.path(), &["a:1".into()], "a:1", "https://models.example.invalid", 16384).unwrap();
         assert_eq!(path, dir.path().join("opencode/opencode.json"));
         assert_eq!(tag_of("ollama/qwen3-coder:30b-64k"), "qwen3-coder:30b-64k");
     }
 
     #[test]
     fn an_mlx_profile_and_start_request_keep_the_exact_provider_and_model() {
-        let c = config_for("mlx", "MLX-LM (local)", &["qwen-test-7b-4bit".into()], "qwen-test-7b-4bit", "http://127.0.0.1:45123");
+        let c = config_for("mlx", "MLX-LM (local)", &["qwen-test-7b-4bit".into()], "qwen-test-7b-4bit", "https://mlx.example.invalid", 16384);
+        assert_eq!(c["provider"]["mlx"]["models"]["qwen-test-7b-4bit"]["limit"],
+            json!({"context": 16384, "input": 14336, "output": 2048}));
         assert_eq!(c["enabled_providers"], json!(["mlx"]));
         assert_eq!(c["model"], "mlx/qwen-test-7b-4bit");
-        assert_eq!(c["provider"]["mlx"]["options"]["baseURL"], "http://127.0.0.1:45123/v1");
+        assert_eq!(c["provider"]["mlx"]["options"]["baseURL"], "https://mlx.example.invalid/v1");
         let start: Value = serde_json::from_str(start_line("edit it", "mlx/qwen-test-7b-4bit", "auto", None, "MLX").trim()).unwrap();
         assert_eq!((start["provider"].as_str(), start["model"].as_str()), (Some("mlx"), Some("qwen-test-7b-4bit")));
     }
