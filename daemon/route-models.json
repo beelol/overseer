@@ -71,7 +71,7 @@
     }
   },
   "claude": {
-    "pinned": "2.1.332",
+    "pinned": "2.1.352",
     "sources": {
       "aliases": "https://code.claude.com/docs/en/model-config",
       "rates": "https://platform.claude.com/docs/en/about-claude/pricing"

@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const CODEX: &str = "0.177.4";
-const CLAUDE: &str = "2.1.332";
+const CLAUDE: &str = "2.1.352";
 const OPENCODE: &str = "1.19.6";
 const PNPM_URL: &str = "https://github.com/pnpm/pnpm/releases/download/v12.24.0/pnpm-darwin-arm64.tar.gz";
 const ADVISORIES: &str = "https://registry.npmjs.org/-/npm/v1/security/advisories/bulk";
@@ -433,7 +433,7 @@ fn a_binary_that_reports_another_version_is_refused() {
     let d = f.start(&pins, &[]);
     let t = wait_tools(&d, |t| t["claude"]["state"] == "failed", 120);
     assert_eq!(t["claude"]["reason"], "wrong_version", "{}", t["claude"]);
-    assert!(t["claude"]["error"].as_str().unwrap().contains("not version 2.1.332"), "{}", t["claude"]);
+    assert!(t["claude"]["error"].as_str().unwrap().contains("not version 2.1.352"), "{}", t["claude"]);
 }
 
 #[test]

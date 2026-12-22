@@ -9,16 +9,16 @@ importers:
   .:
     dependencies:
       '@anthropic-ai/claude-code-darwin-arm64':
-        specifier: 2.1.332
-        version: 2.1.332
+        specifier: 2.1.352
+        version: 2.1.352
 
 packages:
 
-  '@anthropic-ai/claude-code-darwin-arm64@2.1.332':
-    resolution: {integrity: sha512-L/F5mypyB7SK59cesiAqGv1bVNd+8xTn0LF5kV6EGL6UMhofVJMFlokhDRoxNzANNC5i/5JdzfJyDOKUbZObiA==}
+  '@anthropic-ai/claude-code-darwin-arm64@2.1.352':
+    resolution: {integrity: sha512-nFQT/8DKTi9isnACGbYzaaeokR9BlgUmVHGpw+f7XINBPtgTz4SBthcPH2wiHWDoTVOSIoC+NsBmTarVZvi2bA==}
     cpu: [arm64]
     os: [darwin]
 
 snapshots:
 
-  '@anthropic-ai/claude-code-darwin-arm64@2.1.332': {}
+  '@anthropic-ai/claude-code-darwin-arm64@2.1.352': {}

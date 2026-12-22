@@ -13,7 +13,7 @@ const pin=(tool,name,version,state,extra={})=>({tool,name,version,state,...extra
 const entry=h=>({harness:h.harness,installed:h.installed,version:h.version,...ToolInstall.shown(h)});
 const data=(opencodePin,chosen)=>({repos:[{path:'/private/fixture/my-app',name:'my-app'}],defaults:{},sharedManual:{account:`${chosen}-mac`,harness:chosen,model:''},trusted:true,sendTo:'agent',
  harnesses:[{harness:'codex',installed:true,version:'codex-cli 0.177.4',pin:pin('codex','Codex','0.177.4','installed')},
-  {harness:'claude',installed:false,pin:pin('claude','Claude Code','2.1.332','installing')},
+  {harness:'claude',installed:false,pin:pin('claude','Claude Code','2.1.352','installing')},
   {harness:'opencode',installed:opencodePin.state==='installed',pin:opencodePin}].map(entry),
  accounts:[{id:'claude-mac',name:"Mac's default login",harnesses:['claude'],signedIn:true},
   {id:'codex-mac',name:"Mac's default login",harnesses:['codex'],signedIn:true},
@@ -40,7 +40,7 @@ function open(composerData){
  const c=open(data(pin('opencode','OpenCode','1.19.6','failed',{reason:'checksum_mismatch',error:RAW}),'codex'));
  try{
   assert.equal(c.hint('Codex'),'0.177.4','an installed pinned tool names its version');
-  assert.equal(c.hint('Claude Code'),'2.1.332','one still installing names the version it will run');
+  assert.equal(c.hint('Claude Code'),'2.1.352','one still installing names the version it will run');
   assert.equal(c.hint('OpenCode'),'could not be installed','one whose install failed says so');
   assert(c.items('Claude Code').some(item=>!item.disabled),'Claude Code can be chosen: its agent waits for the install');
   assert(c.items('Codex').some(item=>!item.disabled),'an installed tool can be chosen');

@@ -453,6 +453,7 @@ pub fn capabilities_for(harness: &str, version: Option<&str>) -> Value {
                 Some("2.1.306 (Claude Code)") => Some("claude-2.1.306"),
                 Some("2.1.311 (Claude Code)") => Some("claude-2.1.311"),
                 Some("2.1.332 (Claude Code)") => Some("claude-2.1.332"),
+                Some("2.1.352 (Claude Code)") => Some("claude-2.1.352"),
                 _ => None,
             };
             capabilities["native_pending_requests"] = json!(protocol.map_or_else(
@@ -465,7 +466,7 @@ pub fn capabilities_for(harness: &str, version: Option<&str>) -> Value {
                 "unqualified for this exact installed version"
             });
             capabilities["browser"] = json!("Claude in Chrome is installed-capable but site permission, navigation, screenshots and tab isolation remain unqualified");
-            if matches!(version, Some("2.1.306 (Claude Code)" | "2.1.311 (Claude Code)" | "2.1.332 (Claude Code)")) {
+            if matches!(version, Some("2.1.306 (Claude Code)" | "2.1.311 (Claude Code)" | "2.1.332 (Claude Code)" | "2.1.352 (Claude Code)")) {
                 capabilities["verification"] = json!("isolated localhost transport-qualified for typed approval; native Claude in Chrome/provider outcome remains unverified");
             }
         }
@@ -1072,7 +1073,7 @@ fn codex_app_error(message: &str, source: &Value) -> Norm {
 }
 
 /// The kind of a Claude Code failure, from the typed fields its stream-json frames carry only
-/// (Claude Code 2.1.311 and 2.1.332: the assistant error frame's `error`, `api_error`, `api_error_status`; the
+/// (Claude Code 2.1.311, 2.1.332 and 2.1.352: the assistant error frame's `error`, `api_error`, `api_error_status`; the
 /// result's `terminal_reason`, `api_error`, `api_error_status`). `usage_limit_reached` is the
 /// account's own limit; `rate_limit` without it is the server's throttle (the schema says so).
 pub fn claude_error_class(v: &Value) -> &'static str {
@@ -1905,6 +1906,8 @@ pub fn parse_claude(v: &Value) -> Vec<Norm> {
             }
         }
         "control_response" => vec![Norm::Ignored],
+        // A heartbeat with no payload; its schema says receivers ignore it (2.1.333 sends more of them).
+        "keep_alive" => vec![Norm::Ignored],
         _ => vec![Norm::Unparsed(truncate(&v.to_string(), 4000))],
     }
 }
@@ -2467,6 +2470,11 @@ mod tests {
             // The refusal's own rate_limit_info is a meter reading too.
             assert!(parse_claude(&lines[2]).iter().any(|n| matches!(n, Norm::Quota(_))));
         }
+    }
+
+    #[test]
+    fn claude_keep_alive_is_ignored() {
+        assert!(matches!(parse_claude(&json!({"type":"keep_alive"})).as_slice(), [Norm::Ignored]));
     }
 
     /// Claude Code 2.1.332 (its 429 branch for a model that needs usage credits) adds
@@ -3199,6 +3207,7 @@ mod ac274_native_vectors {
             ("codex-app", "codex-cli 0.177.4", "codex-0.177.4"),
             ("claude", "2.1.311 (Claude Code)", "claude-2.1.311"),
             ("claude", "2.1.332 (Claude Code)", "claude-2.1.332"),
+            ("claude", "2.1.352 (Claude Code)", "claude-2.1.352"),
         ] {
             assert_eq!(capabilities_for(harness, Some(version))["native_pending_requests"],
                 format!("qualified typed codec ({protocol})"));
@@ -3213,6 +3222,7 @@ mod ac274_native_vectors {
             ("codex-app", "codex-cli 0.177.3"),
             ("claude", "2.1.312 (Claude Code)"),
             ("claude", "2.1.337 (Claude Code)"),
+            ("claude", "2.1.353 (Claude Code)"),
         ] {
             assert_eq!(
                 capabilities_for(harness, Some(version))["native_pending_requests"],
@@ -3258,7 +3268,7 @@ mod ac274_native_vectors {
         let mut compared = 0;
         for case in cases.iter().filter(|case| case.get("answer").is_some()) {
             let versions = if case["harness"] == "claude" {
-                vec![Protocol::Claude21306, Protocol::Claude21311, Protocol::Claude21332]
+                vec![Protocol::Claude21306, Protocol::Claude21311, Protocol::Claude21332, Protocol::Claude21352]
             } else {
                 vec![Protocol::Codex0164, Protocol::Codex0165, Protocol::Codex0174, Protocol::Codex0177]
             };
@@ -3272,7 +3282,7 @@ mod ac274_native_vectors {
                 compared += 1;
             }
         }
-        assert_eq!(compared, 399);
+        assert_eq!(compared, 420);
     }
 
     #[test]

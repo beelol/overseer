@@ -29,21 +29,21 @@
     },
     "claude": {
       "name": "Claude Code",
-      "version": "2.1.332",
-      "reports": "2.1.332 (Claude Code)",
+      "version": "2.1.352",
+      "reports": "2.1.352 (Claude Code)",
       "platforms": {
         "darwin-arm64": {
           "package": "@anthropic-ai/claude-code-darwin-arm64",
-          "package_version": "2.1.332",
-          "integrity": "sha512-L/F5mypyB7SK59cesiAqGv1bVNd+8xTn0LF5kV6EGL6UMhofVJMFlokhDRoxNzANNC5i/5JdzfJyDOKUbZObiA==",
+          "package_version": "2.1.352",
+          "integrity": "sha512-nFQT/8DKTi9isnACGbYzaaeokR9BlgUmVHGpw+f7XINBPtgTz4SBthcPH2wiHWDoTVOSIoC+NsBmTarVZvi2bA==",
           "binary": "claude",
           "os": "darwin",
           "cpu": "arm64"
         },
         "darwin-x64": {
           "package": "@anthropic-ai/claude-code-darwin-x64",
-          "package_version": "2.1.332",
-          "integrity": "sha512-i0GV2ejBOeHMXs+XPCd1IaJj1GV3VdZl8hiQD6hLMR/N7f4Nt8q4Edj1GYJCKXPLJa/zsE9Uv6r9rZ/ldVFQPQ==",
+          "package_version": "2.1.352",
+          "integrity": "sha512-ZN5ys1kvL3ysgHumEdwsZTvChLmmwQb2ENRE9o0I0hFPp/lom4IJ/AAfG/yVjIR3MHjTW2p4ScWSVKZ/vT/Ukw==",
           "binary": "claude",
           "os": "darwin",
           "cpu": "x64"

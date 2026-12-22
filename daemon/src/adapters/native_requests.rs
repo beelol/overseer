@@ -17,13 +17,14 @@ pub enum Protocol {
     Claude21306,
     Claude21311,
     Claude21332,
+    Claude21352,
 }
 impl Protocol {
     pub(crate) fn is_codex(self) -> bool {
         matches!(self, Self::Codex0158 | Self::Codex0164 | Self::Codex0165 | Self::Codex0174 | Self::Codex0177)
     }
     pub(crate) fn is_claude(self) -> bool {
-        matches!(self, Self::Claude21288 | Self::Claude21306 | Self::Claude21311 | Self::Claude21332)
+        matches!(self, Self::Claude21288 | Self::Claude21306 | Self::Claude21311 | Self::Claude21332 | Self::Claude21352)
     }
     pub(crate) fn label(self) -> &'static str {
         match self {
@@ -36,6 +37,7 @@ impl Protocol {
             Self::Claude21306 => "claude-2.1.306",
             Self::Claude21311 => "claude-2.1.311",
             Self::Claude21332 => "claude-2.1.332",
+            Self::Claude21352 => "claude-2.1.352",
         }
     }
     pub(crate) fn from_label(label: &str) -> Option<Self> {
@@ -49,6 +51,7 @@ impl Protocol {
             "claude-2.1.306" => Some(Self::Claude21306),
             "claude-2.1.311" => Some(Self::Claude21311),
             "claude-2.1.332" => Some(Self::Claude21332),
+            "claude-2.1.352" => Some(Self::Claude21352),
             _ => None,
         }
     }
@@ -347,7 +350,7 @@ pub fn decode(protocol: Protocol, envelope: &Value) -> Result<NativeMessage, Cod
             validate_native(schema, p)?;
             (id, method.to_owned(), p.clone(), family)
         }
-        Protocol::Claude21288 | Protocol::Claude21306 | Protocol::Claude21311 | Protocol::Claude21332 => {
+        Protocol::Claude21288 | Protocol::Claude21306 | Protocol::Claude21311 | Protocol::Claude21332 | Protocol::Claude21352 => {
             let id = match &envelope["request_id"] {
                 Value::String(s) => NativeId::String(s.clone()),
                 _ => return Err(CodecError::InvalidId),
@@ -589,7 +592,7 @@ pub fn encode(
             validate_native(schema, &result)?;
             Ok(json!({"id":request.id.value(),"result":result}))
         }
-        Protocol::Claude21288 | Protocol::Claude21306 | Protocol::Claude21311 | Protocol::Claude21332 => Ok(
+        Protocol::Claude21288 | Protocol::Claude21306 | Protocol::Claude21311 | Protocol::Claude21332 | Protocol::Claude21352 => Ok(
             json!({"type":"control_response","response":{"subtype":"success","request_id":request.id.value(),"response":result}}),
         ),
     }
