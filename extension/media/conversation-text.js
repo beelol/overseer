@@ -11,7 +11,7 @@
   const ERROR_TITLES = { auth: 'Signed out', rate_limit: 'Rate limited', quota: 'Usage limit reached', network: 'Connection problem' };
   const SPAWN_TOOLS = /^(Agent|Task|task|collab:spawn_agent|spawn_agent)$/;
   // `push` is the daemon's record of what it told the phones: it stays in the event log.
-  const QUIET = new Set(['mods_applied', 'mods_changed', 'session', 'task_created', 'reattached', 'interrupt_requested', 'workspace_removed', 'background_notice', 'daemon_stopping', 'status', 'usage', 'overseer_tool_call', 'overseer_action', 'repo_added', 'outside_area', 'going_in_circles', 'check_in_started', 'watch_wake', 'watcher_started', 'watch_capped', 'watch_copy_removed', 'oversight_moved', 'dispatch', 'area', 'conflict', 'conflict_closed', 'push', 'trouble', 'native_request_diagnostic', 'harness_commands', 'context', 'auto_quota',
+  const QUIET = new Set(['mods_applied', 'mods_changed', 'session', 'task_created', 'reattached', 'interrupt_requested', 'workspace_removed', 'background_notice', 'daemon_stopping', 'status', 'usage', 'overseer_tool_call', 'overseer_action', 'repo_added', 'outside_area', 'going_in_circles', 'check_in_started', 'watch_wake', 'watcher_started', 'watch_capped', 'watch_copy_removed', 'oversight_moved', 'dispatch', 'area', 'conflict', 'conflict_closed', 'push', 'trouble', 'native_request_diagnostic', 'harness_commands', 'context', 'auto_quota', 'local_idle',
     // Bookkeeping drawn elsewhere or nowhere (review of every kind the daemon emits):
     // Auto's account and budget records, the run's own housekeeping, Swarm and review records,
     // goals (the goal card), and daemon-wide events (devices, gateway, pairing, settings).

@@ -72,6 +72,9 @@ try {
   add('output', { role: 'assistant', text: 'OK' });
   add('auto_quota', { pool_id: 'p-1', snapshot: { windows: [{ name: 'five_hour', used_percent: 2 }] } });
   add('turn_done', { ok: true });
+  const transcript = host.textContent;
+  add('local_idle', {});
+  assert.equal(host.textContent, transcript, 'a background model inventory refresh must be silent');
   assert.doesNotMatch(host.textContent, /auto quota|auto_quota/, host.textContent);
   const said = (kind, payload) => {
     const box = window.document.createElement('main');
