@@ -62,13 +62,18 @@ grid in the middle, and Overseer chat on the right.
   **Chat** is a direct conversation with that agent, including its permission requests.
 - **The Agent grid** (⌥⌘G) shows up to nine live Agent views per page, with sort, filters and pages.
   Each tile has its own tabs.
-- **Accounts and groups.** Each account is a sign-in to a provider (ChatGPT, Claude, or local models
-  through OpenCode); Overseer uses the agent program's own login and never asks for API keys. A group
-  is a named set of accounts, such as Personal or Work. Turning a group off keeps its accounts out
-  of use everywhere, and each agent records the account it started on.
-- **Continuity** keeps a task going when an account reaches its limit or the network drops: the task
-  continues on the next allowed account, then on a local model (Ollama or MLX) chosen to fit the
-  Mac's free memory and disk.
+- **Accounts and groups.** Sign in through the provider's own tool. For Claude Code, choose a
+  subscription or Claude Console. Console and API usage can incur separate charges, so select
+  these profiles manually. Overseer never asks for the key. For Google, use Antigravity.
+  Old Gemini CLI conversations stay readable. Turning a group off keeps its accounts out of use.
+- **Local Swarm** shares the selected Ollama model through OpenCode. Review the proposed worker
+  limit before starting. The director specifies file access and dependencies. Overseer checks
+  the time budget, memory and power before dispatch. The Swarm receipt shows the model, the
+  planning decision and accepted job count. Open the director to inspect individual tool calls.
+- **Continuity** keeps a task going when the network drops or an account reaches its usage limit.
+  At a limit, it can use another allowed provider, use a local model that fits, or wait for the
+  original account to reset. Only you can switch to another account with that provider. If the
+  tool reports a sign-out instead, Continuity can use another signed-in account.
 - **Mods** are add-ons that change how agents work, such as extra instructions, tools or skills.
   Open **Overseer: Mods** from the command palette to add one and choose where it applies: all
   agents, one repository or one agent. The bundled mods are listed in [docs/mods.md](docs/mods.md).

@@ -89,6 +89,7 @@ class ModelDiscovery {
     // A desktop login can switch accounts while still reporting signed in.
     const identity = status => status.identity?.account_fingerprint || status.identity?.fingerprint;
     if (before.logged_in !== now.logged_in || before.installed !== now.installed || before.off !== now.off ||
+        before.method !== now.method || before.manual_only !== now.manual_only ||
         identity(before) !== identity(now) || before.identity?.plan !== now.identity?.plan) this.forget(id);
   }
   read(account) {

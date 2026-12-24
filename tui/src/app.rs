@@ -112,6 +112,21 @@ pub struct Exec {
     pub edit: bool,
 }
 
+impl Exec {
+    /// Claude Code owns its sign-in. The shell's API credentials must not select a different account.
+    pub fn command(&self) -> std::process::Command {
+        let mut command = std::process::Command::new(&self.program);
+        command.args(&self.args);
+        if !self.edit && matches!(self.args.as_slice(), [first, second, ..] if first == "auth" && second == "login") {
+            for key in ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR"] {
+                command.env_remove(key);
+            }
+        }
+        command.envs(self.env.iter().map(|(k, v)| (k, v)));
+        command
+    }
+}
+
 /// One row of the Accounts panel.
 #[derive(Debug, Clone, Default)]
 pub struct AccountRow {
@@ -278,6 +293,9 @@ pub struct NewAgentForm {
     /// (id, name, harnesses it can run, signed in)
     pub accounts: Vec<(String, String, Vec<String>, Option<bool>)>,
     pub account: usize,
+    /// A billed account must be selected by id, even if it is the only one in the list.
+    pub manual_accounts: HashSet<String>,
+    pub selected_billing: Option<String>,
     pub model: String,
     pub prompt: String,
     pub program: String,
@@ -351,6 +369,7 @@ impl NewAgentForm {
         let h = self.harness_id().unwrap_or_default();
         let mut idx: Vec<usize> = (0..self.accounts.len()).filter(|&i| self.accounts[i].2.iter().any(|x| x == h)).collect();
         idx.sort_by_key(|&i| match self.accounts[i].3 {
+            _ if self.manual_accounts.contains(&self.accounts[i].0) => 3,
             Some(true) => 0,
             None => 1,
             Some(false) => 2,
@@ -1516,6 +1535,11 @@ impl App {
             (Pending::ProfileStatus(id), Ok(v)) => {
                 if let Some(a) = self.form.accounts.iter_mut().find(|a| a.0 == id) {
                     a.3 = Some(v["logged_in"].as_bool().unwrap_or(false));
+                    if v["manual_only"] == true {
+                        self.form.manual_accounts.insert(id);
+                    } else {
+                        self.form.manual_accounts.remove(&id);
+                    }
                 }
             }
             (Pending::Create, Ok(v)) => {
@@ -2010,7 +2034,7 @@ impl App {
             }
         }
         let keep = std::mem::take(&mut self.form);
-        self.form = NewAgentForm { repos, model: keep.model, program: keep.program, args: if keep.args.is_empty() { "[]".into() } else { keep.args }, harness: keep.harness, harnesses: keep.harnesses, accounts: keep.accounts, remembered: keep.remembered, field: NewAgentForm::PROMPT, ..Default::default() };
+        self.form = NewAgentForm { repos, model: keep.model, program: keep.program, args: if keep.args.is_empty() { "[]".into() } else { keep.args }, harness: keep.harness, harnesses: keep.harnesses, accounts: keep.accounts, manual_accounts: keep.manual_accounts, remembered: keep.remembered, field: NewAgentForm::PROMPT, ..Default::default() };
         self.form.recall();
         self.request("harness.list", json!({}), Pending::Harnesses);
         self.request("account.list", json!({}), Pending::Accounts);
@@ -2055,7 +2079,13 @@ impl App {
                 self.form.error = Some(format!("No account for {harness}. Add one in VS Code (Accounts) first."));
                 return;
             };
-            params["profile_id"] = json!(f.accounts[ai].0);
+            let id = &f.accounts[ai].0;
+            if f.manual_accounts.contains(id) && f.selected_billing.as_ref() != Some(id) {
+                self.form.error = Some("Separate billing. Select this account with ← or → in Account to use it.".into());
+                return;
+            }
+            params["profile_id"] = json!(id);
+            if harness == "claude" { params["manual_billing"] = json!(f.selected_billing.as_ref() == Some(id)); }
             if !f.model.trim().is_empty() {
                 params["model"] = json!(f.model.trim());
             }
@@ -2609,6 +2639,10 @@ impl App {
             Err(e) => self.say(format!("Could not run the sign-in: {e}"), true),
         }
         if self.mode == Mode::Accounts {
+            if let Some(account) = self.accounts.get(self.account_sel).filter(|a| a.family == "claude") {
+                let id = account.id.clone();
+                self.request("profile.status", json!({ "id": id, "fresh": true }), Pending::AccountStatus(id));
+            }
             self.request("account.list", json!({}), Pending::AccountList);
         }
         self.dirty = true;
@@ -2655,9 +2689,12 @@ impl App {
                     self.say("Local model accounts have no sign-in", false);
                     return;
                 }
-                // S: ChatGPT's device-code sign-in (for another browser or device).
-                let device = c == 'S' && a.family == "codex";
-                self.request("profile.login_command", json!({ "id": a.id, "device": device }), Pending::Login(a.name.clone()));
+                let params = if a.family == "claude" {
+                    json!({ "id": a.id, "console": c == 'S' })
+                } else {
+                    json!({ "id": a.id, "device": c == 'S' && a.family == "codex" })
+                };
+                self.request("profile.login_command", params, Pending::Login(a.name.clone()));
             }
             _ => {}
         }
@@ -3306,9 +3343,16 @@ impl App {
                     (1, _) => {
                         self.form.harness = cycle(self.form.harness, self.form.harnesses.len());
                         self.form.account = 0;
+                        self.form.selected_billing = None;
                         self.form.recall();
                     }
-                    (2, false) => self.form.account = cycle(self.form.account, self.form.compatible().len()),
+                    (2, false) => {
+                        let choices = self.form.compatible();
+                        self.form.account = cycle(self.form.account, choices.len());
+                        self.form.selected_billing = choices.get(self.form.account)
+                            .map(|&i| &self.form.accounts[i].0)
+                            .filter(|id| self.form.manual_accounts.contains(*id)).cloned();
+                    }
                     (NewAgentForm::EFFORT, false) => self.form.effort = cycle(self.form.effort, self.form.efforts().len() + 1),
                     (NewAgentForm::MODE, false) => self.form.mode = cycle(self.form.mode, self.form.modes().len() + 1),
                     _ => {}

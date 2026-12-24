@@ -1355,52 +1355,23 @@ fn no_way_back(l: &Lab, run: &str) {
 }
 
 #[test]
-fn ac295_each_usage_limit_moves_to_whichever_allowed_account_is_available_never_to_one_still_at_its_limit() {
-    // Overseer never switches the agent back by itself: it stays on the account it moved to; at that
-    // one's limit Overseer moves it to whichever allowed account is available, which may again be the
-    // first account once its reset has passed, or once more one whose limit gave no reset.
+fn ac295_quota_waits_for_the_original_account_even_with_healthy_peers() {
     let l = lab();
     l.online();
+    l.set(json!({"localFallbackEnabled": false}));
     let three = three_accounts(&l);
-    three.behave(&l, ["quota-reset", "ok", "ok"], 12);
+    three.behave(&l, ["quota-reset", "ok", "ok"], 5);
     let c = l.d.call("task.create", json!({"repo": l.repo, "harness": "codex", "profile_id": three.ids[0], "prompt": "write one.txt one; say done", "title": "three accounts"}));
     assert_eq!(c["launch_error"], Value::Null, "{c}");
     let run = run_id(&c);
-    // 1. One's limit: the same run moves to another allowed account, in this thread.
-    let first = l.event(&run, "account_switch", "the first switch", |e| e["reason"] == "limit");
-    assert_eq!(first["same_run"], true, "{first}");
-    let second = three.index(first["to"]["profile_id"].as_str().unwrap());
-    l.until(&run, "done on the second account", |r| r["status"] == "completed" && r["profile_id"] == three.ids[second].as_str());
-    let resets = l.kinds(&run, "error").iter().find_map(|e| e["resets_at_ms"].as_i64()).expect("One's limit says when it resets");
-    std::thread::sleep(Duration::from_millis(1500));
-    no_way_back(&l, &run);
-
-    // 2. The second account's limit, One still at its own: it moves to the third.
-    let third = 3 - second;
-    let mut each = ["quota-reset", "ok", "ok"];
-    each[second] = "quota";
-    three.behave(&l, each, 12);
-    assert!(now_ms() < resets, "One's limit has not reset yet");
-    l.d.call("run.follow_up", json!({"run_id": run, "prompt": "write two.txt two; say done"}));
-    settled(&l, &three, &run, third);
-    assert_eq!(limit_switches(&l, &three, &run), vec![(0, second), (second, third)], "the second limit moves to the third account");
-
-    // 3. After One's reset has passed (no card offered it meanwhile), the third account's limit
-    // moves it on: picked as an available account, not as a way back. The second account's limit
-    // gave no reset, so it held only for step 2 and may be tried once more here; One takes it.
-    while now_ms() < resets + 1_500 {
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    no_way_back(&l, &run);
-    assert_eq!(l.d.run(&run)["profile_id"], three.ids[third].as_str(), "it stayed where it was");
-    three.behave(&l, ["ok", "quota", "quota"], 12);
-    l.d.call("run.follow_up", json!({"run_id": run, "prompt": "write three.txt three; say done"}));
+    l.status(&run, "waiting_for_connection");
+    let reset = l.kinds(&run, "error").iter().find_map(|e| e["resets_at_ms"].as_i64()).unwrap();
+    three.behave(&l, ["ok", "ok", "ok"], 5);
     settled(&l, &three, &run, 0);
-    let switches = limit_switches(&l, &three, &run);
-    let step3 = &switches[2..];
-    assert_eq!(&switches[..2], &[(0, second), (second, third)], "{switches:?}");
-    assert!(step3 == [(third, 0)] || step3 == [(third, second), (second, 0)], "each account at most once in this step: {switches:?}");
-    assert!(l.handoffs().is_empty(), "one thread, no successor: {:?}", l.handoffs());
+    assert!(now_ms() >= reset);
+    assert_eq!(l.starts("codex").len(), 2, "one failed attempt and one retry after reset");
+    assert!(limit_switches(&l, &three, &run).is_empty());
+    assert!(l.handoffs().is_empty());
     no_way_back(&l, &run);
 }
 
@@ -1417,14 +1388,10 @@ fn ac295_with_no_allowed_account_available_a_usage_limit_waits_and_never_goes_ba
     let c = l.d.call("task.create", json!({"repo": l.repo, "harness": "codex", "profile_id": three.ids[0], "prompt": "write none.txt none; say done", "title": "none available"}));
     assert_eq!(c["launch_error"], Value::Null, "{c}");
     let run = run_id(&c);
-    l.until(&run, "waiting on its limit", |r| r["status"] == "waiting_for_connection" && limit_switches(&l, &three, &run).len() == 2);
-    let moves = limit_switches(&l, &three, &run);
-    assert_eq!((moves[0].0, moves[1].0, moves[1].1), (0, moves[0].1, 3 - moves[0].1), "each account once: {moves:?}");
+    l.status(&run, "waiting_for_connection");
     std::thread::sleep(Duration::from_secs(3));
-    assert_eq!(limit_switches(&l, &three, &run).len(), 2, "no more moves: {:?}", limit_switches(&l, &three, &run));
-    // One turn per account (Codex's app-server, which reads the accounts' limits, is not a turn).
-    let turns: Vec<Value> = l.starts("codex");
-    assert_eq!(turns.len(), 3, "{turns:?}");
+    assert!(limit_switches(&l, &three, &run).is_empty());
+    assert_eq!(l.starts("codex").len(), 1, "no other Codex account runs");
     assert_eq!(l.d.run(&run)["status"], "waiting_for_connection");
     assert!(l.kinds(&run, "status").iter().any(|e| e["status"] == "waiting_for_connection" && e["kind"] == "quota"), "the limit card");
     assert!(l.handoffs().is_empty() && l.loads().is_empty() && l.asked_of_opencode().is_empty(), "local fallback is off: {:?}", l.loads());
@@ -1432,20 +1399,19 @@ fn ac295_with_no_allowed_account_available_a_usage_limit_waits_and_never_goes_ba
 }
 
 #[test]
-fn ac93_with_every_allowed_account_at_its_limit_and_local_on_the_agent_goes_local_once() {
-    // The owner: local models are the last resort. Every allowed account at its limit
-    // and local fallback on: after each account once, Overseer moves the agent to a local model.
+fn ac93_quota_goes_local_without_trying_other_accounts() {
+    // A healthy account with the same provider cannot take over before or after local fallback.
     let l = lab();
     l.online();
     let three = three_accounts(&l);
-    three.behave(&l, ["quota", "quota", "quota"], 60);
+    three.behave(&l, ["quota-reset", "ok", "ok"], 60);
     let c = l.d.call("task.create", json!({"repo": l.repo, "harness": "codex", "profile_id": three.ids[0], "prompt": "write none.txt done locally; say done", "title": "none available"}));
     assert_eq!(c["launch_error"], Value::Null, "{c}");
     let run = run_id(&c);
     let local = l.successor(&run);
     let done = l.status(&local, "completed");
     assert_eq!(done["harness"], "opencode-serve");
-    assert_eq!(limit_switches(&l, &three, &run).len(), 2, "each other account once: {:?}", limit_switches(&l, &three, &run));
+    assert!(limit_switches(&l, &three, &run).is_empty());
     let moved = l.handoffs();
     assert_eq!((moved.len(), moved[0]["reason"].as_str()), (1, Some("quota_exhausted:openai")), "{moved:?}");
     // One thread: the switch card on the local run, no line about a move.
@@ -1453,7 +1419,10 @@ fn ac93_with_every_allowed_account_at_its_limit_and_local_on_the_agent_goes_loca
     let card = l.event(&local, "account_switch", "the switch to the local model", |_| true);
     assert_eq!((card["reason"].as_str(), card["to"]["profile_id"].as_str()), (Some("limit"), Some("local-ollama")));
     let turns: Vec<Value> = l.starts("codex");
-    assert_eq!(turns.len(), 3, "one turn per account: {turns:?}");
+    assert_eq!(turns.len(), 1, "the original account only: {turns:?}");
+    assert_eq!(l.held(&local), None, "no alternate Codex account can take the local run");
+    l.clock(30_000);
+    assert!(l.backs().is_empty());
     assert_eq!(std::fs::read_to_string(l.workspace(&c).join("none.txt")).unwrap(), "done locally\n");
 }
 
@@ -2396,120 +2365,6 @@ fn ac323_overseers_reply_moves_when_its_account_is_off_and_continuity_is_on() {
     let line = s["messages"].as_array().unwrap().iter().find(|m| m["card"]["kind"] == "account_moved").cloned().unwrap_or_else(|| panic!("{s}"));
     assert_eq!(line["text"].as_str().unwrap(), format!("Overseer answers on {}: Overseer's account (Work · Claude W) is turned off", sent["moved_to"].as_str().unwrap()));
     assert!(sent["moved_to"].as_str().unwrap().starts_with("Personal · "), "{sent}");
-}
-
-/// Gemini (docs/rfcs/gemini-harness.md): the owner can move a task to or from Gemini, only onto an
-/// account the task may use, and never in a looser mode. Continuity moves a task to Gemini by itself
-/// only when the owner lists `google` in the provider order.
-#[test]
-fn a_task_moves_to_and_from_gemini_within_its_accounts_and_mode() {
-    let gemini = repo_root().join("fixtures/gemini-acp/fake-gemini.js");
-    let l = lab_in(vec![ollama::qwen3_coder_30b(), ollama::qwen3_coder_30b_64k()], &[("OVERSEER_GEMINI_PATH", gemini.to_str().unwrap())]);
-    l.online();
-    l.behave("ok", "ok");
-    let account = l.d.call("account.create", json!({"provider": "google", "name": "Work Gemini"}))["account"].clone();
-    let id = account["id"].as_str().unwrap().to_string();
-    let dir = PathBuf::from(account["home"].as_str().unwrap()).join("gemini/.gemini");
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("settings.json"), r#"{"security":{"auth":{"selectedType":"oauth-personal"}}}"#).unwrap();
-    std::fs::write(dir.join("oauth_creds.json"), "{}").unwrap();
-    let gemini_args = || -> Vec<Vec<String>> {
-        std::fs::read_to_string(dir.join("fixture-requests.jsonl")).unwrap_or_default().lines().map(|l| serde_json::from_str::<Value>(l).unwrap())
-            .filter(|v| v.get("argv").is_some()).map(|v| v["argv"].as_array().unwrap().iter().map(|a| a.as_str().unwrap().to_string()).collect()).collect()
-    };
-
-    // To Gemini: offered to the owner with the same mode, on the Gemini account.
-    let c = l.start("claude", "say done", Some("manual"));
-    let run = run_id(&c);
-    l.status(&run, "completed");
-    let targets = l.d.call("run.targets", json!({"run_id": run}))["online"].clone();
-    let to_gemini = targets.as_array().unwrap().iter().find(|t| t["to"] == "google").cloned().expect("Gemini is offered");
-    assert_eq!((to_gemini["label"].as_str(), to_gemini["account"].as_str(), to_gemini["mode"].as_str(), to_gemini["difference"].clone()), (Some("Gemini"), Some("Work Gemini"), Some("manual"), Value::Null));
-    let moved = l.d.call("run.handoff", json!({"run_id": run, "to": "google"}));
-    let on_gemini = moved["successor"]["id"].as_str().unwrap().to_string();
-    let done = l.status(&on_gemini, "completed");
-    assert_eq!((done["harness"].as_str(), done["profile_id"].as_str()), (Some("gemini"), Some(id.as_str())));
-    let last = gemini_args().pop().unwrap();
-    assert_eq!(last[last.iter().position(|a| a == "--approval-mode").unwrap() + 1], "default", "Ask first stays Ask first");
-
-    // From Gemini: Auto there ran as Accept edits, so it moves on as Accept edits, never Auto.
-    let c = l.d.call("task.create", json!({"repo": l.repo, "harness": "gemini", "profile_id": id, "prompt": "say from gemini", "title": "g", "permission_mode": "auto"}));
-    let from = run_id(&c);
-    l.status(&from, "completed");
-    let targets = l.d.call("run.targets", json!({"run_id": from}))["online"].clone();
-    assert!(!targets.as_array().unwrap().iter().any(|t| t["to"] == "google"), "not to itself");
-    let to_claude = targets.as_array().unwrap().iter().find(|t| t["to"] == "anthropic").unwrap();
-    assert_eq!(to_claude["mode"], "acceptEdits");
-    let moved = l.d.call("run.handoff", json!({"run_id": from, "to": "anthropic"}));
-    let on_claude = moved["successor"]["id"].as_str().unwrap().to_string();
-    assert_eq!(l.status(&on_claude, "completed")["harness"], "claude");
-    let started = l.starts("claude").into_iter().next_back().unwrap();
-    let args: Vec<&str> = started["args"].as_array().unwrap().iter().map(|a| a.as_str().unwrap()).collect();
-    assert_eq!(args[args.iter().position(|a| *a == "--permission-mode").unwrap() + 1], "acceptEdits");
-
-    // An account the task may not use is never a target.
-    l.set(json!({"excludedProfiles": [id]}));
-    let c = l.start("claude", "say again", Some("manual"));
-    let run = run_id(&c);
-    l.status(&run, "completed");
-    let targets = l.d.call("run.targets", json!({"run_id": run}))["online"].clone();
-    assert!(!targets.as_array().unwrap().iter().any(|t| t["to"] == "google"), "{targets}");
-    assert!(l.d.try_call("run.handoff", json!({"run_id": run, "to": "google"})).unwrap_err().contains("cannot take the work now"));
-    l.set(json!({"excludedProfiles": []}));
-
-    // By itself, Continuity does not move work to Gemini unless the owner listed it.
-    l.degraded(BOTH_DOWN, "Claude and OpenAI unreachable");
-    l.behave("network", "network");
-    let c = l.start("claude", "write g2.txt two; say done", Some("auto"));
-    let next = l.successor(&run_id(&c));
-    assert_ne!(l.d.run(&next)["harness"], "gemini");
-}
-
-/// AC-341 inside account groups (AC-308): a Gemini account sits in a group like any other, and a
-/// task may move to it only while that group is on.
-#[test]
-fn a_gemini_account_in_a_group_is_a_target_only_while_its_group_is_on() {
-    let gemini = repo_root().join("fixtures/gemini-acp/fake-gemini.js");
-    let l = lab_in(vec![ollama::qwen3_coder_30b(), ollama::qwen3_coder_30b_64k()], &[("OVERSEER_GEMINI_PATH", gemini.to_str().unwrap())]);
-    l.online();
-    l.behave("ok", "ok");
-    let own = l.d.call("account_group.add", json!({"name": "Own"}))["group"]["id"].as_str().unwrap().to_string();
-    let work = l.d.call("account_group.add", json!({"name": "Work"}))["group"]["id"].as_str().unwrap().to_string();
-    l.d.call("account.move", json!({"id": "system-claude", "group_id": own}));
-    let created = l.d.call("account.create", json!({"provider": "google", "name": "Gemini W", "group_id": work}));
-    assert_eq!(created["group_id"].as_str(), Some(work.as_str()), "{created}");
-    let account = created["account"].clone();
-    let id = account["id"].as_str().unwrap().to_string();
-    let dir = PathBuf::from(account["home"].as_str().unwrap()).join("gemini/.gemini");
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("settings.json"), r#"{"security":{"auth":{"selectedType":"oauth-personal"}}}"#).unwrap();
-    std::fs::write(dir.join("oauth_creds.json"), "{}").unwrap();
-    let finished = |prompt: &str| {
-        let c = l.d.call("task.create", json!({"repo": l.repo, "harness": "claude", "prompt": prompt, "title": prompt,
-            "permission_mode": "manual"}));
-        assert_eq!(c["launch_error"], Value::Null, "{c}");
-        let run = run_id(&c);
-        l.status(&run, "completed");
-        run
-    };
-
-    // Work off: the Gemini account in it is never offered, and a move to it is refused.
-    l.d.call("account_group.set_enabled", json!({"id": work, "enabled": false}));
-    let run = finished("say own");
-    let targets = l.d.call("run.targets", json!({"run_id": run}))["online"].clone();
-    assert!(!targets.as_array().unwrap().iter().any(|t| t["to"] == "google"), "its group is off: {targets}");
-    assert!(l.d.try_call("run.handoff", json!({"run_id": run, "to": "google"})).unwrap_err().contains("cannot take the work now"));
-
-    // Work on: it is offered with the same mode, and the move lands on it.
-    l.d.call("account_group.set_enabled", json!({"id": work, "enabled": true}));
-    let run = finished("say both");
-    let targets = l.d.call("run.targets", json!({"run_id": run}))["online"].clone();
-    let to_gemini = targets.as_array().unwrap().iter().find(|t| t["to"] == "google").cloned().unwrap_or_else(|| panic!("its group is on: {targets}"));
-    assert_eq!((to_gemini["account"].as_str(), to_gemini["mode"].as_str()), (Some("Gemini W"), Some("manual")));
-    let moved = l.d.call("run.handoff", json!({"run_id": run, "to": "google"}));
-    let on_gemini = moved["successor"]["id"].as_str().unwrap().to_string();
-    let done = l.status(&on_gemini, "completed");
-    assert_eq!((done["harness"].as_str(), done["profile_id"].as_str()), (Some("gemini"), Some(id.as_str())));
 }
 
 /// AC-279, AC-276, AC-275: Claude Code's sign-in failure while the Mac is offline (the line it

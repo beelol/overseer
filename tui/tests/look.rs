@@ -237,7 +237,7 @@ fn t16_accounts_panel_and_sign_in_from_the_terminal() {
     assert!(!s.contains("default login"), "{s}");
     assert!(!s.contains("Your login"), "{s}");
     assert!(s.contains("ChatGPT Work") && s.contains("fixed") && s.contains("✗ not signed in"), "{s}");
-    assert!(s.contains("never API keys"), "{s}");
+    assert!(s.contains("S Claude Console or ChatGPT device code"), "{s}");
     tui.snapshot("t16-accounts");
     let i = tui.app.accounts.iter().position(|a| a.id == work).unwrap();
     while tui.app.account_sel != i {
@@ -271,6 +271,47 @@ fn t16_accounts_panel_and_sign_in_from_the_terminal() {
     assert_eq!(st["identity"]["plan"], "team", "{st}");
     let desk = d.ctl("profile.status", json!({ "id": "system-codex" }));
     assert_eq!(desk["identity"]["plan"], "pro", "the desktop login is untouched: {desk}");
+}
+
+#[test]
+fn t16_claude_console_is_an_explicit_choice() {
+    let home = tempfile::tempdir().unwrap();
+    let cli = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("fixtures/fake-harness/claude-fixture.js");
+    let d = Daemon::start(&[
+        ("OVERSEER_CLAUDE_PATH", cli.to_str().unwrap()),
+        ("OVERSEER_TEST_SYSTEM_HOME", home.path().to_str().unwrap()),
+        ("CLAUDE_FIXTURE_AUTH_MODE", "api-key"),
+        ("OVERSEER_HARNESS_ENV_PASSTHROUGH", "CLAUDE_FIXTURE_AUTH_MODE"),
+    ]);
+    let mut tui = Tui::attach(&d, 140, 40);
+    tui.key(KeyCode::Char('A'));
+    tui.until_screen(10, "API key · manual only");
+    tui.app.account_sel = tui.app.accounts.iter().position(|a| a.id == "system-claude").unwrap();
+    tui.key(KeyCode::Char('S'));
+    tui.until(10, |a| a.exec.is_some());
+    let login = tui.app.exec.take().unwrap();
+    assert_eq!(login.args, ["auth", "login", "--console"]);
+    let command = login.command();
+    assert!(command.get_envs().any(|(key, value)| key == "CLAUDE_CONFIG_DIR" && value.is_some()));
+    for blocked in ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"] {
+        assert!(command.get_envs().any(|(key, value)| key == blocked && value.is_none()));
+    }
+    tui.key(KeyCode::Char('s'));
+    tui.until(10, |a| a.exec.is_some());
+    assert_eq!(tui.app.exec.take().unwrap().args, ["auth", "login"]);
+
+    tui.app.mode = Mode::NewAgent;
+    let form = &mut tui.app.form;
+    form.repos = vec!["demo".into()];
+    form.harnesses = vec![("claude".into(), true, String::new())];
+    form.accounts = vec![("system-claude".into(), "Demo".into(), vec!["claude".into()], Some(true))];
+    form.manual_accounts.insert("system-claude".into());
+    form.prompt = "read the sample".into();
+    form.field = 2;
+    tui.key(KeyCode::Enter);
+    assert!(tui.app.form.error.as_deref().is_some_and(|message| message.contains("Separate billing")));
+    tui.key(KeyCode::Right);
+    assert_eq!(tui.app.form.selected_billing.as_deref(), Some("system-claude"));
 }
 
 /// AC-235: every tile names the account its agent runs on — the provider and plan and the

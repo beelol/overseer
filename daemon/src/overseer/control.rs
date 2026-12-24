@@ -423,6 +423,7 @@ impl Daemon {
         let run = self.run(run_id)?;
         super::message_queue::check_agent(detail["options"].get("expected_route"), &run)?;
         self.validate_follow_up_target(&run)?;
+        if !matches!(source, "owner" | "user") { self.require_automatic_turn(&run)?; }
         if run.parent_run_id.is_some() {
             bail!("{} is a native child; it is steered through its parent", run.title);
         }

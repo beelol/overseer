@@ -427,7 +427,7 @@
       const reviewTask = (item, folder, model, prompt, swarm) => {
         const revisionFields = swarm ? [el('div', 'proposal-label', 'Source revision'),
           el('code', null, text(swarm.repositories[0]?.source_commit) || 'Revision unavailable'),
-          el('div', null, 'The worker uses file tools. The director runs checks on the combined changes.')] : [];
+          el('div', null, 'Workers use file tools. The director checks the combined changes.')] : [];
         const review = el('details');
         const task = el('pre', null, text(prompt) || 'Task text unavailable');
         task.tabIndex = 0;
@@ -455,7 +455,7 @@
         const item = el('li', 'proposal-start');
         item.append(el('div', null, `${receipt ? 'Local Swarm' : 'Start local Swarm'} “${text(view.category) || 'Untitled'}” in ${ui.basename(folder) || 'Folder unavailable'}`),
           el('div', 'proposal-route', `${modelLabel(model)} · ${text(view.summary) || 'Limits unavailable'}`),
-          el('div', null, 'Automatic edits and checks in isolated worktrees. No cloud fallback.'));
+          el('div', null, 'The Swarm shares one Ollama model. Automatic edits and checks in isolated worktrees. No cloud fallback.'));
         return reviewTask(item, folder, model, view.objective, view);
       }
       if (action?.action !== 'start' || action.harness !== 'opencode-serve' || action.profile_id !== 'local-ollama'
@@ -537,7 +537,9 @@
         diff.textContent = 'Reading the checked revision…';
         post({ type: 'swarmReview', id, commit: review.dataset.commit });
       });
-      card.append(row, review);
+      const details = el('div', 'swarm-summary');
+      details.hidden = true;
+      card.append(row, details, review);
     }
     function swarmReview(message) {
       for (const card of list.querySelectorAll('.done-card[data-swarm]')) {
@@ -559,6 +561,13 @@
           label = 'Swarm finished · ' + result;
         }
         if (status.textContent !== label) status.textContent = label;
+        const details = card.querySelector('.swarm-summary');
+        const summary = current?.summary || '';
+        if (details.dataset.shown !== summary) {
+          details.dataset.shown = summary;
+          details.hidden = !summary;
+          details.replaceChildren(...summary.split('\n').map(line => el('div', 'card-detail', line)));
+        }
         const button = card.querySelector('.swarm-director');
         button.hidden = !current?.director;
         button.dataset.run = current?.director || '';

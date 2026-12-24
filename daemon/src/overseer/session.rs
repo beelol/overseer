@@ -1019,6 +1019,8 @@ impl Daemon {
             self.ensure_overseer_run(session, harness, None, &opts, &prompt)?
         } else {
             let run_id = session["run_id"].as_str().unwrap().to_string();
+            let run = self.run(&run_id)?;
+            self.require_automatic_turn(&run)?;
             if fresh { self.leave_harness_session(&run_id)?; }
             let opts = self.overseer_turn_opts(&preferences, &run_id, model)?;
             self.start_turn(&run_id, &prompt, !fresh, &opts)?;
@@ -1451,7 +1453,11 @@ impl Daemon {
                 let mut all: Vec<Value> = mine.clone().into_iter().collect();
                 all.extend(crate::handoff::unavailable_accounts(self, &run));
                 let words: Vec<String> = all.iter().map(|a| format!("{} {}", account_named(a), why_words(a["why"].as_str().unwrap_or(""), &self.group_name(a["profile_id"].as_str().unwrap_or(""))))).collect();
-                let reason = format!("no account is available. {}.", words.join("; "));
+                let reason = if why == Some("out_of_usage") {
+                    format!("no other provider is available. {}.", words.join("; "))
+                } else {
+                    format!("no account is available. {}.", words.join("; "))
+                };
                 let actions: Vec<Value> = all.iter().filter(|a| a["why"] == "signed_out").take(3).enumerate()
                     .map(|(i, a)| sign_in_action(a, i == 0, all.iter().filter(|x| x["why"] == "signed_out").count() > 1)).collect();
                 (format!("Overseer can't answer: {reason}"), reason, actions, all)
@@ -1519,11 +1525,11 @@ impl Daemon {
             crate::log(&format!("overseer: its run waits: {}", crate::redact::redact(raw)));
         }
         let run = self.run(run_id)?;
-        // A sign-out, or a usage limit with an available account to go to, moves at Continuity's
+        // A sign-out, or a usage limit with another provider available, moves at Continuity's
         // next look: the switch card says it (or, with nowhere to go, the failure card). Nothing
         // waits, so nothing is said here.
         let kind = payload["kind"].as_str().unwrap_or("connection");
-        if kind == "signed_out" || (kind == "quota" && crate::continuity::settings().enabled && crate::handoff::next_account_target(self, &run).is_some()) {
+        if kind == "signed_out" || (kind == "quota" && crate::continuity::settings().enabled && crate::handoff::limit_target(self, &run).is_some()) {
             return Ok(());
         }
         let provider = crate::continuity::provider_name(payload["provider"].as_str().unwrap_or(""));
@@ -1880,6 +1886,13 @@ impl Daemon {
                     }
                     // Another group only when the owner's message asked (AC-322); never the model's word.
                     if !owner_asked { self.check_continue_group(&a, &run)?; }
+                    if crate::handoff::quota::at_limit(self, &run)? {
+                        let blocked = crate::handoff::quota::excluded_providers(self, &run)?;
+                        if account.starts_with("same:") || blocked.contains(crate::accounts::provider_of(&self.profile(&account)?.harness)) {
+                            a["class"] = json!(super::control::CONFIRM);
+                            a["why"] = json!("Only you can switch accounts with the same provider at a usage limit.");
+                        }
+                    }
                 }
                 // A turn that would fail at once is never Overseer's own idea (trouble.rs).
                 if kind == "retry" || kind == "continue" {
@@ -2241,8 +2254,11 @@ impl Daemon {
             return refusal(WORKSPACE_UNTRUSTED_CODE, "this workspace is not trusted in VS Code".to_string());
         }
         let account = a["profile_id"].as_str().filter(|p| !p.is_empty())?;
-        let signed_out = self.profile_status(account).is_ok_and(|status| status["logged_in"] == false);
-        if signed_out {
+        let status = self.profile_status(account);
+        if status.as_ref().is_ok_and(|s| s["manual_only"] == true) {
+            return refusal("manual_only", "Claude API billing requires the owner to select this profile manually".into());
+        }
+        if status.is_ok_and(|s| s["logged_in"] == false) {
             let name = self.profile(account).map(|p| p.name).unwrap_or_else(|_| account.to_string());
             return refusal(ACCOUNT_SIGNED_OUT_CODE, format!("the account {name} is signed out"));
         }
@@ -2939,7 +2955,7 @@ impl Daemon {
             }
             // The one "usable right now" check, the same an offer is made with (offers.rs).
             if let Some(refusal) = self.account_refusal_now(p) {
-                return Err(refusal.into());
+                if !by_owner || refusal.code != "manual_only" { return Err(refusal.into()); }
             }
         }
         let model = a["model"].as_str().filter(|m| !m.is_empty()).map(str::to_string);
@@ -2967,6 +2983,7 @@ impl Daemon {
     /// proposals and the agent's own limit card (B5) both come here. Returns the turn and its prompt.
     pub(crate) fn retry_run(self: &Arc<Self>, agent: &str, title: &str, by_owner: bool) -> Result<(crate::store::Turn, String)> {
         let run = self.run(agent)?;
+        if !by_owner { self.require_automatic_turn(&run)?; }
         if ACTIVE.contains(&run.status.as_str()) {
             bail!("{title} is still working");
         }
@@ -3387,6 +3404,7 @@ impl Daemon {
         let run = self.run(run_id)?;
         super::message_queue::check_agent(detail["options"].get("expected_route"), &run)?;
         self.validate_follow_up_target(&run)?;
+        if !matches!(source, "owner" | "user") { self.require_automatic_turn(&run)?; }
         if run.parent_run_id.is_some() {
             bail!("{} is a native child; it is steered through its parent", run.title);
         }
@@ -3618,6 +3636,9 @@ impl Daemon {
             }
         }
         pending.truncate(count);
+        if goal.is_none() && pending.iter().any(|(_, source, _, _)| !matches!(source.as_str(), "owner" | "user")) {
+            self.require_automatic_turn(&run)?;
+        }
         let text = queued_turn_prompt(&pending);
         opts.goal = goal;
         let turn = match self.start_turn(run_id, &text, true, &opts) {
@@ -3794,6 +3815,7 @@ fn why_words(why: &str, group: &str) -> String {
         "group_off" if !group.is_empty() => format!("is in {group}, which is off"),
         "group_off" => "is in a group that is off".to_string(),
         "continuity_off" => "is turned off for Continuity and Auto".to_string(),
+        "manual_only" => "uses separate billing and needs manual selection".to_string(),
         _ => "can't be used now".to_string(),
     }
 }

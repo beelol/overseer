@@ -7,6 +7,13 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   /** A signed-out account, in the Accounts list's words, on every surface that lists accounts. */
   const NOT_SIGNED_IN = 'Not signed in';
+  /** Only show the login type. A previous subscription's details do not describe API billing. */
+  function billingLabel(status) {
+    if (!status?.manual_only) return '';
+    if (status.method === 'api-key') return 'API key';
+    if (status.method === 'console') return 'Claude Console';
+    return 'External billing';
+  }
   /** The account an agent runs on now, on its row in the agent's account picker. */
   const THIS_AGENTS_ACCOUNT = 'This agent\'s account';
   /** One status bar item per group: together they read "Personal · Work off" (AC-317). */
@@ -306,5 +313,5 @@
       default: return 'Overseer could not change this agent\'s accounts';
     }
   }
-  return { NOT_SIGNED_IN, addAccountRows, tree, treeRows, rowUsage, switcherRows, allowedAfter, allowRefusal, PICKER_HEAD, LAST_ACCOUNT, accountDescription, limitChoices, noneFreeWords, noneUsable, PROVIDER_SHORT, shown, prefixed, startedOn, useLabel, useMenuRows, moveConfirm, statusItem, statusLine, unusable, groupOf, taskLabel, nameProblem, notDeletable, nothingUsable };
+  return { NOT_SIGNED_IN, billingLabel, addAccountRows, tree, treeRows, rowUsage, switcherRows, allowedAfter, allowRefusal, PICKER_HEAD, LAST_ACCOUNT, accountDescription, limitChoices, noneFreeWords, noneUsable, PROVIDER_SHORT, shown, prefixed, startedOn, useLabel, useMenuRows, moveConfirm, statusItem, statusLine, unusable, groupOf, taskLabel, nameProblem, notDeletable, nothingUsable };
 });

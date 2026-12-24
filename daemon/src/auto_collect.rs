@@ -36,9 +36,14 @@ pub fn bounded_plan(value: Option<&Value>) -> Option<String> {
         .map(str::to_string)
 }
 
+/// A positive subscription report is required before any automatic Claude turn.
+pub(crate) fn claude_subscription(value: &Value) -> bool {
+    value["loggedIn"] == true && value["authMethod"] == "claude.ai"
+        && (value["apiKeySource"].is_null() || value["apiKeySource"] == "none")
+}
+
 fn parse_claude_auth_status(value: &Value, observed_ms: i64) -> Result<ClaudeAuth> {
-    if value.get("loggedIn").and_then(Value::as_bool) != Some(true)
-        || value.get("authMethod").and_then(Value::as_str) != Some("claude.ai") {
+    if !claude_subscription(value) {
         return Err(anyhow!("Claude profile is not signed in with a Claude account"));
     }
     let email = value.get("email").and_then(Value::as_str).unwrap_or("");
@@ -59,6 +64,12 @@ fn parse_claude_auth_status(value: &Value, observed_ms: i64) -> Result<ClaudeAut
 /// keys, no stdin or repository cwd, a 16 KiB output cap and one deadline.
 pub fn claude_auth_status(program: &Path, profile_env: &BTreeMap<String, String>,
     timeout: Duration, observed_ms: i64) -> Result<ClaudeAuth> {
+    let value = claude_auth_metadata(program, profile_env, timeout)?;
+    parse_claude_auth_status(&value, observed_ms)
+}
+
+pub(crate) fn claude_auth_metadata(program: &Path, profile_env: &BTreeMap<String, String>,
+    timeout: Duration) -> Result<Value> {
     for key in profile_env.keys() {
         if crate::adapters::forbidden_env(key) { return Err(anyhow!("unsafe Claude auth environment")); }
     }
@@ -67,7 +78,7 @@ pub fn claude_auth_status(program: &Path, profile_env: &BTreeMap<String, String>
     let mut child = Command::new(program).args(["auth", "status", "--json"])
         .current_dir(crate::adapters::neutral_dir()).env_clear().envs(&env)
         .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
-    let result = (|| -> Result<ClaudeAuth> {
+    let result = (|| -> Result<Value> {
         let mut stdout = child.stdout.take().ok_or_else(|| anyhow!("Claude auth stdout unavailable"))?;
         let deadline = Instant::now() + timeout;
         let mut bytes = Vec::new();
@@ -87,16 +98,19 @@ pub fn claude_auth_status(program: &Path, profile_env: &BTreeMap<String, String>
             bytes.extend_from_slice(&chunk[..count]);
             if bytes.len() > 16 * 1024 { return Err(anyhow!("Claude auth metadata exceeded its bound")); }
         }
+        let value: Value = serde_json::from_slice(&bytes).map_err(|_| anyhow!("invalid Claude auth status JSON"))?;
         loop {
             if let Some(status) = child.try_wait()? {
-                if !status.success() { return Err(anyhow!("Claude auth status command failed")); }
+                // Claude exits 1 for a typed sign-out. Never accept a failed sign-in probe as successful.
+                if !status.success() && !(status.code() == Some(1) && value["loggedIn"] == false) {
+                    return Err(anyhow!("Claude auth status command failed"));
+                }
                 break;
             }
             if Instant::now() >= deadline { return Err(anyhow!("Claude auth metadata timed out")); }
             std::thread::sleep(Duration::from_millis(10));
         }
-        let value: Value = serde_json::from_slice(&bytes).map_err(|_| anyhow!("invalid Claude auth status JSON"))?;
-        parse_claude_auth_status(&value, observed_ms)
+        Ok(value)
     })();
     let _ = child.kill();
     let _ = child.wait();
@@ -422,6 +436,7 @@ mod claude_auth_tests {
     #[test]
     fn claude_api_key_or_missing_identity_never_authorizes_auto() {
         for payload in [json!({"loggedIn":true,"authMethod":"api-key","email":"a@example.test"}),
+            json!({"loggedIn":true,"authMethod":"claude.ai","apiKeySource":"apiKeyHelper","email":"a@example.test"}),
             json!({"loggedIn":true,"authMethod":"claude.ai"}),
             json!({"loggedIn":false,"authMethod":"claude.ai","email":"a@example.test"})] {
             assert!(parse_claude_auth_status(&payload, 1000).is_err());

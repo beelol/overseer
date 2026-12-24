@@ -1,13 +1,12 @@
 // Continuity's way back, in the packaged standalone app (AC-93, AC-295, AC-318). SYNTHETIC Codex,
 // Claude Code, OpenCode and Ollama (fixtures/fake-harness): no login, harness or model runs, zero
 // paid turns. Three cases, each in the agent's own thread:
-//   (limit)   ChatGPT A answers with a usage limit that resets in 5 seconds: the agent switches to
-//             ChatGPT B in the same thread (the Continuity switch card "Switched this agent to …")
-//             and stays there: nothing jumps back between cloud accounts, before or after A's reset;
+//   (limit)   ChatGPT A answers with a usage limit that resets in 5 seconds. The thread
+//             waits for A and retries there, even with B available.
 //   (network) the connection is lost, the agent continues on a local model, and once the
 //             connection and B have held for 20 seconds Overseer switches it to Codex by itself;
 //   (reset)   A and B both at their limits and local fallback on: the agent continues on a local
-//             model; once the limits have reset and B has held for 20 seconds, the same.
+//             model; once the limits have reset and A has held for 20 seconds, the same.
 // Each move to and from the local model looks exactly like an account switch:
 // one agent in the Hierarchy (no "Earlier:" rows) and one chat with the whole history, with only
 // the Continuity card "Switched this agent to …" (never "back", no buttons) between the runs; no
@@ -97,32 +96,24 @@ const writeWhole = (file, text) => { const tmp = `${file}.${process.pid}.tmp`; f
       await chat.waitFor(`!${bright}`, 20000, 'the chat drawn in Overseer Dark');
       await cdp.renderedInput();
     };
-    // A task on A whose turn ends on its limit; Continuity switches it to B in the same thread.
-    const switched = async title => {
-      limited();
-      const t = s.ctl('task.create', { repo, harness: 'codex', profile_id: A.id, prompt: `write ${title.replace(/\W+/g, '-')}.txt continued; say done`, title, workspace_mode: 'current' });
-      const went = await until(() => runOf(t.run.id), r => r && r.profile_id === B.id && r.status === 'completed', 60000, 200).catch(() => null);
-      const sw = events(t.run.id, 'account_switch').find(e => e.payload.reason === 'limit');
-      return { run: t.run.id, task: t.task.id, went, switched: !!sw };
-    };
-
-    // ---------- (limit) the switch for the limit, and no way back, even after A's reset time.
-    const t = await switched('Limit switch');
-    const sameThread = s.ctl('state').runs.filter(r => r.task_id === t.task).length === 1;
-    check('(limit) at A\'s usage limit the agent switches to ChatGPT B in the same thread', !!t.went && sameThread, { went: t.went && t.went.profile_id, sameThread });
-    let chat = await chatOf(t.run);
-    const resets = (events(t.run, 'error').find(e => Number.isFinite(e.payload.resets_at_ms)) || {}).payload?.resets_at_ms;
-    const until4 = (resets || Date.now()) + 4000;
-    while (Date.now() < until4) await delay(250);
+    // ---------- (limit) no other provider is available. B is never selected.
+    s.ctl('account.set_enabled', { id: 'system-claude', enabled: false });
+    s.ctl('settings.set', { values: { localFallbackEnabled: false } });
+    limited();
+    const t = s.ctl('task.create', { repo, harness: 'codex', profile_id: A.id,
+      prompt: 'write wait.txt continued; say done', title: 'Limit reset', workspace_mode: 'current' });
+    const waiting = await until(() => runOf(t.run.id), r => r?.status === 'waiting_for_connection', 30000, 200);
+    const resetAt = events(t.run.id, 'error').find(e => Number.isFinite(e.payload.resets_at_ms))?.payload.resets_at_ms;
+    writeWhole(control, JSON.stringify({ codex: 'ok', claude: 'ok' }));
+    const done = await until(() => runOf(t.run.id), r => r?.status === 'completed', 30000, 200);
+    const chat = await chatOf(t.run.id);
     const cards = await chat.eval(switchCards);
-    const said = await chat.eval(`[...document.querySelectorAll('#conv .switch-card .switch-line')].map(n => n.textContent.trim())`);
-    const notes = await chat.eval(`[...document.querySelectorAll('#conv .cont-note')].map(n => n.textContent)`);
-    let card = await chat.eval(backCard);
-    check('(limit) after A\'s reset time the thread shows only "Switched this agent to … ChatGPT B": no way-back card, nothing back online',
-      Number.isFinite(resets) && card === null && cards.length === 1 && said.length === 1 && /^Switched this agent to\s*.*ChatGPT B/.test(said[0])
-        && !notes.some(n => /Back online|limit has reset/.test(n)) && runOf(t.run).profile_id === B.id,
-      { resets, card, cards, said, notes });
-    await pictures('limit-switch', chat, '#conv .sys.account-switch.switch-card');
+    check('(limit) the task waited for the reset and completed on A in the original thread',
+      waiting.profile_id === A.id && done.profile_id === A.id && Date.now() >= resetAt
+        && cards.length === 0 && events(t.run.id, 'account_switch').length === 0
+        && s.ctl('state').runs.filter(r => r.task_id === t.task.id).length === 1);
+    await pictures('limit-reset', chat, '#conv');
+    s.ctl('settings.set', { values: { localFallbackEnabled: true } });
 
     // Overseer switches a local run back once its way back has held for 20 simulated seconds.
     const switchBack = async local => {
@@ -137,13 +128,9 @@ const writeWhole = (file, text) => { const tmp = `${file}.${process.pid}.tmp`; f
       const c = await until(() => chat.eval(backCard), x => !!x, 30000, 200).catch(() => null);
       const old = await chat.eval(anyOld);
       const words = await chat.eval(handoffWords), lines = await chat.eval(cardLines), bubbles = await chat.eval(userBubbles);
-      // The way back goes to the cloud account the agent left for the local model (handoff.rs
-      // way_back_target: its original account first, when it is ready). In (reset) both accounts are
-      // at their limits, and how many times the agent went between them before the local model
-      // depends on when each 5-second reset falls, so that account is read from the thread: the
-      // switch before the one to Local models.
+      // The original account is B for an outage, A for a usage limit.
       const toLocal = lines.map(l => /Local models/.test(l)).lastIndexOf(true);
-      const left = toLocal > 0 ? (/ChatGPT A$/.test(lines[toLocal - 1]) ? { ...A, name: 'ChatGPT A' } : /ChatGPT B$/.test(lines[toLocal - 1]) ? { ...B, name: 'ChatGPT B' } : null) : { ...B, name: 'ChatGPT B' };
+      const left = label === 'connection' ? B : A;
       const leftLine = left && new RegExp(`^Switched this agent to\\s*Personal · ${left.name}$`);
       check(`(${label}) Overseer switched the agent to Codex on the account it left: the Continuity card "Switched this agent to Personal · ${left ? left.name : '?'}", the account-switch card, no buttons`,
         !!c && !!left && c.style && c.mark && c.continuity === 'Continuity' && leftLine.test(c.line || '') && c.buttons === 0 && !old && runOf(back).profile_id === left.id && runOf(back).harness === 'codex-app',

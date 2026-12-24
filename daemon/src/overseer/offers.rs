@@ -110,7 +110,12 @@ impl Daemon {
             return Some(refusal.with_data(json!({"profile_id": profile.id, "account": profile.name, "reason": "not_installed"})));
         }
 
-        let signed_out = self.profile_status(&profile.id).map(|s| s["logged_in"] == false).unwrap_or(true);
+        let status = self.profile_status(&profile.id);
+        if status.as_ref().is_ok_and(|s| s["manual_only"] == true) {
+            let refusal = ProtoError::new("manual_only", format!("{} requires manual selection for API billing", profile.name));
+            return Some(refusal.with_data(json!({"profile_id":profile.id, "account":profile.name, "reason":"manual_only"})));
+        }
+        let signed_out = status.map(|s| s["logged_in"] == false).unwrap_or(true);
         if signed_out {
             let refusal = ProtoError::new(SIGNED_OUT_CODE, format!("{} is signed out", profile.name));
             return Some(refusal.with_data(json!({"profile_id": profile.id, "account": profile.name, "reason": "signed_out"})));
@@ -307,6 +312,7 @@ impl Daemon {
         let (profile, account) = self.continue_account(a)?;
         if let Some(refusal) = profile.as_ref().and_then(|p| self.account_refusal_now(p)) {
             let fix = match refusal.data["reason"].as_str() {
+                Some("manual_only") => "The owner can select it manually. Choose another usable account.",
                 Some("signed_out") => "It was not tried. Ask the owner to sign in to it, or choose an account the accounts tool lists as usable.",
                 _ => "It was not tried. Ask the owner to turn it on in Accounts, or choose an account the accounts tool lists as usable.",
             };
@@ -384,6 +390,7 @@ impl Daemon {
             None => "signed in",
             Some("signed_out") => "signed out",
             Some("not_installed") => "tool not installed",
+            Some("manual_only") => "signed in for manual use only",
             _ => "sign-in not read",
         };
         let usable = if refusal.is_none() { "usable" } else { "not usable" };

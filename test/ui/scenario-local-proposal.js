@@ -62,6 +62,7 @@ localScenario('local-proposal', async (s, cdp, result) => {
   assert.equal(s.ctl('state').runs.length, 0);
   result.checks.push({ name: 'Declining starts no worker', ok: true });
 
+  s.ctl('agents.limit.set', { max_active: 2 });
   const swarm = s.ctl('overseer.propose', { source: 'ctl', actions: [{
     action: 'swarm', op: 'start', category: 'Totals', objective: prompt,
     repositories: ['pipeline'], source_change_permission: 'isolated',
@@ -72,6 +73,7 @@ localScenario('local-proposal', async (s, cdp, result) => {
   const description = await home.eval(`document.querySelector('${preview}').innerText`);
   assert(description.includes('Start local Swarm') && description.includes('pipeline') && !description.includes(folder));
   assert(description.includes('Qwen 3.5 4B') && description.includes('one worker at a time'));
+  assert(description.includes('shares one Ollama model'));
   assert(description.includes('Automatic edits and checks in isolated worktrees. No cloud fallback.'));
   await capture(preview, 'local-swarm');
   await click(preview + ' summary');

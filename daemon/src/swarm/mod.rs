@@ -20,6 +20,9 @@ mod findings;
 mod integration;
 mod limits;
 pub(crate) mod local;
+mod local_capacity;
+mod local_dispatch;
+mod local_estimate;
 mod local_patch;
 mod verification;
 mod native_verification;
@@ -479,12 +482,21 @@ pub fn get(store: &Store, id: &str) -> Result<Value> {
              AND r.status IN ('running','waiting_for_user'))",
         [id], |row| row.get::<_,i64>(0))?);
     run["director"] = store.conn.query_row(
-        "SELECT o.status,o.overseer_run_id,r.status FROM swarm_director_owners o
+        "SELECT o.status,o.overseer_run_id,r.status,r.harness,r.model FROM swarm_director_owners o
          LEFT JOIN runs r ON r.id=o.overseer_run_id WHERE o.run_id=?1",
         [id], |row| Ok(json!({"owner_status":row.get::<_,String>(0)?,
             "overseer_run_id":row.get::<_,Option<String>>(1)?,
-            "process_status":row.get::<_,Option<String>>(2)?})),
+            "process_status":row.get::<_,Option<String>>(2)?,
+            "harness":row.get::<_,Option<String>>(3)?,
+            "model":row.get::<_,Option<String>>(4)?})),
     ).optional()?.unwrap_or(Value::Null);
+    if run["director"].is_object() {
+        for field in ["model", "harness"] {
+            if run["director"][field].is_null() {
+                run["director"][field] = run["start"]["readback"]["director"][field].clone();
+            }
+        }
+    }
     if run["status"] == "stopping" {
         let mut count: i64 = store.conn.query_row(
             "SELECT COUNT(*) FROM swarm_worker_launches l JOIN runs r ON r.id=l.overseer_run_id
@@ -752,7 +764,7 @@ pub fn list(store: &Store, p: &Value) -> Result<Value> {
         let mut row = json!({
             "id": full["id"], "category": full["category"], "objective": full["objective"],
             "status": full["status"], "created_ms": full["created_ms"],
-            "stop_reason":full["stop_reason"],"account_selection":full["account_selection"],
+            "stall_reason":full["stall_reason"], "stop_reason":full["stop_reason"],"account_selection":full["account_selection"],
             "waiting_reason":if full["status"]=="waiting" {full["stop_reason"].clone()} else {Value::Null},
             "updated_ms": full["updated_ms"], "generation": full["generation"],
             "revision": full["revision"],

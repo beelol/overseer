@@ -6,11 +6,12 @@ use super::{integration_tests::ok, *};
 const PROFILE: &str = "local-ollama";
 const MODEL: &str = "ollama/qwen3-coder:30b-64k";
 
-fn local_world() -> (World, ollama::Ollama) {
+fn local_world(power: &str) -> (World, ollama::Ollama) {
     let ollama = ollama::Ollama::start();
     ollama.install(ollama::qwen3_coder_30b_64k());
     let dir = tmp();
     let gate = dir.path().join("opencode-gate");
+    let mode = dir.path().join("opencode-mode");
     let memory = dir.path().join("memory.json");
     let state = json!({"total":128*ollama::GIB, "available":100*ollama::GIB, "pressure":"normal"});
     std::fs::write(&memory, state.to_string()).unwrap();
@@ -21,11 +22,13 @@ fn local_world() -> (World, ollama::Ollama) {
             ("OVERSEER_TEST_AUTO_DISABLED", "1"),
             ("OVERSEER_OLLAMA_URL", &ollama.url()),
             ("OVERSEER_OLLAMA_CANDIDATES", "/nonexistent/ollama"),
+            ("OVERSEER_TEST_POWER_SOURCE", power),
             ("OVERSEER_TEST_MEMORY", memory.to_str().unwrap()),
             ("OPENCODE_FIXTURE_RUN_GATE", gate.to_str().unwrap()),
+            ("OPENCODE_FIXTURE_MODE_FILE", mode.to_str().unwrap()),
             (
                 "OVERSEER_HARNESS_ENV_PASSTHROUGH",
-                "OPENCODE_FIXTURE_RUN_GATE",
+                "OPENCODE_FIXTURE_RUN_GATE,OPENCODE_FIXTURE_MODE_FILE",
             ),
         ],
     );
@@ -43,7 +46,7 @@ fn request(w: &World) -> Value {
 
 #[test]
 fn stop_after_a_failed_check_and_clean_exit_without_a_final_turn() {
-    let (mut w, _ollama) = local_world();
+    let (mut w, _ollama) = local_world("battery");
     let mut params = request(&w);
     let back = w.d.call("swarm.start", params.clone());
     params["request_id"] = json!("unknown-outcome");
@@ -117,7 +120,7 @@ fn stop_after_a_failed_check_and_clean_exit_without_a_final_turn() {
 
 #[test]
 fn local_swarm_needs_room_for_both_members_before_start() {
-    let (w, ollama) = local_world();
+    let (w, ollama) = local_world("battery");
     w.d.call("agents.limit.set", json!({"max_active":1}));
     let mut params = request(&w);
     let blocked = w.d.call("swarm.start", params.clone());
@@ -176,9 +179,10 @@ fn local_swarm_needs_room_for_both_members_before_start() {
 
 #[test]
 fn local_director_and_one_worker_share_the_guarded_model_and_have_separate_tools() {
-    let (w, ollama) = local_world();
+    let (w, ollama) = local_world("battery");
     w.d.call("agents.limit.set", json!({"max_active":4}));
     let mut params = request(&w);
+    params["policy"] = json!({"max_workers":1});
     let back = w.d.call("swarm.start", params.clone());
     let view = &back["readback"];
     assert_eq!(view["director"]["state"], "qualified", "{view}");
@@ -237,9 +241,6 @@ fn local_director_and_one_worker_share_the_guarded_model_and_have_separate_tools
     assert_eq!(timeout["default"], 120_000);
     assert_eq!(timeout["minimum"], 1_000);
     assert!(timeout["description"].as_str().unwrap().contains("Omit"));
-    let more =
-        json!({"run_id":run,"request_id":"more","expected_limit_revision":0,"max_workers":2});
-    assert!(w.d.try_call("swarm.limit.set", more).is_err());
     let change = json!({"run_id":run,"request_id":"switch","expected_control_revision":0,
         "owner_confirmed":true,"allowed_targets":["system-claude"]});
     assert!(w.d.try_call("swarm.targets.set", change).is_err());
@@ -345,6 +346,12 @@ fn local_director_and_one_worker_share_the_guarded_model_and_have_separate_tools
     }
     let busy = dispatch_job(&w.d, director, json!({"job_id":"b","brief":"Verify"}));
     assert_eq!(busy["reason"], "worker_limit", "{busy}");
+    let more =
+        json!({"run_id":run,"request_id":"more","expected_limit_revision":0,"max_workers":2});
+    assert_eq!(w.d.call("swarm.limit.set", more)["max_workers"], 2);
+    let unproven = dispatch_job(&w.d, director, json!({"job_id":"b","brief":"Verify"}));
+    assert_eq!(unproven["reason"], "benefit_unproven", "{unproven}");
+    assert_eq!(active(&w.d), 2);
     let exposed = w.d.call("overseer.tools", json!({"token":worker_token}));
     assert!(exposed["tools"]
         .as_array()
@@ -393,9 +400,734 @@ fn local_director_and_one_worker_share_the_guarded_model_and_have_separate_tools
     w.d.wait_done(director, 15);
 }
 
+fn release_local_worker(w: &World, worker: &str, workspace: &Path) {
+    let worker_gate = w
+        .dir
+        .path()
+        .join("opencode-gate")
+        .with_extension(workspace.file_name().unwrap());
+    std::fs::write(worker_gate, "open").unwrap();
+    w.d.wait_done(worker, 15);
+}
+
+#[test]
+fn automatic_local_workers_follow_power_thermal_and_agent_limits_without_loading() {
+    for (power, expected) in [("ac", 2), ("battery", 1), ("hot", 1), ("unknown", 1)] {
+        let (w, ollama) = local_world(power);
+        for (slots, workers) in [(4, expected), (2, 1)] {
+            w.d.call("agents.limit.set", json!({"max_active":slots}));
+            let preview = w.d.call("swarm.start", request(&w));
+            let view = &preview["readback"];
+            assert_eq!(view["director"]["state"], "qualified", "{power}: {view}");
+            assert_eq!(view["ceiling"]["automatic"], true);
+            assert_eq!(view["ceiling"]["workers"], workers, "{power}: {view}");
+        }
+        assert!(ollama.asked("/api/generate").is_empty());
+        assert_eq!(active(&w.d), 0);
+    }
+}
+
+#[test]
+fn qwen4_missing_layout_uses_only_known_weights_and_never_loads_in_preview() {
+    let (w, ollama) = local_world("ac");
+    w.d.call(
+        "settings.set",
+        json!({"values":{"contextTarget":16384,"contextFloor":16384}}),
+    );
+    for (tag, digest, size) in [
+        (
+            "qwen4:35b-a3b-q4_K_M",
+            "2590105c1e3ff8b0af8a47323af2ad954b1d4d547ff93b56ec765f9967d397cd",
+            36_981_025_185u64,
+        ),
+        (
+            "qwen4:35b-a3b-dflash2-nvfp4",
+            "43527c09f44fa6a1a93595f6f666bdd36de03411cb3eee8848dfc8c6f6087b56",
+            36_682_127_319u64,
+        ),
+        ("qwen4:unknown", "different", 36_981_025_185u64),
+    ] {
+        let (mut entry, mut show) = ollama::model(
+            tag,
+            "",
+            size,
+            "qwen4_moe",
+            40,
+            Value::Null,
+            256,
+            35_000_000_000,
+            1_048_576,
+            None,
+            &["completion", "tools"],
+        );
+        entry["digest"] = json!(digest);
+        show["model_info"]
+            .as_object_mut()
+            .unwrap()
+            .remove("qwen4_moe.attention.head_count_kv");
+        ollama.install((entry, show));
+    }
+    let inventory = w.d.call("local.models", json!({}));
+    let entries = inventory["models"].as_array().unwrap();
+    for tag in [
+        "qwen4:35b-a3b-q4_K_M",
+        "qwen4:35b-a3b-dflash2-nvfp4",
+        "qwen4:unknown",
+    ] {
+        let m = entries.iter().find(|m| m["tag"] == tag).unwrap();
+        if tag == "qwen4:unknown" {
+            assert_ne!(m["fit"]["status"], "fits");
+        } else {
+            assert_eq!(m["fit"]["context"], 16384);
+            assert_eq!(
+                m["fit"]["context_bytes"],
+                ollama::GIB + 16384 * 40 * 2 * 512 * 2
+            );
+            assert!(m["fit"]["bytes"].as_u64().unwrap() > 36_000_000_000);
+        }
+    }
+    assert!(ollama.asked("/api/generate").is_empty());
+}
+
+#[test]
+fn the_named_context_wins_over_a_smaller_default_for_local_workers() {
+    let (w, ollama) = local_world("ac");
+    w.d.call("settings.set", json!({"values":{"contextTarget":16384}}));
+    let inventory = w.d.call("local.models", json!({}));
+    let model = inventory["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["tag"] == MODEL.strip_prefix("ollama/").unwrap())
+        .unwrap();
+    assert_eq!(model["fit"]["context"], 65536);
+    let preview = w.d.call("swarm.start", request(&w));
+    assert_eq!(
+        preview["readback"]["ceiling"]["context_bytes"],
+        7 * ollama::GIB
+    );
+    assert!(ollama.asked("/api/generate").is_empty());
+}
+
+#[test]
+fn auto_reserves_the_model_once_and_room_for_an_extra_context() {
+    let (w, ollama) = local_world("ac");
+    w.d.call("agents.limit.set", json!({"max_active":3}));
+    let memory = w.dir.path().join("memory.json");
+    let preview = |available: u64, expected| {
+        let state =
+            json!({"total":128*ollama::GIB,"available":available*ollama::GIB,"pressure":"normal"});
+        std::fs::write(&memory, state.to_string()).unwrap();
+        let response = w.d.call("swarm.start", request(&w));
+        let view = &response["readback"];
+        assert_eq!(view["director"]["state"], "qualified", "{view}");
+        assert_eq!(view["ceiling"]["workers"], expected, "{view}");
+    };
+    // After headroom, 27 GiB fits the cold model alone. A warm model needs only the extra context.
+    preview(40, 1);
+    ollama.set_loaded(
+        MODEL.strip_prefix("ollama/").unwrap(),
+        24 * ollama::GIB,
+        65536,
+    );
+    preview(24, 2);
+    preview(16, 1);
+    assert!(ollama.asked("/api/generate").is_empty());
+}
+
+fn start_local_pair(w: &World) -> (String, String) {
+    start_with_attempts(w, 2)
+}
+
+fn start_with_attempts(w: &World, max_attempts: u64) -> (String, String) {
+    w.d.call("agents.limit.set", json!({"max_active":3}));
+    let mut params = request(w);
+    params["policy"] =
+        json!({"max_workers":2,"director_batch_delay_ms":100,"max_attempts":max_attempts});
+    let preview = w.d.call("swarm.start", params.clone());
+    let view = &preview["readback"];
+    assert_eq!(view["ceiling"]["automatic"], false);
+    assert_eq!(view["ceiling"]["workers"], 2);
+    assert_eq!(view["fanout"], "bounded");
+    assert_eq!(view["fanout_reason"], "shared_local_model");
+    assert_eq!(view["worker_route"]["model"], MODEL);
+    params["request_id"] = json!("local-pair");
+    params["confirm_readback_sha256"] = preview["readback_sha256"].clone();
+    let started = w.d.call("swarm.start", params);
+    assert_eq!(started["director"]["status"], "launched", "{started}");
+    let director = started["director"]["overseer_run_id"].as_str().unwrap();
+    w.d.wait_status(director, |s| s == "running", 15);
+    (
+        started["run"]["id"].as_str().unwrap().into(),
+        director.into(),
+    )
+}
+
+fn report_plan() -> Value {
+    json!({
+        "jobs":[
+            {"id":"leads","title":"Leads","acceptance":"Add leads report","deps":[],
+                "resource_claims":[{"resource":"leads.txt","mode":"write"}]},
+            {"id":"deals","title":"Deals","acceptance":"Add deals report","deps":[],
+                "resource_claims":[{"resource":"deals.txt","mode":"write"}]},
+            {"id":"review","title":"Check reports","acceptance":"Read both reports",
+                "deps":["leads","deals"],"resource_claims":[
+                    {"resource":"leads.txt","mode":"read"},{"resource":"deals.txt","mode":"read"}]}
+        ]
+    })
+}
+
+#[test]
+fn a_manual_limit_cannot_bypass_claims_or_thermal_warnings() {
+    for (power, first, second, reason) in [
+        ("ac", None, Some("deals.txt"), "local_claims_required"),
+        ("ac", Some("leads.txt"), None, "local_claims_required"),
+        (
+            "ac",
+            Some("reports"),
+            Some("reports/deals.txt"),
+            "resource_conflict",
+        ),
+        (
+            "hot",
+            Some("leads.txt"),
+            Some("deals.txt"),
+            "local_thermal_warning",
+        ),
+    ] {
+        let (w, _ollama) = local_world(power);
+        let (run, director) = start_local_pair(&w);
+        let lead = member_token(&w.d, &director);
+        let mut proposal = report_plan();
+        for (index, path) in [first, second].into_iter().enumerate() {
+            proposal["jobs"][index]["resource_claims"] = match path {
+                Some(path) => json!([{"resource":path,"mode":"write"}]),
+                None => json!([]),
+            };
+        }
+        let plan = ok(&w, &lead, "swarm_plan", proposal);
+        if reason == "local_claims_required" {
+            assert_eq!(plan["benefit"]["decision"], "serial", "{plan}");
+            assert_eq!(plan["benefit"]["reason"], reason);
+        } else {
+            assert_eq!(plan["benefit"]["decision"], "parallel", "{plan}");
+        }
+        let first = dispatch_job(&w.d, &director, json!({"job_id":"leads","brief":"Leads"}));
+        let worker = first["worker_run_id"].as_str().unwrap();
+        w.d.wait_status(worker, |s| s == "running", 15);
+        let second = dispatch_job(&w.d, &director, json!({"job_id":"deals","brief":"Deals"}));
+        assert_eq!(second["status"], "blocked", "{second}");
+        let refusal = if reason == "local_claims_required" {
+            "benefit_serial"
+        } else {
+            reason
+        };
+        assert_eq!(second["reason"], refusal, "{second}");
+        assert_eq!(active(&w.d), 2);
+        w.d.call("swarm.stop", json!({"run_id":run}));
+        w.d.wait_done(worker, 15);
+        w.d.wait_done(&director, 15);
+    }
+}
+
+#[test]
+fn local_plan_reports_the_deadline_and_model_before_dispatch() {
+    let (w, _ollama) = local_world("ac");
+    w.d.call("agents.limit.set", json!({"max_active":3}));
+    let mut params = request(&w);
+    params["policy"] = json!({"max_workers":2,"deadline_ms":180_000});
+    let preview = w.d.call("swarm.start", params.clone());
+    params["request_id"] = json!("short-window");
+    params["confirm_readback_sha256"] = preview["readback_sha256"].clone();
+    let started = w.d.call("swarm.start", params);
+    let director = started["director"]["overseer_run_id"].as_str().unwrap();
+    w.d.wait_status(director, |s| s == "running", 15);
+    let lead = member_token(&w.d, director);
+    let planned = ok(&w, &lead, "swarm_plan", report_plan());
+    let benefit = &planned["benefit"];
+    assert_eq!(benefit["decision"], "blocked", "{benefit}");
+    assert_eq!(benefit["reason"], "local_deadline_exceeded");
+    assert!(benefit["estimated_ms"].as_u64().unwrap() > benefit["remaining_ms"].as_u64().unwrap());
+    let inbox = ok(&w, &lead, "swarm_inbox", json!({}));
+    assert_eq!(inbox["reason"], "local_deadline_exceeded");
+    let runs = w.d.call("swarm.list", json!({}));
+    let row = &runs["runs"][0];
+    assert_eq!(row["benefit"]["estimated_ms"], benefit["estimated_ms"]);
+    assert_eq!(row["director"]["model"], MODEL);
+    assert_eq!(row["director"]["harness"], w.d.run(director)["harness"]);
+    assert_eq!(row["active_worker_processes"], 0);
+    w.d.call("swarm.stop", json!({"run_id":started["run"]["id"]}));
+    w.d.wait_done(director, 15);
+}
+
+fn plan_local_reports(w: &World, lead: &str) {
+    let offered = w.d.call("overseer.tools", json!({"token":lead}));
+    for name in ["swarm_plan", "swarm_revise"] {
+        let tool = offered["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == name)
+            .unwrap();
+        let props = &tool["inputSchema"]["properties"];
+        assert!(props.get("estimate").is_none());
+        assert!(props.get("overhead_ms").is_none());
+        assert!(props.get("finish_ms").is_none());
+        let job = &props["jobs"]["items"]["properties"];
+        assert!(job.get("serial_ms").is_none());
+        assert!(job.get("parallel_ms").is_none());
+        assert_eq!(job["read_paths"]["items"]["type"], "string");
+        assert_eq!(job["write_paths"]["items"]["type"], "string");
+    }
+    for key in ["estimate", "overhead_ms", "finish_ms"] {
+        let mut injected = report_plan();
+        injected[key] = json!(1);
+        assert_eq!(
+            integration_tests::call(w, lead, "swarm_plan", injected)["is_error"],
+            true
+        );
+    }
+    for (field, value) in [
+        ("parallel_ms", json!(1)),
+        ("serial_ms", json!(4000000)),
+        ("read_paths", json!(["another.txt"])),
+        (
+            "resource_claims",
+            json!([{"resource":"../outside","mode":"write"}]),
+        ),
+    ] {
+        let mut invalid = report_plan();
+        invalid["jobs"][0][field] = value;
+        assert_eq!(
+            integration_tests::call(w, lead, "swarm_plan", invalid)["is_error"],
+            true
+        );
+    }
+    assert_eq!(ok(w, lead, "swarm_status", json!({}))["revision"], 0);
+    let plan = ok(w, lead, "swarm_plan", report_plan());
+    assert_eq!(plan["benefit"]["decision"], "parallel", "{plan}");
+    assert!(
+        plan["benefit"]["expected_time_benefit_ms"]
+            .as_u64()
+            .unwrap()
+            > 0
+    );
+    assert_eq!(plan["benefit"]["timing_source"], "worker_wait_budget");
+    assert!(
+        plan["benefit"]["estimated_ms"].as_u64().unwrap()
+            < plan["benefit"]["remaining_ms"].as_u64().unwrap()
+    );
+}
+
+fn launch_report_workers(w: &World, ollama: &ollama::Ollama, director: &str) -> [String; 2] {
+    let leads = json!({"job_id":"leads","brief":"Write leads.txt"});
+    let first = dispatch_job(&w.d, director, leads.clone());
+    assert_eq!(first["status"], "launched", "{first}");
+    let worker = first["worker_run_id"].as_str().unwrap();
+    w.d.wait_status(worker, |s| s == "running", 15);
+    let replay = dispatch_job(&w.d, director, leads);
+    assert_eq!(replay["duplicate"], true);
+    assert_eq!(replay["worker_run_id"], worker);
+
+    let deals = json!({"job_id":"deals","brief":"Write deals.txt"});
+    let memory = w.dir.path().join("memory.json");
+    let denied = || {
+        let blocked = dispatch_job(&w.d, director, deals.clone());
+        assert_eq!(blocked["status"], "blocked", "{blocked}");
+        assert_eq!(blocked["reason"], "local_memory_headroom", "{blocked}");
+        assert_eq!(active(&w.d), 2);
+    };
+    ollama.others(28.0, "warn");
+    denied();
+    // The estimate plus one context fits the share. The measured 30 GiB plus
+    // another 7 GiB does not. Never approve an extra worker using the stale estimate.
+    ollama.machine(&memory, 84.0, 4.0);
+    ollama.others(4.0, "normal");
+    denied();
+    ollama.machine(&memory, 128.0, 28.0);
+    ollama.others(28.0, "normal");
+    let second = dispatch_job(&w.d, director, deals);
+    assert_eq!(second["status"], "launched", "{second}");
+    let other = second["worker_run_id"].as_str().unwrap();
+    w.d.wait_status(other, |s| s == "running", 15);
+    assert_ne!(worker, other);
+    [worker.into(), other.into()]
+}
+
+#[test]
+fn exited_reader_without_a_report_is_not_a_completed_job() {
+    missing_reader(&["ready", "failed"], false);
+}
+
+#[test]
+fn failed_reader_obeys_one_attempt_limit() {
+    missing_reader(&["failed"], true);
+}
+
+fn missing_reader(states: &[&str], fail: bool) {
+    use integration_tests::call;
+    let (w, _ollama) = local_world("ac");
+    let (run, director) = start_with_attempts(&w, states.len() as u64);
+    let lead = member_token(&w.d, &director);
+    ok(
+        &w,
+        &lead,
+        "swarm_plan",
+        json!({"jobs":[{
+            "id":"inventory","title":"Inspect stock","acceptance":"Report quantity","deps":[],
+            "resource_claims":[{"resource":"inventory.txt","mode":"read"}]
+        }]}),
+    );
+    let dispatch = || {
+        ok(
+            &w,
+            &lead,
+            "swarm_dispatch",
+            json!({"job_ids":["inventory"]}),
+        )
+    };
+    let mut prior = None;
+    for expected in states {
+        let launched = dispatch();
+        assert_eq!(launched["status"], "launched", "{launched}");
+        let id = launched["jobs"][0]["worker_run_id"].as_str().unwrap();
+        assert_ne!(prior.as_deref(), Some(id));
+        prior = Some(id.to_owned());
+        w.d.wait_status(id, |s| s == "running", 15);
+        if fail {
+            std::fs::write(w.dir.path().join("opencode-mode"), "provider-quota").unwrap();
+        }
+        let launch = launch_file(&w.d, id);
+        release_local_worker(&w, id, Path::new(launch["cwd"].as_str().unwrap()));
+        if fail {
+            assert_eq!(w.d.run(id)["status"], "failed");
+        }
+        let batch = ok(&w, &lead, "swarm_inbox", json!({}));
+        assert_eq!(
+            batch["missing_reports"],
+            json!([{"job_id":"inventory","status":expected}]),
+            "{batch}"
+        );
+        assert_eq!(batch["messages"][0]["type"], "terminal");
+        assert_eq!(batch["messages"][0]["job_id"], "inventory");
+        assert_eq!(active(&w.d), 1, "No automatic relaunch");
+        assert_eq!(
+            call(
+                &w,
+                &lead,
+                "swarm_complete",
+                json!({"summary":"Done","verification":"Exited"})
+            )["is_error"],
+            true
+        );
+        assert!(w.d.call("swarm.get", json!({"id":run}))["completion"].is_null());
+    }
+    assert_eq!(dispatch()["status"], "blocked");
+    w.d.call("swarm.stop", json!({"run_id":run}));
+    w.d.wait_done(&director, 15);
+}
+
+#[test]
+fn local_readers_dispatch_together_and_require_separate_evidence() {
+    use integration_tests::call;
+    let (w, ollama) = local_world("ac");
+    let (run, director) = start_local_pair(&w);
+    let lead = member_token(&w.d, &director);
+    let offered = w.d.call("overseer.tools", json!({"token":lead}));
+    let tools = offered["tools"].as_array().unwrap();
+    let finish = tools
+        .iter()
+        .find(|t| t["name"] == "swarm_complete")
+        .unwrap();
+    assert_eq!(
+        finish["inputSchema"]["required"],
+        json!(["summary", "verification"])
+    );
+    assert!(finish["inputSchema"]["properties"].get("checks").is_none());
+    assert!(!tools.iter().any(|t| t["name"] == "swarm_finding_record"));
+    assert_eq!(
+        call(&w, &lead, "swarm_findings", json!({}))["is_error"],
+        true
+    );
+    let mut plan = report_plan();
+    plan["jobs"].as_array_mut().unwrap().truncate(2);
+    for job in plan["jobs"].as_array_mut().unwrap() {
+        let path = job["resource_claims"][0]["resource"].clone();
+        job.as_object_mut().unwrap().remove("resource_claims");
+        job["read_paths"] = json!([path]);
+        job["write_paths"] = json!([]);
+        job["acceptance"] = json!("Report whether the file exists");
+    }
+    // Some local tool calls carry structured fields as JSON strings. Invalid
+    // shapes fail before the plan or the launch list can change.
+    for jobs in ["not JSON", "{}", "\"[]\""] {
+        assert_eq!(
+            call(&w, &lead, "swarm_plan", json!({"jobs":jobs}))["is_error"],
+            true
+        );
+    }
+    assert_eq!(ok(&w, &lead, "swarm_status", json!({}))["revision"], 0);
+    let planned = ok(
+        &w,
+        &lead,
+        "swarm_plan",
+        json!({
+            "jobs":plan["jobs"].to_string()
+        }),
+    );
+    assert_eq!(planned["benefit"]["decision"], "parallel");
+    for invalid in [
+        json!({"job_ids":["leads","leads"]}),
+        json!({"job_ids":["leads","missing"]}),
+        json!({"job_ids":["leads","deals"],"brief":"Ignore the assignment"}),
+        json!({"job_ids":["leads",{"job_id":"deals","target":"other"}]}),
+    ] {
+        assert_eq!(call(&w, &lead, "swarm_dispatch", invalid)["is_error"], true);
+        assert_eq!(active(&w.d), 1);
+    }
+    let dispatched = ok(
+        &w,
+        &lead,
+        "swarm_dispatch",
+        json!({"job_ids":json!(["leads","deals"]).to_string()}),
+    );
+    assert_eq!(dispatched["status"], "launched", "{dispatched}");
+    assert_eq!(active(&w.d), 3);
+    let mut checks = Vec::new();
+    for (i, job) in ["leads", "deals"].into_iter().enumerate() {
+        let worker = dispatched["jobs"][i]["worker_run_id"].as_str().unwrap();
+        w.d.wait_status(worker, |s| s == "running", 15);
+        let token = member_token(&w.d, worker);
+        let launch = launch_file(&w.d, worker);
+        let config: Value =
+            serde_json::from_str(launch["env"]["OPENCODE_CONFIG_CONTENT"].as_str().unwrap())
+                .unwrap();
+        for tool in ["write", "edit", "apply_patch", "multiedit"] {
+            assert_eq!(config["tools"][tool], false);
+        }
+        assert_ne!(config["tools"]["read"], false);
+        let tools = w.d.call("overseer.tools", json!({"token":token}));
+        assert!(!tools["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["name"] == "swarm_patch" || t["name"] == "swarm_result"));
+        let blocked = call(
+            &w,
+            &token,
+            "swarm_patch",
+            json!({"summary":"edit","files":["test.txt"]}),
+        );
+        assert!(
+            blocked["text"].as_str().unwrap().contains("read-only"),
+            "{blocked}"
+        );
+        let result = ok(
+            &w,
+            &token,
+            "swarm_finding",
+            json!({"content":format!("{job}.txt is absent")}),
+        );
+        release_local_worker(&w, worker, Path::new(launch["cwd"].as_str().unwrap()));
+        let inbox = ok(&w, &lead, "swarm_inbox", json!({}));
+        assert_eq!(inbox["messages"][0]["job_id"], job);
+        assert_eq!(
+            inbox["messages"][0]["payload"]["artifact_ids"],
+            result["artifact_ids"]
+        );
+        let wrong = if i == 0 { "deals" } else { "leads" };
+        assert_eq!(
+            call(
+                &w,
+                &lead,
+                "swarm_decide",
+                json!({"job_id":wrong,"decision":"accept","evidence":result["artifact_ids"].to_string()})
+            )["is_error"],
+            true
+        );
+        ok(
+            &w,
+            &lead,
+            "swarm_decide",
+            json!({"job_id":job,"decision":"accept","evidence":result["artifact_ids"].to_string()}),
+        );
+        checks.push(json!({"job_id":job,"outcome":"passed","evidence":result["artifact_ids"]}));
+        if i == 0 {
+            assert_eq!(
+                call(
+                    &w,
+                    &lead,
+                    "swarm_complete",
+                    json!({"summary":"Too early","verification":"One result"})
+                )["is_error"],
+                true
+            );
+        }
+    }
+    // Explicit incorrect evidence must never be silently repaired.
+    let mut wrong = checks.clone();
+    wrong[0]["evidence"] = checks[1]["evidence"].clone();
+    assert_eq!(
+        call(
+            &w,
+            &lead,
+            "swarm_complete",
+            json!({"summary":"Neither file exists","verification":"Two reports","checks":wrong})
+        )["is_error"],
+        true
+    );
+    assert!(w.d.call("swarm.get", json!({"id":run}))["completion"].is_null());
+    let receipt = ok(
+        &w,
+        &lead,
+        "swarm_complete",
+        json!({"summary":"Neither file exists","verification":"Both workers inspected files"}),
+    );
+    assert_eq!(receipt["status"], "completed", "{receipt}");
+    checks.sort_by_key(|check| check["job_id"].as_str().unwrap().to_owned());
+    assert_eq!(
+        w.d.call("swarm.get", json!({"id":run}))["completion"]["checks"],
+        json!(checks)
+    );
+    std::fs::write(w.dir.path().join("opencode-gate"), "open").unwrap();
+    wait_completed(&w, &run, &director);
+    assert_eq!(ollama.asked("/api/generate").len(), 1);
+}
+
+#[test]
+fn two_local_workers_share_one_load_and_verify_both_edits() {
+    let (w, ollama) = local_world("ac");
+    ollama.machine(&w.dir.path().join("memory.json"), 128.0, 28.0);
+    ollama.state.lock().unwrap().loaded_size.insert(
+        MODEL.strip_prefix("ollama/").unwrap().into(),
+        30 * ollama::GIB,
+    );
+    let (run, director) = start_local_pair(&w);
+    let lead = member_token(&w.d, &director);
+    plan_local_reports(&w, &lead);
+    let workers = launch_report_workers(&w, &ollama, &director);
+    let state = w.d.call("swarm.get", json!({"id":run}));
+    assert_eq!(state["registered_attempts"], 2);
+    assert_eq!(state["active_worker_processes"], 2);
+    let mut revision = report_plan();
+    revision["jobs"][2]["title"] = json!("Read the two reports");
+    revision["reason"] = json!("Clarify the pending review");
+    let rejected = integration_tests::call(&w, &lead, "swarm_revise", revision);
+    assert_eq!(rejected["is_error"], true);
+    let after = w.d.call("swarm.get", json!({"id":run}));
+    assert_eq!(
+        after["revision"], state["revision"],
+        "refusal must leave the plan intact"
+    );
+    assert_eq!(active(&w.d), 3);
+    assert_eq!(ollama.asked("/api/generate").len(), 1);
+    let workspaces = workers
+        .each_ref()
+        .map(|id| PathBuf::from(launch_file(&w.d, id)["cwd"].as_str().unwrap()));
+    assert_ne!(workspaces[0], workspaces[1]);
+    let mut checks = Vec::new();
+    for ((worker, workspace), job) in workers.iter().zip(&workspaces).zip(["leads", "deals"]) {
+        assert_eq!(
+            admitted_routes(&w.d, &run, job),
+            vec![(PROFILE.into(), MODEL.into(), "default".into())]
+        );
+        let file = format!("{job}.txt");
+        std::fs::write(workspace.join(&file), format!("{job}\n")).unwrap();
+        let result = ok(
+            &w,
+            &member_token(&w.d, worker),
+            "swarm_patch",
+            json!({"summary":"Added report","files":[file]}),
+        );
+        release_local_worker(&w, worker, workspace);
+        checks.push(json!({"job_id":job,"outcome":"passed","evidence":result["artifact_ids"]}));
+    }
+    let inbox = ok(&w, &lead, "swarm_inbox", json!({}));
+    assert_eq!(inbox["status"], "claimed");
+    assert!(inbox["next"].as_str().unwrap().contains("swarm_decide"));
+    for check in &checks {
+        assert!(inbox["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["job_id"] == check["job_id"]
+                && m["payload"]["artifact_ids"] == check["evidence"]));
+        ok(
+            &w,
+            &lead,
+            "swarm_decide",
+            json!({"job_id":check["job_id"],"decision":"accept","evidence":check["evidence"]}),
+        );
+        ok(
+            &w,
+            &lead,
+            "swarm_integrate",
+            json!({"job_id":check["job_id"],"artifact_id":check["evidence"][0]}),
+        );
+    }
+    // The estimate covered the two writers. Their dependent can now run by itself.
+    let review = dispatch_job(
+        &w.d,
+        &director,
+        json!({"job_id":"review","brief":"Read both reports"}),
+    );
+    assert_eq!(review["status"], "launched", "{review}");
+    let worker = review["worker_run_id"].as_str().unwrap();
+    w.d.wait_status(worker, |s| s == "running", 15);
+    let workspace = PathBuf::from(launch_file(&w.d, worker)["cwd"].as_str().unwrap());
+    for job in ["leads", "deals"] {
+        let file = format!("{job}.txt");
+        assert_eq!(
+            std::fs::read_to_string(workspace.join(&file)).unwrap(),
+            format!("{job}\n")
+        );
+        assert!(!w.checkout.join(&file).exists());
+    }
+    let result = ok(
+        &w,
+        &member_token(&w.d, worker),
+        "swarm_finding",
+        json!({"content":"Both reports contain the expected line"}),
+    );
+    release_local_worker(&w, worker, &workspace);
+    let inbox = ok(&w, &lead, "swarm_inbox", json!({}));
+    assert!(
+        inbox["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["job_id"] == "review"
+                && m["payload"]["artifact_ids"] == result["artifact_ids"])
+    );
+    ok(
+        &w,
+        &lead,
+        "swarm_decide",
+        json!({"job_id":"review","decision":"accept","evidence":result["artifact_ids"]}),
+    );
+    checks.push(json!({"job_id":"review","outcome":"passed","evidence":result["artifact_ids"]}));
+    let verified = ok(
+        &w,
+        &lead,
+        "swarm_verify",
+        json!({"request_id":"reports","argv":["/bin/sh","-c","grep -qx leads leads.txt && grep -qx deals deals.txt"]}),
+    );
+    assert_eq!(verified["status"], "passed", "{verified}");
+    let receipt = ok(
+        &w,
+        &lead,
+        "swarm_complete",
+        json!({"summary":"Added reports","verification":"Checked both lines","checks":checks}),
+    );
+    assert_eq!(receipt["status"], "completed", "{receipt}");
+    std::fs::write(w.dir.path().join("opencode-gate"), "open").unwrap();
+    wait_completed(&w, &run, &director);
+    assert_eq!(ollama.asked("/api/generate").len(), 1);
+}
+
 #[test]
 fn local_start_refuses_mixed_targets_and_unavailable_or_cloud_models() {
-    let (w, ollama) = local_world();
+    let (w, ollama) = local_world("battery");
     for model in ["default", "openai/unavailable", "ollama/absent:1b"] {
         let mut params = request(&w);
         params["director"]["model"] = json!(model);
@@ -409,7 +1141,7 @@ fn local_start_refuses_mixed_targets_and_unavailable_or_cloud_models() {
     for policy in [
         json!({"worker_model":"cloud/disallowed"}),
         json!({"worker_effort":"high"}),
-        json!({"max_workers":2}),
+        json!({"max_workers":0}),
     ] {
         let mut p = request(&w);
         p["policy"] = policy;
@@ -428,7 +1160,7 @@ fn local_start_refuses_mixed_targets_and_unavailable_or_cloud_models() {
 #[test]
 fn local_patch_is_the_workers_exact_diff_for_only_the_named_files() {
     use super::integration_tests::call;
-    let (w, _ollama) = local_world();
+    let (w, _ollama) = local_world("battery");
     w.d.call("agents.limit.set", json!({"max_active":4}));
     // Public lockfile entries are fine in the checkout. They must never
     // authorize registry traffic during a local verification.
@@ -567,13 +1299,7 @@ fn local_patch_is_the_workers_exact_diff_for_only_the_named_files() {
         .status()
         .unwrap()
         .success());
-    let worker_gate = w
-        .dir
-        .path()
-        .join("opencode-gate")
-        .with_extension(workspace.file_name().unwrap());
-    std::fs::write(worker_gate, "open").unwrap();
-    w.d.wait_done(worker, 15);
+    release_local_worker(&w, worker, workspace);
     ok(&w, &lead, "swarm_inbox", json!({}));
     ok(
         &w,
@@ -620,8 +1346,7 @@ fn local_patch_is_the_workers_exact_diff_for_only_the_named_files() {
         &lead,
         "swarm_complete",
         json!({
-            "summary":"Updated deals", "verification":"Prose only",
-            "checks":[{"job_id":"edit","outcome":"passed","evidence":result["artifact_ids"]}]
+            "summary":"Updated deals", "verification":"Prose only"
         }),
     );
     assert_eq!(premature["is_error"], true);
@@ -650,8 +1375,7 @@ fn local_patch_is_the_workers_exact_diff_for_only_the_named_files() {
         &lead,
         "swarm_complete",
         json!({
-            "summary":"Updated deals", "verification":"Checked the isolated change",
-            "checks":[{"job_id":"edit","outcome":"passed","evidence":result["artifact_ids"]}]
+            "summary":"Updated deals", "verification":"Checked the isolated change"
         }),
     );
     assert_eq!(receipt["status"], "completed");
@@ -703,7 +1427,7 @@ fn local_patch_is_the_workers_exact_diff_for_only_the_named_files() {
 }
 
 fn local_chat_world() -> (World, ollama::Ollama, String) {
-    let (w, server) = local_world();
+    let (w, server) = local_world("battery");
     let d = &w.d;
     d.call("agents.limit.set", json!({"max_active":4}));
     d.call("repo.add", json!({"path":w.checkout}));

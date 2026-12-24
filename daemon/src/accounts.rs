@@ -1,7 +1,7 @@
 //! Simple account governance (AC-46, docs/rfcs/account-governance.md). Accounts are the
 //! existing profiles viewed by provider: a provider issues the login, an account is a named
 //! login with its own credential folder (fixed) or the desktop app's login (follows the app).
-//! Account login only: no API keys, and API-key logins show as not usable.
+//! Each harness owns its credentials. Claude Code also supports manually selected API billing.
 
 use crate::adapters;
 use crate::daemon::{now, Daemon, ACTIVE};
@@ -26,7 +26,6 @@ fn harness_for(provider: &str) -> Option<&'static str> {
         "openai" => Some("codex"),
         "anthropic" => Some("claude"),
         "local" => Some("opencode"),
-        "google" => Some("gemini"),
         "antigravity" => Some("antigravity"),
         _ => None,
     }
@@ -140,45 +139,9 @@ fn follows(p: &Profile) -> Option<&'static str> {
     Some(match p.harness.as_str() { "codex" => "the ChatGPT / Codex app login (~/.codex)", "claude" => "the Claude app login (~/.claude)", "antigravity" => "Antigravity's own sign-in (the agy CLI, kept in the Keychain)", _ => "OpenCode's own configuration" })
 }
 
-/// How a Gemini account is signed in, read from its own `GEMINI_CLI_HOME` (`dir`) without
-/// reading any credential: the method Gemini CLI saved in its settings, whether its sign-in file
-/// exists, and the active Google account's address from `google_accounts.json`. An API key is
-/// shown as not usable (account login only).
-pub fn gemini_sign_in(dir: &std::path::Path) -> Value {
-    let gemini = dir.join(".gemini");
-    let settings: Value = std::fs::read(gemini.join("settings.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
-    let method = settings["security"]["auth"]["selectedType"].as_str().or(settings["selectedAuthType"].as_str()).unwrap_or("").to_string();
-    let email = std::fs::read(gemini.join("google_accounts.json")).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-        .and_then(|v| v["active"].as_str().map(str::to_string));
-    let has_google = gemini.join("oauth_creds.json").is_file();
-    let (logged_in, detail) = match method.as_str() {
-        "oauth-personal" if has_google => (true, "Signed in with Google (Gemini Code Assist)".to_string()),
-        "oauth-personal" => (false, "Sign in with Google was chosen but not finished".to_string()),
-        // The account's own gcloud folder (CLOUDSDK_CONFIG, beside its Gemini folder).
-        "vertex-ai" if dir.parent().is_some_and(|p| p.join("gcloud/application_default_credentials.json").is_file()) =>
-            (true, "Vertex AI (application default credentials in this account's folder)".to_string()),
-        "vertex-ai" => (false, "Vertex AI was chosen; run gcloud auth application-default login in this account's sign-in terminal".to_string()),
-        "gemini-api-key" => (false, "This account uses a Gemini API key. Overseer runs Gemini only on Gemini Code Assist or Vertex AI.".to_string()),
-        "" => (false, "Not signed in".to_string()),
-        other => (false, format!("Gemini CLI's sign-in method {other} is not one Overseer uses")),
-    };
-    json!({"logged_in": logged_in, "method": if method.is_empty() { Value::Null } else { json!(method) }, "detail": detail,
-           "email": if logged_in { email.map(Value::from).unwrap_or(Value::Null) } else { Value::Null }})
-}
-
-/// Signs a Gemini account out: removes Gemini CLI's own sign-in files from the account's folder,
-/// nothing else. True when there was something to remove.
-pub fn gemini_sign_out(dir: &std::path::Path) -> Result<bool> {
-    let mut removed = false;
-    for name in ["oauth_creds.json", "google_accounts.json"] {
-        let path = dir.join(".gemini").join(name);
-        if path.is_file() {
-            std::fs::remove_file(&path)?;
-            removed = true;
-        }
-    }
-    Ok(removed)
-}
+/// The old harness is retained only as an identifier on saved conversations.
+pub const RETIRED_GEMINI: &str = "gemini";
+pub const GEMINI_RETIRED: &str = "Gemini CLI is no longer supported. Choose Antigravity for a new Google session.";
 
 impl Daemon {
     pub fn account_list(&self) -> Result<Value> {
@@ -186,7 +149,7 @@ impl Daemon {
         let runs = store.runs()?;
         // Codex OSS needs a private CODEX_HOME internally, but it is the same
         // Continuity local-model choice as `local-ollama`, not another account.
-        let list: Vec<Value> = store.profiles()?.into_iter()
+        let list: Vec<Value> = store.active_profiles()?.into_iter()
             .filter(|p| p.id != crate::continuity::LOCAL_CODEX_PROFILE)
             .map(|p| {
             let used = runs.iter().filter(|r| r.profile_id.as_deref() == Some(&p.id)).map(|r| r.created_ms).max();
@@ -342,33 +305,9 @@ mod tests {
     }
 
     #[test]
-    fn a_gemini_account_is_read_from_its_own_folder_without_its_credentials() {
-        let account = tempfile::tempdir().unwrap();
-        let home = tempfile::TempDir::new_in(account.path()).unwrap();
-        let g = home.path().join(".gemini");
-        std::fs::create_dir_all(&g).unwrap();
-        assert_eq!(gemini_sign_in(home.path())["logged_in"], false);
-        std::fs::write(g.join("settings.json"), r#"{"security":{"auth":{"selectedType":"oauth-personal"}}}"#).unwrap();
-        assert_eq!(gemini_sign_in(home.path())["logged_in"], false, "chosen but not finished");
-        std::fs::write(g.join("oauth_creds.json"), "SECRET").unwrap();
-        std::fs::write(g.join("google_accounts.json"), r#"{"active":"ana@work.example","old":[]}"#).unwrap();
-        let seen = gemini_sign_in(home.path());
-        assert_eq!((seen["logged_in"].clone(), seen["email"].as_str()), (json!(true), Some("ana@work.example")));
-        assert!(!seen.to_string().contains("SECRET"));
-        std::fs::write(g.join("settings.json"), r#"{"security":{"auth":{"selectedType":"gemini-api-key"}}}"#).unwrap();
-        let key = gemini_sign_in(home.path());
-        assert_eq!(key["logged_in"], false);
-        assert!(key["detail"].as_str().unwrap().contains("API key"));
-        std::fs::write(g.join("settings.json"), r#"{"security":{"auth":{"selectedType":"vertex-ai"}}}"#).unwrap();
-        assert_eq!(gemini_sign_in(home.path())["logged_in"], false, "no application default credentials yet");
-        std::fs::create_dir_all(account.path().join("gcloud")).unwrap();
-        std::fs::write(account.path().join("gcloud/application_default_credentials.json"), "{}").unwrap();
-        assert_eq!(gemini_sign_in(home.path())["logged_in"], true);
-        assert!(gemini_sign_out(home.path()).unwrap());
-        assert!(!g.join("oauth_creds.json").exists() && g.join("settings.json").exists());
-        assert!(!gemini_sign_out(home.path()).unwrap());
+    fn previous_gemini_profiles_keep_their_label_without_offering_a_login() {
         assert_eq!(provider_of("gemini"), "google");
-        assert_eq!(harness_for("google"), Some("gemini"));
+        assert_eq!(harness_for("google"), None);
         assert_eq!(shown(&profile("Work Gemini", "gemini", false), Some("ana…@work.example"), None)["label"], "Gemini · ana…@work.example · Work Gemini");
     }
 

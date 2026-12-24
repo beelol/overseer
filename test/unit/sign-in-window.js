@@ -72,7 +72,8 @@ function app({ profiles, agy } = {}) {
     const profile = model.profile(params.id);
     if (profile.harness === 'opencode') return { sign_in: false, profile };
     if (profile.missing) throw new Error('claude not installed');
-    return { program: `/tools/${profile.harness}`, args: params.device ? ['login', '--device-auth'] : ['login'], env: { TOOL_HOME: `/accounts/${profile.id}` }, profile };
+    const args = profile.harness === 'claude' ? ['auth', 'login', ...(params.console ? ['--console'] : [])] : params.device ? ['login', '--device-auth'] : ['login'];
+    return { program: `/tools/${profile.harness}`, args, env: { TOOL_HOME: `/accounts/${profile.id}` }, profile };
   } };
   const windows = {
     panels: new Map(),
@@ -90,7 +91,7 @@ function app({ profiles, agy } = {}) {
     ownGroup: made => calls.own.push(made),
   };
   const signIns = new SignInWindows({ context: { subscriptions: [], extensionUri: '/extension' }, client, model, windows, accounts: { refresh() {} },
-    log: line => calls.logged.push(line), refreshAccounts: async () => { calls.refreshed++; }, refreshStatus: async id => status.get(id),
+    log: line => calls.logged.push(line), refreshAccounts: async () => { calls.refreshed++; }, refreshStatus: async (id, fresh) => { if (fresh) calls.fresh = id; return status.get(id); },
     forgetModels: id => calls.forgotten.push(id), antigravity: agy, pollMs: 5 });
   const panelOf = id => signIns.sessions.get(id)?.panel;
   return { signIns, calls, model, status, main, panelOf };
@@ -99,13 +100,43 @@ function app({ profiles, agy } = {}) {
 const claude = { id: 'p-shop', name: 'shop-api', harness: 'claude' };
 const codex = { id: 'p-chat', name: 'mira@shop.example', harness: 'codex' };
 
+async function openClaude(signIns) {
+  const session = await signIns.open('p-shop');
+  if (session?.state !== 'choose') return;
+  session.panel.send({ type: 'choose', console: false });
+  await until(() => session.terminal || session.state === 'failed', 'Claude sign-in response');
+}
+
 (async () => {
+  // Only the billing choice goes to the daemon. No API key entry, collection or inheritance.
+  {
+    const { signIns, calls, panelOf } = app({ profiles: [claude] });
+    await signIns.open('p-shop');
+    const panel = panelOf('p-shop');
+    assert.strictEqual(panel.view().state, 'choose');
+    assert.deepStrictEqual(panel.view().actions.map(action => action.id), ['subscription', 'console']);
+    assert.match(panel.view().lines.join(' '), /billed separately/);
+    assert.strictEqual(panel.view().field, null);
+    assert.strictEqual(terminals.length, 0);
+    panel.send({ type: 'choose', console: true });
+    await until(() => terminals.length === 1, 'Console login starts');
+    assert.deepStrictEqual(calls.requests[0], ['profile.login_command', { id: 'p-shop', console: true }]);
+    assert.deepStrictEqual(terminals[0].options.shellArgs, ['auth', 'login', '--console']);
+    assert.strictEqual(terminals[0].options.env.ANTHROPIC_API_KEY, null);
+    assert.strictEqual(terminals[0].options.env.ANTHROPIC_AUTH_TOKEN, null);
+    assert.strictEqual(terminals[0].options.env.TOOL_HOME, '/accounts/p-shop');
+    terminals[0].exitStatus = { code: 0 };
+    await closeTerminal(terminals[0]);
+    assert.strictEqual(calls.fresh, 'p-shop');
+    assert.deepStrictEqual(asked, []);
+    signIns.dispose();
+  }
   // ---------- 1. One window per account.
   {
     const { signIns, calls, panelOf } = app({ profiles: [claude, { ...claude, id: 'p-other', name: 'shop-web' }] });
-    await signIns.open('p-shop');
+    await openClaude(signIns);
     const first = panelOf('p-shop');
-    await signIns.open('p-shop');
+    await openClaude(signIns);
 
     assert.deepStrictEqual(calls.tools.map(made => made.tool), ['sign-in-a'], 'a second sign-in for the same account opens no second window');
     assert.strictEqual(panelOf('p-shop'), first);
@@ -123,7 +154,7 @@ const codex = { id: 'p-chat', name: 'mira@shop.example', harness: 'codex' };
   {
     const { signIns, calls, main, panelOf } = app({ profiles: [claude] });
     const before = JSON.stringify(main);
-    await signIns.open('p-shop');
+    await openClaude(signIns);
 
     const page = groups.find(made => made.viewColumn === panelOf('p-shop').viewColumn);
     const prompt = terminals[0].options;
@@ -141,7 +172,7 @@ const codex = { id: 'p-chat', name: 'mira@shop.example', harness: 'codex' };
       'If no page opened, ⌘-click the link below. This window closes by itself', 'once the account is signed in.'], 'its lines break between words');
     assert.ok(!/\x1b\[(3|4|9|10)\d/.test(prompt.message), 'bold and dim only: no colour of its own');
 
-    assert.deepStrictEqual(prompt.shellArgs, ['login']);
+    assert.deepStrictEqual(prompt.shellArgs, ['auth', 'login']);
     assert.strictEqual(prompt.isTransient, true, 'a restart does not bring the prompt back');
     signIns.dispose();
   }
@@ -149,7 +180,7 @@ const codex = { id: 'p-chat', name: 'mira@shop.example', harness: 'codex' };
   // ---------- 3. It closes itself once the account's status says signed in.
   {
     const { signIns, calls, model, status, panelOf } = app({ profiles: [claude] });
-    await signIns.open('p-shop');
+    await openClaude(signIns);
     const panel = panelOf('p-shop'), terminal = terminals[0];
 
     assert.ok(model.signingIn.has('p-shop'), 'the row says "Signing in…"');
@@ -167,7 +198,7 @@ const codex = { id: 'p-chat', name: 'mira@shop.example', harness: 'codex' };
   {
     // Signed in before the sign-in began: the status says nothing new, the command's own exit does.
     const { signIns, calls, panelOf } = app({ profiles: [{ ...claude, signedIn: true }] });
-    await signIns.open('p-shop');
+    await openClaude(signIns);
     const panel = panelOf('p-shop'), terminal = terminals[0];
     await sleep(40);
     assert.ok(!panel.gone && !terminal.gone, 'an account already signed in keeps its window until its command ends');
@@ -181,7 +212,7 @@ const codex = { id: 'p-chat', name: 'mira@shop.example', harness: 'codex' };
   // ---------- 4. Closed by hand.
   {
     const { signIns, calls, model, panelOf } = app({ profiles: [claude] });
-    await signIns.open('p-shop');
+    await openClaude(signIns);
     const terminal = terminals[0];
     panelOf('p-shop').dispose();
 
@@ -195,7 +226,7 @@ const codex = { id: 'p-chat', name: 'mira@shop.example', harness: 'codex' };
   {
     // The owner closed the prompt itself: the window goes with it.
     const { signIns, panelOf } = app({ profiles: [claude] });
-    await signIns.open('p-shop');
+    await openClaude(signIns);
     const panel = panelOf('p-shop');
     terminals[0].exitStatus = { code: undefined, reason: 3 };
     closeTerminal(terminals[0]);
@@ -205,7 +236,7 @@ const codex = { id: 'p-chat', name: 'mira@shop.example', harness: 'codex' };
   // ---------- 5. A sign-in command that fails.
   {
     const { signIns, model, panelOf } = app({ profiles: [claude] });
-    await signIns.open('p-shop');
+    await openClaude(signIns);
     const panel = panelOf('p-shop');
     terminals[0].exitStatus = { code: 1, reason: 3 };
     closeTerminal(terminals[0]);
@@ -218,14 +249,16 @@ const codex = { id: 'p-chat', name: 'mira@shop.example', harness: 'codex' };
     assert.ok(!model.signingIn.has('p-shop'), 'the row says "Not signed in"');
 
     panel.send({ type: 'again' });
-    await until(() => terminals.length === 2, 'Try again starts the sign-in command again');
+    await until(() => panel.view().state === 'choose', 'Try again asks for the billing choice');
+    panel.send({ type: 'choose', console: false });
+    await until(() => terminals.length === 2, 'A new choice starts the sign-in command again');
     assert.strictEqual(panel.view().state, 'waiting');
     signIns.dispose();
   }
   {
     // The tool is missing: plain words, the tool by its name.
     const { signIns, panelOf } = app({ profiles: [{ ...claude, missing: true }] });
-    await signIns.open('p-shop');
+    await openClaude(signIns);
     const view = panelOf('p-shop').view();
     assert.strictEqual(view.state, 'failed');
     assert.deepStrictEqual(view.lines, ['shop-api was not signed in.', 'Claude Code not installed']);

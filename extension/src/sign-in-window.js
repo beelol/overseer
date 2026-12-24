@@ -99,12 +99,17 @@ class SignInWindows {
     return panel;
   }
 
-  /** The step the account's tool starts with. `device`: Codex's device code, chosen in the window. */
-  async begin(session, { device } = {}) {
+  /** Each choice launches the tool's own login with the selected account folder. */
+  async begin(session, { device, console: useConsole } = {}) {
     this.signingIn(session, true);
     if (session.harness === 'codex' && device === undefined) return this.show(session, 'choose');
 
-    const command = await this.client.request('profile.login_command', { id: session.id, device: !!device });
+    const claude = session.harness === 'claude';
+    if (claude && useConsole === undefined) return this.show(session, 'choose');
+
+    session.state = 'starting';
+    const choice = claude ? { console: !!useConsole } : { device: !!device };
+    const command = await this.client.request('profile.login_command', { id: session.id, ...choice });
     if (!this.live(session)) return undefined;
     if (command.sign_in === false) { this.signingIn(session, false); return this.show(session, 'none'); }
 
@@ -121,7 +126,16 @@ class SignInWindows {
     if (!this.live(session)) return;
 
     session.wasSignedIn = before.logged_in === true;
-    session.terminal = vscode.window.createTerminal({ name: session.panel.title, shellPath: command.program, shellArgs: command.args, env: command.env,
+    // VS Code merges terminal overrides into the host environment. Remove ambient Claude credentials.
+    const env = { ...command.env };
+    if (session.harness === 'claude') {
+      env.ANTHROPIC_API_KEY = null;
+      env.ANTHROPIC_AUTH_TOKEN = null;
+      env.ANTHROPIC_BASE_URL = null;
+      env.CLAUDE_CODE_OAUTH_TOKEN = null;
+      env.CLAUDE_CONFIG_DIR ??= null;
+    }
+    session.terminal = vscode.window.createTerminal({ name: session.panel.title, shellPath: command.program, shellArgs: command.args, env,
       message: this.heading(session), isTransient: true, location: { viewColumn: session.panel.viewColumn, preserveFocus: false } });
     this.watch(session);
   }
@@ -162,7 +176,7 @@ class SignInWindows {
   }
 
   async commandEnded(session, code) {
-    const signedIn = await this.refreshStatus(session.id);
+    const signedIn = await this.refreshStatus(session.id, session.harness === 'claude');
     if (!this.live(session)) return;
 
     if (signedIn && (code === 0 || !session.wasSignedIn)) { await this.signedIn(session); return; }
@@ -215,8 +229,9 @@ class SignInWindows {
 
     if (message.type === 'ready') this.post(session);
     else if (message.type === 'close') this.close(session);
-    else if (message.type === 'choose' && session.state === 'choose') await this.begin(session, { device: message.device === true });
-    else if (message.type === 'again' && session.state === 'failed') await this.begin(session, session.harness === 'codex' ? {} : { device: false });
+    else if (message.type === 'choose' && session.state === 'choose') {
+      await this.begin(session, { device: message.device === true, console: message.console === true });
+    } else if (message.type === 'again' && session.state === 'failed') await this.begin(session);
     else if (message.type === 'switch' && session.state === 'already') this.antigravitySignIn(session);
     else if (message.type === 'openPage' && session.link) await this.antigravity.openPage(session.link);
     else if (message.type === 'code' && session.state === 'code' && session.answer) {

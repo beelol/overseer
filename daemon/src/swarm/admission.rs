@@ -684,12 +684,25 @@ fn admit_inner(
             estimate,
         ));
     }
-    let benefit: Option<(i64, String, i64, String, String)> = tx.query_row(
+    let mut benefit: Option<(i64, String, i64, String, String)> = tx.query_row(
         "SELECT wave,decision,max_parallel_workers,job_ids,estimate_json FROM swarm_benefit_decisions
          WHERE run_id=?1 AND revision=?2 ORDER BY wave DESC LIMIT 1",
         params![run,revision],
         |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)),
     ).optional()?;
+    // A dependency that becomes ready after its entire wave was accepted
+    // may run serially. Concurrent work always needs a fresh estimate.
+    if local_worker && workers == 0 {
+        if let Some((_, _, _, ids, _)) = &benefit {
+            let pending = tx.prepare(
+                "SELECT 1 FROM json_each(?2) jobs LEFT JOIN swarm_jobs j
+                 ON j.run_id=?1 AND j.id=jobs.value WHERE j.status IS NOT 'accepted'",
+            )?.exists(params![run, ids])?;
+            if !pending {
+                benefit = None;
+            }
+        }
+    }
     let mut benefit_assignment = None;
     if let Some((wave, decision, cap, jobs, estimate_json)) = benefit {
         let jobs: Vec<String> = serde_json::from_str(&jobs)?;
@@ -726,6 +739,13 @@ fn admit_inner(
         ));
     } else if workers > 0 {
         return Ok(blocked("benefit_unproven"));
+    }
+    if local_worker && workers > 0 {
+        if let Some(reason) = super::local_capacity::parallel_refusal(
+            &tx, &current, workers, &resource_claims,
+        )? {
+            return Ok(blocked(reason));
+        }
     }
     let attempt_id = format!("att-{}", &uuid::Uuid::new_v4().simple().to_string()[..16]);
     let token = if native_self { native_self_token(required(p, "owner_token")?, &attempt_id) }
@@ -893,6 +913,7 @@ fn admit_inner(
     }
     tx.execute(
         "UPDATE swarm_jobs SET attempt_count=attempt_count+1,status='reserved',
+        stop_reason=CASE WHEN stop_reason='local_missing_report' THEN NULL ELSE stop_reason END,
         deadline_at_ms=COALESCE(deadline_at_ms,?4),updated_ms=?3 WHERE run_id=?1 AND id=?2",
         params![run, job, now, job_deadline],
     )?;

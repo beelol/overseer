@@ -723,8 +723,8 @@ impl Daemon {
     }
 
     pub fn create_profile(&self, name: &str, harness: &str) -> Result<Profile> {
-        if !["codex", "claude", "opencode", "gemini", "antigravity"].contains(&harness) {
-            bail!("profiles are only needed for account-based harnesses (codex, claude, opencode, gemini, antigravity)");
+        if !["codex", "claude", "opencode", "antigravity"].contains(&harness) {
+            bail!("profiles are only needed for account-based harnesses (codex, claude, opencode, antigravity)");
         }
         let name = name.trim();
         if name.is_empty() || name.len() > 80 {
@@ -802,20 +802,6 @@ impl Daemon {
                     let _ = paths::ensure_private_dir(&dir);
                     env.insert("CLAUDE_CONFIG_DIR".into(), dir.display().to_string());
                 }
-                "gemini" => {
-                    // Gemini CLI keeps its sign-in, settings and sessions in $GEMINI_CLI_HOME/.gemini:
-                    // the account's own folder, never the owner's ~/.gemini. Its token store stays a
-                    // file there (not the shared keychain), and gcloud's application default
-                    // credentials (Vertex AI) are the account's own too.
-                    let dir = home.join("gemini");
-                    let _ = paths::ensure_private_dir(&dir);
-                    let _ = paths::ensure_private_dir(&dir.join(".gemini"));
-                    env.insert("GEMINI_CLI_HOME".into(), dir.display().to_string());
-                    env.insert("GEMINI_FORCE_FILE_STORAGE".into(), "true".into());
-                    let gcloud = home.join("gcloud");
-                    let _ = paths::ensure_private_dir(&gcloud);
-                    env.insert("CLOUDSDK_CONFIG".into(), gcloud.display().to_string());
-                }
                 "opencode" => {
                     // OpenCode also consults HOME-level configuration paths;
                     // XDG overrides alone do not isolate a managed profile.
@@ -878,10 +864,10 @@ impl Daemon {
         self.store.lock().unwrap().profile(id)?.ok_or_else(|| crate::account_groups::removed_refusal(id).into())
     }
 
-    /// Command the UI runs in a terminal to sign in. Account login only; no API keys.
+    /// Command the UI runs in a terminal. The harness handles all credentials.
     /// OpenCode runs local models only: it has no sign-in, so its
     /// answer carries the program and environment (model discovery reads them) and `sign_in: false`.
-    pub fn login_command(&self, id: &str, device: bool) -> Result<Value> {
+    pub fn login_command(&self, id: &str, device: bool, console: bool) -> Result<Value> {
         let profile = self.profile(id)?;
         let program = adapters::resolve_program(&profile.harness).ok_or_else(|| anyhow!("{} not installed", profile.harness))?;
         if profile.harness == "opencode" {
@@ -891,9 +877,8 @@ impl Daemon {
         let args: Vec<&str> = match profile.harness.as_str() {
             "codex" if device => vec!["login", "--device-auth"],
             "codex" => vec!["login"],
+            "claude" if console => vec!["auth", "login", "--console"],
             "claude" => vec!["auth", "login"],
-            // Gemini CLI signs in from its own first screen; the owner picks the method there.
-            "gemini" => vec![],
             // "Log in with Google interactively, then exit": agy's own sign-in without its chat.
             "antigravity" => vec!["acp", "--login"],
             _ => bail!("no login flow"),
@@ -918,13 +903,6 @@ impl Daemon {
         let args: Vec<&str> = match profile.harness.as_str() {
             "codex" => vec!["logout"],
             "claude" => vec!["auth", "logout"],
-            "gemini" => {
-                // Gemini CLI has no logout command: its sign-in is this account's own file.
-                let dir = Self::profile_env(&profile).get("GEMINI_CLI_HOME").map(std::path::PathBuf::from).ok_or_else(|| anyhow!("this Gemini account has no folder of its own"))?;
-                let removed = crate::accounts::gemini_sign_out(&dir)?;
-                self.emit(None, None, "profile", "daemon", "exact", json!({"profile_id": id, "action": "logout", "exit": 0}))?;
-                return Ok(json!({"exit": 0, "output": if removed { "Signed out of Gemini for this account." } else { "This Gemini account was not signed in." }}));
-            }
             "antigravity" => {
                 // agy signs out only from its own chat: this account's sign-in is its own keychain.
                 let account = Self::antigravity_home(&profile).ok_or_else(|| anyhow!("this Antigravity account has no folder of its own"))?;
@@ -966,8 +944,8 @@ impl Daemon {
         Ok(())
     }
 
-    /// Signed out: no email or plan; this computer's sign-in named by email gets its provider's name back.
-    fn record_signed_out(&self, id: &str) -> Result<()> {
+    /// Stop displaying the previous subscription when a profile signs out or switches to API billing.
+    fn clear_subscription(&self, id: &str) -> Result<()> {
         let was: Option<String> = self.store.lock().unwrap().conn
             .query_row("SELECT email FROM account_shown WHERE profile_id=?1", rusqlite::params![id], |r| r.get::<_, Option<String>>(0))
             .optional()?.flatten();
@@ -990,6 +968,30 @@ impl Daemon {
     /// The account's status as its harness reports it.
     pub(crate) fn account_status(&self, id: &str) -> Result<AccountStatus> {
         Ok(self.profile_report(id)?.1)
+    }
+
+    /// A native API login is for a manually selected task, never a fallback or background job.
+    pub(crate) fn require_automatic_billing(&self, id: &str) -> Result<()> {
+        let profile = self.profile(id)?;
+        if profile.harness != "claude" { return Ok(()); }
+        self.require_account_usable(id)?;
+        // Refresh before a background launch. The cached display may predate a Keychain change.
+        let program = adapters::resolve_program("claude").ok_or_else(|| anyhow!("Claude Code is unavailable"))?;
+        let status = crate::auto_collect::claude_auth_metadata(
+            &program, &Self::profile_env(&profile), std::time::Duration::from_secs(5));
+        match status {
+            Ok(value) if crate::auto_collect::claude_subscription(&value) => Ok(()),
+            Ok(value) if value["loggedIn"] == true =>
+                bail!("This Claude Code login may use separate billing. Select the account manually to use it."),
+            _ => bail!("Could not verify a Claude subscription for automatic use. Check the account in Claude Code."),
+        }
+    }
+
+    pub(crate) fn require_automatic_turn(&self, run: &Run) -> Result<()> {
+        if run.harness == "claude" {
+            self.require_automatic_billing(run.profile_id.as_deref().unwrap_or("system-claude"))?;
+        }
+        Ok(())
     }
 
     fn profile_report(&self, id: &str) -> Result<(Value, AccountStatus)> {
@@ -1071,7 +1073,9 @@ impl Daemon {
                 let probe = crate::harness::Probe { daemon: self, profile: &profile, program: &program, env: &env, deadline: probe_deadline };
                 let status = reporter.account_status(&probe, &mut result)?;
                 result["logged_in"] = status.logged_in();
-                if status == AccountStatus::SignedOut { self.record_signed_out(id)?; }
+                if matches!(status, AccountStatus::SignedOut | AccountStatus::ManualOnly) {
+                    self.clear_subscription(id)?;
+                }
                 status
             }
             None => AccountStatus::Unknown,
@@ -1162,15 +1166,14 @@ impl Daemon {
         let asked_harness = p["harness"].as_str().unwrap_or("codex");
         let exec_alias = asked_harness == "codex";
         let harness = if exec_alias { "codex-app" } else { asked_harness };
-        if !["codex-app", "claude", "opencode", "opencode-serve", "gemini", "antigravity", "generic"].contains(&harness) {
+        if harness == crate::accounts::RETIRED_GEMINI {
+            bail!(crate::accounts::GEMINI_RETIRED);
+        }
+        if !["codex-app", "claude", "opencode", "opencode-serve", "antigravity", "generic"].contains(&harness) {
             bail!("unknown harness {harness}");
         }
         // A tool whose install failed starts nothing until the owner's Try again.
         crate::harness_pins::refuse_failed(harness)?;
-        // Gemini has no desktop login Overseer follows: a Gemini task names one of its own accounts.
-        if harness == crate::gemini_bridge::HARNESS && p["profile_id"].as_str().is_none_or(str::is_empty) {
-            bail!("choose a Gemini account: Gemini runs only on an account added in Overseer");
-        }
         // AC-328: an ordinary task runs in Overseer's mode, the same on every harness. A mode
         // named here is kept with the task; with none, it launches in the owner's default (the
         // Overseer chat's select, Auto until changed). Codex's command line cannot ask, so a task
@@ -1178,7 +1181,7 @@ impl Daemon {
         let ordinary_task = swarm_identity.is_none() && p["role"].is_null()
             && p.get("mod_experiment").is_none_or(Value::is_null) && p["approval_policy"].is_null()
             && p["sandbox"].is_null() && p["audit_read_only"] != true
-            && matches!(harness, "claude" | "codex" | "codex-app" | "opencode" | "opencode-serve" | "gemini" | "antigravity");
+            && matches!(harness, "claude" | "codex" | "codex-app" | "opencode" | "opencode-serve" | "antigravity");
         let named_mode = p["permission_mode"].as_str().filter(|m| !m.is_empty());
         // A name that is no mode (bypassPermissions among them) is kept as given, so the launch
         // refuses it with the harness's own list; it never becomes Auto.
@@ -1187,11 +1190,9 @@ impl Daemon {
             Some(m) => crate::overseer::modes::overseer_mode(harness, Some(m)),
             None => crate::overseer::modes::task_default(&self.store.lock().unwrap().conn),
         });
-        // The mode kept with the task: the one named, as this harness takes it. A Gemini or Antigravity
-        // task keeps the default it started in too: their own default is Ask first, so its later turns
-        // and a move off it carry the mode it really ran in, never a looser one.
+        // Antigravity keeps its starting mode because its own default is Ask first.
         let kept_mode: Option<String> = if ordinary_task && !known { named_mode.map(str::to_string) } else {
-            task_mode.filter(|_| (named_mode.is_some() || matches!(harness, crate::gemini_bridge::HARNESS | "antigravity")) && !matches!(harness, "codex-app" | "opencode"))
+            task_mode.filter(|_| (named_mode.is_some() || harness == "antigravity") && !matches!(harness, "codex-app" | "opencode"))
                 .map(|m| crate::overseer::modes::harness_mode(harness, m)) };
         let effort = match p.get("effort") {
             None | Some(Value::Null) => None,
@@ -1310,6 +1311,12 @@ impl Daemon {
             // (AC-312); Overseer's own run says which account and why (AC-323).
             if p["role"] == "overseer" { crate::account_groups::require_overseer_account(&self.store.lock().unwrap().conn, &prof.id)?; }
             else { self.require_account_usable(&prof.id)?; }
+            let manual = !by_overseer && swarm_identity.is_none() && mod_experiment.is_none()
+                && p["profile_id"].as_str().is_some_and(|id| !id.is_empty()) && p["manual_billing"] != false
+                && p["role"] != "watcher" && p["shared_booking"].is_null();
+            if harness == "claude" && !manual {
+                self.require_automatic_billing(&prof.id)?;
+            }
         }
         if let (Some(prof), Some(allowed)) = (&profile, &chosen_groups) {
             crate::account_groups::require_in_groups(&self.store.lock().unwrap().conn, &prof.id, allowed, "the groups checked for Overseer's")?;
@@ -1651,6 +1658,12 @@ impl Daemon {
             "mod_experiment":mod_experiment,
             "resume_first_turn": matches!(swarm_identity.as_ref(), Some(SwarmLaunchIdentity::Worker(_)))
                 && p["resume_native_id"].as_str().is_some_and(|s| !s.is_empty())});
+        if let Some(SwarmLaunchIdentity::Worker(worker)) = swarm_identity.as_ref() {
+            if run.profile_id.as_deref() == Some(crate::opencode_bridge::LOCAL_PROFILE) {
+                generic["swarm_read_only"] = json!(crate::swarm::local::read_only(
+                    &self.store.lock().unwrap(), &worker.run_id, &worker.job_id)?);
+            }
+        }
         // Codex's app server takes the mode as its thread policy (AC-328).
         if let (Some(m), "codex-app") = (task_mode, harness) {
             let (approval, sandbox) = crate::overseer::modes::codex_app_policy(m);
@@ -2046,6 +2059,11 @@ impl Daemon {
         self.require_account_usable(&profile.id)?;
         if profile.harness != profile_harness(harness) {
             bail!("delegation profile belongs to another harness");
+        }
+        // Auto already validates a fresh subscription and its generation. A managed
+        // delegation without that preflight still needs a positive billing check.
+        if harness == "claude" && p["auto_selected"] != true {
+            self.require_automatic_billing(&profile.id)?;
         }
         if p["auto_selected"] == true && harness == "opencode" {
             let endpoint = request["auto_local_endpoint"].as_str().unwrap();
@@ -2532,6 +2550,9 @@ impl Daemon {
         // Every turn (a follow-up, a retry, an Overseer reply, a watcher's wake, a Swarm or Auto
         // worker's turn, a continuation's first turn) waits while its account's group is off (AC-312).
         if let Some(profile_id) = initial.profile_id.as_deref() { self.require_run_account_usable(&initial.id, profile_id)?; }
+        if opts.goal.is_some() || opts.auto_result_delivery || swarm_identity.is_some() {
+            self.require_automatic_turn(&initial)?;
+        }
         if let Some(intent)=&opts.goal { crate::overseer::goals::require(&self.store.lock().unwrap(),run_id,intent,None)?; }
         let continuity = opts.retry_of.is_some() || opts.handoff;
         let owner_manual = follow_up && !continuity && swarm_identity.is_none()
@@ -3086,7 +3107,8 @@ impl Daemon {
         if swarm_tools_config.is_some() && run.harness == "opencode"
             && run.profile_id.as_deref() == Some(crate::opencode_bridge::LOCAL_PROFILE)
         {
-            crate::swarm::local::tools(&mut launch.env, generic_meta["swarm_worker"] == true)?;
+            crate::swarm::local::tools(&mut launch.env, generic_meta["swarm_worker"] == true,
+                generic_meta["swarm_read_only"] == true)?;
         }
         // Mods v2 hooks: what before_launch and session_start add to this launch. Their steps were
         // checked against the blocklist at install and are checked again here; a refused or
@@ -4988,9 +5010,11 @@ impl Daemon {
             }
             // This computer's sign-in unless reported signed out; others only when signed in.
             let reports_signed_out = crate::harness::Harness::of(&p).reporter().is_some_and(|r| r.reports_signed_out());
-            let status = || self.account_status(&p.id).ok();
-            let taken = if p.is_system { !reports_signed_out || status() != Some(AccountStatus::SignedOut) } else { matches!(status(), Some(AccountStatus::SignedIn { .. })) };
-            if taken { return Ok(p); }
+            if p.is_system && !reports_signed_out { return Ok(p); }
+            let status = self.account_status(&p.id).ok();
+            if p.harness == "claude" && !matches!(status, Some(AccountStatus::SignedIn { .. })) { continue; }
+            if matches!(status, Some(AccountStatus::SignedOut)) { continue; }
+            if p.is_system || matches!(status, Some(AccountStatus::SignedIn { .. })) { return Ok(p); }
         }
         if let Some(e) = refused { return Err(e.into()); }
         let names: Vec<String> = { let store = self.store.lock().unwrap(); crate::account_groups::groups(&store.conn)?.into_iter().filter(|g| groups.contains(&g.id)).map(|g| g.name).collect() };
@@ -5763,7 +5787,7 @@ impl Daemon {
             }
         }
         let account_groups = crate::account_groups::listing(&store.conn)?;
-        Ok(json!({"cursor": store.max_seq()?, "tasks": task_values, "account_groups": account_groups, "task_mode": crate::overseer::modes::task_default(&store.conn), "runs": run_values, "workspaces": workspaces, "profiles": store.profiles()?, "turns": turns, "oversight": oversight, "overseer": overseer, "landings": landings, "reviewed": reviewed, "client_preferences": client_preferences,
+        Ok(json!({"cursor": store.max_seq()?, "tasks": task_values, "account_groups": account_groups, "task_mode": crate::overseer::modes::task_default(&store.conn), "runs": run_values, "workspaces": workspaces, "profiles": store.active_profiles()?, "turns": turns, "oversight": oversight, "overseer": overseer, "landings": landings, "reviewed": reviewed, "client_preferences": client_preferences,
             "daemon": {"pid": std::process::id(), "started_ms": self.started_ms, "version": env!("CARGO_PKG_VERSION"), "parser_version": adapters::PARSER_VERSION,
                 "swarm_storage": if self.swarm_storage_blocked.load(std::sync::atomic::Ordering::SeqCst) { "blocked" } else { "ready" }}}))
     }
@@ -6380,7 +6404,7 @@ mod codex_instructions_tests {
         assert_eq!(crate::mods::delivery::text_delivery("claude"), "native_system_prompt");
         assert_eq!(crate::mods::delivery::text_delivery("codex-app"), "native_developer_instructions");
         assert_eq!(crate::mods::delivery::text_delivery("codex"), "native_developer_instructions");
-        for harness in ["opencode", "opencode-serve", "gemini", "generic"] {
+        for harness in ["opencode", "opencode-serve", "generic"] {
             assert_eq!(crate::mods::delivery::text_delivery(harness), "message_text", "{harness}");
         }
         assert_eq!(with_preface("words", Some(rules), ""), format!("{rules}words"));

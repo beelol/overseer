@@ -283,16 +283,14 @@ pub fn forbidden_env(key: &str) -> bool {
     k.ends_with("_API_KEY") || k.starts_with("ANTHROPIC_") || k.starts_with("OPENAI_") || k == "CLAUDE_CODE_OAUTH_TOKEN" || k.ends_with("_ACCESS_TOKEN")
 }
 
-fn which(name: &str) -> Option<PathBuf> {
-    let path = base_env("").get("PATH").cloned().unwrap_or_default();
-    path.split(':').map(|d| Path::new(d).join(name)).find(|p| p.is_file())
-}
-
 /// Resolve the harness executable. An explicit `OVERSEER_<TOOL>_PATH` wins (tests and dev
 /// daemons); otherwise Codex, Claude Code, OpenCode and Antigravity run only their pinned version from
 /// Overseer's own folder (`harness_pins`), never the Mac's PATH or another app's bundle. A pinned
 /// tool that is not installed yet is "not installed" while the daemon installs it.
 pub fn resolve_program(harness: &str) -> Option<PathBuf> {
+    if harness == crate::accounts::RETIRED_GEMINI {
+        return None;
+    }
     // codex-app is a transport of the Codex binary: it shares OVERSEER_CODEX_PATH.
     // opencode-serve is a transport of the OpenCode binary: it shares OVERSEER_OPENCODE_PATH.
     let family = match harness {
@@ -313,11 +311,7 @@ pub fn resolve_program(harness: &str) -> Option<PathBuf> {
         }
         return program;
     }
-    match harness {
-        // Not pinned yet (no Gemini for now): the Mac's own.
-        "gemini" => which("gemini"),
-        _ => None,
-    }
+    None
 }
 
 /// Probes (versions, login status) never run inside a user's repository.
@@ -372,7 +366,7 @@ pub fn capabilities_for(harness: &str, version: Option<&str>) -> Value {
             "children": "supported (Agent/Task tool_use ids, parent_tool_use_id nesting, system task_* events)",
             "usage": "supported (result usage)", "quota": "supported (typed api_error / error / api_error_status, rate_limit_event)",
             "model": "supported (--model, per turn)", "effort": "supported (--effort, per turn)", "permission_mode": "supported (--permission-mode: acceptEdits, plan, auto, manual)", "images": "supported (stream-json image blocks)",
-            "account_login": "Claude.ai account via claude auth login (CLAUDE_CONFIG_DIR per profile)",
+            "account_login": "Claude Code subscription or Claude Console via claude auth login (CLAUDE_CONFIG_DIR per profile). API billing requires manual selection.",
             "verification": "live-verified on macOS with a claude.ai account (Claude Code 2.1.246): edit, permissions, nested subagents, follow-up, interrupt"
         }),
         "opencode" => json!({
@@ -396,17 +390,7 @@ pub fn capabilities_for(harness: &str, version: Option<&str>) -> Value {
             "account_login": "none: Overseer's own OpenCode profile with the local Ollama provider only",
             "verification": "transport verified by the AC-139 spike with OpenCode 1.15.13 and a local model"
         }),
-        "gemini" => json!({
-            "transport": "gemini --acp (Agent Client Protocol over stdio, through overseerd gemini-bridge; one process per turn)",
-            "launch": "supported", "output": "supported (session/update message chunks, tool calls)", "follow_up": "supported (session/load of the same session)",
-            "interrupt": "supported (session/cancel, then SIGINT)", "resume": "supported (session/load)",
-            "approvals": "supported (session/request_permission answered Allow once, Allow for this session or Reject in Overseer)",
-            "file_activity": "supported (edit tool calls with diffs)", "children": "unsupported",
-            "usage": "supported (prompt result usage; context from usage_update)", "quota": "partial (429 and RESOURCE_EXHAUSTED errors)",
-            "model": "supported (--model, per turn)", "effort": "unsupported", "permission_mode": "supported (plan, manual, acceptEdits; auto runs as acceptEdits; never yolo)", "images": "unsupported",
-            "account_login": "Gemini Code Assist (Sign in with Google) or Vertex AI, via gemini in the profile's own GEMINI_CLI_HOME",
-            "verification": "protocol tests with a synthetic ACP agent (fixtures/gemini-acp); no live Gemini account verified"
-        }),
+        "gemini" => json!({"launch": "unsupported", "account_login": "unsupported", "verification": crate::accounts::GEMINI_RETIRED}),
         "antigravity" => crate::antigravity::capabilities(),
         _ => json!({
             "transport": "generic process (stdin/stdout)", "launch": "supported", "output": "supported (raw lines)",
@@ -741,20 +725,7 @@ pub fn launch(harness: &str, req: &LaunchReq) -> Result<Launch> {
             let (_, args, start) = crate::opencode_bridge::launch_parts(&program, req.prompt, model, req.permission_mode, req.resume_session, &title)?;
             (args, Some(start), false)
         }
-        "gemini" => {
-            if req.resume_at.is_some() || req.fork_session {
-                bail!("gemini cannot continue a session from an earlier message or as a copy");
-            }
-            if !req.images.is_empty() {
-                bail!("gemini does not take image attachments in Overseer");
-            }
-            // Bypass never reaches Gemini, from any source (the bridge checks again).
-            if let Some(a) = req.extra_args.iter().find(|a| crate::gemini_bridge::forbidden_arg(a)) {
-                bail!("the Gemini argument {a} is not allowed: Overseer sets Gemini's approval mode itself, and never bypass");
-            }
-            let (_, args, start) = crate::gemini_bridge::launch_parts(&program, req.prompt, model, req.permission_mode, req.resume_session)?;
-            (args, Some(start), false)
-        }
+        "gemini" => bail!(crate::accounts::GEMINI_RETIRED),
         "antigravity" => {
             if req.resume_at.is_some() || req.fork_session {
                 bail!("antigravity cannot continue a conversation from an earlier message or as a copy");
@@ -768,7 +739,7 @@ pub fn launch(harness: &str, req: &LaunchReq) -> Result<Launch> {
                 account.unlock()?;
             }
             let roots = match req.mods { Some(mods) => crate::mods::skills::antigravity_roots(&mods.saved)?, None => Vec::new() };
-            let (_, args, start) = crate::gemini_bridge::agy_launch_parts(&program, req.prompt, model, effort, req.permission_mode, req.resume_session, req.images, &roots)?;
+            let (_, args, start) = crate::acp_bridge::agy_launch_parts(&program, req.prompt, model, effort, req.permission_mode, req.resume_session, req.images, &roots)?;
             (args, Some(start), false)
         }
         "generic" => {
@@ -785,8 +756,7 @@ pub fn launch(harness: &str, req: &LaunchReq) -> Result<Launch> {
         args.splice(at..at, extra);
     }
     // The opencode-serve harness runs `overseerd opencode-bridge`, which starts OpenCode itself.
-    // The gemini harness runs `overseerd gemini-bridge`, which starts `gemini --acp` itself.
-    let program_str = if matches!(harness, "opencode-serve" | "gemini" | "antigravity" | "codex-app") { std::env::current_exe()?.display().to_string() } else { program_str };
+    let program_str = if matches!(harness, "opencode-serve" | "antigravity" | "codex-app") { std::env::current_exe()?.display().to_string() } else { program_str };
     Ok(Launch { program: program_str, args, env, initial_stdin, close_stdin, thread_config })
 }
 
@@ -853,12 +823,11 @@ pub fn check_turn_options(harness: &str, effort: Option<&str>, mode: Option<&str
     let (efforts, modes, can_images): (&[&str], &[&str], bool) = match harness {
         "claude" => (CLAUDE_EFFORTS, &["acceptEdits", "plan", "auto", "manual"], true),
         "opencode-serve" => (&[], crate::opencode_bridge::MODES, false),
-        "gemini" => (&[], crate::gemini_bridge::MODES, false),
         "antigravity" => (&[], crate::antigravity::MODES, true),
         _ => (&[], &[], false),
     };
     // Antigravity's efforts are the thought levels agy offers the session, checked by the bridge
-    // against that offer (gemini_bridge::agy_offers); here only their shape.
+    // against that offer (acp_bridge::agy_offers); here only their shape.
     if harness == "antigravity" {
         if let Some(e) = effort.filter(|e| e.is_empty() || e.len() > 16 || !e.bytes().all(|b| b.is_ascii_lowercase())) {
             bail!("antigravity does not take reasoning effort {e:?}");
@@ -882,7 +851,7 @@ pub fn check_turn_options(harness: &str, effort: Option<&str>, mode: Option<&str
 pub fn interrupt_plan(harness: &str) -> InterruptPlan {
     match harness {
         "opencode-serve" => InterruptPlan::StdinThenSignal(crate::opencode_bridge::abort_line()),
-        "gemini" | "antigravity" => InterruptPlan::StdinThenSignal(crate::gemini_bridge::abort_line()),
+        "antigravity" => InterruptPlan::StdinThenSignal(crate::acp_bridge::abort_line()),
         "claude" => InterruptPlan::StdinThenSignal(format!("{}\n", json!({"type": "control_request", "request_id": format!("overseer-int-{}", uuid::Uuid::new_v4().simple()), "request": {"subtype": "interrupt"}}))),
         _ => InterruptPlan::Signal,
     }
@@ -1008,7 +977,7 @@ pub fn permission_reply_always(harness: &str, request_id: &str, allow: bool, inp
             Some(format!("{}\n", json!({"id": id, "result": {"decision": decision}})))
         }
         "opencode-serve" => Some(crate::opencode_bridge::permission_line(request_id, allow, message)),
-        "gemini" | "antigravity" => Some(crate::gemini_bridge::permission_line(request_id, allow, always.is_some())),
+        "antigravity" => Some(crate::acp_bridge::permission_line(request_id, allow, always.is_some())),
         "claude" => {
             let response = match always {
                 Some(offer) => json!({"behavior": "allow", "updatedInput": input, "updatedPermissions": offer["suggestions"]}),
@@ -1209,8 +1178,7 @@ pub fn parse(harness: &str, stream: &str, line: &str) -> Vec<Norm> {
         "claude" => parse_claude(&v),
         "opencode" => parse_opencode(&v),
         "opencode-serve" => crate::opencode_bridge::parse(&v),
-        "gemini" => crate::gemini_bridge::parse(&v),
-        "antigravity" => crate::gemini_bridge::parse(&v),
+        "gemini" | "antigravity" => crate::acp_bridge::parse(&v),
         _ => vec![Norm::Unparsed(truncate(line, 8192))],
     }
 }

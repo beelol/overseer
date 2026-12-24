@@ -16,8 +16,8 @@ use std::path::Path;
 
 /// The harnesses that show a model the daemon's tools: Claude Code (`--mcp-config` with the tools
 /// allowed), Codex (`mcp_servers.overseer` with the tools up front, `super::CODEX_TOOLS_UP_FRONT`)
-/// and OpenCode, its CLI or its local server (`mcp.overseer` in its config). Gemini and the generic
-/// harness take no MCP server.
+/// and OpenCode, its CLI or its local server (`mcp.overseer` in its config). The generic
+/// harness takes no MCP server.
 pub(crate) fn shows_tools(harness: &str) -> bool {
     matches!(harness, "claude" | "codex" | "codex-app" | "opencode" | "opencode-serve")
 }
@@ -318,7 +318,7 @@ fn missing_tools(harness: &str, launch: &crate::adapters::Launch, cwd: &Path, to
         }
         "antigravity" => {
             // The bridge's channel file (`acp_channel`): the `overseer` server and the tools it allows.
-            let file = launch.env.get(crate::gemini_bridge::ACP_MCP_ENV)
+            let file = launch.env.get(crate::acp_bridge::ACP_MCP_ENV)
                 .and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice::<Value>(&b).ok()).unwrap_or(Value::Null);
             let server = file["mcpServers"].as_array().into_iter().flatten().find(|s| s["name"] == "overseer");
             if !server.is_some_and(|s| starts_mcp(s.get("command"), s.get("args"))) { return Ok(all()); }
@@ -616,7 +616,7 @@ mod tests {
             let file = dir.path().join(format!("acp-{}.json", allowed.len()));
             std::fs::write(&file, json!({"mcpServers": [entry], "allowed": allowed}).to_string()).unwrap();
             let mut launch = crate::adapters::Launch { program: "x".into(), args: Vec::new(), env: BTreeMap::new(), initial_stdin: None, close_stdin: true, thread_config: Value::Null };
-            launch.env.insert(crate::gemini_bridge::ACP_MCP_ENV.into(), file.display().to_string());
+            launch.env.insert(crate::acp_bridge::ACP_MCP_ENV.into(), file.display().to_string());
             launch
         };
         require_shown("antigravity", &launch_with(&allowed), dir.path(), &channel).unwrap();

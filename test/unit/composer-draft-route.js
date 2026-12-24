@@ -45,6 +45,25 @@ function open(saved, run) {
     run({ view, get, task, type, enter, pick, out });
   } finally { w.close(); }
 }
+open({}, ({ view, task, type, enter, out, get }) => {
+  const route = { account: 'team', harness: 'claude', model: '' };
+  const defaults = { ...discovery(), sendTo: 'agent', defaults: route, sharedManual: route,
+    accounts: [{ id: 'team', name: 'Team', harnesses: ['claude'], signedIn: true }],
+    harnesses: [{ harness: 'claude', installed: true }] };
+  view.data(defaults);
+  type(words);
+  view.data({ ...defaults, accounts: [{ ...defaults.accounts[0], manualOnly: true }] });
+  enter();
+  assert.equal(out.length, 0, 'a billing change cannot silently spend on an existing draft');
+  assert.equal(task.value, words);
+  assert.match(get('.composer-note').textContent, /separate billing/);
+  get('.composer-note button.fix').click();
+  enter();
+  assert.equal(out[0].form.manualBilling, true);
+  assert.equal(out[0].form.account, 'team');
+});
+console.log('PASS switching to Claude API billing needs a fresh choice and keeps the draft');
+
 function localDraft(best = false) {
   const saved = {};
   open(saved, ({ view, type, pick }) => {

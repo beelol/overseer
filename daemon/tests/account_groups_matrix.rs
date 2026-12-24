@@ -112,15 +112,10 @@ struct Lab {
     homes: BTreeMap<Acct, PathBuf>,
     work: String,
     starts: PathBuf,
-    /// Work Gemini and Personal Gemini (by `work`), when the lab has them: id and GEMINI_CLI_HOME.
-    gemini: BTreeMap<bool, (String, PathBuf)>,
     _ollama: Option<ollama::Ollama>,
 }
 
-fn lab() -> Lab { lab_in(None, false) }
-
-/// A lab with Work Gemini and Personal Gemini too (SYNTHETIC Gemini CLI, fixtures/gemini-acp).
-fn lab_gemini() -> Lab { lab_in(None, true) }
+fn lab() -> Lab { lab_in(None) }
 
 /// A lab with local models on OpenCode's server too: SYNTHETIC Ollama and OpenCode
 /// (fixtures/fake-harness/opencode-serve-fixture.js), no model.
@@ -128,10 +123,10 @@ fn lab_local() -> Lab {
     let o = ollama::Ollama::start();
     for m in [ollama::qwen3_coder_30b(), ollama::qwen3_coder_30b_64k()] { o.install(m); }
     o.state.lock().unwrap().loaded_size.insert("qwen3-coder:30b-64k".into(), 25_411_736_042);
-    lab_in(Some(o), false)
+    lab_in(Some(o))
 }
 
-fn lab_in(local: Option<ollama::Ollama>, with_gemini: bool) -> Lab {
+fn lab_in(local: Option<ollama::Ollama>) -> Lab {
     let w = World::new();
     let r = tmp();
     let repo = repo(&r.path().join("repo"));
@@ -142,11 +137,9 @@ fn lab_in(local: Option<ollama::Ollama>, with_gemini: bool) -> Lab {
     let (starts_s, system_s) = (starts.display().to_string(), system.display().to_string());
     let ollama_url = local.as_ref().map(|o| o.url()).unwrap_or_else(no_ollama);
     let opencode = if local.is_some() { repo_root().join("fixtures/fake-harness/opencode-serve-fixture.js").display().to_string() } else { "/nonexistent/opencode".into() };
-    let gemini_fixture = repo_root().join("fixtures/gemini-acp/fake-gemini.js").display().to_string();
     let d = w.start(&ollama_url, &[
         ("OVERSEER_CLAUDE_PATH", fixture.as_str()), ("OVERSEER_CODEX_PATH", fixture.as_str()),
         ("OVERSEER_OPENCODE_PATH", opencode.as_str()), ("OVERSEER_TEST_SYSTEM_HOME", system_s.as_str()),
-        ("OVERSEER_GEMINI_PATH", if with_gemini { gemini_fixture.as_str() } else { "/nonexistent/gemini" }),
         ("OVERSEER_HARNESS_ENV_PASSTHROUGH", "RECORDED_START_LOG"), ("RECORDED_START_LOG", starts_s.as_str()),
         ("OVERSEER_TEST_RETRY_BASE_MS", "100"), ("OVERSEER_TEST_RETRY_CAP_MS", "400"),
     ]);
@@ -165,21 +158,7 @@ fn lab_in(local: Option<ollama::Ollama>, with_gemini: bool) -> Lab {
     // The Mac's default logins are signed out here (nothing recorded) and off, so only the four
     // recorded accounts can run anything.
     for id in ["system-claude", "system-codex"] { d.call("account.set_enabled", json!({"id": id, "enabled": false})); }
-    let mut gemini = BTreeMap::new();
-    if with_gemini {
-        for work_group in [true, false] {
-            let name = if work_group { "Work Gemini" } else { "Personal Gemini" };
-            let created = d.call("account.create", json!({"provider": "google", "name": name, "group_id": if work_group { work.as_str() } else { "personal" }}));
-            let home = PathBuf::from(created["account"]["home"].as_str().unwrap()).join("gemini");
-            // What a sign-in in Gemini CLI leaves in the account's folder (no real credential).
-            let dir = home.join(".gemini");
-            std::fs::create_dir_all(&dir).unwrap();
-            std::fs::write(dir.join("settings.json"), r#"{"security":{"auth":{"selectedType":"oauth-personal"}}}"#).unwrap();
-            std::fs::write(dir.join("oauth_creds.json"), r#"{"fixture":"not a credential"}"#).unwrap();
-            gemini.insert(work_group, (created["account"]["id"].as_str().unwrap().to_string(), home));
-        }
-    }
-    Lab { _w: w, d, _r: r, repo, ids, homes, work, starts, gemini, _ollama: local }
+    Lab { _w: w, d, _r: r, repo, ids, homes, work, starts, _ollama: local }
 }
 
 /// The daemon's whole reply (its result or its error), with the same patience as `Daemon::call`:
@@ -219,7 +198,6 @@ impl Lab {
     fn reset(&self, continuity: bool) {
         for g in [self.work.as_str(), "personal"] { self.d.call("account_group.set_enabled", json!({"id": g, "enabled": true})); }
         for a in ALL { self.d.call("account.set_enabled", json!({"id": self.id(a), "enabled": true})); self.mode(a, "ok"); }
-        for (id, _) in self.gemini.values() { self.d.call("account.set_enabled", json!({"id": id, "enabled": true})); }
         // The local account is made with the first local task.
         if self._ollama.is_some() { let _ = reply(&self.d, "account.set_enabled", json!({"id": LOCAL, "enabled": true})); }
         self.d.call("settings.set", json!({"values": {"enabled": continuity}}));
@@ -604,15 +582,10 @@ fn overseer_reply_for(a: Acct) {
     r.finish(&format!("Overseer reply matrix, {a:?}"));
 }
 
-// ------------------------------------------------------------------ Gemini and OpenCode's server
+// ------------------------------------------------------------------ OpenCode's server
 
 /// Overseer's local models, the account OpenCode's server runs on (AC-325).
 const LOCAL: &str = "local-ollama";
-
-/// Gemini's approval mode for an Overseer mode: it has no Auto, so Auto runs as Accept edits.
-fn gemini_mode(mode: &str) -> &'static str { match mode { "plan" => "plan", "manual" => "default", _ => "autoEdit" } }
-/// The mode a move off Gemini carries: what Gemini ran, never looser (Auto ran as Accept edits).
-fn off_gemini(mode: &str) -> &str { if mode == "auto" { "acceptEdits" } else { mode } }
 
 /// OpenCode's agent and session rules for an Overseer mode, as its server is sent them.
 fn opencode_means(agent: &str, rules: &Value, mode: &str) -> bool {
@@ -628,27 +601,6 @@ fn opencode_means(agent: &str, rules: &Value, mode: &str) -> bool {
 }
 
 impl Lab {
-    fn gemini_id(&self, work: bool) -> &str { &self.gemini[&work].0 }
-    /// Every message the synthetic Gemini of one account received.
-    fn gemini_received(&self, work: bool) -> Vec<Value> {
-        std::fs::read_to_string(self.gemini[&work].1.join(".gemini/fixture-requests.jsonl")).unwrap_or_default().lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
-    }
-    /// The approval mode that account's Gemini was last set to, through ACP and on its command line.
-    fn gemini_last_mode(&self, work: bool) -> (Option<String>, Option<String>) {
-        let got = self.gemini_received(work);
-        let set = got.iter().rev().find(|m| m["method"] == "session/set_mode").and_then(|m| m["params"]["modeId"].as_str().map(str::to_string));
-        let flag = got.iter().rev().find_map(|m| m["argv"].as_array().and_then(|a| a.iter().position(|x| x == "--approval-mode").and_then(|i| a.get(i + 1)).and_then(|v| v.as_str().map(str::to_string))));
-        (set, flag)
-    }
-    fn gemini_ran_in(&self, work: bool, mode: &str) -> bool {
-        let want = gemini_mode(mode);
-        self.gemini_last_mode(work) == (Some(want.to_string()), Some(if want == "autoEdit" { "auto_edit".into() } else { want.to_string() }))
-    }
-    fn start_gemini(&self, work: bool, mode: Mode) -> Value {
-        let mut p = json!({"repo": self.repo, "harness": "gemini", "profile_id": self.gemini_id(work), "prompt": "say OK", "title": format!("Gemini {work} {mode:?}")});
-        if let Some(m) = mode.name() { p["permission_mode"] = json!(m); }
-        reply(&self.d, "task.create", p)
-    }
     /// What OpenCode's server was last asked for: the agent of its last prompt and the session's
     /// last permission rules.
     fn opencode_last(&self) -> (String, Value) {
@@ -664,27 +616,6 @@ impl Lab {
         if let Some(m) = mode.name() { p["permission_mode"] = json!(m); }
         reply(&self.d, "task.create", p)
     }
-}
-
-/// Modes (AC-328) on Gemini (AC-339): each Gemini account x every mode. None named starts in
-/// Overseer's default, Auto, which Gemini runs as Accept edits, never in Gemini's own Ask first.
-#[test]
-fn matrix_modes_gemini_starts_with_the_modes_approval_mode() {
-    let l = lab_gemini();
-    let mut r = Report::new();
-    for work in [true, false] {
-        for mode in MODES {
-            r.cases += 1;
-            let case = format!("{} Gemini in {mode:?}", if work { "Work" } else { "Personal" });
-            l.reset(false);
-            let got = l.start_gemini(work, mode);
-            let Some(run) = got["result"]["run"]["id"].as_str().map(str::to_string) else { r.check(&case, false, format!("{got}")); continue };
-            let done = l.settled(&run);
-            r.check(&case, done["status"] == "completed" && done["profile_id"] == l.gemini_id(work) && done["harness"] == "gemini", format!("ran {} on {} ({})", done["status"], done["profile_id"], done["exit_reason"]));
-            r.check(&case, l.gemini_ran_in(work, mode.effective()), format!("Gemini was set to {:?}, expected {}", l.gemini_last_mode(work), gemini_mode(mode.effective())));
-        }
-    }
-    r.finish("Gemini mode matrix");
 }
 
 /// Modes (AC-328) on OpenCode's server: every mode, the session's rules and agent that mean it.
@@ -703,87 +634,6 @@ fn matrix_modes_opencode_serve_starts_with_the_modes_rules() {
         r.check(&case, l.opencode_ran_in(mode.effective()), format!("OpenCode was sent {:?}", l.opencode_last()));
     }
     r.finish("OpenCode serve mode matrix");
-}
-
-/// Loss (AC-315) on Gemini, in every mode: the account or its group off after a turn. With its
-/// account off it moves to an account of its own group; with only that group's Claude account on
-/// (`narrowed`), it moves there carrying what Gemini ran (Auto ran as Accept edits: never looser),
-/// and the owner moves it back to Gemini in that mode. The conversation goes on each time. With
-/// its group off nothing of its group is left: the message fails and nothing starts, though the
-/// other group's Gemini account is on.
-#[test]
-fn matrix_loss_modes_work_gemini() { loss_gemini(true) }
-#[test]
-fn matrix_loss_modes_personal_gemini() { loss_gemini(false) }
-
-fn loss_gemini(work: bool) {
-    let l = lab_gemini();
-    let mut r = Report::new();
-    let claude = if work { WorkClaude } else { PersonalClaude };
-    for mode in MODES { for loss in [Loss::AccountOff, Loss::GroupOff] { for narrowed in [false, true] {
-        r.cases += 1;
-        let continuity = narrowed;
-        let case = format!("{} Gemini ({mode:?}) loses {loss:?}, narrowed {narrowed}, Continuity {continuity}", if work { "Work" } else { "Personal" });
-        l.reset(continuity);
-        let got = l.start_gemini(work, mode);
-        let Some(run) = got["result"]["run"]["id"].as_str().map(str::to_string) else { r.check(&case, false, format!("{got}")); continue };
-        let task = got["result"]["task"]["id"].clone();
-        l.settled(&run);
-        if narrowed {
-            let mut o = Oracle::all_on();
-            for x in ALL { if x != claude { o.account_on.insert(x, false); } }
-            l.apply(&o);
-            l.d.call("account.set_enabled", json!({"id": l.gemini_id(!work), "enabled": false}));
-        }
-        match loss {
-            Loss::AccountOff => { l.d.call("account.set_enabled", json!({"id": l.gemini_id(work), "enabled": false})); }
-            Loss::GroupOff => { l.d.call("account_group.set_enabled", json!({"id": l.group_id(work), "enabled": false})); }
-        }
-        let before = l.started();
-        let _ = reply(&l.d, "run.follow_up", json!({"run_id": run, "prompt": "say OK again"}));
-        if loss == Loss::GroupOff {
-            // Nothing of its group is on: it stops there, whatever the other group has on.
-            let failed = l.wait("failed", 15, || { let c = l.current(&task); (c["status"] == "failed").then_some(c) });
-            let words = failed.as_ref().and_then(|f| f["exit_reason"].as_str().map(str::to_string)).unwrap_or_default();
-            r.check(&case, words.starts_with("Not allowed to use this account: "), format!("did not stop with the reason: {}", l.current(&task)));
-            std::thread::sleep(Duration::from_millis(200));
-            r.check(&case, l.task_runs(&task).len() == 1 && l.started() == before, "something started in another group".into());
-            continue;
-        }
-        let moved = l.wait("moved", 20, || { let c = l.current(&task); (c["profile_id"] != l.gemini_id(work) && c["status"] == "completed").then_some(c) });
-        let Some(m) = moved else { r.check(&case, false, format!("did not move: {}", l.current(&task))); continue };
-        let to = m["profile_id"].as_str().unwrap_or("").to_string();
-        if narrowed {
-            r.check(&case, to == l.id(claude), format!("moved to {to}, expected {claude:?}"));
-            let carried = off_gemini(mode.effective());
-            r.check(&case, flags_mean(&l.last_launch(claude), carried), format!("the move to Claude did not carry {carried}: {}", l.last_launch(claude)["flags"]));
-        } else {
-            r.check(&case, l.acct(&to).is_some_and(|t| t.work() == work), format!("moved to {to}, expected an account of its own group"));
-        }
-        let line = l.d.events(m["id"].as_str().unwrap()).into_iter().chain(l.d.events(&run)).find(|e| e["kind"] == "account_switch");
-        r.check(&case, line.is_some(), "no line in the chat says where it went".into());
-        // The conversation goes on there.
-        let next = m["id"].as_str().unwrap().to_string();
-        let n = l.said(&next).len();
-        let _ = reply(&l.d, "run.follow_up", json!({"run_id": next, "prompt": "say OK once more"}));
-        let went_on = l.wait("went on", 20, || { let c = l.current(&task); (c["status"] == "completed" && l.said(c["id"].as_str().unwrap()).len() > n).then_some(c) });
-        r.check(&case, went_on.as_ref().is_some_and(|c| c["profile_id"] == to.as_str()), format!("the conversation did not go on: {went_on:?}"));
-        if narrowed {
-            // And back: Gemini on again, and the owner moves it to Gemini (Continuity goes to
-            // Gemini by itself only when the owner lists it); Gemini runs in the mode the move carried.
-            l.reset(continuity);
-            l.d.call("account.set_enabled", json!({"id": l.gemini_id(!work), "enabled": false}));
-            let now = l.current(&task)["id"].as_str().unwrap_or_default().to_string();
-            let asked = reply(&l.d, "run.handoff", json!({"run_id": now, "to": "google"}));
-            let back = l.wait("back", 20, || { let c = l.current(&task); (c["profile_id"] == l.gemini_id(work) && c["status"] == "completed").then_some(c) });
-            r.check(&case, back.is_some(), format!("the owner's move to Gemini: {asked}"));
-            let carried = off_gemini(mode.effective());
-            r.check(&case, back.as_ref().is_some_and(|c| c["profile_id"] == l.gemini_id(work)) && l.gemini_ran_in(work, carried),
-                format!("did not come back to Gemini in {carried}: {back:?} {:?}", l.gemini_last_mode(work)));
-        }
-        for run in l.task_runs(&task) { let _ = reply(&l.d, "run.interrupt", json!({"run_id": run["id"]})); }
-    } } }
-    r.finish(&format!("Gemini loss matrix, {}", if work { "Work" } else { "Personal" }));
 }
 
 /// A directly selected local profile stays local even when the owner let Overseer
