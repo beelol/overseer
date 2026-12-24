@@ -14,7 +14,6 @@
       modes: [['workspace-write', 'Can edit', 'edit'], ['read-only', 'Read only', 'eye']] },
     opencode: { model: true, efforts: [], modes: [] },
     'opencode-serve': { model: true, efforts: [], modes: [] },
-    gemini: { model: true, efforts: [], modes: [] },
     // Models and efforts come from the account's list: agy's model and thought-level options.
     antigravity: { model: true, efforts: [],
       modes: [['acceptEdits', 'Accept edits', 'edit'], ['plan', 'Plan only', 'checklist'], ['auto', 'Auto', 'rocket']] },

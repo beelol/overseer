@@ -543,7 +543,7 @@ fn resolve_inner(
                     // one context provider, run with its build and the workspace snapshot.
                     if super::build::text_step(v).is_some() {
                         if !c.local_model_selection && c.role != "child" && matches!(c.harness.as_str(),
-                            "generic" | "claude" | "codex" | "codex-app" | "opencode" | "opencode-serve" | "gemini") {
+                            "generic" | "claude" | "codex" | "codex-app" | "opencode" | "opencode-serve") {
                             decision.reason = "The pinned program supplies context from this turn's private workspace snapshot";
                             decision.delivery = "per_turn_context";
                             decision.children = "parent_turn";
@@ -626,7 +626,7 @@ fn resolve_inner(
                 && c.role != "child"
                 && matches!(
                     c.harness.as_str(),
-                    "generic" | "claude" | "codex" | "codex-app" | "opencode" | "opencode-serve" | "gemini"
+                    "generic" | "claude" | "codex" | "codex-app" | "opencode" | "opencode-serve"
                 )
             {
                 decision.reason = "The pinned provider supplies context from this turn's private workspace snapshot";

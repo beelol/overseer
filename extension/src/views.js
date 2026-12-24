@@ -1,5 +1,6 @@
 // Side bar views: the agents list (Gate K) and account profiles; plus the shared state model.
 const vscode = require('vscode');
+const SwarmReceipt = require('./swarm-receipt');
 const path = require('path');
 const features = require('./features');
 const Landing = require('../media/landing-text.js');
@@ -319,7 +320,7 @@ class AgentsProvider {
       (st.runs || []).filter(r => this.model.landing?.hasWork?.(r.id)).map(r => r.id),
       this.swarmHierarchy().members.map(r => [r.id, r.status, r.parent_run_id, r.title, r.harness]),
       this.model.swarms.map(s => [s.id, s.category, s.objective, s.unavailable, s.lookupError, s.status, s.revision, s.active_worker_processes,
-        s.job_counts, s.unconfirmed_exit_count, s.benefit?.decision, s.benefit?.reason,
+        s.job_counts, s.unconfirmed_exit_count, s.benefit?.decision, s.benefit?.reason, SwarmReceipt.summary(s),
         s.availability?.observed_ms, s.availability?.state, s.availability?.reason, s.capacity,
         // An allowance reading that expired since the last draw reads "(expired)" on the next one.
         s.availability?.expires_ms, !Number.isSafeInteger(s.availability?.expires_ms) || s.availability.expires_ms <= Date.now(),
@@ -626,12 +627,15 @@ class AgentsProvider {
       const item = new vscode.TreeItem('Director', this.expansion('swarm-director:' + run.id, !!directorRun && this.kidsOf(directorRunId).length > 0));
       item.id = 'swarm-director:' + run.id;
       item.iconPath = new vscode.ThemeIcon('account');
-      item.description = plainStatus(run.director?.process_status || run.director?.owner_status || 'not started');
+      item.description = [plainStatus(run.director?.process_status || run.director?.owner_status || 'not started'),
+        SwarmReceipt.directorRoute(run.director)].filter(Boolean).join(' · ');
       item.contextValue = 'swarm-director';
       if (directorRunId) {
         item.command = { command: 'overseer.selectRun', title: 'Open director', arguments: [directorRunId] };
         item.tooltip = 'Open the Swarm director. Use Follow to watch its work live.';
       } else item.tooltip = 'The Swarm director has not started yet.';
+      const summary = SwarmReceipt.summary(run);
+      if (summary) item.tooltip += '\n' + summary;
       rows.push({ item, run: directorRun, swarmMemberRunId: directorRunId, parent });
       const capacity = new vscode.TreeItem('Capacity', vscode.TreeItemCollapsibleState.Collapsed);
       capacity.id = 'swarm-capacity:' + run.id;
@@ -641,6 +645,13 @@ class AgentsProvider {
       capacity.tooltip = 'Selected targets, durable measured and estimated usage, and the current admission constraint. Live provider allowance appears only when observed.';
       capacity.accessibilityInformation = { label: `Swarm capacity, ${capacity.description}` };
       rows.push({ item: capacity, swarmCapacity: run, parent });
+      if (run.benefit?.decision === 'blocked') {
+        const blocker = new vscode.TreeItem('Plan blocked');
+        blocker.description = SwarmReceipt.planning(run.benefit).split(' · ').slice(1).join(' · ');
+        blocker.tooltip = summary;
+        blocker.iconPath = new vscode.ThemeIcon('warning');
+        rows.push({ item: blocker, parent });
+      }
       if (run.unconfirmed_exit_count) {
         const exits = new vscode.TreeItem(unconfirmedExitLabel(run.unconfirmed_exit_count));
         exits.id = 'swarm-unconfirmed:' + run.id;
@@ -722,7 +733,7 @@ class AgentsProvider {
       const ceiling = run.policy?.effective?.max_workers;
       item.description = Number.isSafeInteger(planned) && Number.isSafeInteger(ceiling) &&
         planned < ceiling ? `${planned} of ${ceiling} worker ceiling · ${reason}` : reason;
-      item.tooltip = `Latest recorded planning decision. Current admission limit may differ. ${item.description}`;
+      item.tooltip = `Latest recorded planning decision. Current admission limit may differ. ${item.description}\n${SwarmReceipt.planning(run.benefit)}`;
       rows.push({ item, parent });
     }
     if (run.availability?.state) {
@@ -1206,7 +1217,8 @@ class AccountsProvider {
         return { item, profile: p, account: a, inGroup };
       }
       // Its usage limits as its harness reported them (AC-62) go under its name as chips (account-tree.js).
-      const usage = this.model.accountUsage?.get(a.id);
+      const usage = st?.manual_only ? undefined : this.model.accountUsage?.get(a.id);
+      if (st?.manual_only && !signingIn) detail = 'Manual only';
       item.description = detail;
       item.iconPath = st?.logged_in ? new vscode.ThemeIcon('account') : new vscode.ThemeIcon('circle-slash');
       item.accessibilityInformation = { label: `${a.name}, ${st?.logged_in ? 'signed in' : 'not signed in'}${detail && st?.logged_in ? ', ' + detail : ''}${a.kind === 'follows-app' ? `, ${COMPUTER_SIGN_IN.toLowerCase()}` : ''}` };
@@ -1222,7 +1234,7 @@ class AccountsProvider {
       if (waits) { item.description = `${item.description} · pick its group`; item.iconPath = new vscode.ThemeIcon('warning', new vscode.ThemeColor('list.warningForeground')); item.tooltip.appendMarkdown(`\n\n${waits}`); }
       else if ((a.duplicates || []).length) item.tooltip.appendMarkdown('\n\nThe same account is also listed as ' + a.duplicates.map(id => accounts.find(x => x.id === id)?.name || id).join(', ') + '.');
       // A signed-in account that is on shows its usage, or that its harness reported none; one that is off is never read.
-      const rowUsage = GroupWords.rowUsage({ signedIn: !!st?.logged_in, off: !!row.off, usage });
+      const rowUsage = !st?.manual_only && GroupWords.rowUsage({ signedIn: !!st?.logged_in, off: !!row.off, usage });
       const shown = rowUsage ? { usage: rowUsage } : {};
       // Off is never read: only a sign-in already seen is shown, never "Not signed in".
       const tail = signingIn ? { plan: '', email: '' } : row.off && !st?.logged_in ? this.storedPlanAndEmail(p, a) : this.planAndEmail(p, a, st);
@@ -1244,6 +1256,7 @@ class AccountsProvider {
 function planAndEmail(p, a, st) {
     const shown = p.account || a.account || {};
     if (!st?.logged_in) return { plan: '', email: st?.installed === false ? '' : NOT_SIGNED_IN };
+    if (st.manual_only) return { plan: GroupWords.billingLabel(st), email: '' };
     // The identity's own plan word stands in until the daemon has named the plan, as the daemon names it ("pro_lite" is "Pro Lite").
     const words = String(st.identity?.plan || '').split(/[_\-\s]+/).filter(Boolean).map(w => w[0].toUpperCase() + w.slice(1).toLowerCase()).join(' ');
     return { plan: shown.plan || words, email: shown.email || (st.identity?.account_fingerprint || st.identity?.fingerprint || '').slice(0, 8) };

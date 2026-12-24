@@ -126,8 +126,13 @@ class TaskLauncher {
     const groups = this.model.state?.account_groups || [];
     return (this.model.accounts || []).map(a => {
       const st = this.model.profileStatus.get(a.id);
+      if (st?.manual_only) {
+        const plan = GroupWords.billingLabel(st);
+        const label = [a.name, plan].join(' · ');
+        a = { ...a, manualOnly: true, account: { ...a.account, plan, email: null, short: label, label } };
+      }
       // An account whose group is off can't be picked (AC-313): "Work is off".
-      return { ...a, unusable: a.usable === false ? (a.unusable_reason || GroupWords.unusable(groups, a.id) || 'Off') : (GroupWords.unusable(groups, a.id) || undefined), signedIn: !!st?.logged_in, signedInKnown: typeof st?.logged_in === 'boolean', statusDeferred: st?.deferred === true, statusObservedMs: Number.isFinite(st?.observed_ms) ? st.observed_ms : null, installed: st?.installed === true, plan: a.account?.plan || st?.identity?.plan, label: a.account?.label || a.name, short: a.account?.short || a.name, fingerprint: (st?.identity?.account_fingerprint || st?.identity?.fingerprint || '').slice(0, 8), usage: this.model.accountUsage?.get(a.id), modelCatalog: this.modelDiscovery.cache.get(a.id) };
+      return { ...a, unusable: a.usable === false ? (a.unusable_reason || GroupWords.unusable(groups, a.id) || 'Off') : (GroupWords.unusable(groups, a.id) || undefined), signedIn: !!st?.logged_in, signedInKnown: typeof st?.logged_in === 'boolean', statusDeferred: st?.deferred === true, statusObservedMs: Number.isFinite(st?.observed_ms) ? st.observed_ms : null, installed: st?.installed === true, plan: a.account?.plan || st?.identity?.plan, label: a.account?.label || a.name, short: a.account?.short || a.name, fingerprint: (st?.identity?.account_fingerprint || st?.identity?.fingerprint || '').slice(0, 8), usage: a.manualOnly ? undefined : this.model.accountUsage?.get(a.id), modelCatalog: this.modelDiscovery.cache.get(a.id) };
     });
   }
 
@@ -179,6 +184,7 @@ class TaskLauncher {
     if (typeof allowed !== 'boolean' || !this.accounts().some(a => a.id === id)) throw new Error('Unknown automatic account choice.');
     const apply = async () => {
       if (!vscode.workspace.isTrusted) throw new Error('Trust this workspace to change automatic accounts.');
+      if (allowed && this.model.profileStatus.get(id)?.manual_only) throw new Error('This account requires manual selection.');
       const { settings: state } = await this.client.request('settings.account.set', { id, allowed });
       if (!state || !Array.isArray(state.excludedProfiles)) throw new Error('The daemon did not return confirmed account settings.');
       // An acknowledgement may trail a newer writer event from another window.
@@ -244,6 +250,7 @@ class TaskLauncher {
     if (f.routing === 'auto') return this.startAuto(f, repo, prompt);
     const created = await this.client.request('task.create', { repo, harness, profile_id: harness === 'generic' ? undefined : f.account, workspace_mode: f.mode === 'current' ? 'current' : 'worktree',
       ...(f.mode === 'current' ? {} : worktreeSetup(repo)),
+      ...(harness === 'claude' ? { manual_billing: f.manualBilling === true && this.model.profileStatus.get(f.account)?.manual_only === true } : {}),
       target_ref: f.mode !== 'current' && f.ref ? f.ref : undefined, model: f.model || undefined, prompt, title: titleFor(prompt, program), program, args,
       // Codex's app server takes Overseer's mode as its policy (AC-328) unless approvals were picked by hand.
       approval_policy: ['codex', 'codex-app'].includes(harness) && f.approval ? f.approval : undefined, unsaved: unsaved.map(d => path.relative(repo, d.uri.fsPath)),
@@ -266,7 +273,7 @@ class TaskLauncher {
     // Continuity's isolated Ollama profile needs its own verified Auto route
     // adapter and memory admission; project-configured OpenCode already has one.
     const excluded = (await this.client.request('settings.get')).settings.excludedProfiles || [];
-    const accounts = this.accounts().filter(a => !excluded.includes(a.id) && a.id !== 'local-ollama' && ((a.signedIn &&
+    const accounts = this.accounts().filter(a => !a.manualOnly && !excluded.includes(a.id) && a.id !== 'local-ollama' && ((a.signedIn &&
       (a.harnesses || []).some(h => ['codex', 'claude'].includes(h))) ||
       (a.installed && (a.harnesses || []).includes('opencode'))));
     if (accounts.length > 8) throw new Error('Auto routing currently supports up to eight signed-in accounts.');

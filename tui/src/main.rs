@@ -212,7 +212,7 @@ fn main() -> Result<()> {
                 if !exec.edit {
                     println!("{} — Overseer resumes when it finishes.\n", exec.title);
                 }
-                let status = std::process::Command::new(&exec.program).args(&exec.args).envs(exec.env.iter().map(|(k, v)| (k, v))).status();
+                let status = exec.command().status();
                 terminal = ratatui::init();
                 let _ = execute!(std::io::stdout(), EnableBracketedPaste);
                 if mouse {

@@ -6,13 +6,12 @@
 // cites each line). No real login, harness or model is used: zero paid turns.
 // For each agent, three accounts: Work A and Work B in Work, Personal P in Personal. A's turn ends
 // on its usage limit, and:
-//   (a) Continuity on, every account on: the next turn goes on another account of the same
-//       agent, on the same run, and the chat says where it went; no limit card;
-//   (b) Personal P off: it goes on Work B, never P;
+//   (a) Continuity on: B and P stay available for the owner to select;
+//   (b) Personal P off: the limit still holds on A even though B is available;
 //   (c) every other account off: nothing is available, so the limit card shows, with the
 //       harness's reset and three choices, and the task waits on A;
 //   (d) Continuity off: the limit card, and the task waits on A.
-// And for Codex, (e): every other Codex account off and Work's Claude B on: the task continues down
+// And for Codex, (e): another Codex account and Work's Claude B on: the task continues down
 // the Continuity order on Claude Code, on the same run, and the chat line names the reason (AC-315).
 // Only A answers with its limit (its `mode` file), so every start the harness logs after the
 // follow-up is A's when nothing else may run (Continuity's own retries on A included).
@@ -69,7 +68,6 @@ const { Session, makeRepo, latestVsix, until, repoRoot } = require('./harness');
       const A = make(`${word} A`, work, recording.work), B = make(`${word} B`, work, recording.work), P = make(`${word} P`, 'personal', recording.personal);
       byAgent[agent] = { A, B, P };
       const mode = (a, m) => fs.writeFileSync(path.join(a.folder, 'mode'), m);
-      const name = id => [A, B, P].find(a => a.id === id)?.name || id;
       // A task on A whose first turn completed; then A answers with its exact usage-limit reply.
       const started = async title => {
         for (const a of [A, B, P]) { mode(a, 'ok'); s.ctl('account.set_enabled', { id: a.id, enabled: true }); }
@@ -106,47 +104,39 @@ const { Session, makeRepo, latestVsix, until, repoRoot } = require('./harness');
       // from which account and why are its tooltip.
       const switchLine = `(() => { const c = document.querySelector('.sys.account-switch.switch-card'); return c && c.querySelector('.switch-title')?.textContent === 'Continuity' ? (c.title || '').split('\\n')[0] : null; })()`;
 
-      // ---------- (a) Continuity on, every account on.
-      s.ctl('settings.set', { values: { enabled: true } });
-      let t = await started(`${word} any account`);
-      let before = starts().length;
-      s.ctl('run.follow_up', { run_id: t.run, prompt: 'Reply OK again' });
-      let went = await until(() => runOf(t.run), r => r && r.profile_id !== A.id && r.status === 'completed', 60000, 200).catch(() => null);
-      let after = starts().slice(before);
-      check(`${agent} (a): at A's exact usage-limit reply, the next turn goes on another ${word} account, on the same run`,
-        !!went && [B.id, P.id].includes(went.profile_id) && taskRuns(t.task).length === 1 && after.every(x => x.harness === (agent === 'claude' ? 'claude' : 'codex')), went && { to: name(went.profile_id), starts: after });
-      let chat = await chatOf(t.run);
-      let line = await until(() => chat.eval(switchLine), x => !!x, 20000, 200).catch(() => null);
-      let cards = await chat.eval(`document.querySelectorAll('.limit-card').length`);
-      check(`${agent} (a): the chat says where it went and why, and shows no limit card`,
-        !!line && /^Switched this agent to (Work|Personal) · .* \(was Work · .* A\): its account reached its usage limit$/.test(line) && cards === 0, { line, cards });
-      await pictures(`${agent}-a-moved`, chat);
-
-      // ---------- (b) Personal P off: Work B, never P.
-      t = await started(`${word} work only`);
-      s.ctl('account.set_enabled', { id: P.id, enabled: false });
-      before = starts().length;
-      s.ctl('run.follow_up', { run_id: t.run, prompt: 'Reply OK again' });
-      went = await until(() => runOf(t.run), r => r && r.profile_id !== A.id && r.status === 'completed', 60000, 200).catch(() => null);
-      after = starts().slice(before);
-      check(`${agent} (b): with Personal P off, it goes on Work B, never P`,
-        !!went && went.profile_id === B.id && !after.some(x => x.account === recording.personal) && taskRuns(t.task).length === 1, went && { to: name(went.profile_id), starts: after });
-      chat = await chatOf(t.run);
-      line = await until(() => chat.eval(switchLine), x => !!x, 20000, 200).catch(() => null);
-      check(`${agent} (b): the chat line names Work B`, !!line && line.startsWith(`Switched this agent to Work · ${B.name} (was Work · ${A.name})`), line);
-      await pictures(`${agent}-b-work-only`, chat);
+      // ---------- (a,b) A healthy account with the same provider is a manual choice.
+      s.ctl('settings.set', { values: { enabled: true, localFallbackEnabled: false } });
+      for (const id of made.filter(id => ![A.id, B.id, P.id].includes(id))) {
+        s.ctl('account.set_enabled', { id, enabled: false });
+      }
+      for (const [step, personal] of [['a', true], ['b', false]]) {
+        const t = await started(`${word} ${personal ? 'any account' : 'work only'}`);
+        s.ctl('account.set_enabled', { id: P.id, enabled: personal });
+        const before = starts().length;
+        s.ctl('run.follow_up', { run_id: t.run, prompt: 'Reply OK again' });
+        const chat = await chatOf(t.run);
+        const shown = await until(() => chat.eval(card), x => !!x?.reset, 30000, 200);
+        const line = await chat.eval(switchLine);
+        const after = starts().slice(before);
+        check(`${agent} (${step}): A keeps its thread at the limit and no other login starts`,
+          !!shown && !line && runOf(t.run).profile_id === A.id && taskRuns(t.task).length === 1
+          && after.length > 0 && after.every(x => x.mode === 'limit'), { shown, line, starts: after });
+        await pictures(`${agent}-${step}-waiting`, chat);
+        if (runOf(t.run).status === 'waiting_for_connection') s.ctl('run.interrupt', { run_id: t.run });
+        await until(() => runOf(t.run), r => !busy(r) && r.status !== 'waiting_for_connection', 30000, 200);
+      }
 
       // ---------- (c) every other account off: the limit card, and it waits on A.
-      t = await started(`${word} nothing available`);
+      let t = await started(`${word} nothing available`);
       // An agent may use every account that is on, so every other account made here is off (the
       // other agent's too, made for the Claude Code half).
       const others = made.filter(id => id !== A.id);
       for (const id of others) s.ctl('account.set_enabled', { id, enabled: false });
-      before = starts().length;
+      let before = starts().length;
       s.ctl('run.follow_up', { run_id: t.run, prompt: 'Reply OK again' });
       let waited = await until(() => runOf(t.run), r => r && ['waiting_for_connection', 'failed'].includes(r.status), 60000, 200).catch(() => null);
-      after = starts().slice(before);
-      chat = await chatOf(t.run);
+      let after = starts().slice(before);
+      let chat = await chatOf(t.run);
       let c = await until(() => chat.eval(card), x => !!x && !!x.reset, 20000, 200).catch(() => null);
       check(`${agent} (c): nothing is available: the limit card shows with the reset, and the task waits on A`,
         !!waited && waited.profile_id === A.id && after.length >= 1 && after.every(x => x.mode === 'limit') && !!c && /Resets/.test(c.reset) && taskRuns(t.task).length === 1, { status: waited && waited.status, card: c, starts: after });
@@ -164,26 +154,25 @@ const { Session, makeRepo, latestVsix, until, repoRoot } = require('./harness');
           && shape.choices.map(x => x.label).join('|') === 'Wait for the reset|Use a local model' && shape.choices[0].chosen
           && /^Overseer retries at /.test(shape.choices[0].hint) && shape.choices.every(x => !x.disabled), shape);
       await pictures(`${agent}-c-card`, chat);
-      for (const id of others) s.ctl('account.set_enabled', { id, enabled: true });
       for (const r of taskRuns(t.task)) { try { s.ctl('run.interrupt', { run_id: r.id }); } catch {} }
       await until(() => runOf(t.run), r => r && !['waiting_for_connection', 'queued', 'starting', 'running'].includes(r.status), 30000, 200);
 
-      // ---------- (e) Codex only: no other Codex account, Work's Claude B on: on to Claude Code.
+      // ---------- (e) Codex only: Work B is available, yet recovery goes to Claude Code.
       if (agent === 'codex') {
         const claudeB = byAgent.claude.B;
         fs.writeFileSync(path.join(claudeB.folder, 'mode'), 'ok');
         t = await started(`${word} down the order`);
-        for (const id of made.filter(id => id !== A.id && id !== claudeB.id)) s.ctl('account.set_enabled', { id, enabled: false });
+        s.ctl('account.set_enabled', { id: claudeB.id, enabled: true });
         before = starts().length;
         s.ctl('run.follow_up', { run_id: t.run, prompt: 'Reply OK again' });
-        went = await until(() => runOf(t.run), r => r && r.profile_id === claudeB.id && r.status === 'completed', 60000, 200).catch(() => null);
+        const went = await until(() => runOf(t.run), r => r && r.profile_id === claudeB.id && r.status === 'completed', 60000, 200).catch(() => null);
         after = starts().slice(before);
-        check('codex (e): with every other Codex account off, the next turn goes on Claude Code (Work · Claude B), on the same run, once',
+        check('codex (e): with another Codex account available, the next turn goes on Claude Code (Work · Claude B), on the same run, once',
           !!went && went.harness === 'claude' && taskRuns(t.task).length === 1 && after.filter(x => x.harness === 'claude').length === 1,
           went && { harness: went.harness, to: went.profile_id, starts: after });
         chat = await chatOf(t.run);
-        line = await until(() => chat.eval(switchLine), x => !!x, 20000, 200).catch(() => null);
-        cards = await chat.eval(`document.querySelectorAll('.limit-card').length`);
+        const line = await until(() => chat.eval(switchLine), x => !!x, 20000, 200).catch(() => null);
+        const cards = await chat.eval(`document.querySelectorAll('.limit-card').length`);
         check('codex (e): the chat line names Claude B and the reason, and there is no limit card',
           !!line && line.startsWith(`Switched this agent to Work · ${claudeB.name} (was Work · ${A.name})`) && /its account reached its usage limit$/.test(line) && cards === 0, { line, cards });
         await pictures('codex-e-down-the-order', chat);

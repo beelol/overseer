@@ -257,28 +257,23 @@ const { Phone, freePort } = require('./ref-phone');
     // (The same run: its turn on ChatGPT W is sent again just after the switch, so wait for it to end there.)
     if (picked) await until(() => s.ctl('state').runs.find(r => r.id === picked.id), r => !!r && r.profile_id === chatgpt.id && !['queued', 'starting', 'running', 'failed'].includes(r.status), 60000, 300).catch(() => null);
 
-    // ---------- Continuity on: Overseer sends an owner-started task's next turn
-    // to another account of the same agent that is on when its account reached its usage limit
-    // (Claude W1 -> Claude W4, never a ChatGPT account); no card, and the chat says where it went
-    // and why. Claude W2's limit above holds until its reset, 3 hours away, so Claude W4 is added.
+    // ---------- Continuity on: another Claude account is available for an explicit choice.
     const w4 = claude('Claude W4', 'workd:team');
     s.ctl('settings.set', { values: { enabled: true } });
     const free = s.ctl('task.create', { repo, harness: 'claude', profile_id: w1.id, prompt: 'Reply OK', title: 'Tidy the changelog', workspace_mode: 'current' });
     await settled(free.run.id);
     s.ctl('run.follow_up', { run_id: free.run.id, prompt: 'use up the limit' });
-    const went = await until(() => s.ctl('state').runs.find(r => r.id === free.run.id), r => !!r && r.profile_id !== w1.id, 60000, 300).catch(() => null);
-    const wentTo = went && accounts().find(a => a.id === went.profile_id);
-    check('with Continuity on, Overseer sends the owner\'s Claude task at its usage limit to another Work Claude account, Claude W4 (same agent, same run), never to ChatGPT', !!went && went.profile_id === w4.id && !!wentTo && wentTo.group_id === work && went.harness === 'claude' && s.ctl('state').runs.filter(r => r.task_id === free.task.id).length === 1, went && { harness: went.harness, account: wentTo && wentTo.name });
-    if (went) {
-      await cdp.host.begin('overseer.selectRun', [went.id]).catch(() => {});
-      const freeChat = await s.agentView(went.id, { view: 'chat', ms: 45000 });
-      const said = await until(() => freeChat.eval(`(document.querySelector('.sys.account-switch')?.title.split('\\n')[0] || null)`), t => !!t, 20000, 250).catch(() => null);
-      const cards = await freeChat.eval(`document.querySelectorAll('.limit-card').length`);
-      check('no limit card, and the Continuity card says where it went: "Switched this agent to Work · Claude W4 (was Work · Claude W1): its account reached its usage limit"',
-        cards === 0 && !!said && /^Switched this agent to Work · Claude W4 \(was Work · Claude W1\): its account reached its usage limit/.test(said.trim()), { said, cards });
-      await s.screenshot('limit-continuity-moved');
-      await settled(went.id).catch(() => null);
-    }
+    const limited = await until(() => s.ctl('state').runs.find(r => r.id === free.run.id),
+      r => r && ['waiting_for_connection', 'failed'].includes(r.status), 60000, 300);
+    check('a usage limit on Claude W1 keeps the task on W1 even with Claude W4 available',
+      limited.profile_id === w1.id && s.ctl('state').runs.filter(r => r.task_id === free.task.id).length === 1);
+    await s.selectRun(limited.id);
+    const freeChat = await s.agentView(limited.id, { view: 'chat', ms: 45000 });
+    await freeChat.waitFor(`!!document.querySelector('.limit-card')`, 20000);
+    check('the chat shows a limit card and no account switch',
+      await freeChat.eval(`document.querySelectorAll('.limit-card').length === 1 && !document.querySelector('.sys.account-switch')`));
+    await s.screenshot('limit-continuity-kept');
+    if (limited.status === 'waiting_for_connection') s.ctl('run.interrupt', { run_id: limited.id });
 
     // ---------- The owner's report A task's chat is open; its
     // account is turned off; the owner's reply from that chat goes on the other account. The same

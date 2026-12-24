@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 pub(super) fn tool() -> Value {
     json!({
         "name":"start_swarm",
-        "description":"Propose a local Swarm only when the owner asks for one to implement changes. One local worker at a time, automatic edits and offline checks in isolated worktrees. Wait for owner approval.",
+        "description":"Propose a local Swarm only when the owner asks for one to implement changes. Workers share the selected local model, with automatic edits and offline checks in isolated worktrees. Wait for owner approval.",
         "inputSchema":{
             "type":"object","additionalProperties":false,
             "required":["repo","category","objective"],
@@ -125,7 +125,7 @@ fn check(a: &Value, selected: &str) -> Result<()> {
     if view["director"]["state"] != "qualified" || !view["waiting_reason"].is_null() {
         bail!("Local Swarm unavailable. Check that Ollama is running and the selected model fits and supports tools. Use Start Swarm to review the requirements.");
     }
-    if view["ceiling"]["workers"] != 1 {
+    if view["ceiling"]["workers"].as_u64().unwrap_or_default() == 0 {
         bail!("Local Swarm needs one worker slot. Check your agent limit and try again.");
     }
     if view["director"]["harness"] != "opencode"

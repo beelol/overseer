@@ -15,7 +15,6 @@
   /** What the tool's own prompt, beneath these lines, needs from the owner. */
   function waitingLines(session) {
     if (session.harness === 'codex' && session.device) return ['Open the link below on any device and enter the code shown with it.', CLOSES];
-    if (session.harness === 'gemini') return ['Choose how to sign in below, then finish on the browser page that opens.', CLOSES];
     return ['Finish signing in on the browser page that opened. If that page shows a code, paste it below.', `If no page opened, ⌘-click the link below. ${CLOSES}`];
   }
 
@@ -26,7 +25,11 @@
   function signInView(session) {
     const view = { state: session.state, title: signInTitle(session, session.tool), lines: [], actions: [], field: null };
 
-    if (session.state === 'choose') {
+    if (session.state === 'choose' && session.harness === 'claude') {
+      view.lines = ['Claude Code handles sign-in. API usage is billed separately from a subscription.',
+        'Select API profiles manually. Overseer never asks for your key.'];
+      view.actions = [{ id: 'subscription', label: 'Claude subscription', primary: true }, { id: 'console', label: 'Claude Console (API billing)' }];
+    } else if (session.state === 'choose') {
       view.lines = ['Choose how to sign in.', 'A device code is entered in a browser on any device. It needs device-code sign-in turned on in ChatGPT’s security settings.'];
       view.actions = [{ id: 'browser', label: 'Sign in with ChatGPT in the browser', primary: true }, { id: 'device', label: 'Use a device code' }];
     } else if (session.state === 'waiting') {

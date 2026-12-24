@@ -18,7 +18,7 @@ pub const HOOKS: &[&str] = &[
 /// Hooks the daemon calls while it prepares a launch or a message: their steps can change it.
 const LAUNCH: &[&str] = &["before_launch", "session_start"];
 const TEXT: &[&str] = &["session_start", "before_message", "turn"];
-pub const HARNESSES: &[&str] = &["claude", "codex", "codex-app", "opencode", "opencode-serve", "gemini", "generic"];
+pub const HARNESSES: &[&str] = &["claude", "codex", "codex-app", "opencode", "opencode-serve", "generic"];
 const ACTIONS: &[&str] = &["add_args", "set_env", "write_file", "add_text", "run", "git_hook"];
 /// The git hooks a `git_hook` step can check. Each can only let the git operation go ahead or
 /// refuse it with a reason.
@@ -313,7 +313,10 @@ fn validate_with(value: &toml::Value, permissions: Option<&super::manifest::Perm
                 let actions = if recipe.is_some() { format!("{}, add_skills", ACTIONS.join(", ")) } else { ACTIONS.join(", ") };
                 return Err(error("invalid_mod", format!("unknown action {}; actions are {actions}", step.action)));
             }
-            if let Some(h) = step.harness.iter().find(|h| !HARNESSES.contains(&h.as_str())) {
+            // A saved manifest may still mention Gemini CLI. That filter never matches a new run.
+            if let Some(h) = step.harness.iter().find(|h| {
+                h.as_str() != crate::accounts::RETIRED_GEMINI && !HARNESSES.contains(&h.as_str())
+            }) {
                 return Err(error("invalid_mod", format!("unknown harness {h}; harnesses are {}", HARNESSES.join(", "))));
             }
             if hook == "permission_request" && step.action != "run" {

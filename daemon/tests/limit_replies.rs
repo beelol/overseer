@@ -6,10 +6,8 @@
 //!
 //! Three accounts of one agent: Work A and Work B in Work, Personal P in Personal. A's turn ends on
 //! its usage limit, and:
-//! (a) Continuity on: the next turn goes to another account of the same agent (B or P, any group
-//!     that is on), on the same run (one thread), and nothing of the other agent starts (AC-315:
-//!     the same agent first);
-//! (b) P turned off: it goes to B, never to P;
+//! (a) Continuity on: the task stays on A until the owner selects B on the same thread;
+//! (b) P turned off: B is still available but it never starts automatically;
 //! (c) B and P off: no account of its agent is on, so it waits on A with the
 //!     usage limit shown (the limit card's error event), and nothing else starts; the limit log says
 //!     Codex waits, and for Claude Code has the limit with no decision, its card being the owner's;
@@ -132,7 +130,7 @@ impl Lab {
         // With when it resets, read from the harness's own words or meter.
         self.d.events(run).into_iter().rev().find(|e| e["kind"] == "error" && ["quota", "rate_limit"].contains(&e["payload"]["class"].as_str().unwrap_or("")) && e["payload"]["resets_at_ms"].as_i64().is_some_and(|at| at > 1_700_000_000_000))
     }
-    /// After the limit: the run went on on another account (a, b), or waits on A with the limit (c, d).
+    /// After an owner choice or a sign-out the task may move accounts in the same thread.
     fn moved_to(&self, run: &str, task: &Value, before: usize) -> usize {
         let to = self.wait("the next turn on another account", || {
             let r = self.d.run(run);
@@ -143,7 +141,7 @@ impl Lab {
         assert!(started.iter().all(|s| s["harness"] == if self.harness == "claude" { "claude" } else { "codex" }), "{}: another agent started: {started:?}", self.harness);
         [A, B, P, O].into_iter().find(|i| self.id(*i) == to).unwrap()
     }
-    fn waits_on_a(&self, run: &str, task: &Value, before: usize) {
+    fn check_wait_on_a(&self, run: &str, task: &Value, before: usize) {
         let r = self.wait("the run to wait on its usage limit", || {
             let r = self.d.run(run);
             ["waiting_for_connection", "failed"].contains(&r["status"].as_str().unwrap_or("")).then_some(r)
@@ -155,6 +153,10 @@ impl Lab {
         // A's (Continuity's own retries on A included), none on B or P.
         let started: Vec<Value> = self.starts().into_iter().skip(before).collect();
         assert!(!started.is_empty() && started.iter().all(|s| s["mode"] == "limit"), "{}: only A started: {started:?}", self.harness);
+        assert!(!self.d.events(run).iter().any(|e| e["kind"] == "account_switch"));
+    }
+    fn waits_on_a(&self, run: &str, task: &Value, before: usize) {
+        self.check_wait_on_a(run, task, before);
         for x in self.task_runs(task) { let _ = self.d.try_call("run.interrupt", json!({"run_id": x["id"]})); }
         self.wait("the waiting run to stop", || (!["waiting_for_connection", "running", "starting", "queued"].contains(&self.d.run(run)["status"].as_str().unwrap_or(""))).then_some(()));
     }
@@ -163,23 +165,26 @@ impl Lab {
 fn limit_cases(harness: &'static str) {
     let l = lab(harness);
 
-    // (a) Continuity on: another account of the same agent, in any group that is on, same run.
+    // (a) Continuity does not rotate. The owner can still choose B for this thread.
     l.d.call("settings.set", json!({"values": {"enabled": true}}));
     let (run, task) = l.started("any account");
     let before = l.starts().len();
     l.d.call("run.follow_up", json!({"run_id": run, "prompt": "Reply OK again"}));
+    l.check_wait_on_a(&run, &task, before);
+    l.d.call("run.limit_action", json!({"run_id":run, "action":"continue", "by":"owner", "profile":l.id(B)}));
     let to = l.moved_to(&run, &task, before);
-    assert!(to == B || to == P, "{harness}: (a) moved to {to}");
+    assert_eq!(to, B);
     // The reply it classified is kept, scrubbed (limit_capture.rs).
     let kept = l.d.home.path().join("limit-replies");
     let files: Vec<PathBuf> = std::fs::read_dir(&kept).map(|r| r.filter_map(|e| e.ok().map(|e| e.path())).collect()).unwrap_or_default();
     assert_eq!(files.len(), 1, "{harness}: one kept reply in {}", kept.display());
     let text = std::fs::read_to_string(&files[0]).unwrap();
     assert!(text.contains("{{SESSION}}") && (text.contains("hit your usage limit") || text.contains("You've hit your weekly limit")), "{harness}: {text}");
-    // The limit log (limit_capture.rs): the limit on A, Overseer's move to another account of the
+    // The limit log (limit_capture.rs): the limit on A, the owner's move to another account of the
     // same agent and how that next turn went, joined by the limit's id; never the reply's words.
     let log_text = std::fs::read_to_string(l.d.home.path().join("limit-log.jsonl")).unwrap();
-    let log: Vec<Value> = log_text.lines().map(|x| serde_json::from_str(x).unwrap()).collect();
+    let log: Vec<Value> = log_text.lines().map(|x| serde_json::from_str(x).unwrap())
+        .filter(|x: &Value| x["decision"] != "waiting").collect();
     assert_eq!(log.iter().map(|x| x["kind"].as_str().unwrap()).collect::<Vec<_>>(), ["limit", "decision", "outcome"], "{harness}: {log:?}");
     assert!(log.iter().all(|x| x["id"] == log[0]["id"]), "{harness}: {log:?}");
     // The run's own harness: a Codex agent runs on its account's app server (codex-app).
@@ -188,20 +193,20 @@ fn limit_cases(harness: &'static str) {
     if harness == "claude" {
         assert!(log[0]["fields"].as_array().unwrap().iter().any(|f| f["type"] == "rate_limit_event"), "{harness}: {log:?}");
     }
-    assert_eq!((&log[1]["decision"], &log[1]["next_run"], &log[1]["to"]["profile"]), (&json!("switched"), &json!(run), &json!(l.id(to))), "{harness}: {log:?}");
+    assert_eq!((&log[1]["decision"], &log[1]["next_run"], &log[1]["to"]["profile"]), (&json!("owner"), &json!(run), &json!(l.id(to))), "{harness}: {log:?}");
     assert_eq!(log[2]["ok"], true, "{harness}: {log:?}");
     assert!(log[2]["elapsed_ms"].as_i64().unwrap() > 0, "{harness}: {log:?}");
     assert!(!log_text.contains("hit your") && !log_text.contains("Reply OK"), "{harness}: {log_text}");
     let summary = l.d.call("limits.log", json!({}));
     assert_eq!(summary["limits"], 1, "{harness}: {summary}");
-    assert!(summary["summary"][0].as_str().unwrap().contains("switched 1; next turn succeeded 1 of 1"), "{harness}: {summary}");
+    assert!(summary["summary"][0].as_str().unwrap().contains("owner 1; next turn succeeded 1 of 1"), "{harness}: {summary}");
 
-    // (b) Personal P off: only Work B.
+    // (b) Personal P off: Work B is never taken automatically.
     let (run, task) = l.started("p off");
     l.d.call("account.set_enabled", json!({"id": l.id(P), "enabled": false}));
     let before = l.starts().len();
     l.d.call("run.follow_up", json!({"run_id": run, "prompt": "Reply OK again"}));
-    assert_eq!(l.moved_to(&run, &task, before), B, "{harness}: (b) Work B");
+    l.waits_on_a(&run, &task, before);
 
     // (c) B and P off: no account of its agent is on, so it waits on A. Another agent's account
     // (O) is on but in Personal, another group, so Overseer never moves the task there by itself.
@@ -235,7 +240,7 @@ fn limit_cases(harness: &'static str) {
 }
 
 /// A sign-out in the middle of a task: Overseer sends the turn to the
-/// next signed-in account that is on, exactly as for a usage limit (the same
+/// next signed-in account that is on (the same
 /// switch card, one thread, nothing asked); with none left the run ends with "Agent needs you to
 /// sign in". The sign-out is each account's recorded answer, typed as its harness types it (Codex's
 /// app server: `codexErrorInfo` with HTTP 401; Claude Code: `error: authentication_failed`).

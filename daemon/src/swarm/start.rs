@@ -167,7 +167,7 @@ struct Prepared {
     repositories: Vec<String>,
 }
 
-fn prepare(d: &Arc<Daemon>, p: &Value) -> Result<Prepared> {
+fn prepare(d: &Arc<Daemon>, p: &Value, local: Option<&super::local::Prepared>) -> Result<Prepared> {
     let category = required(p, "category")?.trim().to_string();
     let objective = required(p, "objective")?.trim().to_string();
     if category.is_empty() || category.len() > 160 || objective.is_empty() || objective.len() > 8000 {
@@ -285,7 +285,8 @@ fn prepare(d: &Arc<Daemon>, p: &Value) -> Result<Prepared> {
     };
     let local_only = selected_profile.as_deref() == Some(crate::opencode_bridge::LOCAL_PROFILE);
     if local_only && director.is_ok() {
-        if let Err(reason) = super::local::qualify(d, p) {
+        let qualification = local.ok_or("choose_local_swarm_explicitly").and_then(|l| l.context_bytes);
+        if let Err(reason) = qualification {
             director = Err(reason);
         }
     }
@@ -342,6 +343,8 @@ fn prepare(d: &Arc<Daemon>, p: &Value) -> Result<Prepared> {
         ("none", "no_accounts")
     } else if workers == 0 {
         ("serial", "no_worker_slots")
+    } else if local_only && workers > 1 {
+        ("bounded", "shared_local_model")
     } else if local_only {
         ("serial", "one_local_worker")
     } else if accounts.iter().any(|a| a["quota"] == "measured" || a["quota"] == "fixture") {
@@ -362,6 +365,8 @@ fn prepare(d: &Arc<Daemon>, p: &Value) -> Result<Prepared> {
             "Codex review needs a separate worker. This account cannot share its quota yet. Approve another account for the worker or choose a Claude Code director.".to_string(),
         (_, Err(_)) => format!("Blocked · no qualified director · {minutes} min"),
         ("none", _) => "Choose the accounts this category may use".to_string(),
+        ("bounded", _) if local_only =>
+            format!("Local only · up to {workers} workers · {minutes} min"),
         ("serial", _) if local_only =>
             format!("Local only · {} · {minutes} min",
                 if workers == 0 { "no worker slots available" } else { "one worker at a time" }),
@@ -377,7 +382,7 @@ fn prepare(d: &Arc<Daemon>, p: &Value) -> Result<Prepared> {
             } else { json!("mixed") }}),
         _ => Value::Null,
     };
-    let readback = json!({
+    let mut readback = json!({
         "category":category,"objective":objective,"backlog":backlog,"repositories":scope,
         "source_change_permission":source_change_permission,
         "serial_audit":super::serial_audit::BOUNDARY,
@@ -408,6 +413,10 @@ fn prepare(d: &Arc<Daemon>, p: &Value) -> Result<Prepared> {
             format!("{summary} · code and offline checks in a private copy")
         } else { summary },
     });
+    if let Some(local) = local {
+        readback["ceiling"]["automatic"] = json!(local.automatic);
+        readback["ceiling"]["context_bytes"] = json!(local.context_bytes.unwrap_or(0));
+    }
     let digest = format!("{:x}", Sha256::digest(readback.to_string().as_bytes()));
     Ok(Prepared { readback, digest, director, director_preflight,
         needs_selection: selection.is_none(), targets,
@@ -439,6 +448,7 @@ fn worker_slot_refusal(d: &Daemon, view: &Value, status: &str) -> Result<Option<
     blocked["ceiling"]["workers"] = json!(0);
     blocked["ceiling"]["agents_max_active"] = json!(limit);
     blocked["ceiling"]["agents_free"] = json!(free);
+    blocked["fanout"] = json!("serial");
     blocked["fanout_reason"] = json!("no_worker_slots");
     let advice = if limit < 2 { "Raise the agent limit to at least two" }
         else { "Wait for other agents to finish or raise the agent limit" };
@@ -452,8 +462,8 @@ fn worker_slot_refusal(d: &Daemon, view: &Value, status: &str) -> Result<Option<
 /// it (and a `request_id`), the owner's yes to exactly that read-back.
 pub fn start(d: &Arc<Daemon>, p: &Value) -> Result<Value> {
     let pinned = super::local::prepare(d, p)?;
-    let p = pinned.as_ref().unwrap_or(p);
-    let prepared = prepare(d, p)?;
+    let p = pinned.as_ref().map_or(p, |local| &local.request);
+    let prepared = prepare(d, p, pinned.as_ref())?;
     let Some(confirm) = p.get("confirm_readback_sha256") else {
         if let Some(blocked) = worker_slot_refusal(d, &prepared.readback, "readback")? {
             return Ok(blocked);

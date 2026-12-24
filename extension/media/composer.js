@@ -31,6 +31,7 @@
   function create(host, { post, agents = () => [], draft = '', draftAccount, agentMentions = [], recovery, onDraft = () => {}, targetState, onTarget = () => {} }) {
     // AC-236: home talks to Overseer first. `remembered` is the owner's choice (overseer.home.sendTo);
     // New Agent sends one task straight to a new agent without changing it.
+    let selectedBilling; // This window's explicit choice never comes from a saved draft.
     let data, form = {}, starting = false, requested = false, remembered = 'overseer', target = 'overseer', explicit = false;
     // A restored draft keeps its destination; legacy drafts use the first configured default.
     let targetInitialized = !!targetState && ['agent', 'overseer'].includes(targetState.target) && typeof targetState.explicit === 'boolean';
@@ -567,7 +568,7 @@
       if (!data.trusted) return { text: 'Trust this workspace to start agents.', fix: 'Trust', command: 'workbench.trust.manage' };
       if (!form.repo) return { text: 'Choose a repository.', field: 'repo' };
       if (form.routing === 'auto') {
-        const supported = data.accounts.filter(a => a.id !== 'local-ollama' && ((a.signedIn && (a.harnesses || []).some(h => ['codex', 'claude'].includes(h))) || (a.installed && (a.harnesses || []).includes('opencode'))));
+        const supported = data.accounts.filter(a => !a.manualOnly && a.id !== 'local-ollama' && ((a.signedIn && (a.harnesses || []).some(h => ['codex', 'claude'].includes(h))) || (a.installed && (a.harnesses || []).includes('opencode'))));
         if (!supported.length) return { text: 'Connect Codex or Claude Code, or set up a project-local OpenCode route for Auto routing.', fix: 'Add account', command: 'overseer.addProfile' };
         if (supported.length > 8) return { text: 'Auto routing supports up to eight signed-in accounts.' };
         if (!task.value.trim()) return { soft: true };
@@ -589,11 +590,16 @@
           return { text: allInOff ? `Every ${name} account is in a group that is off (${offGroups.join(', ')}). Turn one on to start.` : `Every ${name} account is off${offGroups.length ? ` or in a group that is off (${offGroups.join(', ')})` : ''}. Turn one on to start.`, fix: 'Account groups', command: 'overseer.accounts.focus' };
         }
         if (a && a.unusable) return { text: `${a.name} can't be used: ${a.unusable}.`, fix: 'Account groups', command: 'overseer.accounts.focus' };
+        if (!a && forHarness.some(x => x.manualOnly)) return { text: 'Select a Claude Code account to use separate billing.' };
         if (!a) return { text: 'Add an account for this agent.', fix: 'Add account', command: 'overseer.addProfile' };
         if (!a.signedIn) return { text: `${a.name} is not signed in.`, fix: 'Sign in', command: 'overseer.signIn', args: { profile: { id: a.id, name: a.name } } };
+        if (a.manualOnly && selectedBilling !== a.id) return {
+          text: `${a.name} uses separate billing.`, fix: 'Use this account',
+          action: () => { selectedBilling = a.id; save(); task.focus(); },
+        };
         const near = ui.nearLimit(a.usage);
         if (near && !form.limitAcknowledged) {
-          const better = data.accounts.filter(x => x.id !== a.id && x.signedIn && (x.harnesses || []).includes(form.harness)).sort((x, y) => (ui.nearLimit(x.usage, 0)?.used || 0) - (ui.nearLimit(y.usage, 0)?.used || 0)).find(x => !ui.nearLimit(x.usage));
+          const better = data.accounts.filter(x => x.id !== a.id && !x.manualOnly && x.signedIn && (x.harnesses || []).includes(form.harness)).sort((x, y) => (ui.nearLimit(x.usage, 0)?.used || 0) - (ui.nearLimit(y.usage, 0)?.used || 0)).find(x => !ui.nearLimit(x.usage));
           return { warn: true, text: `${a.name} is at ${Math.round(near.used * 100)}% of its ${near.label} limit${near.resets_at_ms ? ' (resets ' + new Date(near.resets_at_ms).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) + ')' : ''}.`,
             fix: better ? `Use ${better.name}` : 'Start anyway', action: () => { if (better) form.account = better.id; else form.limitAcknowledged = true; save(); } };
         }
@@ -772,7 +778,7 @@
         items.push({ head: `${ui.HARNESS[hx.harness] || hx.harness}${hx.installed || pinnedTool(hx) ? '' : ' · not installed'}` });
         const accts = data.accounts.filter(a => (a.harnesses || []).includes(hx.harness));
         for (const a of accts) items.push({ label: a.name, logo: ui.harnessMark(hx.harness), hint: a.signedIn ? [a.account && a.account.email ? a.short : a.plan, ui.usageText(a.usage)].filter(Boolean).join(' · ') : window.AccountGroupsText.NOT_SIGNED_IN, checked: form.routing !== 'auto' && form.harness === hx.harness && form.account === a.id,
-          title: `${a.label || a.name}: ${a.signedIn ? 'signed in' : 'not signed in'}${a.kind === 'follows-app' ? ' · follows the desktop app' : ''}` + '\n' + ui.usageDetail(a.usage, hx.harness), run: () => { form.routing = 'manual'; form.harness = hx.harness; form.account = a.id; if (!a.modelCatalog?.models?.some(m => m.id === form.model)) form.model = ''; save(); }, ...missing(hx),
+          title: `${a.label || a.name}: ${a.signedIn ? 'signed in' : 'not signed in'}${a.kind === 'follows-app' ? ' · follows the desktop app' : ''}` + '\n' + ui.usageDetail(a.usage, hx.harness), run: () => { form.routing = 'manual'; form.harness = hx.harness; form.account = a.id; selectedBilling = a.manualOnly ? a.id : undefined; if (!a.modelCatalog?.models?.some(m => m.id === form.model)) form.model = ''; save(); }, ...missing(hx),
           // Dimmed with why, and not choosable, while its group is off (AC-313).
           ...(a.unusable ? { disabled: true, hint: a.unusable, why: a.unusable } : {}) });
         // Every agent's accounts end with "Add account…": its provider, then a label and a group,
@@ -821,13 +827,13 @@
         const blocked = missing(harness) || (why ? { disabled: true, why, hint: 'offline' } : {});
         const choose = model => {
           restoredAgent = undefined;
-          const accounts = data.accounts.filter(a => (a.harnesses || []).includes(harness.harness));
-          if (form.harness !== harness.harness || !accounts.some(a => a.id === form.account)) form.account = (accounts.find(a => a.signedIn) || accounts[0] || {}).id;
+          const accounts = data.accounts.filter(a => !a.manualOnly && (a.harnesses || []).includes(harness.harness));
+          if (form.harness !== harness.harness || !data.accounts.some(a => a.id === form.account && (a.harnesses || []).includes(harness.harness))) form.account = (accounts.find(a => a.signedIn) || accounts[0] || {}).id;
           form.routing = 'manual'; form.harness = harness.harness; form.model = model; setTarget('agent', { remember: true }); save();
         };
         const selectedAccount = data.accounts.find(a => a.id === form.account && (a.harnesses || []).includes(harness.harness))
-          || data.accounts.find(a => a.signedIn && (a.harnesses || []).includes(harness.harness))
-          || data.accounts.find(a => (a.harnesses || []).includes(harness.harness));
+          || data.accounts.find(a => !a.manualOnly && a.signedIn && (a.harnesses || []).includes(harness.harness))
+          || data.accounts.find(a => !a.manualOnly && (a.harnesses || []).includes(harness.harness));
         const catalog = selectedAccount?.modelCatalog;
         const models = catalog?.models || [];
         const recommended = models.find(m => m.isDefault);
@@ -1009,7 +1015,7 @@
       sent.sendId = ++sendSequence;
       grow();
       if (data) data.defaults = { ...(data.defaults || {}), modeByRepo: WS.remember(data.defaults && data.defaults.modeByRepo, form.repo, form.mode) };
-      post({ type: 'start', sendId: sent.sendId, form: { ...form, prompt, options: { effort: options.effort, permission_mode: options.permission_mode || taskMode, images: options.images }, program: program.value.trim(), args: args.value.trim() || '[]' } });
+      post({ type: 'start', sendId: sent.sendId, form: { ...form, prompt, ...(selectedBilling && selectedBilling === form.account ? { manualBilling: true } : {}), options: { effort: options.effort, permission_mode: options.permission_mode || taskMode, images: options.images }, program: program.value.trim(), args: args.value.trim() || '[]' } });
     }
     const sentPlaceholder = () => (sent.phase === 'sending' ? 'Sent ✓ — starting the agent…' : 'Sent ✓ — the agent is starting');
     function showSent(phase, text) {
@@ -1082,10 +1088,13 @@
         // No remembered agent: prefer an installed harness with a signed-in account.
         if (!d.harnesses.some(h => h.harness === form.harness && (h.installed || pinnedTool(h)))) {
           const usable = d.harnesses.filter(h => (h.installed || pinnedTool(h)) && !h.unavailable && h.harness !== 'generic' && h.harness !== 'codex-app');
-          form.harness = (usable.find(h => d.accounts.some(a => a.signedIn && (a.harnesses || []).includes(h.harness))) || usable[0] || {}).harness;
+          form.harness = (usable.find(h => d.accounts.some(a => !a.manualOnly && a.signedIn && (a.harnesses || []).includes(h.harness))) || usable[0] || {}).harness;
         }
         const compatible = d.accounts.filter(a => (a.harnesses || []).includes(form.harness));
-        if (!compatible.some(a => a.id === form.account)) form.account = (compatible.find(a => a.signedIn) || compatible[0] || {}).id;
+        if (!compatible.some(a => a.id === form.account)) {
+          const eligible = compatible.filter(a => !a.manualOnly);
+          form.account = (eligible.find(a => a.signedIn) || eligible[0])?.id;
+        }
         if (!keepChoice && d.sharedManual !== undefined && form.routing !== 'auto' && form.harness !== 'generic') {
           Object.assign(form, d.sharedManual || { account: '', harness: '', model: '' });
         }

@@ -47,14 +47,24 @@ function directorFromLauncherDefaults(defaults) {
 
 // Swarm has its own scope confirmation. It can use an installed local model
 // without changing what the owner's other agents use.
-function localSwarmChoices(inventory) {
+function localSwarmChoices(inventory, maxActive, preferredModel) {
+  // Reserve a slot for the director. The daemon rechecks free slots on confirmation.
+  const maxWorkers = Math.min(4, maxActive - 1);
   const choices = [];
   for (const model of inventory.models || []) {
     if (!model.installed || !model.tools || model.fit?.status !== 'fits') continue;
     const size = (model.fit.bytes / 2 ** 30).toFixed(1);
     const memory = model.fit.measured ? 'measured' : 'estimated';
     const director = directorFromLauncherDefaults({ account: LOCAL, model: 'ollama/' + model.tag });
-    choices.push({ label: model.tag, description: `${size} GiB ${memory}`, director });
+    const description = `${size} GiB ${memory}`;
+    choices.push({ label: `${model.tag} · Auto`, description, director });
+    for (let limit = 1; limit <= maxWorkers; limit++) {
+      const count = limit === 1 ? '1 worker' : `Up to ${limit} workers`;
+      choices.push({ label: `${model.tag} · ${count}`, description, director, localWorkerLimit: limit });
+    }
+  }
+  if (preferredModel) {
+    choices.sort((a, b) => Number(b.director.model === preferredModel) - Number(a.director.model === preferredModel));
   }
   return choices;
 }
@@ -66,19 +76,21 @@ function describeReadback(readback) {
   const allocation = readback.allocation || {};
   const director = readback.director || {};
   const local = director.profile_id === LOCAL;
+  const ceiling = readback.ceiling || {};
+  const automatic = local && ceiling.automatic ? ' · Auto' : '';
   return [
     `Source changes: ${readback.source_change_permission === 'isolated'
       ? 'allowed in isolated worktrees' : 'review only'}`,
     ...((readback.backlog || []).length ? [`Backlog: ${readback.backlog.length} supplied item${readback.backlog.length === 1 ? '' : 's'}`] : []),
     ...(local ? [
-      'Local only · the director and worker share one Ollama model',
-      'The worker uses file tools. The director runs checks on the combined changes.',
+      'Local only · the Swarm shares one Ollama model',
+      'Workers use file tools. The director checks the combined changes.',
       'Overseer checks memory before launch. No cloud fallback.'
     ] : [
       `Accounts: ${accounts || 'none approved'}`,
       `Allocation: up to ${allocation.run_allocation_percent}% of each account's remaining allowance per window, ${allocation.finishing_reserve_percent}% of that kept for finishing`
     ]),
-    `Ceiling: up to ${readback.ceiling?.workers} ${readback.ceiling?.workers === 1 ? 'worker' : 'workers'} (of ${readback.ceiling?.agents_max_active} agents)`,
+    `Ceiling: up to ${ceiling.workers} ${ceiling.workers === 1 ? 'worker' : 'workers'} (of ${ceiling.agents_max_active} agents)${automatic}`,
     `Deadline: ${Math.round((readback.deadline_ms || 0) / 60000)} min`,
     `Director: ${director.state === 'qualified'
       ? [HARNESS[director.harness] || director.harness, director.model, local ? undefined : director.effort, director.permission_mode].filter(Boolean).join(' · ')
@@ -146,7 +158,7 @@ class SwarmControls {
    * approved yet; `ui.confirm(readback, text)` is the owner's single yes.
    * Returns the started run, or `{ status }` when nothing was committed.
    */
-  async start({ category, objective, backlog = [], repositories, director, source_change_permission = 'none' }, ui) {
+  async start({ category, objective, backlog = [], repositories, director, localWorkerLimit, source_change_permission = 'none' }, ui) {
     if (!['none', 'isolated'].includes(source_change_permission)) throw new Error('Choose review only or isolated source changes.');
     const base = { category, objective, backlog, repositories, source_change_permission, ...(director ? { director } : {}) };
     if (director?.profile_id === LOCAL) {
@@ -154,6 +166,7 @@ class SwarmControls {
         throw new Error('Local Swarm requires isolated worktrees. Review-only mode is unavailable with OpenCode.');
       }
       base.allowed_targets = [LOCAL];
+      if (localWorkerLimit !== undefined) base.policy = { max_workers: localWorkerLimit };
     }
     let params = base;
     let back = await this.client.request('swarm.start', params);

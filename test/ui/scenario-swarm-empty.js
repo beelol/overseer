@@ -41,7 +41,7 @@ localScenario('swarm-empty', async (s, cdp, result) => {
     ['Start swarm: Pipeline', 'Check the won deals.'],
     ['Optional backlog: Pipeline', ''],
     ['What may this swarm change?', 'Build locally with Ollama'],
-    ['Local model for director and worker', 'qwen3.5:4b']
+    ['Local model and worker limit', 'qwen3.5:4b']
   ]) {
     await cdp.waitQuickTitle(title);
     if (value) await cdp.type(value);
@@ -54,6 +54,7 @@ localScenario('swarm-empty', async (s, cdp, result) => {
     return { text: box.innerText, clip: { x, y, width, height } };
   })()`);
   assert(readback.text.includes('Local only') && readback.text.includes(choice.model));
+  assert(readback.text.includes('· Auto') && readback.text.includes('shares one Ollama model'));
   assert(!readback.text.includes(s.root));
   await s.screenshot('local-confirmation', readback.clip);
   await cdp.key('Escape');

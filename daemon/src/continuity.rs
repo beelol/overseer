@@ -789,13 +789,16 @@ pub fn local_models(d: &Daemon) -> Result<Value> {
         }
         let tools = m.capabilities.iter().any(|c| c == "tools");
         let (verified, note) = verdict(&m.tag);
-        let steps = local::context_steps(opts.context_target, opts.context_floor, m.max_context.unwrap_or(local::COMFORTABLE_CONTEXT));
+        // The fit shown before launch must honor the window of an explicitly named tag.
+        let steps = m.configured_context.map(|window| vec![window]).unwrap_or_else(||
+            local::context_steps(opts.context_target, opts.context_floor, m.max_context.unwrap_or(local::COMFORTABLE_CONTEXT)));
         let mut fit = json!({"status": "too_big"});
         let mut refused = None;
         for context in &steps {
             match l.fit(&m.tag, *context, &opts, &reclaimable) {
                 Ok(a) => {
-                    fit = json!({"status": "fits", "context": context, "bytes": a["bytes"], "measured": a["measured"], "already_loaded": a["already_loaded"]});
+                    fit = json!({"status": "fits", "context": context, "bytes": a["bytes"], "measured": a["measured"], "already_loaded": a["already_loaded"],
+                        "context_bytes": local::estimate(0, m.geometry.as_ref(), *context)});
                     break;
                 }
                 Err(e) => refused = Some(e.to_string()),

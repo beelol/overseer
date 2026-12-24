@@ -496,7 +496,7 @@ fn footer(f: &mut Frame, app: &App, area: Rect) {
         Mode::Goal { .. } => &[("enter", "set goal"), ("ctrl+y/n", "holds / not yet"), ("ctrl+x", "clear"), ("esc", "close")],
         Mode::Zoom { .. } => &[("e", if app.expand_tools { "fold tools" } else { "expand tools" }), ("j/k", "scroll"), ("home/G", "top/bottom"), ("i", "message"), ("a/s/d", "allow once/session/deny"), ("x", "interrupt"), ("g/z", "grid"), ("?", "help")],
         Mode::NewAgent => &[("tab", "next field"), ("←/→", "choose"), ("enter", "start"), ("esc", "cancel")],
-        Mode::Accounts => &[("j/k", "select"), ("s", "sign in"), ("S", "device code (ChatGPT)"), ("o", "account on/off"), ("g", "group on/off"), ("m", "move group"), ("r", "refresh"), ("esc", "close")],
+        Mode::Accounts => &[("j/k", "select"), ("s", "sign in"), ("S", "ChatGPT device code / Claude Console"), ("o", "account on/off"), ("g", "group on/off"), ("m", "move group"), ("r", "refresh"), ("esc", "close")],
         Mode::Devices => &[("p", "pair a phone"), ("j/k", "select"), ("s", "scope"), ("x", "revoke"), ("N", "notifications"), ("O", "on/off"), ("esc", "close")],
         Mode::Pairing if app.pairing.as_ref().is_some_and(|p| p.live()) => &[("esc", "cancel pairing")],
         Mode::Pairing => &[("p", "new code"), ("esc", "close")],
@@ -1182,6 +1182,13 @@ fn accounts(f: &mut Frame, app: &App, area: Rect) {
         let fp = shown.email.clone().unwrap_or_else(|| st.and_then(|s| s["identity"]["account_fingerprint"].as_str().or(s["identity"]["fingerprint"].as_str())).map(|f| f.chars().take(8).collect::<String>()).unwrap_or_default());
         let (mark, color, text) = if let Some(why) = a.unusable.as_ref().filter(|_| !a.enabled || grouped) {
             ("○", MUTED, why.clone())
+        } else if let Some(status) = st.filter(|s| s["manual_only"] == true) {
+            let method = match status["method"].as_str() {
+                Some("api-key") => "API key",
+                Some("console") => "Claude Console",
+                _ => "External billing",
+            };
+            ("✓", Color::Green, format!("{method} · manual only"))
         } else { match signed {
             Some(true) => ("✓", Color::Green, [Some("signed in"), (!plan.is_empty()).then_some(plan.as_str()), (!fp.is_empty()).then_some(fp.as_str())].into_iter().flatten().collect::<Vec<_>>().join(" · ")),
             Some(false) => ("✗", Color::Red, "not signed in".to_string()),
@@ -1200,7 +1207,7 @@ fn accounts(f: &mut Frame, app: &App, area: Rect) {
     }
     let block = Block::bordered().border_type(BorderType::Rounded).border_style(Style::new().fg(accent()))
         .title(Span::styled(" accounts ", Style::new().add_modifier(Modifier::BOLD)))
-        .title_bottom(Line::from(Span::styled(" account login only · never API keys · s signs in · o/g switch · esc closes ", Style::new().fg(MUTED))).right_aligned());
+        .title_bottom(Line::from(Span::styled(" s sign in · S Claude Console or ChatGPT device code · o/g switch · esc close ", Style::new().fg(MUTED))).right_aligned());
     f.render_widget(Clear, r);
     f.render_widget(Paragraph::new(lines).block(block), r);
 }
@@ -1419,6 +1426,10 @@ fn new_agent(f: &mut Frame, form: &NewAgentForm, state: &crate::model::State, ar
     let harnesses: Vec<String> = form.harnesses.iter().map(|h| if h.2.is_empty() { crate::words::harness(&h.0) } else { format!("{} {}", crate::words::harness(&h.0), h.2) }).collect();
     let accounts: Vec<String> = form.compatible().iter().map(|&i| {
         let a = &form.accounts[i];
+        if form.manual_accounts.contains(&a.0) {
+            let hint = if form.selected_billing.as_ref() == Some(&a.0) { "selected" } else { "←/→ select" };
+            return format!("{} · separate billing · {hint}", a.1);
+        }
         let name = state.account_name(&a.0, &a.1);
         // This computer's sign-in is named by its email: it is said once.
         let email = state.profile(&a.0).and_then(|p| p.account.as_ref()).and_then(|x| x.email.clone()).filter(|e| *e != name).map(|e| format!(" · {e}")).unwrap_or_default();

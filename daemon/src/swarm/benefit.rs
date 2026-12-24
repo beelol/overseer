@@ -352,11 +352,16 @@ pub fn commit(store: &mut Store, p: &Value) -> Result<Value> {
         params![run_id],
         |r| r.get(0),
     )?;
-    if active > 0 && job_statuses.iter().any(|status| status != "ready") {
+    let local = super::local::confirmed_model(&current).is_some();
+    let unready = job_statuses.iter().any(|status| status != "ready");
+    if active > 0 && (local || unready) {
         bail!("commit benefit decision before admitting a batch");
     }
-    if job_statuses.iter().any(|status| status != "ready") {
+    if unready {
         bail!("benefit job is not ready");
+    }
+    if local {
+        super::local_estimate::check_deadline(&current, &estimate, &mut result, crate::daemon::now())?;
     }
     let wave = old.map(|(wave, _, _)| wave + 1).unwrap_or(1);
     let mut value = result;

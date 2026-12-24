@@ -16,6 +16,8 @@ const {TaskLauncher}=require('../../extension/src/task-launcher');Module._load=l
  await launcher.setAutoAccount('personal',true);assert.deepEqual(settings.excludedProfiles,['existing-disabled']);
  await Promise.all([launcher.setAutoAccount('personal',false),launcher.setAutoAccount('existing-disabled',true)]);assert.deepEqual(settings.excludedProfiles,['personal'],'rapid choices preserve both updates');
  const count=calls.length;await assert.rejects(launcher.setAutoAccount('unrecognized',true));assert.equal(calls.length,count);
+ model.profileStatus.set('personal',{logged_in:true,manual_only:true});
+ await assert.rejects(launcher.setAutoAccount('personal',true),/manual/);assert.equal(calls.length,count);
  vscode.workspace.isTrusted=false;await assert.rejects(launcher.setAutoRouting(true),/Trust/);await assert.rejects(launcher.setAutoAccount('personal',false),/Trust/);assert.equal(calls.length,count);
  assert(!calls.some(([m])=>/start|login|signout/.test(m)),'controls do not launch agents or change logins');
  console.log('auto routing controls: passed');

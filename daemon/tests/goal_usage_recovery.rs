@@ -82,7 +82,7 @@ enum RouteCase { Eligible, Excluded, Pinned, Exhausted }
 #[derive(Clone, Copy)]
 enum Boundary { Stop, Clear, Hold, Restart }
 
-fn exercise(case: RouteCase, boundary: Option<Boundary>) {
+fn exercise(case: RouteCase) {
     let files = tmp();
     let checkout = repo(&files.path().join("repo"));
     let ids = files.path().join("identities");
@@ -90,12 +90,12 @@ fn exercise(case: RouteCase, boundary: Option<Boundary>) {
     let system = files.path().join("system");
     let limited_file = files.path().join("limit-profile");
     let net = files.path().join("net.json");
-    let recovery_gate = files.path().join("recovery-release");
     for dir in [&ids, &meters, &system] { std::fs::create_dir_all(dir).unwrap(); }
     std::fs::write(&net,r#"{"system":"connected","baseline":{"by_name":true,"by_ip":true},"providers":{"openai":true,"anthropic":true}}"#).unwrap();
     let fixture = repo_root().join("fixtures/fake-harness/codex-app-fixture.js");
-    let mut env=vec![
+    let env=vec![
         ("OVERSEER_CODEX_PATH", fixture.to_str().unwrap()),
+        ("OVERSEER_TEST_NET",net.to_str().unwrap()),
         ("OVERSEER_TEST_SYSTEM_HOME", system.to_str().unwrap()),
         ("FIXTURE_MODE", "managed-models"),
         ("FIXTURE_ACCOUNT_IDS_DIR", ids.to_str().unwrap()),
@@ -103,10 +103,6 @@ fn exercise(case: RouteCase, boundary: Option<Boundary>) {
         ("FIXTURE_GOAL_LIMIT_PROFILE_FILE", limited_file.to_str().unwrap()),
         ("OVERSEER_HARNESS_ENV_PASSTHROUGH", "FIXTURE_MODE,FIXTURE_ACCOUNT_IDS_DIR,FIXTURE_QUOTA_MODES_DIR,FIXTURE_GOAL_LIMIT_PROFILE_FILE"),
     ];
-    if boundary.is_some() {
-        env.push(("OVERSEER_TEST_NET",net.to_str().unwrap()));
-        env.push(("OVERSEER_TEST_GOAL_RECOVERY_GATE",recovery_gate.to_str().unwrap()));
-    }
     let mut d = Daemon::start(&env);
     d.call("agent.cadence", json!({"cadence":"off","by":"owner"}));
     let first = account(&d, &ids, &meters, "First", 20);
@@ -146,109 +142,44 @@ fn exercise(case: RouteCase, boundary: Option<Boundary>) {
     assert_eq!(d.wait_done(&source,20)["status"],"failed");
     let predecessor_turns = d.call("run.turns",json!({"run_id":source}));
     assert_eq!(predecessor_turns.as_array().unwrap().len(),2);
-    if let Some(boundary)=boundary {
-        observed("recovery released its goal queue gate",||recovery_gate.with_extension("ready").exists().then_some(()));
-        if matches!(boundary,Boundary::Restart) {
-            d.child.as_mut().unwrap().kill().unwrap();
-            d.child.as_mut().unwrap().wait().unwrap();
-            d.child=None;
-            std::fs::remove_file(recovery_gate.with_extension("ready")).unwrap();
-            d.spawn();
-            observed("same pending recovery after restart",||recovery_gate.with_extension("ready").exists().then_some(()));
-            std::fs::write(&recovery_gate,"release").unwrap();
-        } else {
-            match boundary {
-                Boundary::Stop => { d.call("run.interrupt",json!({"run_id":source})); }
-                Boundary::Clear => { d.call("goal.clear",json!({"run_id":source,"revision":configured["revision"]})); }
-                Boundary::Hold => { d.call("agent.hold",json!({"run_id":source,"reason":"owner is reviewing","by":"owner"})); }
-                Boundary::Restart => unreachable!(),
-            }
-            std::fs::write(&recovery_gate,"release").unwrap();
-            observed("recovery settlement",||{
-                let g=d.call("goal.get",json!({"run_id":source}));
-                (g["state"]=="cleared" || g["reason"].as_str().is_some_and(|s|s.contains("Recovery could not start")))
-                    .then_some(())
-            });
-            let db=rusqlite::Connection::open(d.home.path().join("overseer.sqlite")).unwrap();
-            let next:i64=db.query_row("SELECT COUNT(*) FROM continuity_handoffs WHERE predecessor=?1",
-                [&source],|r|r.get(0)).unwrap();
-            assert_eq!(next,0,"owner control must win before a successor is booked");
-            let bookings:i64=db.query_row("SELECT COUNT(*) FROM shared_booking_intents WHERE predecessor_run_id=?1",
-                [&source],|r|r.get(0)).unwrap();
-            assert_eq!(bookings,0,"owner control must stop shared successor booking");
-            return;
-        }
-    }
-    if !matches!(case,RouteCase::Eligible) {
-        let reason=observed("stable ineligible route",||{
-            let g=d.call("goal.get",json!({"run_id":source}));
-            g["reason"].as_str().filter(|s|s.contains("Choose a route or wait"))
-                .map(str::to_string)
-        });
-        assert!(reason.contains("Choose a route or wait"));
-        match case {
-            RouteCase::Excluded => assert!(reason.contains(
-                "No other reviewed model or account has fresh verified allowance"),"{reason}"),
-            RouteCase::Pinned => assert!(reason.contains("pinned route"),"{reason}"),
-            RouteCase::Exhausted => assert!(reason.contains("selected account's allowance is exhausted"),"{reason}"),
-            RouteCase::Eligible => unreachable!(),
-        }
-        d.child.as_mut().unwrap().kill().unwrap();
-        d.child.as_mut().unwrap().wait().unwrap();
-        d.child=None;
-        d.spawn();
-        std::thread::sleep(Duration::from_millis(400));
-        assert_eq!(d.call("goal.get",json!({"run_id":source}))["reason"],reason,
-            "replay cannot reopen selection or broaden the account set");
-        let db=rusqlite::Connection::open(d.home.path().join("overseer.sqlite")).unwrap();
-        let later:i64=db.query_row("SELECT COUNT(*) FROM continuity_handoffs WHERE predecessor=?1",
-            [&source],|r|r.get(0)).unwrap();
-        assert_eq!(later,0,"ineligible selection must not create a successor");
-        let other_bookings:i64=db.query_row("SELECT COUNT(*) FROM shared_booking_intents WHERE profile_id IN (?1,?2)",
-            rusqlite::params![successor_profile,excluded],|r|r.get(0)).unwrap();
-        assert_eq!(other_bookings,0,"no excluded or pin-breaking booking");
-        if matches!(case,RouteCase::Exhausted) {
-            let task_runs=d.runs().into_iter().filter(|r|r["task_id"]==root["run"]["task_id"]).count();
-            assert_eq!(task_runs,1,"exhausted selected pool must not launch a native successor turn");
-            assert_eq!(d.call("run.turns",json!({"run_id":source})).as_array().unwrap().len(),2,
-                "recovery must not retry the failed paid turn");
-        }
-        return;
-    }
-    let successor = observed("one automatic booked successor", || {
-        let runs=d.runs();
-        runs.into_iter().find(|r|r["task_id"]==root["run"]["task_id"]
-            && r["profile_id"]==successor_profile.as_str() && r["id"]!=source)
+    let reason=observed("stable ineligible route",||{
+        let g=d.call("goal.get",json!({"run_id":source}));
+        g["reason"].as_str().filter(|s|s.contains("Choose a route or wait"))
+            .map(str::to_string)
     });
-    let next=successor["id"].as_str().unwrap();
-    assert_eq!(d.wait_done(next,20)["status"],"completed");
-    let carried=observed("goal on successor", || {
-        let g=d.try_call("goal.get",json!({"run_id":next})).ok()?;
-        (g["state"]=="waiting_on_you").then_some(g)
-    });
-    assert_eq!(carried["condition"],configured["condition"]);
-    assert_eq!(carried["revision"],configured["revision"]);
-    assert_eq!(carried["limits"],configured["limits"]);
-    assert_eq!(carried["continuations"],1);
+    assert!(reason.contains("Choose a route or wait"));
+    match case {
+        RouteCase::Excluded => assert!(reason.contains(
+            "No other reviewed model or account has fresh verified allowance"),"{reason}"),
+        RouteCase::Pinned => assert!(reason.contains("pinned route"),"{reason}"),
+        RouteCase::Exhausted => assert!(reason.contains("selected account's allowance is exhausted"),"{reason}"),
+        RouteCase::Eligible => assert!(reason.contains("same provider"),"{reason}"),
+    }
+    d.child.as_mut().unwrap().kill().unwrap();
+    d.child.as_mut().unwrap().wait().unwrap();
+    d.child=None;
+    d.spawn();
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(d.call("goal.get",json!({"run_id":source}))["reason"],reason,
+        "replay cannot reopen selection or broaden the account set");
     let db=rusqlite::Connection::open(d.home.path().join("overseer.sqlite")).unwrap();
-    let bookings:i64=db.query_row("SELECT COUNT(*) FROM shared_booking_intents WHERE run_id=?1 AND profile_id=?2",
-        rusqlite::params![next,successor_profile],|r|r.get(0)).unwrap();
-    assert_eq!(bookings,1,"successor must have exactly one shared account booking");
-    let excluded_bookings:i64=db.query_row("SELECT COUNT(*) FROM shared_booking_intents WHERE profile_id=?1",
-        [&excluded],|r|r.get(0)).unwrap();
-    assert_eq!(excluded_bookings,0,"healthier excluded account must stay unused");
-    let handoffs=d.call("continuity.handoffs",json!({}));
-    assert_eq!(handoffs["handoffs"].as_array().unwrap().iter()
-        .filter(|h|h["predecessor"]==source).count(),1);
-    let announced=d.events(&source).into_iter().find(|e|e["kind"]=="handoff").unwrap();
-    assert_eq!(announced["payload"]["target"]["profile_id"],successor_profile.as_str());
-    assert!(announced["payload"]["target"]["label"].as_str().unwrap().contains("gpt-6-sol"));
-    assert_eq!(d.run(&source)["status"],"handed_off");
+    let later:i64=db.query_row("SELECT COUNT(*) FROM continuity_handoffs WHERE predecessor=?1",
+        [&source],|r|r.get(0)).unwrap();
+    assert_eq!(later,0,"ineligible selection must not create a successor");
+    let other_bookings:i64=db.query_row("SELECT COUNT(*) FROM shared_booking_intents WHERE profile_id IN (?1,?2)",
+        rusqlite::params![successor_profile,excluded],|r|r.get(0)).unwrap();
+    assert_eq!(other_bookings,0,"no excluded or pin-breaking booking");
+    if matches!(case,RouteCase::Exhausted) {
+        let task_runs=d.runs().into_iter().filter(|r|r["task_id"]==root["run"]["task_id"]).count();
+        assert_eq!(task_runs,1,"exhausted selected pool must not launch a native successor turn");
+        assert_eq!(d.call("run.turns",json!({"run_id":source})).as_array().unwrap().len(),2,
+            "recovery must not retry the failed paid turn");
+    }
 }
 
 #[test]
-fn ac291_auto_goal_limit_books_one_eligible_successor_and_keeps_goal() {
-    exercise(RouteCase::Eligible,None)
+fn ac291_auto_goal_limit_skips_healthy_profiles_of_the_same_provider() {
+    exercise(RouteCase::Eligible)
 }
 
 #[test]
@@ -258,14 +189,21 @@ fn ac291_two_eligible_successor_attempts_commit_one_effect() {
     let ids=files.path().join("identities");
     let meters=files.path().join("meters");
     let system=files.path().join("system");
-    let limited_file=files.path().join("limit-profile");
+
     let trace=files.path().join("turns.log");
     let net=files.path().join("net.json");
     let recovery_gate=files.path().join("raced-recovery-release");
     for dir in [&ids,&meters,&system] {std::fs::create_dir_all(dir).unwrap();}
     std::fs::write(&net,r#"{"system":"connected","baseline":{"by_name":true,"by_ip":true},"providers":{"openai":true,"anthropic":true}}"#).unwrap();
     let fixture=repo_root().join("fixtures/fake-harness/codex-app-fixture.js");
+    let claude_fixture = repo_root().join("fixtures/fake-harness/claude-fixture.js");
+    let claude_mode = files.path().join("claude-mode");
+    let meter = files.path().join("claude-meter.json");
+    std::fs::write(&claude_mode, "prose").unwrap();
     let mut d=Daemon::start(&[
+        ("OVERSEER_CLAUDE_PATH", claude_fixture.to_str().unwrap()),
+        ("CLAUDE_FIXTURE_MODE_FILE", claude_mode.to_str().unwrap()),
+        ("CLAUDE_FIXTURE_METER_FILE", meter.to_str().unwrap()),
         ("OVERSEER_CODEX_PATH",fixture.to_str().unwrap()),
         ("OVERSEER_TEST_SYSTEM_HOME",system.to_str().unwrap()),
         ("OVERSEER_TEST_NET",net.to_str().unwrap()),
@@ -274,20 +212,21 @@ fn ac291_two_eligible_successor_attempts_commit_one_effect() {
         ("FIXTURE_MODE","managed-models"),
         ("FIXTURE_ACCOUNT_IDS_DIR",ids.to_str().unwrap()),
         ("FIXTURE_QUOTA_MODES_DIR",meters.to_str().unwrap()),
-        ("FIXTURE_GOAL_LIMIT_PROFILE_FILE",limited_file.to_str().unwrap()),
         ("FIXTURE_TRACE_FILE",trace.to_str().unwrap()),
-        ("OVERSEER_HARNESS_ENV_PASSTHROUGH","FIXTURE_MODE,FIXTURE_ACCOUNT_IDS_DIR,FIXTURE_QUOTA_MODES_DIR,FIXTURE_GOAL_LIMIT_PROFILE_FILE,FIXTURE_TRACE_FILE"),
+        ("OVERSEER_HARNESS_ENV_PASSTHROUGH","FIXTURE_MODE,FIXTURE_ACCOUNT_IDS_DIR,FIXTURE_QUOTA_MODES_DIR,CLAUDE_FIXTURE_MODE_FILE,CLAUDE_FIXTURE_METER_FILE,FIXTURE_TRACE_FILE"),
     ]);
     d.call("agent.cadence",json!({"cadence":"off","by":"owner"}));
     d.call("overseer.level",json!({"level":"auto"}));
-    let profile_a=account(&d,&ids,&meters,"RaceSource",10);
+    let profile_a = claude_account(&d, "ClaudeSource");
+    seed_claude_allowance(&d, &checkout, &meter, &profile_a, "ClaudeSource");
     let candidate_a=account(&d,&ids,&meters,"RaceA",20);
     let candidate_b=account(&d,&ids,&meters,"RaceB",30);
     let root=d.call("auto.start",json!({"work_unit_id":"ac291-raced-successors",
         "repo":checkout,"workspace_mode":"worktree","prompt":"seed raced recovery context",
         "title":"Raced goal recovery","allowed_profiles":[profile_a,candidate_a,candidate_b],
-        "min_tier":"general","required_tools":[],"sandbox":"workspace_write"}));
+        "preferred_harness":"claude","approval_policy":"on-request","min_tier":"general","required_tools":[],"sandbox":"workspace_write"}));
     let source=run_id(&root);
+    assert_eq!(root["run"]["harness"], "claude");
     let source_profile=root["run"]["profile_id"].as_str().unwrap().to_string();
     let candidates=[profile_a,candidate_a,candidate_b].into_iter()
         .filter(|profile|profile!=&source_profile).collect::<Vec<_>>();
@@ -300,7 +239,7 @@ fn ac291_two_eligible_successor_attempts_commit_one_effect() {
         let goal=d.call("goal.get",json!({"run_id":source}));
         (goal["state"]=="waiting_on_you").then_some(goal)
     });
-    std::fs::write(&limited_file,&source_profile).unwrap();
+    std::fs::write(&claude_mode, "goal-account-quota").unwrap();
     d.call("goal.answer",json!({"run_id":source,"revision":configured["revision"],
         "turn_id":waiting["owner_check"]["turn_id"],"answer":"not_yet",
         "reason":"simulate direct 429 for goal recovery"}));
@@ -372,17 +311,15 @@ fn ac291_two_eligible_successor_attempts_commit_one_effect() {
 }
 
 #[test]
-fn ac84_successive_usage_limits_continue_once_per_eligible_account() {
+fn ac84_a_saved_same_provider_goal_recovery_is_refused_on_restart() {
     let files=tmp();
     let checkout=repo(&files.path().join("repo"));
     let ids=files.path().join("identities");
     let meters=files.path().join("meters");
     let system=files.path().join("system");
     let source_limit=files.path().join("source-limit-profile");
-    let successor_limit=files.path().join("successor-limit-profile");
     let trace=files.path().join("turns.log");
     let net=files.path().join("net.json");
-    let recovery_gate=files.path().join("repeated-limit-release");
     for dir in [&ids,&meters,&system] {std::fs::create_dir_all(dir).unwrap();}
     std::fs::write(&net,r#"{"system":"connected","baseline":{"by_name":true,"by_ip":true},"providers":{"openai":true,"anthropic":true}}"#).unwrap();
     let fixture=repo_root().join("fixtures/fake-harness/codex-app-fixture.js");
@@ -390,14 +327,12 @@ fn ac84_successive_usage_limits_continue_once_per_eligible_account() {
         ("OVERSEER_CODEX_PATH",fixture.to_str().unwrap()),
         ("OVERSEER_TEST_SYSTEM_HOME",system.to_str().unwrap()),
         ("OVERSEER_TEST_NET",net.to_str().unwrap()),
-        ("OVERSEER_TEST_GOAL_RECOVERY_GATE",recovery_gate.to_str().unwrap()),
         ("FIXTURE_MODE","managed-models"),
         ("FIXTURE_ACCOUNT_IDS_DIR",ids.to_str().unwrap()),
         ("FIXTURE_QUOTA_MODES_DIR",meters.to_str().unwrap()),
         ("FIXTURE_GOAL_LIMIT_PROFILE_FILE",source_limit.to_str().unwrap()),
-        ("FIXTURE_RECOVERY_LIMIT_PROFILE_FILE",successor_limit.to_str().unwrap()),
         ("FIXTURE_TRACE_FILE",trace.to_str().unwrap()),
-        ("OVERSEER_HARNESS_ENV_PASSTHROUGH","FIXTURE_MODE,FIXTURE_ACCOUNT_IDS_DIR,FIXTURE_QUOTA_MODES_DIR,FIXTURE_GOAL_LIMIT_PROFILE_FILE,FIXTURE_RECOVERY_LIMIT_PROFILE_FILE,FIXTURE_TRACE_FILE"),
+        ("OVERSEER_HARNESS_ENV_PASSTHROUGH","FIXTURE_MODE,FIXTURE_ACCOUNT_IDS_DIR,FIXTURE_QUOTA_MODES_DIR,FIXTURE_GOAL_LIMIT_PROFILE_FILE,FIXTURE_TRACE_FILE"),
     ]);
     d.call("agent.cadence",json!({"cadence":"off","by":"owner"}));
     d.call("overseer.level",json!({"level":"auto"}));
@@ -426,83 +361,32 @@ fn ac84_successive_usage_limits_continue_once_per_eligible_account() {
         "turn_id":waiting["owner_check"]["turn_id"],"answer":"not_yet",
         "reason":"simulate direct 429 for goal recovery"}));
     assert_eq!(d.wait_done(&source,20)["status"],"failed");
-    observed("first recovery boundary",||recovery_gate.with_extension("ready").exists().then_some(()));
-    let before={
-        let db=rusqlite::Connection::open(d.home.path().join("overseer.sqlite")).unwrap();
-        let raw:String=db.query_row("SELECT content FROM agent_goals WHERE run_id=?1",
-            [&source],|row|row.get(0)).unwrap();
-        serde_json::from_str::<serde_json::Value>(&raw).unwrap()
-    };
-    let target=before["recovery_profile"].as_str().unwrap().to_string();
-    let target_model=before["recovery_model"].as_str().unwrap().to_string();
-    assert!(before["checks"].as_array().is_some_and(|checks|!checks.is_empty()));
-    assert!(before["progress"].as_str().is_some_and(|progress|!progress.is_empty()));
-    assert!(candidates.contains(&target),"first recovery must select one frozen candidate: {before}");
-    let third=candidates.iter().find(|profile|**profile!=target).unwrap().clone();
-    for profile in [&target,&third] {
-        let quota=d.call("auto.quota.state",json!({"profile_id":profile,
-            "harness":"codex-app","model":target_model}));
-        assert_eq!(quota["state"],"observed_non_exhausted","both frozen successors begin eligible: {quota}");
-    }
-    std::fs::write(&successor_limit,&target).unwrap();
-    std::fs::write(&recovery_gate,"release").unwrap();
-    let successor=observed("one limited successor",||d.runs().into_iter().find(|run|
-        run["task_id"]==root["run"]["task_id"] && run["id"]!=source));
-    let next=successor["id"].as_str().unwrap().to_string();
-    assert_eq!(successor["profile_id"],target);
-    assert_eq!(d.wait_done(&next,20)["status"],"failed");
-    let final_run=observed("second automatic successor",||d.runs().into_iter().find(|run|
-        run["task_id"]==root["run"]["task_id"] && run["id"]!=source && run["id"]!=next));
-    let final_id=final_run["id"].as_str().unwrap().to_string();
-    assert_eq!(final_run["profile_id"],third);
-    assert_eq!(d.wait_done(&final_id,20)["status"],"completed");
-    let carried=observed("goal carried through the second recovery",||{
-        let goal=d.call("goal.get",json!({"run_id":final_id}));
-        (goal["state"]=="waiting_on_you").then_some(goal)
+    observed("refused same-provider recovery", || {
+        let goal = d.call("goal.get",json!({"run_id":source}));
+        goal["reason"].as_str().is_some_and(|reason| reason.contains("same provider")).then_some(())
     });
-    assert_eq!(carried["condition"],configured["condition"]);
-    assert_eq!(carried["check"],configured["check"]);
-    assert_eq!(carried["checks"],before["checks"]);
-    assert_eq!(carried["limits"],configured["limits"]);
-    assert_eq!(carried["continuations"],1);
-    let after={
-        let db=rusqlite::Connection::open(d.home.path().join("overseer.sqlite")).unwrap();
-        let raw:String=db.query_row("SELECT content FROM agent_goals WHERE run_id=?1",
-            [&final_id],|row|row.get(0)).unwrap();
-        serde_json::from_str::<serde_json::Value>(&raw).unwrap()
-    };
-    assert_eq!(after["recovery_attempted"],true);
-    assert_eq!(after["progress"],before["progress"]);
-    assert_eq!(after["checks"],before["checks"]);
-    let counts=|daemon:&Daemon|{
-        let db=rusqlite::Connection::open(daemon.home.path().join("overseer.sqlite")).unwrap();
-        let bookings:i64=db.query_row("SELECT COUNT(*) FROM shared_booking_intents WHERE predecessor_run_id IN (?1,?2)",
-            rusqlite::params![&source,&next],|row|row.get(0)).unwrap();
-        let third_bookings:i64=db.query_row("SELECT COUNT(*) FROM shared_booking_intents WHERE profile_id=?1",
-            [&third],|row|row.get(0)).unwrap();
-        let handoffs:i64=db.query_row("SELECT COUNT(*) FROM continuity_handoffs WHERE predecessor IN (?1,?2)",
-            rusqlite::params![&source,&next],|row|row.get(0)).unwrap();
-        let runs=daemon.runs().into_iter().filter(|run|run["task_id"]==root["run"]["task_id"]).count();
-        (bookings,third_bookings,handoffs,runs)
-    };
-    assert_eq!(counts(&d),(2,1,2,3));
-    let target_turn=format!("turn_profile:{target}");
-    let third_turn=format!("turn_profile:{third}");
-    let trace_before=std::fs::read_to_string(&trace).unwrap();
-    assert_eq!(trace_before.lines().filter(|line|*line==target_turn).count(),1);
-    assert_eq!(trace_before.lines().filter(|line|*line==third_turn).count(),1);
-    std::thread::sleep(Duration::from_millis(700));
-    assert_eq!(counts(&d),(2,1,2,3),"repeated ticks must not duplicate either successor");
-    d.child.as_mut().unwrap().kill().unwrap();
-    d.child.as_mut().unwrap().wait().unwrap();
-    d.child=None;
+    d.kill9();
+    let db = rusqlite::Connection::open(d.home.path().join("overseer.sqlite")).unwrap();
+    db.execute("UPDATE agent_goals SET content=json_set(content,
+        '$.phase','recovery_pending','$.recovery_attempted',json('true'),
+        '$.recovery_profile',?2,'$.recovery_harness','codex-app','$.recovery_model',?3)
+        WHERE run_id=?1", rusqlite::params![source, candidates[0], root["run"]["model"].as_str().unwrap()]).unwrap();
     d.spawn();
-    std::thread::sleep(Duration::from_millis(700));
-    assert_eq!(counts(&d),(2,1,2,3),"restart must preserve both recovery settlements");
-    let trace_after=std::fs::read_to_string(&trace).unwrap();
-    assert_eq!(trace_after.lines().filter(|line|*line==target_turn).count(),1);
-    assert_eq!(trace_after.lines().filter(|line|*line==third_turn).count(),1);
-    assert_eq!(d.call("goal.get",json!({"run_id":final_id})),carried);
+    let kept = observed("saved account refused before booking", || {
+        let goal = d.call("goal.get",json!({"run_id":source}));
+        goal["reason"].as_str().is_some_and(|reason| reason.contains("Recovery could not start")).then_some(goal)
+    });
+    assert_eq!(kept["condition"], configured["condition"]);
+    assert_eq!(kept["state"], "paused");
+    assert_eq!(kept["continuations"], 1);
+    let turns = std::fs::read_to_string(&trace).unwrap();
+    for profile in candidates {
+        assert!(!turns.lines().any(|line|line==format!("turn_profile:{profile}")));
+    }
+    let bookings: i64 = db.query_row("SELECT COUNT(*) FROM shared_booking_intents WHERE predecessor_run_id=?1",
+        [&source], |row|row.get(0)).unwrap();
+    assert_eq!(bookings, 0);
+    assert_eq!(d.runs().into_iter().filter(|run|run["task_id"]==root["run"]["task_id"]).count(), 1);
 }
 
 /// AC-281: failed runs inside a logical goal-recovery chain are attempts, not final outcomes. The
@@ -516,7 +400,7 @@ fn ac281_exhausted_successor_chain_plays_one_final_failure() {
     let ids = files.path().join("identities");
     let meters = files.path().join("meters");
     let system = files.path().join("system");
-    let source_limit = files.path().join("source-limit-profile");
+
     let successor_limit = files.path().join("successor-limit-profile");
     let trace = files.path().join("turns.log");
     let net = files.path().join("net.json");
@@ -524,7 +408,14 @@ fn ac281_exhausted_successor_chain_plays_one_final_failure() {
     std::fs::write(&net, r#"{"system":"connected","baseline":{"by_name":true,"by_ip":true},"providers":{"openai":true,"anthropic":true}}"#).unwrap();
     let fixture = repo_root().join("fixtures/fake-harness/codex-app-fixture.js");
     let audio_log = files.path().join("audio.log");
+    let claude_fixture = repo_root().join("fixtures/fake-harness/claude-fixture.js");
+    let claude_mode = files.path().join("claude-mode");
+    let meter = files.path().join("claude-meter.json");
+    std::fs::write(&claude_mode, "prose").unwrap();
     let mut d = Daemon::start(&[
+        ("OVERSEER_CLAUDE_PATH", claude_fixture.to_str().unwrap()),
+        ("CLAUDE_FIXTURE_MODE_FILE", claude_mode.to_str().unwrap()),
+        ("CLAUDE_FIXTURE_METER_FILE", meter.to_str().unwrap()),
         ("OVERSEER_CODEX_PATH", fixture.to_str().unwrap()),
         ("OVERSEER_TEST_SYSTEM_HOME", system.to_str().unwrap()),
         ("OVERSEER_TEST_NET", net.to_str().unwrap()),
@@ -532,24 +423,25 @@ fn ac281_exhausted_successor_chain_plays_one_final_failure() {
         ("FIXTURE_MODE", "managed-models"),
         ("FIXTURE_ACCOUNT_IDS_DIR", ids.to_str().unwrap()),
         ("FIXTURE_QUOTA_MODES_DIR", meters.to_str().unwrap()),
-        ("FIXTURE_GOAL_LIMIT_PROFILE_FILE", source_limit.to_str().unwrap()),
         ("FIXTURE_RECOVERY_LIMIT_PROFILE_FILE", successor_limit.to_str().unwrap()),
         ("FIXTURE_TRACE_FILE", trace.to_str().unwrap()),
-        ("OVERSEER_HARNESS_ENV_PASSTHROUGH", "FIXTURE_MODE,FIXTURE_ACCOUNT_IDS_DIR,FIXTURE_QUOTA_MODES_DIR,FIXTURE_GOAL_LIMIT_PROFILE_FILE,FIXTURE_RECOVERY_LIMIT_PROFILE_FILE,FIXTURE_TRACE_FILE"),
+        ("OVERSEER_HARNESS_ENV_PASSTHROUGH", "FIXTURE_MODE,FIXTURE_ACCOUNT_IDS_DIR,FIXTURE_QUOTA_MODES_DIR,CLAUDE_FIXTURE_MODE_FILE,CLAUDE_FIXTURE_METER_FILE,FIXTURE_RECOVERY_LIMIT_PROFILE_FILE,FIXTURE_TRACE_FILE"),
     ]);
-    let selected_log = enable_test_audio(&d, files.path());
-    assert_eq!(selected_log, audio_log);
     d.call("agent.cadence", json!({"cadence":"off","by":"owner"}));
     d.call("overseer.level", json!({"level":"auto"}));
-    let first = account(&d, &ids, &meters, "FailureSource", 10);
+    let first = claude_account(&d, "ClaudeSource");
+    seed_claude_allowance(&d, &checkout, &meter, &first, "ClaudeSource");
+    let selected_log = enable_test_audio(&d, files.path());
+    assert_eq!(selected_log, audio_log);
     let second = account(&d, &ids, &meters, "FailureSuccessor", 20);
     let root = d.call("auto.start", json!({
         "work_unit_id":"ac281-exhausted-successor", "repo":checkout,
         "workspace_mode":"worktree", "prompt":"seed failure-chain context",
         "title":"Exhausted failure chain", "allowed_profiles":[first, second],
-        "min_tier":"general", "required_tools":[], "sandbox":"workspace_write"
+        "preferred_harness":"claude","approval_policy":"on-request","min_tier":"general", "required_tools":[], "sandbox":"workspace_write"
     }));
     let source = run_id(&root);
+    assert_eq!(root["run"]["harness"], "claude");
     let source_profile = root["run"]["profile_id"].as_str().unwrap().to_string();
     let successor_profile = [first, second].into_iter().find(|id| id != &source_profile).unwrap();
     assert_eq!(d.wait_done(&source, 20)["status"], "completed");
@@ -560,7 +452,7 @@ fn ac281_exhausted_successor_chain_plays_one_final_failure() {
         let goal = d.call("goal.get", json!({"run_id":source}));
         (goal["state"] == "waiting_on_you").then_some(goal)
     });
-    std::fs::write(&source_limit, &source_profile).unwrap();
+    std::fs::write(&claude_mode, "goal-account-quota").unwrap();
     std::fs::write(&successor_limit, &successor_profile).unwrap();
     d.call("goal.answer", json!({"run_id":source,"revision":configured["revision"],
         "turn_id":waiting["owner_check"]["turn_id"],"answer":"not_yet",
@@ -598,41 +490,41 @@ fn ac281_exhausted_successor_chain_plays_one_final_failure() {
 
 #[test]
 fn ac291_auto_goal_limit_never_uses_excluded_healthy_account() {
-    exercise(RouteCase::Excluded,None)
+    exercise(RouteCase::Excluded)
 }
 
 #[test]
 fn ac291_auto_goal_limit_respects_pinned_route() {
-    exercise(RouteCase::Pinned,None)
+    exercise(RouteCase::Pinned)
 }
 
 #[test]
 fn ac291_auto_goal_limit_refuses_exhausted_selected_pool() {
-    exercise(RouteCase::Exhausted,None)
+    exercise(RouteCase::Exhausted)
 }
 
 #[test]
 fn ac291_owner_stop_before_successor_booking_withdraws_recovery() {
-    exercise(RouteCase::Eligible,Some(Boundary::Stop))
+    exercise_cross_harness(CrossHarnessCase::Owner(Boundary::Stop))
 }
 
 #[test]
 fn ac291_goal_clear_before_successor_booking_withdraws_recovery() {
-    exercise(RouteCase::Eligible,Some(Boundary::Clear))
+    exercise_cross_harness(CrossHarnessCase::Owner(Boundary::Clear))
 }
 
 #[test]
 fn ac291_owner_hold_before_successor_booking_withdraws_recovery() {
-    exercise(RouteCase::Eligible,Some(Boundary::Hold))
+    exercise_cross_harness(CrossHarnessCase::Owner(Boundary::Hold))
 }
 
 #[test]
 fn ac291_pending_recovery_keeps_exact_target_across_daemon_restart() {
-    exercise(RouteCase::Eligible,Some(Boundary::Restart))
+    exercise_cross_harness(CrossHarnessCase::Owner(Boundary::Restart))
 }
 
 #[test]
-fn ac291_claude_limit_restarts_on_one_conservatively_booked_selected_account() {
+fn ac291_claude_limit_never_rotates_to_a_healthy_selected_account() {
     let files=tmp();
     let checkout=repo(&files.path().join("repo"));
     let system=files.path().join("system");
@@ -699,82 +591,33 @@ fn ac291_claude_limit_restarts_on_one_conservatively_booked_selected_account() {
         "turn_id":waiting["owner_check"]["turn_id"],"answer":"not_yet",
         "reason":"release-note fixture evidence is still missing"}));
     assert_eq!(d.wait_done(&source,20)["status"],"failed");
-    let gate_deadline=Instant::now()+Duration::from_secs(12);
-    while !recovery_gate.with_extension("ready").exists() && Instant::now()<gate_deadline {
-        std::thread::sleep(Duration::from_millis(30));
-    }
-    assert!(recovery_gate.with_extension("ready").exists(),
-        "Claude recovery did not reach restart boundary: goal={}",
-        d.call("goal.get",json!({"run_id":source})));
-    let before_db=rusqlite::Connection::open(d.home.path().join("overseer.sqlite")).unwrap();
-    let before_raw:String=before_db.query_row("SELECT content FROM agent_goals WHERE run_id=?1",
-        [&source],|row|row.get(0)).unwrap();
-    let before:serde_json::Value=serde_json::from_str(&before_raw).unwrap();
-    assert_eq!(before["checks"].as_array().unwrap().len(),1,"owner evidence must precede recovery");
-    assert!(before["progress"].as_str().is_some_and(|value|!value.is_empty()));
-    drop(before_db);
-    d.child.as_mut().unwrap().kill().unwrap();
-    d.child.as_mut().unwrap().wait().unwrap();
-    d.child=None;
-    std::fs::write(&mode,"prose").unwrap();
-    std::fs::remove_file(recovery_gate.with_extension("ready")).unwrap();
-    d.spawn();
-    observed("same Claude recovery after restart",||
-        recovery_gate.with_extension("ready").exists().then_some(()));
-    std::fs::write(&recovery_gate,"release").unwrap();
-    let successor=observed("one Claude successor",||d.runs().into_iter().find(|run|
-        run["task_id"]==root["run"]["task_id"] && run["id"]!=source));
-    let next=successor["id"].as_str().unwrap();
-    assert_eq!(successor["profile_id"],successor_profile);
-    assert_eq!(successor["harness"],"claude");
-    assert_eq!(successor["model"],root["run"]["model"],"same-harness recovery must retain the selected model");
-    assert_eq!(d.wait_done(next,20)["status"],"completed");
-    let carried=observed("Claude goal on successor",||{
-        let goal=d.try_call("goal.get",json!({"run_id":next})).ok()?;
-        (goal["state"]=="waiting_on_you").then_some(goal)
+    assert_no_rotation_after_restart(&mut d, &source, &configured);
+    assert!(!recovery_gate.with_extension("ready").exists());
+}
+
+fn assert_no_rotation_after_restart(d: &mut Daemon, source: &str, configured: &serde_json::Value) {
+    let paused = observed("automatic recovery stopped", || {
+        let goal = d.call("goal.get",json!({"run_id":source}));
+        goal["reason"].as_str().is_some_and(|reason|reason.contains("Choose a route or wait")).then_some(goal)
     });
-    assert_eq!(carried["condition"],configured["condition"]);
-    assert_eq!(carried["check"],configured["check"]);
-    assert_eq!(carried["checks"],before["checks"]);
-    assert_eq!(carried["revision"],configured["revision"]);
-    assert_eq!(carried["limits"],configured["limits"]);
-    assert_eq!(carried["continuations"],1);
-    let db=rusqlite::Connection::open(d.home.path().join("overseer.sqlite")).unwrap();
-    let after_raw:String=db.query_row("SELECT content FROM agent_goals WHERE run_id=?1",
-        [next],|row|row.get(0)).unwrap();
-    let after:serde_json::Value=serde_json::from_str(&after_raw).unwrap();
-    assert_eq!(after["progress"],before["progress"]);
-    let (bookings,basis,reading):(i64,String,String)=db.query_row(
-        "SELECT COUNT(*),MIN(b.draw_source),MIN(q.source) FROM shared_booking_intents b
-         JOIN auto_quota_observations q ON q.event_seq=b.quota_event_seq
-         WHERE b.predecessor_run_id=?1 AND b.profile_id=?2",
-        rusqlite::params![source,successor_profile],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?))).unwrap();
-    assert_eq!(bookings,1,"restart and replay must produce one successor booking");
-    assert_eq!(basis,"whole_account","uncalibrated Claude recovery must book the account exclusively");
-    assert_eq!(reading,"claude/native-rate-limit-event",
-        "exclusive booking still requires the exact successor account's fresh native allowance");
-    let handoffs:i64=db.query_row("SELECT COUNT(*) FROM continuity_handoffs WHERE predecessor=?1",
-        [&source],|row|row.get(0)).unwrap();
-    assert_eq!(handoffs,1,"restart and replay must produce one Continuity successor");
-    let frozen:String=db.query_row("SELECT profiles FROM auto_account_selections WHERE task_id=?1",
-        [root["run"]["task_id"].as_str().unwrap()],|row|row.get(0)).unwrap();
-    let frozen:serde_json::Value=serde_json::from_str(&frozen).unwrap();
-    let frozen=frozen.as_array().unwrap().iter().map(|profile|
-        profile["id"].as_str().unwrap().to_string()).collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(frozen,std::collections::BTreeSet::from([selected.clone(),successor_profile.clone()]));
-    let excluded_bookings:i64=db.query_row("SELECT COUNT(*) FROM shared_booking_intents WHERE profile_id=?1",
-        [&excluded],|row|row.get(0)).unwrap();
-    assert_eq!(excluded_bookings,0);
-    let source_launch:String=db.query_row("SELECT launch FROM runs WHERE id=?1",[&source],|row|row.get(0)).unwrap();
-    let successor_launch:String=db.query_row("SELECT launch FROM runs WHERE id=?1",[next],|row|row.get(0)).unwrap();
-    let source_launch:serde_json::Value=serde_json::from_str(&source_launch).unwrap();
-    let successor_launch:serde_json::Value=serde_json::from_str(&successor_launch).unwrap();
-    assert_eq!(successor_launch["opts"]["mode"],source_launch["generic"]["opts"]["mode"],
-        "same-harness recovery must retain the exact permission mode");
+    assert_eq!(paused["state"], "paused");
+    assert_eq!(paused["condition"], configured["condition"]);
+    assert_eq!(paused["continuations"], 1);
+    d.kill9();
+    d.spawn();
+    let kept = d.call("goal.get", json!({"run_id":source}));
+    assert_eq!(kept["checks"], paused["checks"]);
+    assert_eq!(kept["reason"], paused["reason"]);
+    let db = rusqlite::Connection::open(d.home.path().join("overseer.sqlite")).unwrap();
+    let bookings: i64 = db.query_row("SELECT COUNT(*) FROM shared_booking_intents WHERE predecessor_run_id=?1",
+        [source], |row|row.get(0)).unwrap();
+    let handoffs: i64 = db.query_row("SELECT COUNT(*) FROM continuity_handoffs WHERE predecessor=?1",
+        [source], |row|row.get(0)).unwrap();
+    assert_eq!((bookings, handoffs), (0, 0));
 }
 
 #[derive(Clone,Copy)]
-enum CrossHarnessCase { Eligible, TamperedRoute, Pinned }
+enum CrossHarnessCase { Eligible, TamperedRoute, Pinned, Owner(Boundary) }
 
 fn exercise_cross_harness(case:CrossHarnessCase) {
     let files=tmp();
@@ -813,7 +656,7 @@ fn exercise_cross_harness(case:CrossHarnessCase) {
     let codex=account(&d,&ids,&meters,"CodexTarget",25);
     let mut start=json!({"work_unit_id":format!("ac291-cross-harness-cloud-{}",match case {
             CrossHarnessCase::Eligible=>"eligible",CrossHarnessCase::TamperedRoute=>"tampered",
-            CrossHarnessCase::Pinned=>"pinned"}),
+            CrossHarnessCase::Pinned=>"pinned", CrossHarnessCase::Owner(_)=>"owner"}),
         "repo":checkout,"workspace_mode":"worktree","prompt":"seed cross-harness recovery context",
         "title":"Cross-harness goal recovery","allowed_profiles":[claude,codex],
         "preferred_harness":"claude","min_tier":"general","required_tools":[],
@@ -893,6 +736,30 @@ fn exercise_cross_harness(case:CrossHarnessCase) {
     assert_eq!(before["recovery_model"],frozen_route["model"]);
     assert_eq!(before["checks"].as_array().unwrap().len(),1);
     assert!(before["progress"].as_str().is_some_and(|value|!value.is_empty()));
+    if let CrossHarnessCase::Owner(boundary) = case {
+        if !matches!(boundary, Boundary::Restart) {
+            match boundary {
+                Boundary::Stop => { d.call("run.interrupt",json!({"run_id":source})); }
+                Boundary::Clear => { d.call("goal.clear",json!({"run_id":source,"revision":configured["revision"]})); }
+                Boundary::Hold => { d.call("agent.hold",json!({"run_id":source,"reason":"owner is reviewing","by":"owner"})); }
+                Boundary::Restart => unreachable!(),
+            }
+            std::fs::write(&recovery_gate,"release").unwrap();
+            observed("recovery settlement",||{
+                let g=d.call("goal.get",json!({"run_id":source}));
+                (g["state"]=="cleared" || g["reason"].as_str().is_some_and(|s|s.contains("Recovery could not start")))
+                    .then_some(())
+            });
+            let db=rusqlite::Connection::open(d.home.path().join("overseer.sqlite")).unwrap();
+            let next:i64=db.query_row("SELECT COUNT(*) FROM continuity_handoffs WHERE predecessor=?1",
+                [&source],|r|r.get(0)).unwrap();
+            assert_eq!(next,0,"owner control must win before a successor is booked");
+            let bookings:i64=db.query_row("SELECT COUNT(*) FROM shared_booking_intents WHERE predecessor_run_id=?1",
+                [&source],|r|r.get(0)).unwrap();
+            assert_eq!(bookings,0,"owner control must stop shared successor booking");
+            return;
+        }
+    }
     if matches!(case,CrossHarnessCase::TamperedRoute) {
         let mut tampered=before.clone();
         tampered["recovery_route_id"]=json!("not-in-the-frozen-decision");
@@ -914,14 +781,16 @@ fn exercise_cross_harness(case:CrossHarnessCase) {
         assert_eq!(d.runs().into_iter().filter(|run|run["task_id"]==root["run"]["task_id"]).count(),1);
         return;
     }
-    d.child.as_mut().unwrap().kill().unwrap();
-    d.child.as_mut().unwrap().wait().unwrap();
-    d.child=None;
-    std::fs::write(&claude_mode,"prose").unwrap();
-    std::fs::remove_file(recovery_gate.with_extension("ready")).unwrap();
-    d.spawn();
-    observed("same cross-harness target after restart",||
-        recovery_gate.with_extension("ready").exists().then_some(()));
+    if matches!(case, CrossHarnessCase::Owner(Boundary::Restart)) {
+        d.child.as_mut().unwrap().kill().unwrap();
+        d.child.as_mut().unwrap().wait().unwrap();
+        d.child=None;
+        std::fs::write(&claude_mode,"prose").unwrap();
+        std::fs::remove_file(recovery_gate.with_extension("ready")).unwrap();
+        d.spawn();
+        observed("same cross-harness target after restart",||
+            recovery_gate.with_extension("ready").exists().then_some(()));
+    }
     std::fs::write(&recovery_gate,"release").unwrap();
     let successor=observed("one Codex-app successor",||d.runs().into_iter().find(|run|
         run["task_id"]==root["run"]["task_id"] && run["id"]!=source));
@@ -1777,7 +1646,7 @@ fn ac291_claude_same_account_model_recovery_refuses_pin_account_scope_and_unknow
 }
 
 #[test]
-fn ac291_provider_backed_opencode_uses_typed_account_booking_across_restart() {
+fn ac291_provider_backed_opencode_does_not_rotate_logins_across_restart() {
     let files=tmp();
     let checkout=repo(&files.path().join("repo"));
     let mode=files.path().join("opencode-mode");
@@ -1857,40 +1726,8 @@ fn ac291_provider_backed_opencode_uses_typed_account_booking_across_restart() {
         "turn_id":waiting["owner_check"]["turn_id"],"answer":"not_yet",
         "reason":"exercise provider-backed OpenCode recovery"}));
     assert_eq!(d.wait_done(&source,20)["status"],"failed");
-    observed("provider OpenCode recovery boundary",||
-        recovery_gate.with_extension("ready").exists().then_some(()));
-    d.child.as_mut().unwrap().kill().unwrap();
-    d.child.as_mut().unwrap().wait().unwrap();
-    d.child=None;
-    std::fs::write(&mode,"").unwrap();
-    std::fs::remove_file(recovery_gate.with_extension("ready")).unwrap();
-    d.spawn();
-    observed("provider OpenCode recovery after restart",||
-        recovery_gate.with_extension("ready").exists().then_some(()));
-    std::fs::write(&recovery_gate,"release").unwrap();
-    let successor=observed("provider OpenCode successor",||d.runs().into_iter().find(|run|
-        run["task_id"]==root["run"]["task_id"] && run["id"]!=source));
-    let next=successor["id"].as_str().unwrap();
-    assert_eq!(successor["harness"],"opencode");
-    assert_eq!(successor["profile_id"],target_id);
-    assert_eq!(successor["model"],"provider/coder");
-    assert_eq!(d.wait_done(next,20)["status"],"completed");
-    let carried=observed("provider OpenCode carried goal",||{
-        let goal=d.try_call("goal.get",json!({"run_id":next})).ok()?;
-        (goal["state"]=="waiting_on_you").then_some(goal)
-    });
-    assert_eq!(carried["condition"],configured["condition"]);
-    assert_eq!(carried["check"],configured["check"]);
-    assert_eq!(carried["continuations"],1);
-    let db=rusqlite::Connection::open(d.home.path().join("overseer.sqlite")).unwrap();
-    let (bookings,draw):(i64,String)=db.query_row(
-        "SELECT COUNT(*),MIN(draw_source) FROM shared_booking_intents WHERE predecessor_run_id=?1",
-        [&source],|row|Ok((row.get(0)?,row.get(1)?))).unwrap();
-    assert_eq!(bookings,1);
-    assert_eq!(draw,"whole_account");
-    let claims:i64=db.query_row("SELECT COUNT(*) FROM auto_pool_claims WHERE work_unit_id LIKE 'successor/%'",
-        [],|row|row.get(0)).unwrap();
-    assert_eq!(claims,1);
+    assert_no_rotation_after_restart(&mut d, &source, &configured);
+    assert!(!recovery_gate.with_extension("ready").exists());
 }
 
 /// AC-276: work Auto Mode starts and finishes announces its completion once, and a restart replays

@@ -438,6 +438,7 @@ fn ac239_stuck_failed_and_limited_agents_come_back_to_overseer() {
     assert_eq!(shown, "Reached its account's usage limit", "what every surface can show instead of the raw reason");
     assert!(card["card"]["offers"].as_array().unwrap().iter().any(|o| o["action"] == "continue" && o["profile"] == work.as_str()), "{card}");
     let p = wait_trouble_proposal(&d, 1, "continue", &limited);
+    assert_eq!(p["actions"][0]["class"], "confirm", "same-provider limit proposals need an explicit yes");
     assert_eq!(p["actions"][0]["profile"], work.as_str());
     assert_eq!(trouble_turns(&d), 1, "one turn");
     let reply = replies(&d).last().cloned().unwrap();

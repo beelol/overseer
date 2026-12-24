@@ -64,16 +64,17 @@ try {
     repositories: [{ repo_root: local.repo, source_commit: 'example-revision' }],
     director: { state: 'qualified', harness: 'opencode', profile_id: local.profile_id, model: local.model },
     worker_route: { model: local.model }, account_pool: { targets: ['local-ollama'] },
-    summary: 'Local only · one worker at a time · 60 min',
+    summary: 'Local only · up to 2 workers · 60 min',
   };
   const swarm = { action: 'swarm', op: 'start', start_readback: view };
   card = show('five', [swarm], ['Local Swarm']);
   const itemText = card.querySelector('li').firstElementChild.textContent;
   assert.match(itemText, /Start local Swarm.*Sample totals.*pipeline/);
   assert(!itemText.includes(local.repo));
-  assert.match(card.textContent, /Qwen 3.5 4B.*one worker at a time.*60 min/);
+  assert.match(card.textContent, /Qwen 3.5 4B.*up to 2 workers.*60 min/);
+  assert.match(card.textContent, /shares one Ollama model/);
   assert.match(card.textContent, /Automatic edits.*isolated worktrees.*No cloud fallback/);
-  assert.match(card.querySelector('details').textContent, /worker uses file tools.*director runs checks/i);
+  assert.match(card.querySelector('details').textContent, /Workers use file tools.*director checks the combined changes/i);
   assert.equal(card.querySelectorAll('img').length, 0);
   const scrolled = [];
   card.scrollIntoView = options => scrolled.push(options.block);
@@ -139,6 +140,24 @@ try {
   home.state();
   assert(changes.hidden && !changes.open && !changes.textContent.includes('example'));
   assert.equal(card.querySelector('.proposal-status').textContent, 'Swarm stalled');
+  const receiptText = require('../../extension/src/swarm-receipt');
+  const blocked = { director: { harness: 'opencode', model: 'ollama/qwen3.5:4b' }, status: 'stalled',
+    active_worker_processes: 0, job_counts: { total: 2 }, stall_reason: 'director_termination_unknown',
+    benefit: { decision: 'blocked', reason: 'local_deadline_exceeded', estimated_ms: 245000,
+      remaining_ms: 151700, timing_source: 'worker_wait_budget' } };
+  swarms[0].summary = receiptText.summary(blocked);
+  home.state();
+  const detail = card.querySelector('.swarm-summary');
+  assert.match(detail.textContent, /OpenCode · ollama\/qwen3.5:4b/);
+  assert.match(detail.textContent, /245 s estimated · 151.7 s left at planning/);
+  assert.match(detail.textContent, /0 active workers · 0 of 2 jobs accepted/);
+  assert(!detail.textContent.includes('unknown'));
+  swarms[0].summary = receiptText.summary({ director: { model: '<img src="example">' } });
+  home.state();
+  assert.equal(detail.querySelector('img'), null);
+  delete swarms[0].summary;
+  home.state();
+  assert(detail.hidden && !detail.textContent);
   assert(link.hidden);
   link.click();
   assert.equal(sent.length, 4, 'a missing director never opens a previous agent');

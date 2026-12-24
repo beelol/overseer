@@ -278,7 +278,18 @@ impl Holder {
         if local {
             match self {
                 Holder::Director { .. } => {
-                    super::local::serial_tool_schemas(&mut tools);
+                    if readback["source_change_permission"] == "isolated" {
+                        tools.retain(|t| !super::local::audit_tool(t["name"].as_str().unwrap_or_default()));
+                    }
+                    let limit = get(store, self.run())?["policy"]["effective"]["max_workers"].as_u64().unwrap_or(1);
+                    let slots = (store.agent_limit()? as u64).saturating_sub(1);
+                    super::local::tool_schemas(&mut tools, limit.min(slots));
+                }
+                Holder::Worker { run, job, .. } if super::local::read_only(store, run, job)? => {
+                    tools.retain(|t| t["name"] != "swarm_result");
+                    tools.push(tool("swarm_finding",
+                        "Submit your read-only result to the director. Include the observation and supporting evidence.",
+                        json!({"content":{"type":"string","minLength":1}}), &["content"]));
                 }
                 Holder::Worker { .. } => {
                     if let Some(audit) = tools.iter_mut().find(|t| t["name"] == "swarm_result") {
@@ -390,6 +401,17 @@ fn benefit_estimate_schema() -> Value {
 /// Derive that reserve from the RFC policy before handing the request to the
 /// strict, reusable benefit evaluator. The public control API keeps accepting
 /// an explicit reserve for deterministic policy fixtures.
+fn director_estimate(store: &Store, run: &str, input: &Value) -> Result<Option<Value>> {
+    if super::local::is_local_start(store, run)? {
+        let current = get(store, run)?;
+        let expanded = super::local_estimate::expand(store, input, &current)?;
+        return expanded.as_ref().map(native_benefit_estimate).transpose();
+    }
+    let raw = &input["estimate"];
+    if raw.is_null() { return Ok(None); }
+    native_benefit_estimate(raw).map(Some)
+}
+
 fn native_benefit_estimate(raw: &Value) -> Result<Value> {
     let mut estimate = raw.clone();
     let allocation = estimate["allocation_milli"].as_object()
@@ -540,9 +562,31 @@ pub fn call(d: &Arc<Daemon>, holder: &Holder, name: &str, arguments: &Value) -> 
             return Ok(refused(d, holder, name, reason));
         }
     }
-    let local = matches!(name, "swarm_dispatch" | "swarm_finding" | "swarm_patch" | "swarm_result"
-        | "swarm_integrate" | "swarm_verify" | "swarm_complete")
-        && super::local::is_local_start(&d.store.lock().unwrap(), holder.run())?;
+    if super::local::audit_tool(name) {
+        let confirmation = super::start::confirmation(&d.store.lock().unwrap(), holder.run())?;
+        let scope = &confirmation["readback"];
+        if scope["director"]["profile_id"] == crate::opencode_bridge::LOCAL_PROFILE
+            && scope["source_change_permission"] == "isolated" {
+            return Ok(refused(d, holder, name, "audit tools are unavailable here; review worker results with swarm_inbox and swarm_decide"));
+        }
+    }
+    let (local, multiple) = if matches!(name, "swarm_plan" | "swarm_revise" | "swarm_decide"
+        | "swarm_dispatch" | "swarm_finding" | "swarm_patch"
+        | "swarm_result" | "swarm_integrate" | "swarm_verify" | "swarm_complete") {
+        let store = d.store.lock().unwrap();
+        let local = super::local::is_local_start(&store, holder.run())?;
+        let multiple = local && matches!(name, "swarm_dispatch" | "swarm_integrate")
+            && get(&store, holder.run())?["policy"]["effective"]["max_workers"].as_u64().unwrap_or(1) > 1;
+        (local, multiple)
+    } else { (false, false) };
+    if local && matches!(name, "swarm_patch" | "swarm_result") {
+        if let Holder::Worker { run, job, .. } = holder {
+            let read_only = super::local::read_only(&d.store.lock().unwrap(), run, job)?;
+            if read_only {
+                return Ok(refused(d, holder, name, "read-only job: submit evidence with swarm_finding"));
+            }
+        }
+    }
     if local && name == "swarm_result" && arguments["evidence"].as_array()
         .is_some_and(|items| items.iter().any(|item| item["kind"] == "patch")) {
         return Ok(refused(d, holder, name, "use swarm_patch with summary and files so Git captures the exact change"));
@@ -578,7 +622,8 @@ pub fn call(d: &Arc<Daemon>, holder: &Holder, name: &str, arguments: &Value) -> 
     let args = arguments.as_object().cloned().unwrap_or_default();
     let schema = tool_list(role).into_iter().find(|t| t["name"] == name).unwrap();
     for key in args.keys() {
-        let known = schema["inputSchema"]["properties"].get(key).is_some();
+        let known = schema["inputSchema"]["properties"].get(key).is_some()
+            || (local && name == "swarm_dispatch" && key == "job_ids");
         let names_member = IDENTITY_KEYS.contains(&key.as_str())
             || (matches!(holder, Holder::Worker { .. }) && (key == "job_id" || key == "attempt_id"));
         if names_member || !known {
@@ -588,6 +633,8 @@ pub fn call(d: &Arc<Daemon>, holder: &Holder, name: &str, arguments: &Value) -> 
         }
     }
     let outcome = match holder {
+        Holder::Director { run, generation, token } if local => super::local::director_args(name, arguments)
+            .and_then(|args| director_call(d, run, *generation, token, name, &args)),
         Holder::Director { run, generation, token } => director_call(d, run, *generation, token, name, arguments),
         Holder::Worker { run, job, attempt, revision, token } =>
             worker_call(d, run, job, attempt, *revision, token, name, arguments),
@@ -602,14 +649,19 @@ pub fn call(d: &Arc<Daemon>, holder: &Holder, name: &str, arguments: &Value) -> 
             // collecting the result or running the check. Never send a nudge.
             if local {
                 let next = match (name, value["status"].as_str()) {
+                    ("swarm_dispatch", Some("launched")) if value.get("jobs").is_some() => None,
+                    ("swarm_dispatch", Some("launched")) if multiple =>
+                        Some("If approved for parallel work, dispatch other ready jobs within the limit. Then call overseer_swarm_inbox and collect every result before completion."),
                     ("swarm_dispatch", Some("launched")) =>
                         Some("Call overseer_swarm_inbox now to receive the result. Stay in this turn until the job is verified or blocked."),
                     ("swarm_result", Some("submitted")) =>
                         Some("Submission received. End your turn now. Do not send another result."),
+                    ("swarm_integrate", Some("integrated")) if multiple =>
+                        Some("Finish any remaining jobs and integrate their accepted patches. Then call overseer_swarm_verify with request_id and argv on the combined change."),
                     ("swarm_integrate", Some("integrated")) =>
                         Some("The edit is integrated. You must now call overseer_swarm_verify with request_id and argv for the requested test. Split the command into arguments. Only this tool can verify the combined change."),
                     ("swarm_verify", Some("passed")) =>
-                        Some("The combined check passed. When all jobs are accepted, call overseer_swarm_complete with their accepted evidence ids."),
+                        Some("The combined check passed. When all jobs are accepted, call overseer_swarm_complete with summary and verification."),
                     _ => None,
                 };
                 if let Some(next) = next {
@@ -648,15 +700,30 @@ fn director_call(d: &Arc<Daemon>, run: &str, generation: i64, token: &str, name:
     match name {
         "swarm_status" => status(d, run),
         "swarm_plan" => {
-            let planned = super::plan(&mut d.store.lock().unwrap(),
+            let mut store = d.store.lock().unwrap();
+            let estimate = director_estimate(&store, run, a)?;
+            let planned = super::plan(&mut store,
                 &auth(json!({"revision":revision,"jobs":a["jobs"]})))?;
             let mut out = json!({"revision":planned["revision"]});
-            if a.get("estimate").is_some_and(|e| !e.is_null()) {
-                let estimate = native_benefit_estimate(&a["estimate"])?;
-                let committed = super::commit_benefit(&mut d.store.lock().unwrap(),
+            if let Some(estimate) = estimate {
+                let committed = super::commit_benefit(&mut store,
                     &auth(json!({"revision":planned["revision"],"estimate":estimate})))?;
                 out["benefit"] = committed;
                 out["benefit"]["finishing_reserve_milli"] = estimate["finishing_reserve_milli"].clone();
+            }
+            if super::local::is_local_start(&store, run)? {
+                // Keep allocation details in the ledger. Only the decision and
+                // corresponding job IDs are actionable in the director's turn.
+                if let Some(benefit) = out["benefit"].as_object_mut() {
+                    benefit.retain(|field,_| matches!(field.as_str(), "decision" | "reason" |
+                        "expected_time_benefit_ms" | "job_ids" | "max_parallel_workers" |
+                        "timing_source" | "estimated_ms" | "remaining_ms"));
+                }
+                out["next"] = json!(match out["benefit"]["decision"].as_str() {
+                    Some("parallel") => "Call overseer_swarm_dispatch once with the approved job_ids.",
+                    Some("blocked") => "Stop. Report the scheduling blocker.",
+                    _ => "Dispatch only one ready job."
+                });
             }
             Ok(out)
         }
@@ -671,9 +738,10 @@ fn director_call(d: &Arc<Daemon>, run: &str, generation: i64, token: &str, name:
             if a.get("requirements").is_some_and(|r| !r.is_null()) {
                 params["requirements"] = a["requirements"].clone();
             }
-            let mut revised = super::revise(&mut store, &auth(params))?;
-            if a.get("estimate").is_some_and(|e| !e.is_null()) {
-                let estimate = native_benefit_estimate(&a["estimate"])?;
+            let estimate = director_estimate(&store, run, a)?;
+            let local_estimate = estimate.is_some() && super::local::is_local_start(&store, run)?;
+            let mut revised = super::revision::revise_with_estimate(&mut store, &auth(params), local_estimate)?;
+            if let Some(estimate) = estimate {
                 let committed = super::commit_benefit(&mut store,
                     &auth(json!({"revision":revised["revision"],"estimate":estimate})))?;
                 revised["benefit"] = committed;
@@ -683,6 +751,8 @@ fn director_call(d: &Arc<Daemon>, run: &str, generation: i64, token: &str, name:
             }
             Ok(revised)
         }
+        "swarm_dispatch" if a.get("job_ids").is_some() =>
+            super::local_dispatch::launch(d, run, generation, token, revision, a),
         "swarm_dispatch" => dispatch(d, run, generation, token, revision, a),
         "swarm_work_here" => serial::claim(d, run, generation, token, revision, a),
         "swarm_result_here" => serial::submit(d, run, generation, token, a),
@@ -767,10 +837,16 @@ fn director_call(d: &Arc<Daemon>, run: &str, generation: i64, token: &str, name:
             "dependencies":a["dependencies"]}))),
         "swarm_complete" => {
             let mut store = d.store.lock().unwrap();
+            let checks = if a.get("checks").is_none() && super::local::is_local_start(&store, run)? {
+                super::owner::require(&store, run, &auth(json!({})))?;
+                super::local::accepted_checks(&store.conn, run)?
+            } else {
+                a["checks"].clone()
+            };
             complete_open_batch(&mut store, run, generation, token)?;
             let result = super::serial_audit::request_completion(&mut store, &auth(json!({"revision":revision,
                 "request_id":"native-director-complete","summary":a["summary"],
-                "verification":a["verification"],"checks":a["checks"]})))?;
+                "verification":a["verification"],"checks":checks})))?;
             drop(store);
             super::completion::announce(d, &result)?;
             Ok(result)
@@ -850,6 +926,27 @@ fn inbox(d: &Arc<Daemon>, run: &str, generation: i64, token: &str, revision: i64
         .map(|m| json!({"seq":m["seq"],"message_id":m["message_id"],"job_id":m["job_id"],
             "attempt_id":m["attempt_id"],"type":m["type"],"payload":m["payload"]})).collect();
     let mut reply = json!({"status":batch["status"],"messages":messages});
+    if local && messages.iter().any(|m| matches!(m["type"].as_str(), Some("result" | "submit"))) {
+        reply["next"] = json!("Review and call overseer_swarm_decide for each result now, before requesting more messages, even if another worker is running.");
+    }
+    if local && !timed_out && matches!(batch["status"].as_str(), Some("idle" | "claimed")) {
+        let missing = super::local::missing_reports(&store.conn, run)?;
+        if !missing.is_empty() {
+            reply["missing_reports"] = json!(missing);
+            reply["missing_report_action"] = json!("These readers exited without submitting evidence. Only ready jobs can be dispatched again. Report other jobs as blocked. Do not poll for missing results.");
+        }
+    }
+    if local && batch["status"] == "idle" && !timed_out {
+        let blocker: Option<String> = store.conn.query_row(
+            "SELECT json_extract(result_json,'$.reason') FROM swarm_benefit_decisions
+             WHERE run_id=?1 AND revision=?2 AND wave=(SELECT MAX(wave) FROM swarm_benefit_decisions
+             WHERE run_id=?1 AND revision=?2) AND decision='blocked'",
+            params![run,revision], |r|r.get(0)).optional()?;
+        if let Some(reason) = blocker {
+            reply = json!({"status":"blocked","reason":reason,"messages":[],
+                "next":"Scheduling is blocked. No job can report. Stop and explain the blocker."});
+        }
+    }
     if timed_out {
         if batch["status"] == "idle" { reply["worker_active"] = json!(true); }
         reply["next"] = json!("No result yet. Report the delay as a blocker. Do not dispatch again or send progress requests.");
@@ -957,13 +1054,18 @@ fn resolved_fixture_draw(d: &Arc<Daemon>, target: &str) -> Option<Value> {
     Some(draw)
 }
 
+fn automatic_workers(current: &Value) -> bool {
+    current["start"]["readback"]["ceiling"]["automatic"] == true
+        && current["policy"]["sources"]["max_workers"] != "run_update"
+}
+
 /// Launch one job's worker. Auto's selector (`route.rs`) chooses the route
 /// within the approved pool; admission books it. A route-scoped admission
 /// refusal (before any effect) lets the next eligible route be tried in the
 /// same dispatch, at most once per candidate route. A job that cannot be
 /// admitted (not ready, out of attempts, an unreconciled effect) is refused
 /// before any selection, so an unchanged state never spins.
-fn dispatch(d: &Arc<Daemon>, run: &str, generation: i64, token: &str, revision: i64, a: &Value) -> Result<Value> {
+pub(super) fn dispatch(d: &Arc<Daemon>, run: &str, generation: i64, token: &str, revision: i64, a: &Value) -> Result<Value> {
     let job = required(a, "job_id")?;
     let brief = required(a, "brief")?;
     if brief.is_empty() || brief.len() > 8000 {
@@ -990,6 +1092,13 @@ fn dispatch(d: &Arc<Daemon>, run: &str, generation: i64, token: &str, revision: 
             params![run, job], |r| r.get(0))?;
         (current, attempts, status, unsafe_effects)
     };
+    if current["registered_attempts"].as_u64().unwrap_or(0) > 0
+        && super::local::confirmed_model(&current).is_some()
+    {
+        if let Some(reason) = super::local_capacity::power_refusal(automatic_workers(&current)) {
+            return Ok(json!({"status":"blocked","reason":reason,"job_id":job}));
+        }
+    }
     if let Some(target) = a["target"].as_str() {
         // A named fixture target: never an account (those are Auto's choice).
         if d.store.lock().unwrap().profile(target)?.is_some() {
@@ -1149,6 +1258,21 @@ fn resume_dispatch(d: &Arc<Daemon>, run: &str, job: &str, input: &Value) -> Resu
     }
     if phase.as_deref().is_some_and(|p| p != "reserved") {
         bail!("pending worker launch needs reconciliation before dispatch can resume");
+    }
+    // A permission wait may outlast the memory or power conditions under
+    // which this attempt was admitted. A linked replay above launches nothing.
+    if target == crate::opencode_bridge::LOCAL_PROFILE {
+        let current = get(&d.store.lock().unwrap(), run)?;
+        let peers = current["registered_attempts"].as_i64().unwrap_or(0) - 1;
+        if peers > 0 && super::local::confirmed_model(&current).is_some() {
+            let reason = match super::local_capacity::power_refusal(automatic_workers(&current)) {
+                Some(reason) => Some(reason),
+                None => super::local_capacity::memory_refusal(&d.store.lock().unwrap().conn, &current, peers)?,
+            };
+            if let Some(reason) = reason {
+                return Ok(Some(json!({"status":"blocked","reason":reason,"job_id":job})));
+            }
+        }
     }
     let capability = uuid::Uuid::new_v4().simple().to_string();
     {

@@ -67,7 +67,7 @@ fn prepare_inner(
         && c.role != "child"
         && matches!(
             c.harness.as_str(),
-            "generic" | "claude" | "codex" | "codex-app" | "opencode" | "opencode-serve" | "gemini"
+            "generic" | "claude" | "codex" | "codex-app" | "opencode" | "opencode-serve"
         );
     let mut blocks = Vec::new();
     if !plan.rules_text.is_empty() {
@@ -590,7 +590,7 @@ mod tests {
             assert!(over.text_over_limit.unwrap() > 128 * 1024, "{harness}");
             assert!(over.plan.decisions[0].reason.contains("128-KiB"), "{harness}");
         }
-        for harness in ["opencode", "opencode-serve", "gemini", "generic"] {
+        for harness in ["opencode", "opencode-serve", "generic"] {
             assert!(with_rules(harness, 30 * 1024).message_preface.is_some(), "{harness}");
             let over = with_rules(harness, 32 * 1024);
             assert!(over.message_preface.is_none(), "{harness}");
