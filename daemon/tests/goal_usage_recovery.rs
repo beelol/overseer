@@ -239,6 +239,7 @@ fn ac291_two_eligible_successor_attempts_commit_one_effect() {
         let goal=d.call("goal.get",json!({"run_id":source}));
         (goal["state"]=="waiting_on_you").then_some(goal)
     });
+    assert_eq!(waiting["continuations"], 1, "Claude accepted the native /goal turn");
     std::fs::write(&claude_mode, "goal-account-quota").unwrap();
     d.call("goal.answer",json!({"run_id":source,"revision":configured["revision"],
         "turn_id":waiting["owner_check"]["turn_id"],"answer":"not_yet",
@@ -254,6 +255,7 @@ fn ac291_two_eligible_successor_attempts_commit_one_effect() {
             [&source],|row|row.get(0)).unwrap();
         serde_json::from_str::<serde_json::Value>(&raw).unwrap()
     };
+    assert_eq!(before["continuations"], 2, "the next accepted turn reached the usage limit");
     let target=before["recovery_profile"].as_str().unwrap().to_string();
     assert!(candidates.contains(&target),"one frozen eligible target must win: {before}");
     let loser=candidates.iter().find(|profile|**profile!=target).unwrap().clone();
@@ -271,7 +273,8 @@ fn ac291_two_eligible_successor_attempts_commit_one_effect() {
         (goal["state"]=="waiting_on_you").then_some(goal)
     });
     assert_eq!(carried["condition"],configured["condition"]);
-    assert_eq!(carried["continuations"],1);
+    assert_eq!(carried["continuations"], before["continuations"],
+        "neither competing recovery may consume another goal continuation");
     let counts={
         let db=rusqlite::Connection::open(d.home.path().join("overseer.sqlite")).unwrap();
         let bookings:i64=db.query_row("SELECT COUNT(*) FROM shared_booking_intents WHERE predecessor_run_id=?1",
@@ -306,6 +309,7 @@ fn ac291_two_eligible_successor_attempts_commit_one_effect() {
         (bookings,loser_bookings,handoffs,task_runs)
     };
     assert_eq!(after_counts,(1,0,1,2),"restart must not replay either contender");
+    assert_eq!(d.call("goal.get", json!({"run_id":next}))["continuations"], before["continuations"]);
     let trace_after=std::fs::read_to_string(&trace).unwrap();
     assert_eq!(trace_after.lines().filter(|line|*line==target_turn).count(),1);
 }
