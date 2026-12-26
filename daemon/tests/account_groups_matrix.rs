@@ -16,9 +16,8 @@
 //!   goes on there; with none in its group it fails with the reason and nothing starts, whatever
 //!   the other group has on;
 //! - limit: a usage limit x who started the task x Continuity x the starting harness x a second
-//!   account of its agent in its own group on or off: with Continuity on it moves to that account,
-//!   else down the Continuity order (Codex to its group's Claude Code, never back up, never another
-//!   group, AC-315); with Continuity off or nothing left it waits;
+//!   login for the limited provider on or off. A usage limit skips that login. With Continuity on,
+//!   Codex can move to Claude Code in the same group. Otherwise the original task waits (AC-315).
 //! - Overseer's own reply: its account x its group on/off x Continuity on/off.
 
 mod common;
@@ -50,8 +49,6 @@ impl Acct {
     fn group(self) -> &'static str { if self.work() { "Work" } else { "Personal" } }
     /// The account of the other harness in the same group (a Codex<->Claude move).
     fn twin(self) -> Acct { match self { WorkChatgpt => WorkClaude, WorkClaude => WorkChatgpt, PersonalChatgpt => PersonalClaude, PersonalClaude => PersonalChatgpt } }
-    /// The account of the same harness in the other group.
-    fn mirror(self) -> Acct { match self { WorkChatgpt => PersonalChatgpt, WorkClaude => PersonalClaude, PersonalChatgpt => WorkChatgpt, PersonalClaude => WorkClaude } }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -436,13 +433,9 @@ fn loss_for(a: Acct, modes: bool) {
     r.finish(&format!("loss matrix, {a:?}{}", if modes { " modes" } else { "" }));
 }
 
-/// Limit: a usage limit x who started it x Continuity x a second account of its agent in its own
-/// group on or off, in the default mode; and in every other mode, Continuity on. With Continuity
-/// on, Overseer sends the task's next turn to that account, in the same mode; with that account off, a Codex
-/// task goes down the Continuity order to its group's Claude Code account (AC-315). Never to the
-/// other group (whose account of the same agent stays on throughout) and never back up: a Claude
-/// Code task with nothing left stays on its limit card. With Continuity off it waits (Codex) or
-/// stays on its limit card (Claude Code).
+/// Exercise every permission mode with and without a second login. Codex can move to the
+/// same group's Claude Code if Continuity is on. Claude Code has no lower provider here.
+/// Neither route may start a different login at the limited provider.
 #[test]
 fn matrix_limit_work_chatgpt() { limit_for(WorkChatgpt) }
 #[test]
@@ -477,41 +470,29 @@ fn limit_for(a: Acct) {
         l.mode(a, "limit");
         let before = l.started();
         let _ = reply(&l.d, "run.follow_up", json!({"run_id": run, "prompt": "Reply OK again"}));
-        // The owner: with Continuity on, Overseer sends any task's next turn to another account
-        // of the same agent in its group, else to the next agent in the order in its group (Codex
-        // to Claude Code, never back up); never another group; nothing left, the card.
-        let may = continuity && !sibling_off;
-        let down = continuity && sibling_off && !a.claude();
-        let (twin_before, mirror_before) = (l.last_launch(a.twin()), l.last_launch(a.mirror()));
-        if down {
+        let move_to_claude = continuity && !a.claude();
+        if move_to_claude {
             let moved = l.wait("moved down", 25, || { let c = l.current(&task); (c["profile_id"] == l.id(a.twin()) && c["status"] == "completed").then_some(c) });
             r.check(&case, moved.is_some(), format!("did not move to {:?}: {} on {}: {:?}", a.twin(), l.current(&task)["status"], l.current(&task)["profile_id"], l.trail(&run)));
-            let launch = l.last_launch(a.twin());
-            r.check(&case, launch != twin_before && launch["mode"] == "ok" && flags_mean(&launch, mode.effective()), format!("the move did not keep {mode:?}: {launch}"));
-            r.check(&case, l.last_launch(a.mirror()) == mirror_before, "an account of the other group was started".into());
-        } else if may {
-            // The same run on the other account (one thread), its turn sent again there.
-            let moved = l.wait("moved", 25, || { let c = l.current(&task); (c["profile_id"] != l.id(a) && c["status"] == "completed").then_some(c) });
-            // The Codex app server (Ask first, Accept edits) keeps a managed account per run: a successor there.
-            r.check(&case, moved.as_ref().is_some_and(|m| m["harness"] == "codex-app" || (m["id"] == run.as_str() && l.task_runs(&task).len() == 1)), format!("not the same run: {:?}", l.task_runs(&task).iter().map(|x| (x["id"].clone(), x["harness"].clone())).collect::<Vec<_>>()));
-            let to = moved.as_ref().and_then(|m| m["profile_id"].as_str()).unwrap_or_default().to_string();
-            r.check(&case, to == sibling, format!("moved to {to:?}, expected its group's other account {sibling}; now {} on {}: {:?}", l.current(&task)["status"], l.current(&task)["profile_id"], l.trail(&run)));
-            // The second account answers from the same recording: its launch is the last one logged.
-            let launch = l.last_launch(a);
-            r.check(&case, launch["mode"] == "ok" && flags_mean(&launch, mode.effective()), format!("the move did not keep {mode:?}: {launch}"));
-            r.check(&case, l.last_launch(a.twin()) == twin_before, "another agent was started".into());
-            r.check(&case, l.last_launch(a.mirror()) == mirror_before, "an account of the other group was started".into());
         } else {
             let waited = l.wait("waiting", 15, || { let c = l.current(&task); (c["id"] == run.as_str() && ["waiting_for_connection", "failed"].contains(&c["status"].as_str().unwrap_or(""))).then_some(c) });
             r.check(&case, waited.is_some(), format!("did not wait: {} on {}: {:?}", l.current(&task)["status"], l.current(&task)["profile_id"], l.trail(&run)));
-            // The decision is made when the turn ends, before the run waits or fails: from then on
-            // the task's runs and the harness's own start log say whether anything moved. Only `a`
-            // answers with its limit, so every start since the follow-up is `a`'s (its own retries).
             let runs = l.task_runs(&task);
             r.check(&case, runs.len() == 1 && runs[0]["profile_id"] == l.id(a), format!("it moved: {:?}", runs.iter().map(|x| x["profile_id"].clone()).collect::<Vec<_>>()));
-            let since: Vec<Value> = std::fs::read_to_string(&l.starts).unwrap_or_default().lines().skip(before).filter_map(|x| serde_json::from_str(x).ok()).collect();
-            r.check(&case, !since.is_empty() && since.iter().all(|x| x["account"] == a.recording() && x["mode"] == "limit"), format!("another account started: {since:?}"));
         }
+        // The sibling uses the same recording in "ok" mode. Inspect every new launch so a
+        // transient switch cannot hide behind a successful final reply from another provider.
+        let launches: Vec<Value> = std::fs::read_to_string(&l.starts).unwrap().lines().skip(before)
+            .map(|line| serde_json::from_str(line).unwrap()).collect();
+        let limited = |x: &Value| x["account"] == a.recording() && x["mode"] == "limit";
+        r.check(&case, launches.first().is_some_and(limited), "missing original limit".into());
+        let mut destinations = launches.iter().filter(|x| !limited(x));
+        if move_to_claude {
+            let kept_mode = destinations.next().is_some_and(|x| x["account"] == a.twin().recording()
+                && x["mode"] == "ok" && flags_mean(x, mode.effective()));
+            r.check(&case, kept_mode, format!("expected Claude in the same group with {mode:?}"));
+        }
+        r.check(&case, destinations.next().is_none(), "unexpected extra account launch".into());
         // Stop whatever waits, so the next case starts clean.
         for run in l.task_runs(&task) { let _ = reply(&l.d, "run.interrupt", json!({"run_id": run["id"]})); }
         l.mode(a, "ok");
