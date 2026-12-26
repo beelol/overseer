@@ -120,6 +120,23 @@ impl Geometry {
         Some(Self { kv_heads_per_layer, key_length: 256, value_length: 256 })
     }
 
+    /// Qwen4-35B-A3B has ten sparse attention layers with two 256-wide KV heads.
+    /// If the runtime omits the layout, budget dense KV across all forty layers.
+    /// Restrict the fallback to the published GGUF and DFlash2 NVFP4 manifests.
+    fn qwen4_budget(entry: &Value) -> Option<Self> {
+        let digest = entry["digest"].as_str()?;
+        let digest = digest.strip_prefix("sha256:").unwrap_or(digest);
+        let minimum = match digest {
+            "2590105c1e3ff8b0af8a47323af2ad954b1d4d547ff93b56ec765f9967d397cd" => 36_981_025_185,
+            "43527c09f44fa6a1a93595f6f666bdd36de03411cb3eee8848dfc8c6f6087b56" => 36_682_127_319,
+            _ => return None,
+        };
+        if entry["size"].as_u64()? < minimum {
+            return None;
+        }
+        Some(Self { kv_heads_per_layer: vec![2; 40], key_length: 256, value_length: 256 })
+    }
+
     fn from_catalogue(g: &Value) -> Option<Self> {
         Self::build(g["block_count"].as_u64(), &g["head_count_kv"], g["key_length"].as_u64(), g["value_length"].as_u64(), None, None)
     }
@@ -205,7 +222,7 @@ pub fn model_from(tag_entry: &Value, show: &Value) -> Model {
         max_context: info[format!("{arch}.context_length")].as_u64().or_else(|| details["context_length"].as_u64()),
         configured_context: show["parameters"].as_str().and_then(configured_context),
         capabilities,
-        geometry: Geometry::from_model_info(info),
+        geometry: Geometry::from_model_info(info).or_else(|| Geometry::qwen4_budget(tag_entry)),
         tag,
     }
 }

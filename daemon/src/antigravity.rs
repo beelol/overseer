@@ -3,7 +3,7 @@
 //! Section 6 of the Antigravity terms allows running the unmodified harness through its supported
 //! interfaces, including a third-party interface over the Agent Client Protocol
 //! (docs/harnesses/antigravity-terms.md). Overseer starts the official `agy` binary through
-//! `overseerd antigravity-bridge`, the ACP client it shares with Gemini (gemini_bridge.rs). It never
+//! `overseerd antigravity-bridge`, the ACP client in acp_bridge.rs. It never
 //! reads AGY's sign-in, which AGY keeps in the macOS keychain, and it never uses AGY as a model proxy.
 //!
 //! AGY keeps one sign-in, in the default keychain of its home folder. This Mac's own sign-in is used
@@ -154,7 +154,7 @@ pub enum SignIn {
     Unknown,
 }
 
-/// What an account offers, as agy answered a new session with no turn (gemini_bridge::run_agy_catalog).
+/// What an account offers, as agy answered a new session with no turn (acp_bridge::run_agy_catalog).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Probe {
     pub sign_in: SignIn,
@@ -289,7 +289,7 @@ mod tests {
         let recording = include_str!("../../fixtures/transcripts/antigravity-acp/session.jsonl");
         let opened = recording.lines().map(|l| serde_json::from_str::<Value>(l).unwrap())
             .find(|r| r["dir"] == "in" && r["msg"]["result"]["configOptions"].is_array()).unwrap()["msg"]["result"].clone();
-        let catalog = crate::gemini_bridge::catalog_line(&opened);
+        let catalog = crate::acp_bridge::catalog_line(&opened);
         let seen = probe_of(&format!("{}\n{catalog}\n", json!({"b": "ready"})));
         assert_eq!(seen.sign_in, SignIn::In);
         assert_eq!(seen.catalog.unwrap()["tier"], "Antigravity Starter Quota");

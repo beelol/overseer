@@ -7,6 +7,7 @@
   window.overseerApi = vscode; // shared with continuity.js
   const C = window.OverseerContinuity; // Gate L: local models, and what cannot be reached
   const saved = vscode.getState() || {};
+  let selectedBilling; // Restoring a form never opts in to API charges.
   let data = { repos: [], harnesses: [], accounts: [], branches: {}, trusted: true };
   const form = { repo: saved.repo, routing: saved.routing || 'manual', preferredHarness: saved.preferredHarness || '', harness: saved.harness, account: saved.account, mode: saved.mode || 'worktree', ref: saved.ref || '', model: saved.model || '', effort: saved.effort || '', custom: saved.custom || false, approval: saved.approval || 'on-request', prompt: saved.prompt || '', program: saved.program || '', args: saved.args || '[]' };
   const $ = id => document.getElementById(id);
@@ -76,7 +77,7 @@
         form.routing = v === '__auto__' ? 'auto' : 'manual';
         if (v !== '__auto__') form.harness = v;
         if (local()) chooseAccount(C.LOCAL_ACCOUNT);
-        else if (!compatible().some(a => a.id === form.account && available(a))) chooseAccount(compatible().find(available)?.id);
+        else if (!compatible().some(a => a.id === form.account && available(a))) chooseAccount(compatible().find(a => !a.manualOnly && available(a))?.id);
         persist(); render();
       });
     const accounts = compatible();
@@ -86,12 +87,13 @@
     $('approval-section').hidden = form.routing === 'auto' || !['codex', 'codex-app'].includes(form.harness);
     $('auto-preference').hidden = form.routing !== 'auto';
     $('preferred-harness').value = form.preferredHarness;
-    const account = accounts.find(a => a.id === form.account);
+    const account = accounts.find(a => a.id === form.account && (!a.manualOnly || a.id === selectedBilling));
     renderModels(account);
     tiles($('accounts'), 'Account', accounts.map(a => ({ value: a.id, title: a.name, logo: ui.icon('account', 'sm'), sub: (a.account && a.account.email ? a.short : [a.plan, a.kind === 'follows-app' ? 'desktop login' : ''].filter(Boolean).join(' · ')) || (a.signedIn ? 'signed in' : ''),
       tip: `${a.label || a.name}: ${a.signedIn ? 'signed in' : 'not signed in'}${a.fingerprint ? ' · id ' + a.fingerprint : ''}${a.kind === 'follows-app' ? '\nFollows the desktop app login and changes when the app switches accounts' : '\nFixed account with its own credential folder'}`,
       status: a.unusable ? { cls: 'off', text: a.unusable } : a.signedIn ? { cls: 'ok', text: 'signed in' } : { cls: 'warn', text: 'not signed in' }, hints: [a.plan, a.fingerprint && 'id ' + a.fingerprint].filter(Boolean),
-      disabled: !available(a), why: a.unusable || (a.signedIn ? '' : 'Sign in first') })), form.account, v => {
+      disabled: !available(a), why: a.unusable || (a.signedIn ? '' : 'Sign in first') })), account?.id, v => {
+        selectedBilling = accounts.find(a => a.id === v)?.manualOnly ? v : undefined;
         chooseAccount(v); persist(); render();
       });
     $('no-accounts').hidden = form.routing === 'auto' || !form.harness || form.harness === 'generic' || local() || accounts.length > 0;
@@ -110,7 +112,7 @@
       { value: 'untrusted', title: 'Untrusted', icon: ICON.untrusted, sub: 'Ask more often', tip: 'Ask before anything that is not a known read-only command' },
       { value: 'never', title: 'Never ask', icon: ICON.never, sub: 'Sandbox only', tip: 'Sandbox limits apply; no approval requests' },
     ], form.approval, v => { form.approval = v; persist(); render(); });
-    const autoAccounts = data.accounts.filter(a => a.id !== 'local-ollama' && ((a.signedIn && (a.harnesses || []).some(h => ['codex', 'claude'].includes(h))) || (a.installed && (a.harnesses || []).includes('opencode'))));
+    const autoAccounts = data.accounts.filter(a => !a.manualOnly && a.id !== 'local-ollama' && ((a.signedIn && (a.harnesses || []).some(h => ['codex', 'claude'].includes(h))) || (a.installed && (a.harnesses || []).includes('opencode'))));
     const customMissing = !$('model-wrap').hidden && form.custom && !form.model.trim();
     const ready = !customMissing && !!form.repo && (form.routing === 'auto' ? !!form.prompt.trim() && autoAccounts.length > 0 && autoAccounts.length <= 8 : !!form.harness && (form.harness === 'generic' ? !!form.program : local() ? !localProblem() && !!form.prompt.trim() : available(account) && !!form.prompt.trim()) && !blocked(form.harness)) && data.trusted;
     $('start').disabled = !ready;
@@ -197,7 +199,7 @@
   $('start').addEventListener('click', () => {
     if ($('start').disabled) return;
     const { effort, custom, ...task } = form;
-    vscode.postMessage({ type: 'start', form: { ...task, model: task.model.trim(), options: { effort: effort || undefined } } });
+    vscode.postMessage({ type: 'start', form: { ...task, model: task.model.trim(), ...(selectedBilling && selectedBilling === form.account ? { manualBilling: true } : {}), options: { effort: effort || undefined } } });
   });
   $('prompt').addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); $('start').click(); } });
   window.addEventListener('message', e => {

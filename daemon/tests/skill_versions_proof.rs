@@ -878,8 +878,8 @@ fn mixed_rotation(tools: &[&str], uses: usize) {
     assert_eq!(holds(&d), 0);
 }
 
-/// Overseer moves an agent mid-task: to another account on its usage limit (Continuity's own
-/// move), then to another tool from the limit card. The harnesses replay recorded accounts
+/// The owner moves an agent from the limit card twice, first to another account and then
+/// to another tool. The harnesses replay recorded accounts
 /// (fixtures/fake-harness/recorded-account.js, as in limit_replies.rs), each turn using the skill.
 #[test]
 fn moving_an_agent_to_another_account_and_another_tool_keeps_the_rotation() {
@@ -936,9 +936,26 @@ fn moving_an_agent_to_another_account_and_another_tool_keeps_the_rotation() {
     d.call("run.follow_up", json!({"run_id": run, "prompt": "again"}));
     done_on(&run, &a.0, 2);
 
-    // A hits its usage limit: Continuity sends the next turn to B, on the same run.
+    let choose_after_limit = |from: &str, to: &str| {
+        wait_for("the run to wait on its limit", 60, || {
+            ["waiting_for_connection", "failed"].contains(&d.run(&run)["status"].as_str().unwrap_or(""))
+        });
+        assert_eq!(d.run(&run)["profile_id"], from);
+        wait_for("the owner's account choice", 60, || {
+            if matches!(d.run(&run)["status"].as_str(), Some("running" | "starting" | "queued")) {
+                return false;
+            }
+            match d.try_call("run.limit_action", json!({"run_id": run, "action": "continue", "profile": to, "by": "owner"})) {
+                Ok(_) => true,
+                Err(e) if e.contains("still working") => false,
+                Err(e) => panic!("{e}"),
+            }
+        });
+    };
+    // A hits its limit. Only the owner's choice can move the same thread to B.
     mode(&a, "limit");
     d.call("run.follow_up", json!({"run_id": run, "prompt": "again"}));
+    choose_after_limit(&a.0, &b.0);
     done_on(&run, &b.0, 3);
     assert!(d.events(&run).iter().any(|e| e["kind"] == "account_switch"), "Overseer moved the turn to B");
     d.call("run.follow_up", json!({"run_id": run, "prompt": "again"}));
@@ -949,21 +966,7 @@ fn moving_an_agent_to_another_account_and_another_tool_keeps_the_rotation() {
     mode(&b, "limit");
     d.call("account.set_enabled", json!({"id": a.0, "enabled": false}));
     d.call("run.follow_up", json!({"run_id": run, "prompt": "again"}));
-    wait_for("the run to wait on its limit", 60, || {
-        ["waiting_for_connection", "failed"].contains(&d.run(&run)["status"].as_str().unwrap_or(""))
-    });
-    wait_for("the owner's move to Codex", 60, || {
-        let st = d.run(&run)["status"].as_str().unwrap_or("").to_string();
-        if ["running", "starting", "queued"].contains(&st.as_str()) {
-            return false;
-        }
-        let moved = d.try_call("run.limit_action", json!({"run_id": run, "action": "continue", "profile": o.0, "by": "owner"}));
-        match moved {
-            Ok(_) => true,
-            Err(e) if e.contains("still working") => false,
-            Err(e) => panic!("{e}"),
-        }
-    });
+    choose_after_limit(&b.0, &o.0);
     done_on(&run, &o.0, 5);
     assert!(d.run(&run)["harness"].as_str().unwrap().starts_with("codex"), "{}", d.run(&run));
     d.call("run.follow_up", json!({"run_id": run, "prompt": "again"}));

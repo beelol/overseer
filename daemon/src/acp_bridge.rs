@@ -1,8 +1,5 @@
-//! The `gemini` harness (docs/rfcs/gemini-harness.md): Google's Gemini CLI driven over the Agent
-//! Client Protocol (`gemini --acp`, JSON-RPC 2.0, one JSON object per line on stdio).
-//!
-//! A run's supervisor starts `overseerd gemini-bridge <gemini> [gemini args…] --`, one process
-//! per turn like every other harness. The bridge starts `gemini --acp`, acts as the ACP client
+//! The ACP client for Antigravity. A supervisor starts one bridge per turn.
+//! The bridge starts the official CLI in ACP mode, drives the session
 //! (initialize, session/new or session/load, session/set_mode, session/prompt), and speaks the
 //! same small line protocol with the daemon as the opencode-serve bridge:
 //!
@@ -12,11 +9,10 @@
 //!   `delta`, `text`, `tool`, `permission`, `context`, `usage`, `signin`, `error`, `note`,
 //!   `turn_done`), which `parse` turns into the daemon's normalized events.
 //!
-//! The bridge never offers ACP file-system or terminal capabilities: Gemini reads and writes the
-//! worktree itself, as every other harness does. It never sends `yolo`: bypass is not a mode
-//! Overseer has, and any argument that would set it is refused before Gemini starts.
+//! The CLI handles worktree access. Overseer offers no ACP filesystem or terminal.
 
 use crate::adapters::Norm;
+use crate::antigravity::MODES;
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
@@ -27,31 +23,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-pub const HARNESS: &str = "gemini";
-pub const PROVIDER: &str = "google";
-
-/// Which agent a bridge drives. Gemini CLI (`gemini --acp`) and Antigravity's CLI (`agy acp`)
-/// speak the same protocol; only how they start, name their modes and report a few things differ.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum Flavor {
-    #[default]
-    Gemini,
-    Antigravity,
-}
-
-impl Flavor {
-    pub fn name(self) -> &'static str {
-        match self {
-            Flavor::Gemini => "Gemini",
-            Flavor::Antigravity => "Antigravity",
-        }
-    }
-}
-
-// ------------------------------------------------------------------ permission modes
-
-/// Overseer's modes, by the names every adapter uses, so a handoff keeps its mode as it is.
-pub const MODES: &[&str] = &["plan", "manual", "acceptEdits", "auto"];
+const NAME: &str = "Antigravity";
 pub const DEFAULT_MODE: &str = "manual";
 
 /// The bridge's environment variable naming an agent's channel file (`channel_launch_args`):
@@ -89,60 +61,6 @@ impl AcpChannel {
     }
 }
 
-/// Gemini CLI's approval mode for an Overseer mode (Gemini's `ApprovalMode` ids, as ACP's
-/// `session/set_mode` takes them). Gemini has no classifier-based Auto, so Auto runs as Accept
-/// edits, which is stricter, and says so. Nothing maps to `yolo`.
-pub fn approval_mode(mode: &str) -> Result<&'static str> {
-    Ok(match mode {
-        "plan" => "plan",
-        "manual" => "default",
-        "acceptEdits" | "auto" => "autoEdit",
-        other => bail!("{HARNESS} does not take permission mode {other:?} (choose {})", MODES.join(", ")),
-    })
-}
-
-/// The same mode as Gemini CLI's `--approval-mode` flag spells it.
-fn approval_flag(mode: &str) -> Result<&'static str> {
-    Ok(match approval_mode(mode)? {
-        "autoEdit" => "auto_edit",
-        other => other,
-    })
-}
-
-/// What the owner is told about a mode that Gemini cannot run exactly.
-pub fn mode_note(mode: &str) -> Option<&'static str> {
-    (mode == "auto").then_some("Gemini has no Auto mode: this turn runs as Accept edits, so commands still ask first.")
-}
-
-/// The mode a run of another harness keeps on Gemini, never looser: Codex's sandboxes become
-/// Plan or Accept edits; Auto stays Auto (and runs as Accept edits).
-pub fn carried_mode(from_harness: &str, mode: Option<&str>) -> &'static str {
-    match (from_harness, mode) {
-        (_, Some("plan")) | (_, Some("read-only")) => "plan",
-        (_, Some("acceptEdits")) | (_, Some("workspace-write")) => "acceptEdits",
-        (_, Some("auto")) => "auto",
-        (_, Some("manual")) => "manual",
-        ("codex", None) | ("codex-app", None) => "acceptEdits",
-        _ => DEFAULT_MODE,
-    }
-}
-
-/// Gemini arguments that would loosen or replace what the bridge sets: bypass, another
-/// approval mode, or a second protocol. Refused, whoever adds them (a task's extra arguments
-/// or a mod's `add_args`).
-pub fn forbidden_arg(arg: &str) -> bool {
-    let a = arg.to_ascii_lowercase();
-    let name = a.split('=').next().unwrap_or(&a);
-    matches!(name, "-y" | "--yolo" | "--approval-mode" | "--acp" | "--experimental-acp" | "-p" | "--prompt" | "-i" | "--prompt-interactive" | "--allowed-tools" | "--resume" | "-r")
-        || a.contains("yolo")
-}
-
-// ------------------------------------------------------------------ what the daemon sends
-
-pub fn start_line(prompt: &str, model: Option<&str>, mode: &str, session: Option<&str>) -> String {
-    format!("{}\n", json!({"op": "start", "prompt": prompt, "model": model, "mode": mode, "session": session}))
-}
-
 /// The start request of an Antigravity turn: also the effort (agy's thought level) and the
 /// pictures to send with the prompt, each as its MIME type and file.
 pub fn agy_start_line(prompt: &str, model: Option<&str>, effort: Option<&str>, mode: &str, session: Option<&str>, images: &[(String, std::path::PathBuf)], roots: &[String]) -> String {
@@ -162,15 +80,6 @@ pub fn permission_line(request_id: &str, allow: bool, always: bool) -> String {
 
 pub fn abort_line() -> String {
     format!("{}\n", json!({"op": "abort"}))
-}
-
-/// The pieces of a launch that differ from other harnesses: the program is `overseerd` itself,
-/// and Gemini's own arguments end at `--`, so extra arguments land before it.
-pub fn launch_parts(gemini: &Path, prompt: &str, model: Option<&str>, mode: Option<&str>, session: Option<&str>) -> Result<(String, Vec<String>, String)> {
-    let mode = mode.unwrap_or(DEFAULT_MODE);
-    approval_mode(mode)?;
-    let exe = std::env::current_exe()?.display().to_string();
-    Ok((exe, vec!["gemini-bridge".into(), gemini.display().to_string(), "--".into()], start_line(prompt, model, mode, session)))
 }
 
 /// The launch of an Antigravity turn: `overseerd antigravity-bridge <agy> --`, which starts
@@ -336,23 +245,6 @@ pub fn parse(v: &Value) -> Vec<Norm> {
 
 // ------------------------------------------------------------------ ACP messages to bridge lines
 
-/// A JSON-RPC error from Gemini as an Overseer error class. ACP's `auth_required` (-32000) is a
-/// sign-in; 429 is the account's limit (a usage limit when Gemini says it is a quota).
-pub fn error_class(code: i64, message: &str) -> &'static str {
-    if code == -32000 {
-        return "auth";
-    }
-    let class = crate::bridge_words::classify(message);
-    let m = message.to_ascii_lowercase();
-    if m.contains("resource_exhausted") || m.contains("quota") {
-        return "quota";
-    }
-    if code == 429 && class != "quota" {
-        return "rate_limit";
-    }
-    class
-}
-
 /// A JSON-RPC error from agy as an Overseer error class, from its code only: ACP's `auth_required`
 /// (-32000) is a sign-in. agy 1.5.21 types no limit, so nothing else is guessed from its words.
 pub fn agy_error_class(code: i64) -> &'static str {
@@ -361,12 +253,9 @@ pub fn agy_error_class(code: i64) -> &'static str {
 
 pub const AGY_SIGN_IN: &str = "Antigravity is not signed in for this account. In Overseer, open Accounts, choose this Antigravity account and Sign in. Then start this task again.";
 
-pub const SIGN_IN: &str = "Gemini is not signed in for this account. In Overseer, open Accounts, choose this Gemini account and Sign in: a terminal opens Gemini in the account's own folder. Choose \"Sign in with Google\" with a Gemini Code Assist Standard or Enterprise account (set GOOGLE_CLOUD_PROJECT in that folder's .gemini/.env), or Vertex AI. Then start this task again.";
-
 /// What the bridge remembers of a turn while it follows the agent's updates.
 #[derive(Default)]
 pub struct Turn {
-    pub flavor: Flavor,
     /// The worktree: only files in it are the agent's file activity (agy also writes its own
     /// notes, such as a plan, in its home folder).
     pub cwd: String,
@@ -436,7 +325,7 @@ impl Turn {
             }
             // agy's options now (AC-362): a thought level other than the turn's is agy's own
             // change, and the agent's effort follows it. Only the typed `thought_level` option is read.
-            "config_option_update" if self.flavor == Flavor::Antigravity => {
+            "config_option_update" => {
                 let level = u["configOptions"].as_array().into_iter().flatten()
                     .find(|o| o["id"] == "thought_level").and_then(|o| o["currentValue"].as_str());
                 match (level, self.effort.as_deref()) {
@@ -452,8 +341,8 @@ impl Turn {
                 }
             }
             "usage_update" => vec![json!({"b": "context", "used": u["used"], "window": u["size"]})],
-            // agy's slash commands, by name (Gemini's are not offered in Overseer).
-            "available_commands_update" if self.flavor == Flavor::Antigravity => {
+            // agy's slash commands, by name.
+            "available_commands_update" => {
                 let names: Vec<Value> = u["availableCommands"].as_array().into_iter().flatten().take(256)
                     .filter_map(|c| c["name"].as_str()).map(|n| json!(clip(n, 80))).collect();
                 if self.commands.as_ref() == Some(&names) {
@@ -465,12 +354,11 @@ impl Turn {
             "current_mode_update" => {
                 let id = text(&u["currentModeId"]);
                 if id == "yolo" {
-                    // Never reached through Overseer; said plainly if Gemini reports it anyway.
-                    return vec![json!({"b": "note", "text": format!("{} reports YOLO mode, which Overseer never sets; the bridge stops this turn.", self.flavor.name())})];
+                    return vec![json!({"b": "note", "text": "Antigravity reports YOLO mode, which Overseer never sets. The bridge stops this turn."})];
                 }
                 // agy changed its own mode (not the answer to the bridge's set_mode): the agent's
                 // mode follows it. Only agy's four typed mode ids are known.
-                if self.flavor != Flavor::Antigravity || self.mode.as_deref() == Some(id.as_str()) {
+                if self.mode.as_deref() == Some(id.as_str()) {
                     return Vec::new();
                 }
                 let Some(mode) = overseer_mode_of_agy(&id) else { return Vec::new() };
@@ -494,17 +382,17 @@ impl Turn {
             Vec::new()
         };
         let output = content_text(&u["content"]);
-        let mut line = match self.flavor {
-            Flavor::Gemini => json!({"b": "tool", "id": id, "name": if title.is_empty() { tkind.clone() } else { title.clone() }, "kind": tkind, "status": status,
-                "input": {"title": title, "kind": tkind, "locations": u["locations"]}, "paths": paths}),
-            // agy names each tool (`name`) and sends its typed input (`rawInput`): shown as they are.
-            Flavor::Antigravity => {
-                let inside = |p: &String| !self.cwd.is_empty() && std::path::Path::new(p).starts_with(&self.cwd);
-                let paths: Vec<String> = paths.into_iter().filter(inside).collect();
-                let name = if native.is_empty() { if title.is_empty() { tkind.clone() } else { title.clone() } } else { native };
-                json!({"b": "tool", "id": id, "name": name, "kind": tkind, "status": status, "input": u["rawInput"], "paths": paths})
-            }
+        let inside = |path: &String| !self.cwd.is_empty() && Path::new(path).starts_with(&self.cwd);
+        let paths: Vec<String> = paths.into_iter().filter(inside).collect();
+        let name = if !native.is_empty() {
+            native
+        } else if !title.is_empty() {
+            title
+        } else {
+            tkind.clone()
         };
+        let mut line = json!({"b": "tool", "id": id, "name": name, "kind": tkind,
+            "status": status, "input": u["rawInput"], "paths": paths});
         if !output.is_empty() && status != "pending" {
             line["output"] = json!(output);
         }
@@ -523,24 +411,12 @@ pub fn permission_request(id: &str, params: &Value) -> Value {
         Some((p, d)) => (Some(p), Some(clip(&d, 8192))),
         None => (call["locations"][0]["path"].as_str().map(str::to_string), None),
     };
-    json!({"b": "permission", "id": id, "title": call["title"], "kind": call["kind"], "detail": clip(&content_text(&call["content"]), 4000),
+    json!({"b": "permission", "id": id, "name": call["name"], "raw": call["rawInput"], "title": call["title"], "kind": call["kind"], "detail": clip(&content_text(&call["content"]), 4000),
            "path": path, "diff": diff, "call": call["toolCallId"], "always": always})
 }
 
-/// A permission request as a `permission` line for `flavor`. agy names the tool it asks about
-/// (`name`) and sends its typed input (`rawInput`), as in its tool calls, so the request is shown by
-/// them, as the step itself is.
-pub fn permission_request_for(flavor: Flavor, id: &str, params: &Value) -> Value {
-    let mut line = permission_request(id, params);
-    if flavor == Flavor::Antigravity {
-        line["name"] = params["toolCall"]["name"].clone();
-        line["raw"] = params["toolCall"]["rawInput"].clone();
-    }
-    line
-}
-
 /// The option the owner's answer picks among the offered ones: allow once, allow for this
-/// session, or reject once. None when Gemini offered no such option.
+/// session, or reject once. None when the agent offered no such option.
 pub fn chosen_option(options: &[Value], reply: &str) -> Option<String> {
     let kind = match reply {
         "always" => "allow_always",
@@ -552,7 +428,7 @@ pub fn chosen_option(options: &[Value], reply: &str) -> Option<String> {
     pick(kind).or_else(|| if reply == "always" { pick("allow_once") } else if reply != "once" { pick("reject_always") } else { None })
 }
 
-/// Usage of a finished prompt (ACP `PromptResponse.usage`, Gemini's `_meta.quota.model_usage`).
+/// Usage of a finished prompt (ACP `PromptResponse.usage`, `_meta.quota.model_usage`).
 pub fn usage_line(result: &Value, model: Option<&str>) -> Option<Value> {
     let u = &result["usage"];
     if !u.is_object() {
@@ -566,12 +442,7 @@ pub fn usage_line(result: &Value, model: Option<&str>) -> Option<Value> {
 
 /// The end of a prompt as a `turn_done` line.
 pub fn done_line(stop: &str) -> Value {
-    done_line_for(Flavor::Gemini, stop)
-}
-
-/// The end of a prompt (ACP's `stopReason`) as a `turn_done` line naming the agent.
-pub fn done_line_for(flavor: Flavor, stop: &str) -> Value {
-    let name = flavor.name();
+    let name = NAME;
     match stop {
         "end_turn" => json!({"b": "turn_done", "ok": true}),
         "cancelled" => json!({"b": "turn_done", "ok": false, "summary": "interrupted"}),
@@ -672,7 +543,7 @@ impl Bridge {
     /// Handles everything that arrives until the answer to request `id`.
     fn wait_for(&mut self, id: i64, timeout: Option<Duration>) -> Result<Answer> {
         let until = timeout.map(|t| Instant::now() + t);
-        let name = self.turn.flavor.name();
+        let name = NAME;
         loop {
             if STOP.load(Ordering::SeqCst) && !self.aborted {
                 self.abort()?;
@@ -734,12 +605,12 @@ impl Bridge {
                     return Ok(());
                 }
                 self.waiting.insert(key.clone(), (id.clone(), options));
-                say(&permission_request_for(self.turn.flavor, &key, &v["params"]));
+                say(&permission_request(&key, &v["params"]));
             }
             (_, Some(id)) => {
                 // File system, terminal or anything newer: not offered, so refused at once and said.
                 self.agent.refuse(id, -32601, &format!("Overseer does not offer {method}"))?;
-                say(&json!({"b": "note", "text": format!("{} asked Overseer for {method}, which Overseer does not offer; it was refused.", self.turn.flavor.name())}));
+                say(&json!({"b": "note", "text": format!("{} asked Overseer for {method}, which Overseer does not offer; it was refused.", NAME)}));
             }
             _ => {}
         }
@@ -765,7 +636,7 @@ impl Bridge {
 
     fn abort(&mut self) -> Result<()> {
         self.aborted = true;
-        // Every request still waiting is answered first, so nothing in Gemini is left hanging.
+        // Every request still waiting is answered first, so no request is left hanging.
         for (_, (id, _)) in std::mem::take(&mut self.waiting) {
             let _ = self.agent.reply(&id, json!({"outcome": {"outcome": "cancelled"}}));
         }
@@ -781,12 +652,14 @@ impl Bridge {
         for line in self.turn.flush() {
             say(&line);
         }
-        let flavor = self.turn.flavor;
-        let message = if flavor == Flavor::Antigravity && crate::antigravity::account_refused(message) { crate::antigravity::ACCOUNT_REFUSED } else { message };
-        let class = match flavor { Flavor::Gemini => error_class(code, message), Flavor::Antigravity => agy_error_class(code) };
-        let steps = match flavor { Flavor::Gemini => SIGN_IN, Flavor::Antigravity => AGY_SIGN_IN };
+        let message = if crate::antigravity::account_refused(message) {
+            crate::antigravity::ACCOUNT_REFUSED
+        } else {
+            message
+        };
+        let class = agy_error_class(code);
         if class == "auth" {
-            say(&json!({"b": "signin", "text": steps, "message": format!("{} needs a sign-in: {message}", flavor.name())}));
+            say(&json!({"b": "signin", "text": AGY_SIGN_IN, "message": format!("{} needs a sign-in: {message}", NAME)}));
         } else {
             say(&json!({"b": "error", "class": class, "message": message, "code": code}));
         }
@@ -794,15 +667,9 @@ impl Bridge {
     }
 }
 
-/// `overseerd gemini-bridge <gemini> [gemini args…] --`. Exit code 0 when the turn ended (well or
-/// badly) and was reported; 1 when the bridge itself could not do its work.
+/// Run an Antigravity turn or catalog request as an ACP client.
 pub fn main(args: &[String]) -> i32 {
-    main_for(args, Flavor::Gemini)
-}
-
-/// `overseerd <gemini-bridge|antigravity-bridge> <program> [args…] --` for either agent.
-pub fn main_for(args: &[String], flavor: Flavor) -> i32 {
-    match bridge(args, flavor) {
+    match bridge(args) {
         Ok(()) => 0,
         Err(e) => {
             say(&json!({"b": "error", "class": "other", "message": format!("{e:#}")}));
@@ -828,12 +695,11 @@ fn follow_stdin(tx: mpsc::Sender<Msg>, first: mpsc::Sender<Value>) {
     });
 }
 
-fn bridge(args: &[String], flavor: Flavor) -> Result<()> {
-    let program = args.first().ok_or_else(|| anyhow!("usage: overseerd gemini-bridge|antigravity-bridge <program> [args…] --"))?;
+fn bridge(args: &[String]) -> Result<()> {
+    let program = args.first().ok_or_else(|| anyhow!("usage: overseerd antigravity-bridge <program> [args…] --"))?;
     let extra: Vec<String> = args[1..].iter().take_while(|a| *a != "--").cloned().collect();
-    let refused = |a: &String| match flavor { Flavor::Gemini => forbidden_arg(a), Flavor::Antigravity => crate::antigravity::forbidden_arg(a) };
-    if let Some(a) = extra.iter().find(|a| refused(a)) {
-        bail!("the {} argument {a} is not allowed: Overseer sets its protocol and mode itself, and never bypass", flavor.name());
+    if let Some(a) = extra.iter().find(|a| crate::antigravity::forbidden_arg(a)) {
+        bail!("the {} argument {a} is not allowed: Overseer sets its protocol and mode itself, and never bypass", NAME);
     }
     unsafe {
         libc::signal(libc::SIGINT, on_signal as *const () as libc::sighandler_t);
@@ -845,7 +711,7 @@ fn bridge(args: &[String], flavor: Flavor) -> Result<()> {
     let start = first_rx.recv_timeout(Duration::from_secs(30)).map_err(|_| anyhow!("no start request arrived on standard input"))?;
     let prompt = text(&start["prompt"]);
     // `{"op":"start","catalog":true}` asks agy what the account offers, with no turn (run_agy_catalog).
-    let catalog = flavor == Flavor::Antigravity && start["catalog"] == true;
+    let catalog = start["catalog"] == true;
     if prompt.is_empty() && !catalog {
         bail!("the start request needs a prompt");
     }
@@ -854,33 +720,16 @@ fn bridge(args: &[String], flavor: Flavor) -> Result<()> {
     let cwd = std::env::current_dir()?;
 
     let mut cmd = Command::new(program);
-    let channel = match flavor {
-        Flavor::Antigravity => AcpChannel::read(std::env::var_os(ACP_MCP_ENV).as_deref())?,
-        Flavor::Gemini => AcpChannel::default(),
-    };
+    let channel = AcpChannel::read(std::env::var_os(ACP_MCP_ENV).as_deref())?;
     cmd.env_remove(ACP_MCP_ENV);
-    // agy takes its mode, model and effort over the protocol, per session; Gemini on its argv.
-    let approval = match flavor {
-        Flavor::Gemini => {
-            let approval = approval_mode(&mode)?;
-            cmd.arg("--acp").args(["--approval-mode", approval_flag(&mode)?]);
-            if let Some(m) = &model {
-                cmd.args(["--model", m]);
-            }
-            approval
-        }
-        Flavor::Antigravity => {
-            cmd.arg("acp");
-            agy_wanted_mode(&mode)?
-        }
-    };
+    cmd.arg("acp");
+    agy_wanted_mode(&mode)?;
     // agy's refusal of an account also sends the person to Google's account verification, which
     // Overseer never shows: from that line on, agy's stderr is dropped (the turn says it plainly).
-    let stderr = if flavor == Flavor::Antigravity { Stdio::piped() } else { Stdio::inherit() };
-    cmd.args(&extra).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(stderr);
-    let mut child = cmd.spawn().with_context(|| format!("could not start {} ({program})", flavor.name()))?;
-    let stdin = child.stdin.take().ok_or_else(|| anyhow!("no input to {}", flavor.name()))?;
-    let stdout = child.stdout.take().ok_or_else(|| anyhow!("no output from {}", flavor.name()))?;
+    cmd.args(&extra).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = cmd.spawn().with_context(|| format!("could not start {} ({program})", NAME))?;
+    let stdin = child.stdin.take().ok_or_else(|| anyhow!("no input to {}", NAME))?;
+    let stdout = child.stdout.take().ok_or_else(|| anyhow!("no output from {}", NAME))?;
     if let Some(err) = child.stderr.take() {
         std::thread::spawn(move || {
             let mut refused = false;
@@ -902,7 +751,7 @@ fn bridge(args: &[String], flavor: Flavor) -> Result<()> {
                             return;
                         }
                     }
-                    // Anything that is not protocol goes to the error stream, as Gemini's own logs do.
+                    // Only protocol messages reach the daemon.
                     Err(_) => eprintln!("{line}"),
                 }
             }
@@ -910,103 +759,16 @@ fn bridge(args: &[String], flavor: Flavor) -> Result<()> {
         });
     }
     drop(tx);
-    let turn = Turn { flavor, cwd: cwd.display().to_string(), model: model.clone(), ..Default::default() };
+    let turn = Turn { cwd: cwd.display().to_string(), model, ..Default::default() };
     let mut b = Bridge { agent: Agent { child, stdin, next: 0 }, rx, turn, waiting: BTreeMap::new(), session: String::new(), aborted: false, channel };
     let session = start["session"].as_str().filter(|s| !s.is_empty());
-    let outcome = match flavor {
-        Flavor::Gemini => run_turn(&mut b, &prompt, &mode, approval, session, &cwd),
-        Flavor::Antigravity if catalog => run_agy_catalog(&mut b, &cwd),
-        Flavor::Antigravity => run_agy_turn(&mut b, &start, &mode, session, &cwd),
+    let outcome = if catalog {
+        run_agy_catalog(&mut b, &cwd)
+    } else {
+        run_agy_turn(&mut b, &start, &mode, session, &cwd)
     };
     b.agent.stop();
     outcome
-}
-
-fn run_turn(b: &mut Bridge, prompt: &str, mode: &str, approval: &str, session: Option<&str>, cwd: &Path) -> Result<()> {
-    let init = b.agent.request("initialize", json!({"protocolVersion": 1,
-        "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false},
-        "clientInfo": {"name": "overseer", "title": "Overseer", "version": env!("CARGO_PKG_VERSION")}}))?;
-    let info = match b.wait_for(init, Some(Duration::from_secs(60)))? {
-        Answer::Result(r) => r,
-        Answer::Error(code, m) => {
-            b.failed(code, &format!("Gemini did not start its protocol: {m}"));
-            return Ok(());
-        }
-    };
-    say(&json!({"b": "ready", "version": info["agentInfo"]["version"], "protocol": info["protocolVersion"], "mode": mode, "approval": approval, "model": b.turn.model}));
-    let cwd = cwd.display().to_string();
-    let session_id = match session {
-        Some(id) => {
-            if info["agentCapabilities"]["loadSession"] != true {
-                b.failed(0, "this Gemini CLI cannot load an earlier session, so the conversation cannot continue");
-                return Ok(());
-            }
-            b.turn.replaying = true;
-            let req = b.agent.request("session/load", json!({"sessionId": id, "cwd": cwd, "mcpServers": []}))?;
-            let answer = b.wait_for(req, Some(Duration::from_secs(120)))?;
-            b.turn.replaying = false;
-            match answer {
-                Answer::Result(_) => id.to_string(),
-                Answer::Error(code, m) => {
-                    b.failed(code, &format!("Gemini could not load session {id}: {m}"));
-                    return Ok(());
-                }
-            }
-        }
-        None => {
-            let req = b.agent.request("session/new", json!({"cwd": cwd, "mcpServers": []}))?;
-            match b.wait_for(req, Some(Duration::from_secs(120)))? {
-                Answer::Result(r) => {
-                    let id = text(&r["sessionId"]);
-                    if id.is_empty() {
-                        bail!("Gemini started a session without an id");
-                    }
-                    id
-                }
-                Answer::Error(code, m) => {
-                    b.failed(code, &m);
-                    return Ok(());
-                }
-            }
-        }
-    };
-    b.session = session_id.clone();
-    say(&json!({"b": "session", "id": session_id}));
-    let req = b.agent.request("session/set_mode", json!({"sessionId": session_id, "modeId": approval}))?;
-    let mut stricter = None;
-    if let Answer::Error(code, m) = b.wait_for(req, Some(Duration::from_secs(30)))? {
-        // Gemini keeps a folder it does not trust in its default mode. Asking first is stricter,
-        // so the turn goes on that way and says so; anything else stops the turn.
-        let fallback = if approval != "default" { Some(b.agent.request("session/set_mode", json!({"sessionId": session_id, "modeId": "default"}))?) } else { None };
-        match fallback.map(|req| b.wait_for(req, Some(Duration::from_secs(30)))).transpose()? {
-            Some(Answer::Result(_)) => stricter = Some(m),
-            _ => {
-                b.failed(code, &format!("Gemini did not take the {approval} approval mode: {m}"));
-                return Ok(());
-            }
-        }
-    }
-    if let Some(why) = stricter {
-        say(&json!({"b": "note", "text": format!("Gemini would not run this turn in {approval} ({why}), so it asks Overseer before every edit and command; Overseer answers only what this task's mode allows.")}));
-    } else if let Some(note) = mode_note(mode) {
-        say(&json!({"b": "note", "text": note}));
-    }
-    say(&json!({"b": "running"}));
-    let req = b.agent.request("session/prompt", json!({"sessionId": session_id, "prompt": [{"type": "text", "text": prompt}]}))?;
-    match b.wait_for(req, None)? {
-        Answer::Result(r) => {
-            for line in b.turn.flush() {
-                say(&line);
-            }
-            if let Some(u) = usage_line(&r, b.turn.model.as_deref()) {
-                say(&u);
-            }
-            let stop = r["stopReason"].as_str().unwrap_or("end_turn");
-            say(&done_line(if b.aborted && stop == "end_turn" { "cancelled" } else { stop }));
-        }
-        Answer::Error(code, m) => b.failed(code, &m),
-    }
-    Ok(())
 }
 
 /// The prompt's content blocks: the text, then each picture as an ACP image block.
@@ -1184,7 +946,7 @@ fn run_agy_turn(b: &mut Bridge, start: &Value, mode: &str, session: Option<&str>
                 say(&u);
             }
             let stop = r["stopReason"].as_str().unwrap_or("end_turn");
-            say(&done_line_for(Flavor::Antigravity, if b.aborted && stop == "end_turn" { "cancelled" } else { stop }));
+            say(&done_line(if b.aborted && stop == "end_turn" { "cancelled" } else { stop }));
         }
         Answer::Error(code, m) => b.failed(code, &m),
     }
@@ -1194,40 +956,6 @@ fn run_agy_turn(b: &mut Bridge, start: &Value, mode: &str, session: Option<&str>
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn every_mode_maps_to_a_gemini_approval_mode_and_none_to_yolo() {
-        assert_eq!(approval_mode("manual").unwrap(), "default");
-        assert_eq!(approval_mode("acceptEdits").unwrap(), "autoEdit");
-        assert_eq!(approval_mode("auto").unwrap(), "autoEdit");
-        assert_eq!(approval_mode("plan").unwrap(), "plan");
-        assert!(approval_mode("bypassPermissions").is_err() && approval_mode("yolo").is_err());
-        assert_eq!(approval_flag("acceptEdits").unwrap(), "auto_edit");
-        assert!(mode_note("auto").unwrap().contains("Accept edits") && mode_note("manual").is_none());
-        for m in MODES {
-            assert_ne!(approval_mode(m).unwrap(), "yolo");
-        }
-    }
-
-    #[test]
-    fn bypass_and_protocol_arguments_are_refused() {
-        for a in ["--yolo", "-y", "--approval-mode=yolo", "--approval-mode", "--acp", "--experimental-acp", "-p", "--resume", "--YOLO"] {
-            assert!(forbidden_arg(a), "{a}");
-        }
-        for a in ["--sandbox", "--include-directories", "src", "--debug"] {
-            assert!(!forbidden_arg(a), "{a}");
-        }
-    }
-
-    #[test]
-    fn a_mode_carried_to_gemini_is_never_looser() {
-        assert_eq!(carried_mode("claude", Some("plan")), "plan");
-        assert_eq!(carried_mode("codex", Some("read-only")), "plan");
-        assert_eq!(carried_mode("codex", None), "acceptEdits");
-        assert_eq!(carried_mode("claude", Some("auto")), "auto");
-        assert_eq!(carried_mode("claude", Some("bypassPermissions")), "manual");
-        assert_eq!(carried_mode("opencode-serve", None), "manual");
-    }
 
     #[test]
     fn the_owner_s_answer_picks_the_offered_option() {
@@ -1246,16 +974,8 @@ mod tests {
     }
 
     #[test]
-    fn errors_become_overseer_classes() {
-        assert_eq!(error_class(-32000, "Authentication required"), "auth");
-        assert_eq!(error_class(429, "Rate limit exceeded. Try again later."), "rate_limit");
-        assert_eq!(error_class(429, "RESOURCE_EXHAUSTED: Quota exceeded for quota metric 'Gemini Code Assist requests per day'"), "quota");
-        assert_eq!(error_class(500, "connect ECONNREFUSED 127.0.0.1:443"), "network");
-    }
-
-    #[test]
     fn updates_become_a_conversation() {
-        let mut t = Turn::default();
+        let mut t = Turn { cwd: "/w".into(), ..Default::default() };
         let mut lines = Vec::new();
         for u in [
             json!({"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "hmm"}}),
@@ -1282,7 +1002,7 @@ mod tests {
     /// workspace root, read with `read_file`, is one use of that folder.
     #[test]
     fn a_recorded_agy_skill_read_is_a_skill_use() {
-        let mut t = Turn { flavor: Flavor::Antigravity, cwd: "/probe/work".into(), ..Default::default() };
+        let mut t = Turn { cwd: "/probe/work".into(), ..Default::default() };
         let mut lines: Vec<Value> = include_str!("../../fixtures/antigravity-skill-read/updates.jsonl").lines()
             .flat_map(|l| t.update(&serde_json::from_str(l).unwrap())).collect();
         lines.extend(t.flush());
@@ -1329,7 +1049,7 @@ mod tests {
         assert_eq!((u["model"].as_str(), u["tokens"]["total"].as_i64()), (Some("gemini-3-pro"), Some(15)));
         assert_eq!(parse(&done_line("end_turn")), vec![Norm::TurnDone { ok: true, summary: None }]);
         assert_eq!(parse(&done_line("cancelled")), vec![Norm::TurnDone { ok: false, summary: Some("interrupted".into()) }]);
-        let signin = parse(&json!({"b": "signin", "text": SIGN_IN, "message": "Gemini needs a sign-in: Authentication required"}));
+        let signin = parse(&json!({"b": "signin", "text": AGY_SIGN_IN, "message": "Antigravity needs a sign-in: Authentication required"}));
         assert!(matches!(&signin[1], Norm::Error { class, .. } if class == "auth"));
     }
 
@@ -1367,7 +1087,7 @@ mod tests {
     }
 
     fn agy_turn() -> Turn {
-        Turn { flavor: Flavor::Antigravity, cwd: "{{CWD}}".into(), ..Default::default() }
+        Turn { cwd: "{{CWD}}".into(), ..Default::default() }
     }
 
     #[test]
@@ -1424,15 +1144,13 @@ mod tests {
         let asked: Vec<Value> = text.lines().map(|l| serde_json::from_str::<Value>(l).unwrap())
             .filter(|r| r["msg"]["method"] == "session/request_permission").map(|r| r["msg"]["params"].clone()).collect();
         let edit = asked.iter().find(|p| p["toolCall"]["name"] == "edit_file").unwrap();
-        let Norm::Permission { tool, input, .. } = &parse(&permission_request_for(Flavor::Antigravity, "1", edit))[0] else { panic!() };
+        let Norm::Permission { tool, input, .. } = &parse(&permission_request("1", edit))[0] else { panic!() };
         assert_eq!(tool, "edit_file");
         assert_eq!((input["Path"].as_str(), input["path"].as_str()), (Some("{{CWD}}/a.txt"), Some("{{CWD}}/a.txt")));
         assert_eq!(input["diff"], "-one\n+one\n+two\n");
         let command = asked.iter().find(|p| p["toolCall"]["name"] == "run_command").unwrap();
-        let Norm::Permission { tool, input, .. } = &parse(&permission_request_for(Flavor::Antigravity, "2", command))[0] else { panic!() };
+        let Norm::Permission { tool, input, .. } = &parse(&permission_request("2", command))[0] else { panic!() };
         assert_eq!((tool.as_str(), input["CommandLine"].as_str()), ("run_command", command["toolCall"]["rawInput"]["CommandLine"].as_str()));
-        let Norm::Permission { tool, .. } = &parse(&permission_request_for(Flavor::Gemini, "3", edit))[0] else { panic!() };
-        assert_eq!(tool, "edit", "Gemini's requests keep their ACP kind and title");
     }
 
     #[test]
@@ -1461,11 +1179,11 @@ mod tests {
         assert_eq!(usage["tokens"], json!({"input": 30054, "output": 538, "cached": 47076, "cache_write": 0, "thought": 305, "total": 77668}));
         let stops: Vec<&str> = results.iter().map(|r| r["stopReason"].as_str().unwrap()).collect();
         assert!(stops.contains(&"cancelled"));
-        assert_eq!(done_line_for(Flavor::Antigravity, "cancelled")["summary"], "interrupted");
-        assert_eq!(done_line_for(Flavor::Antigravity, "max_tokens")["summary"], "Antigravity stopped: the context window is full");
-        assert_eq!(done_line_for(Flavor::Antigravity, "max_turn_requests")["summary"], "Antigravity stopped: too many steps in one turn, or a loop");
-        assert_eq!(done_line_for(Flavor::Antigravity, "refusal")["summary"], "Antigravity refused to continue");
-        assert_eq!(done_line_for(Flavor::Antigravity, "end_turn"), json!({"b": "turn_done", "ok": true}), "a normal end is quiet");
+        assert_eq!(done_line("cancelled")["summary"], "interrupted");
+        assert_eq!(done_line("max_tokens")["summary"], "Antigravity stopped: the context window is full");
+        assert_eq!(done_line("max_turn_requests")["summary"], "Antigravity stopped: too many steps in one turn, or a loop");
+        assert_eq!(done_line("refusal")["summary"], "Antigravity refused to continue");
+        assert_eq!(done_line("end_turn"), json!({"b": "turn_done", "ok": true}), "a normal end is quiet");
         assert!(stops.contains(&"end_turn"));
     }
 

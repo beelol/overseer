@@ -131,6 +131,13 @@ require(${JSON.stringify(replay)});
     const pageSays = async () => (await page()).eval(`({ state: document.body.dataset.state, title: document.getElementById('sign-in-title').textContent, lines: [...document.querySelectorAll('#sign-in-lines p')].map(p => p.textContent),
       actions: [...document.querySelectorAll('#sign-in-actions button')].map(b => b.textContent), field: document.getElementById('sign-in-code-input')?.getAttribute('aria-label') || null })`);
     const press = async label => (await page()).eval(`[...document.querySelectorAll('#sign-in-actions button, #sign-in-code button')].find(b => b.textContent === ${JSON.stringify(label)}).click()`);
+    const chooseSubscription = async () => {
+      const view = await until(pageSays, v => v.state === 'choose', 15000, 300);
+      check('Claude offers subscription and API billing without collecting a key',
+        !view.field && view.actions.join('|') === 'Claude subscription|Claude Console (API billing)', view);
+      await picture('claude-billing-choice');
+      await press('Claude subscription');
+    };
     const gone = (ms = 20000) => until(extraWindows, list => list.length === 0, ms, 300).catch(extraWindows);
     await says('shop-api', /Not signed in/);
     await picture('before-sign-in');
@@ -138,6 +145,7 @@ require(${JSON.stringify(replay)});
     // ---------- 1. Claude Code: one window of its own; the main window stays as it is.
     await step('Claude Code', async () => {
       await signIn(claude);
+      await chooseSubscription();
       const windows = await until(signInWindows, list => list.length === 1, 20000, 300).catch(signInWindows);
       const others = await until(otherWindows, list => list.length === 1 && /Paste code here if prompted/.test(list[0].text), 15000, 300).catch(otherWindows);
       await delay(800);
@@ -180,6 +188,7 @@ require(${JSON.stringify(replay)});
       await cdp.host.begin('overseer.refreshAccounts', []).catch(() => {});
       await says('shop-api', /Not signed in/);
       await signIn(claude);
+      await chooseSubscription();
       const windows = await until(signInWindows, list => list.length === 1, 20000, 300).catch(signInWindows);
       await until(async () => waitingSignIns(), n => n === 1, 10000, 300).catch(() => {});
       await says('shop-api', /Signing in…/, 8000);

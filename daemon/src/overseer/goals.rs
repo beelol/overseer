@@ -1081,115 +1081,6 @@ impl Daemon {
                 .is_some_and(|routes| routes.iter().any(matches))
     }
 
-    fn goal_recovery_profile_eligible(&self, run: &Run, profile_id: &str) -> Result<bool> {
-        if !matches!(run.harness.as_str(), "codex-app" | "claude" | "opencode")
-            || run.profile_id.as_deref() == Some(profile_id)
-            || self.overseer_session()?["level"] != "auto"
-        {
-            return Ok(false);
-        }
-        let profile = match self.profile(profile_id) {
-            Ok(p) => p,
-            Err(_) => return Ok(false),
-        };
-        if profile.harness != crate::daemon::profile_harness(&run.harness) {
-            return Ok(false);
-        }
-        let quota = {
-            let store = self.store.lock().unwrap();
-            if crate::account_selection::allowed_profiles(&store.conn, &run.task_id)?.is_none()
-                || crate::account_selection::require_profile(
-                    &store.conn,
-                    &run.task_id,
-                    Some(profile_id),
-                )
-                .is_err()
-            {
-                return Ok(false);
-            }
-            // Only a task with an unpinned selected root is qualified in this
-            // slice. Its Continuity successor inherits that same task-level
-            // selection; native child runs remain ineligible for goals.
-            let pinned: Option<Option<String>> = store
-                .conn
-                .query_row(
-                    "SELECT json_extract(e.payload,'$.selection_input.work.pinned_route')
-                 FROM auto_root_intents i JOIN events e ON e.seq=i.decision_event_seq
-                 WHERE i.task_id=?1",
-                    [&run.task_id],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            if pinned.is_none() || pinned.flatten().is_some() {
-                return Ok(false);
-            }
-            let already_limited = limited_in_chain(&store.conn, run, profile_id)?;
-            if already_limited {
-                return Ok(false);
-            }
-            let source_identity: Option<String> = run.profile_id.as_deref().and_then(|id| {
-                store
-                    .conn
-                    .query_row(
-                        "SELECT fingerprint FROM auto_account_identity WHERE profile_id=?1",
-                        [id],
-                        |row| row.get(0),
-                    )
-                    .optional()
-                    .ok()
-                    .flatten()
-            });
-            let target_identity: Option<String> = store
-                .conn
-                .query_row(
-                    "SELECT fingerprint FROM auto_account_identity WHERE profile_id=?1",
-                    [profile_id],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            if source_identity.is_none()
-                || target_identity.is_none()
-                || source_identity == target_identity
-            {
-                return Ok(false);
-            }
-            store.latest_auto_quota(profile_id)?
-        };
-        let Some(quota) = quota else {
-            return Ok(false);
-        };
-        let model = run.model.as_deref().unwrap_or("default");
-        if quota.snapshot.state_for(model, now())
-            != crate::auto_quota::QuotaState::ObservedNonExhausted
-        {
-            return Ok(false);
-        }
-        // Codex and Claude recheck their native account login. Provider-backed
-        // OpenCode has no common login RPC, so its typed identity generation
-        // plus fresh provider quota are the account authority at this boundary.
-        if run.harness != "opencode" && self.profile_status(profile_id)?["logged_in"] != true {
-            return Ok(false);
-        }
-        if crate::handoff::overseer_target(
-            self,
-            run,
-            &run.harness,
-            Some(profile_id.into()),
-            run.model.clone(),
-        )
-        .is_err()
-        {
-            return Ok(false);
-        }
-        // profile_status may refresh the selected identity; check it again.
-        Ok(crate::account_selection::require_profile(
-            &self.store.lock().unwrap().conn,
-            &run.task_id,
-            Some(profile_id),
-        )
-        .is_ok())
-    }
-
     /// A same-account model move is qualified only from the root's exact
     /// reviewed decision. Current model-scoped native quota may remove the
     /// selected route, but cannot add a profile, model or capability.
@@ -1270,7 +1161,7 @@ impl Daemon {
         if route.quota != crate::auto_select::Allowance::ObservedNonExhausted {
             return Ok(None);
         }
-        if self.profile_status(profile_id)?["logged_in"] != true {
+        if !matches!(self.account_status(profile_id)?, crate::harness::AccountStatus::SignedIn { .. }) {
             return Ok(None);
         }
         {
@@ -1422,7 +1313,8 @@ impl Daemon {
         }
         {
             let store = self.store.lock().unwrap();
-            if store.auto_account_generation(&route.profile_id)? != Some(expected_generation)
+            if limited_in_chain(&store.conn, run, &route.profile_id)?
+                || store.auto_account_generation(&route.profile_id)? != Some(expected_generation)
                 || crate::account_selection::require_profile(
                     &store.conn,
                     &run.task_id,
@@ -1640,35 +1532,20 @@ impl Daemon {
                         && (target.route_id.is_none() || candidate.route_id == target.route_id)
                 }));
         }
-        Ok(run.model.as_deref() == Some(target.model.as_str())
-            && self.goal_recovery_profile_eligible(run, &target.profile)?)
+        // Older pending goals may have selected a second login of the same provider.
+        Ok(false)
     }
 
     fn goal_recovery_candidate(&self, run: &Run) -> Result<Option<RecoveryTarget>> {
         if let Some(target) = self.goal_recovery_model_candidate(run)? {
             return Ok(Some(target));
         }
-        let ids = crate::account_selection::allowed_profiles(
+        let reviewed = crate::account_selection::allowed_profiles(
             &self.store.lock().unwrap().conn,
             &run.task_id,
         )?;
-        let Some(ids) = ids else {
+        if reviewed.is_none() {
             return Ok(None);
-        };
-        for id in ids {
-            if self.goal_recovery_profile_eligible(run, &id)? {
-                let Some(model) = run.model.clone() else {
-                    continue;
-                };
-                return Ok(Some(RecoveryTarget {
-                    harness: run.harness.clone(),
-                    route_id: None,
-                    profile: id,
-                    model,
-                    endpoint: None,
-                    pool_id: None,
-                }));
-            }
         }
         if let Some(target) = self.goal_recovery_cross_harness_candidate(run)? {
             return Ok(Some(target));
@@ -1746,7 +1623,7 @@ impl Daemon {
         } else if selected_pool_exhausted {
             "Every other selected account's allowance is exhausted for this goal's model."
         } else {
-            "No other selected account is confirmed signed in, available, and compatible with this goal's permissions."
+            "No other reviewed provider is available. Automatic recovery cannot switch accounts with the same provider."
         };
         Ok(format!(
             "{why} Choose a route or wait for allowance to reset."
@@ -2980,11 +2857,9 @@ impl Daemon {
                     "Continuing the goal on {} with the reviewed account and model.",
                     crate::handoff::harness_name(&target.harness)
                 )
-            } else if run.profile_id.as_deref() == Some(target.profile.as_str()) {
+            } else {
                 "Continuing the goal on another eligible model for the same selected account."
                     .into()
-            } else {
-                "Continuing the goal on another eligible selected account.".into()
             };
             write(&self.store.lock().unwrap(), &goal)?;
             let (revision, turn) = (goal.revision, goal.turn.clone());

@@ -34,6 +34,10 @@ fn deps_satisfied(
 }
 
 pub fn revise(store: &mut Store, p: &Value) -> Result<Value> {
+    revise_with_estimate(store, p, false)
+}
+
+pub(super) fn revise_with_estimate(store: &mut Store, p: &Value, local_estimate: bool) -> Result<Value> {
     let id = required(p, "id")?;
     super::owner::require(store,id,p)?;
     let request_id = p.get("request_id").map(|v| v.as_str()
@@ -234,6 +238,13 @@ pub fn revise(store: &mut Store, p: &Value) -> Result<Value> {
         }
         tx.commit()?;
         return Ok(result);
+    }
+    // A new local estimate is refused while workers are registered. Refuse
+    // before changing their plan, while leaving unchanged replays available.
+    if local_estimate && tx.prepare(
+        "SELECT 1 FROM swarm_attempts WHERE run_id=?1 AND status='registered'"
+    )?.exists([id])? {
+        bail!("revise without an estimate until the active local workers finish");
     }
     let now = crate::daemon::now();
     let revision = expected + 1;

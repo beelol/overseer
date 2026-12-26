@@ -117,13 +117,11 @@ pub fn honours(harness: &str, mode: &str) -> bool {
     let all = matches!(mode, "auto" | "acceptEdits" | "manual" | "plan");
     match harness {
         "claude" | "codex-app" | "opencode-serve" => all,
-        // Gemini takes every mode; it has no Auto of its own and runs Auto as Accept edits.
-        "gemini" => all,
         "codex" => matches!(mode, "auto" | "plan"),
         // OpenCode's command line takes no permission mode and does not ask: Auto only.
         "opencode" => mode == "auto",
         // Antigravity asks Overseer over its protocol; Auto runs as Accept edits where agy does not
-        // offer its own Auto (gemini_bridge::agy_session_mode).
+        // offer its own Auto (acp_bridge::agy_session_mode).
         "antigravity" => all,
         _ => false,
     }
@@ -467,7 +465,7 @@ impl crate::store::Store {
         }
         // Gemini has no Auto: on Gemini, Auto (the run's, or Overseer's level) covers what Accept
         // edits covers, so its commands still reach the owner (docs/rfcs/gemini-harness.md).
-        let gemini = run.harness == crate::gemini_bridge::HARNESS;
+        let gemini = run.harness == crate::accounts::RETIRED_GEMINI;
         match self.run_approval(&run.id) {
             Some(mode) if gemini && mode == "auto" => mode_covers("acceptEdits", tool).then_some("Auto mode (Accept edits on Gemini)"),
             Some(mode) => mode_covers(&mode, tool).then_some(if mode == "auto" { "Auto mode" } else { "Accept edits mode" }),

@@ -1643,7 +1643,11 @@ pub(crate) fn auto_watcher_preview(d: &Arc<Daemon>, p: &Value,
 /// Re-run Auto's selector for Continuity using the root's immutable account
 /// authority and current route metadata. Auto's toggle governs only the first
 /// route, so recovery may use this while Auto itself is off.
-pub(crate) fn auto_recovery_preview(d: &Arc<Daemon>, run: &crate::store::Run) -> Result<Option<Value>> {
+pub(crate) fn auto_recovery_preview(
+    d: &Arc<Daemon>,
+    run: &crate::store::Run,
+    excluded: &std::collections::BTreeSet<&str>,
+) -> Result<Option<Value>> {
     let payload = {
         let store = d.store.lock().unwrap();
         store.conn.query_row(
@@ -1657,6 +1661,13 @@ pub(crate) fn auto_recovery_preview(d: &Arc<Daemon>, run: &crate::store::Run) ->
         payload["selection_input"]["work"].clone())?;
     let settings = crate::continuity::settings();
     work.allowed_profiles.retain(|profile| settings.allows_profile(profile));
+    let mut eligible = work.allowed_profiles.clone();
+    if !excluded.is_empty() {
+        eligible.retain(|id| {
+            let Ok(profile) = d.profile(id) else { return false };
+            !excluded.contains(crate::accounts::provider_of(&profile.harness))
+        });
+    }
     work.pinned_route = None;
     work.preferred_harness = None;
     work.id = format!("recovery-{}", run.id.trim_start_matches("r-"));
@@ -1664,7 +1675,7 @@ pub(crate) fn auto_recovery_preview(d: &Arc<Daemon>, run: &crate::store::Run) ->
     let mut request = json!({
         "repo": task.repo_root,
         "work_unit_id": work.id,
-        "allowed_profiles": work.allowed_profiles,
+        "allowed_profiles": eligible,
         "min_tier": work.min_tier,
         "required_tools": work.required_tools,
         "context_needed": work.context_needed,
@@ -1678,6 +1689,7 @@ pub(crate) fn auto_recovery_preview(d: &Arc<Daemon>, run: &crate::store::Run) ->
         "source":"initial_auto_decision",
         "task_id":run.task_id,
         "allowed_profiles":work.allowed_profiles,
+        "quota_excluded_providers":excluded,
     });
     preview["trace"]["predecessor"] = json!(run.id);
     Ok(Some(preview))
@@ -1907,7 +1919,7 @@ fn dispatch_inner(d: &Arc<Daemon>, method: &str, p: &Value) -> Result<Value> {
         "voice.read_back" => crate::voice::request::read_back(d, p)?,
         "voice.answer" => crate::voice::request::answer(d, p)?,
         "harness.list" => {
-            let programs = ["codex-app", "claude", "opencode", "opencode-serve", "gemini", "antigravity", "generic"]
+            let programs = ["codex-app", "claude", "opencode", "opencode-serve", "antigravity", "generic"]
                 .map(|h| (h, crate::adapters::resolve_program(h)));
             let versions = crate::adapters::version::for_picker(programs.iter().filter_map(|(_, p)| p.as_deref()));
             let list: Vec<Value> = programs.iter()
@@ -1923,7 +1935,7 @@ fn dispatch_inner(d: &Arc<Daemon>, method: &str, p: &Value) -> Result<Value> {
                 .collect();
             json!(list)
         }
-        "profile.list" => json!(d.store.lock().unwrap().profiles()?),
+        "profile.list" => json!(d.store.lock().unwrap().active_profiles()?),
         // The local limit log, summed up (limit_capture.rs): `overseerd ctl limits.log`.
         "limits.log" => crate::limit_capture::summary(p),
         "client.preferences.get" => crate::client_preferences::read(&d.store.lock().unwrap())?,
@@ -2295,8 +2307,13 @@ fn dispatch_inner(d: &Arc<Daemon>, method: &str, p: &Value) -> Result<Value> {
             d.emit(None, None, "profile", "user", "exact", json!({"profile": d.profile(id)?, "action": "renamed"}))?;
             json!({"ok": true})
         }
-        "profile.status" => d.profile_status(s(p, "id")?)?,
-        "profile.login_command" => d.login_command(s(p, "id")?, p["device"].as_bool().unwrap_or(false))?,
+        "profile.status" => {
+            let id = s(p, "id")?;
+            // A completed Claude login can change Keychain without touching its folder.
+            if p["fresh"] == true { crate::harness::forget_sign_in(id); }
+            d.profile_status(id)?
+        }
+        "profile.login_command" => d.login_command(s(p, "id")?, p["device"] == true, p["console"] == true)?,
         "profile.logout" => d.logout(s(p, "id")?)?,
         "repo.inspect" => {
             let root = crate::git::toplevel(std::path::Path::new(s(p, "path")?))?;

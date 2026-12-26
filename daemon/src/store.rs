@@ -2057,6 +2057,13 @@ impl Store {
         Ok(rows)
     }
 
+    /// Keep saved profile labels for history while excluding retired harnesses from pickers.
+    pub fn active_profiles(&self) -> Result<Vec<Profile>> {
+        let mut profiles = self.profiles()?;
+        profiles.retain(|p| p.harness != crate::accounts::RETIRED_GEMINI);
+        Ok(profiles)
+    }
+
     pub fn profile(&self, id: &str) -> Result<Option<Profile>> {
         Ok(self.profiles()?.into_iter().find(|p| p.id == id))
     }

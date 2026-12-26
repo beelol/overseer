@@ -481,6 +481,7 @@ pub fn confirm_exit(store: &mut Store, p: &Value) -> Result<Value> {
     ).optional()?;
     let linked_status = linked.as_ref().and_then(|(_, status, _)| status.clone());
     let mut failed_descendants = 0;
+    let mut exited_reader = false;
     if let Some((linked_run,status,ended)) = linked {
         if linked_run.is_none()
             || status.as_deref().is_none_or(|s| crate::daemon::ACTIVE.contains(&s) || s == "disconnected")
@@ -493,6 +494,15 @@ pub fn confirm_exit(store: &mut Store, p: &Value) -> Result<Value> {
             bail!("linked worker has unconfirmed native descendants");
         }
         failed_descendants = failed;
+        // Only a confirmed exit of an isolated local reader permits another
+        // attempt without review. Never infer success from process exit.
+        if super::local::confirmed_model(&current).is_some()
+            && matches!(status.as_deref(), Some("completed" | "failed" | "unknown"))
+            && super::local::read_only(store, run, job)?
+        {
+            exited_reader = super::runtime::director_exited(&store.conn,
+                linked_run.as_deref().unwrap(), status.as_deref().unwrap())?;
+        }
     }
     let now = crate::daemon::now();
     let tx = store.conn.transaction()?;
@@ -583,21 +593,27 @@ pub fn confirm_exit(store: &mut Store, p: &Value) -> Result<Value> {
         if unsafe_effects == 0 {
             tx.execute("UPDATE swarm_claims SET status='released',updated_ms=?3 WHERE run_id=?1 AND job_id=?2 AND status='active'",params![run,job,now])?;
         }
-    } else if linked_status.as_deref() == Some("failed") && ["reserved", "launching", "running"].contains(&job_status.as_str()) {
+    } else if (linked_status.as_deref() == Some("failed") || exited_reader)
+        && ["reserved", "launching", "running"].contains(&job_status.as_str()) {
         let unsafe_effects: i64 = tx.query_row(
             "SELECT COUNT(*) FROM swarm_effects WHERE run_id=?1 AND job_id=?2 AND outcome IN ('unknown','applied')",
             params![run,job], |r| r.get(0),
         )?;
+        let limit = if exited_reader {
+            current["policy"]["effective"]["max_attempts"].as_i64().unwrap_or(2).min(2)
+        } else { 2 };
         let next = if unsafe_effects > 0 {
             "blocked"
-        } else if count < 2 && job_deadline.is_none_or(|deadline| now < deadline) {
+        } else if count < limit && job_deadline.is_none_or(|deadline| now < deadline) {
             "ready"
         } else {
             "failed"
         };
         tx.execute(
-            "UPDATE swarm_jobs SET status=?3,updated_ms=?4 WHERE run_id=?1 AND id=?2",
-            params![run,job,next,now],
+            "UPDATE swarm_jobs SET status=?3,updated_ms=?4,
+             stop_reason=CASE WHEN ?5 THEN 'local_missing_report' ELSE stop_reason END
+             WHERE run_id=?1 AND id=?2",
+            params![run, job, next, now, exited_reader],
         )?;
         if unsafe_effects == 0 {
             tx.execute("UPDATE swarm_claims SET status='released',updated_ms=?3 WHERE run_id=?1 AND job_id=?2 AND status='active'",params![run,job,now])?;

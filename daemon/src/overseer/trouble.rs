@@ -276,10 +276,12 @@ impl Daemon {
         // select.
         let choices = if kind == "limit" { self.limit_choices(run) } else { Value::Null };
         self.emit(Some(&run.task_id), Some(&run.id), "trouble", "daemon", "exact", json!({"kind": kind, "reason": reason, "offers": offers, "none_usable": none_usable, "choices": choices, "resets_at_ms": resets_at_ms, "resets_text": resets_text}))?;
-        // With no allowed account available, waiting for the reset is the default:
-        // Overseer retries the turn on the same account when its limit resets, unless the owner
-        // picks another choice on the card first.
-        if kind == "limit" && choices["next"].is_null() {
+        // A manual choice on the same provider must not prevent a retry at the reset.
+        // Goals own their retries and continuation budgets.
+        if kind == "limit"
+            && (choices["next"].is_null() || crate::continuity::settings().enabled)
+            && !super::goals::unfinished(&self.store.lock().unwrap(), &run.id)
+        {
             if let Some(at) = resets_at_ms.filter(|at| *at > crate::daemon::now()) {
                 let now = crate::daemon::now();
                 {
@@ -448,8 +450,8 @@ impl Daemon {
         Ok(())
     }
 
-    /// The limit card's one button and its select: `next` is the account Continuity's own path
-    /// would pick (`switch_targets`, the same order a move takes by itself), and `accounts` is
+    /// The limit card offers a manual switch, including other accounts of the same provider.
+    /// Its `next` is a suggestion for the owner, and `accounts` is
     /// every account as the Accounts section draws it, under its groups and providers, each with
     /// what keeps it from being picked. When none is available, `why` says so and there is no
     /// `next`: the card then offers a local model or the wait for the reset.
@@ -515,8 +517,16 @@ impl Daemon {
         let (mut offers, none_usable) = self.trouble_offers_now(&run, &kind);
         // A retry that would fail at once is never among what Overseer reads.
         let limit_holds = self.limit_holds_now(&run).is_some();
-        if limit_holds { offers.retain(|o| o["action"] != "retry"); }
-        let others: Vec<Value> = offers.iter().filter(|o| o["action"] == "continue").map(|o| json!({"id": o["profile"], "name": o["name"], "harness": o["harness"], "group": o["group"], "own_group": o["own_group"]})).collect();
+        if limit_holds {
+            offers.retain(|o| o["action"] != "retry");
+            let blocked = crate::handoff::quota::excluded_providers(self, &run)?;
+            for offer in &mut offers {
+                if let Some(harness) = offer["harness"].as_str() {
+                    offer["owner_choice_only"] = json!(blocked.contains(crate::accounts::provider_of(harness)));
+                }
+            }
+        }
+        let others: Vec<Value> = offers.iter().filter(|o| o["action"] == "continue").map(|o| json!({"id": o["profile"], "name": o["name"], "harness": o["harness"], "group": o["group"], "own_group": o["own_group"], "owner_choice_only": o["owner_choice_only"]})).collect();
         let group = crate::account_groups::group_of(&self.store.lock().unwrap().conn, &crate::account_groups::run_account(&run)).map(|g| g.name).unwrap_or_default();
         Ok(Some(json!({"id": run.id, "title": run.title, "status": run.status, "kind": kind, "reason": reason, "harness": run.harness, "model": run.model, "account": account, "group": group, "other_accounts": others, "offers": offers, "none_usable": none_usable, "limit_holds": limit_holds})))
     }

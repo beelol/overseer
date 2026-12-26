@@ -218,3 +218,77 @@ exit "$result"
     assert!(sys.join(".claude/signed-out").exists());
     assert_eq!(status()["logged_in"], false);
 }
+
+/// Claude Code manages Console credentials. A billed profile needs a deliberate selection.
+#[test]
+fn claude_console_is_manual_only_and_hides_subscription_identity() {
+    let cli = fixture("fake-harness/claude-fixture.js");
+    let daemon = Daemon::start(&[
+        ("OVERSEER_CLAUDE_PATH", &cli),
+        ("OVERSEER_HARNESS_ENV_PASSTHROUGH", "CLAUDE_FIXTURE_AUTH_MODE,FIXTURE_MODE"),
+        ("FIXTURE_MODE", "prose"),
+        ("CLAUDE_FIXTURE_AUTH_MODE", "api-key"),
+    ]);
+    let created = daemon.call("account.create", json!({"provider":"anthropic","name":"Console"}));
+    let id = &created["account"]["id"];
+    let regular = daemon.call("profile.login_command", json!({"id":id}));
+    let console = daemon.call("profile.login_command", json!({"id":id, "console":true}));
+    assert_eq!(regular["args"], json!(["auth", "login"]));
+    assert_eq!(console["args"], json!(["auth", "login", "--console"]));
+    assert_eq!(console["env"], regular["env"]);
+    assert!(console["env"]["CLAUDE_CONFIG_DIR"].is_string());
+    assert!(console["env"].get("ANTHROPIC_API_KEY").is_none());
+
+    let status = daemon.call("profile.status", json!({"id":id}));
+    assert_eq!(status["logged_in"], true);
+    assert_eq!(status["method"], "api-key");
+    assert_eq!(status["manual_only"], true);
+    assert!(status["identity"].is_null());
+    let profile = daemon.call("profile.list", json!({}));
+    let account = &profile.as_array().unwrap().iter().find(|row| row["id"] == *id).unwrap()["account"];
+    assert!(account["email"].is_null());
+    assert!(account["plan"].is_null());
+
+    let files = tmp();
+    let repo = repo(&files.path().join("repo"));
+    let mut request = json!({"harness":"claude", "prompt":"read the sample", "repo":repo});
+    assert!(daemon.try_call("task.create", request.clone()).unwrap_err().contains("separate billing"));
+    request["profile_id"] = id.clone();
+    request["manual_billing"] = json!(false);
+    assert!(daemon.try_call("task.create", request.clone()).unwrap_err().contains("separate billing"));
+    request["manual_billing"] = json!(true);
+    request["started_by"] = json!("overseer");
+    assert!(daemon.try_call("task.create", request.clone()).unwrap_err().contains("separate billing"));
+    assert!(daemon.runs().is_empty());
+
+    request.as_object_mut().unwrap().remove("started_by");
+    let started = daemon.call("task.create", request);
+    assert_eq!(started["run"]["profile_id"], *id);
+    assert_eq!(daemon.wait_done(&run_id(&started), 15)["status"], "completed");
+    let watch = json!({"run_id":run_id(&started), "source":"watch", "text":"check again"});
+    assert!(daemon.try_call("run.queue", watch).unwrap_err().contains("separate billing"));
+    assert_eq!(daemon.runs().len(), 1);
+}
+
+#[test]
+fn claude_automatic_start_refuses_unreadable_billing() {
+    let files = tmp();
+    let config = files.path().join(".claude");
+    std::fs::create_dir_all(&config).unwrap();
+    let cli = fixture("fake-harness/claude-fixture.js");
+    let daemon = Daemon::start(&[
+        ("OVERSEER_CLAUDE_PATH", &cli),
+        ("OVERSEER_TEST_SYSTEM_HOME", files.path().to_str().unwrap()),
+        ("OVERSEER_HARNESS_ENV_PASSTHROUGH", "CLAUDE_FIXTURE_AUTH_MODE"),
+        ("CLAUDE_FIXTURE_AUTH_MODE", "api-key"),
+    ]);
+    let status = daemon.call("profile.status", json!({"id":"system-claude"}));
+    assert_eq!(status["manual_only"], true);
+    // A broken status read must not turn the previous API session into a subscription.
+    std::fs::write(config.join("fixture-account.json"), "{").unwrap();
+    let repo = repo(&files.path().join("repo"));
+    let request = json!({"harness":"claude", "prompt":"read the sample", "repo":repo});
+    let error = daemon.try_call("task.create", request).unwrap_err();
+    assert!(error.contains("Could not verify a Claude subscription"));
+    assert!(daemon.runs().is_empty());
+}

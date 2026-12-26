@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 
 const MAX_BATCH: usize = 20;
 const MAX_INLINE_BYTES: usize = 32 * 1024;
-const MAX_DELAY_MS: i64 = 5_000;
+pub(super) const MAX_DELAY_MS: i64 = 5_000;
 
 fn hash(token: &str) -> String {
     format!("{:x}", Sha256::digest(token.as_bytes()))

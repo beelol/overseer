@@ -101,6 +101,17 @@ const all = []; walk(rows, r => all.push(r));
 assert.ok(all.filter(r => r.kind === 'group').every(r => r.check && typeof r.check.checked === 'boolean'), 'every group row has its checkbox');
 assert.ok(all.filter(r => r.kind === 'account').every(r => r.check && typeof r.check.checked === 'boolean'), 'every account row has its own checkbox');
 assert.deepStrictEqual(all.filter(r => r.kind === 'group').map(r => r.check.checked), [true, false, true]);
+{
+  const apiStatus = new Map(model.profileStatus);
+  apiStatus.set('system-claude', { installed: true, logged_in: true, method: 'api-key', manual_only: true });
+  const previous = new Map([['system-claude', { reported: true, windows: [{ label: 'Previous plan', used: 1 }] }]]);
+  const apiTree = new AccountsProvider({ ...model, profileStatus: apiStatus, accountUsage: previous }, undefined);
+  const billed = [];
+  walk(apiTree.rows(), r => { if (r.id === 'profile:system-claude') billed.push(r); });
+  assert.equal(billed[0].plan, 'API key');
+  assert.equal(billed[0].description, 'Manual only');
+  assert.equal(billed[0].usage, undefined, 'a previous subscription allowance cannot describe API billing');
+}
 const pbRow = all.find(r => r.id === 'profile:p-b');
 assert.ok(pbRow.menu.some(m => m.id === 'overseer.moveAccountToGroup') && pbRow.menu.some(m => m.id === 'overseer.turnAccountOff') && pbRow.drag, pbRow);
 assert.ok(all.find(r => r.id === 'profile:p-a').dim, 'an account in a group that is off dims');

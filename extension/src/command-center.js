@@ -3,6 +3,7 @@
 // arrangement.js places this view alone or beside the review. Not tied to the folder open in the
 // window. Restored after reloads by a webview serializer.
 const vscode = require('vscode');
+const SwarmReceipt = require('./swarm-receipt');
 const { RunFeed, runMessage } = require('./run-feed');
 const { handleRunMessage, changesFetcher, removeAgent } = require('./run-actions');
 const { page, localRoots } = require('./webview-html');
@@ -669,7 +670,7 @@ class CommandCenter {
     const state = { loaded: this.model.loaded !== false, tasks, runs: this.gridOnly ? runs.map(run => ({ ...run, last_activity_ms: Math.max(Number(run.updated_ms || run.ended_ms || run.created_ms || 0), Number(this.activity[run.id]?.at || 0)) })) : runs, workspaces, profiles, overseerAccount, overseerModel, overseerEffort, overseerSelectedAccount: selected?.id, overseerAccounts: choices, accountGroups: this.model.state.account_groups || [], oversight: this.model.state.oversight || {}, overseer: this.model.state.overseer || {}, landings: this.model.state.landings || {}, accounts: choices, attention: this.handlers.attention(), rollup: this.handlers.rollup?.(), pinned: this.handlers.pinned(), sharedManual: this.model.clientPreferences?.agentManual,
       // Show what reached the combined worktree independently of the director's prose.
       swarms: (this.model.swarms || []).map(s => s.unavailable ? { id: s.id, status: 'unavailable' }
-        : { id: s.id, status: s.status, director: s.director?.overseer_run_id,
+        : { id: s.id, status: s.status, director: s.director?.overseer_run_id, summary: SwarmReceipt.summary(s),
           integrated: s.completion?.valid ? s.completion.integrated : undefined,
           reviewCommit: s.completion?.valid ? s.completion.review?.commit : undefined }),
       overseerDestination: chatDestination(this.model.clientPreferences?.manual, selected, vscode.workspace.getConfiguration('overseer')),

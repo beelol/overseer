@@ -2,6 +2,7 @@
 // checkbox requests never grant permission before a confirmed settings update.
 (function () {
   function statusText(account) {
+    if (account.manualOnly) return 'Manual only · separate billing';
     const known = account.signedInKnown === true || (account.signedInKnown === undefined && typeof account.signedIn === 'boolean');
     const text = known ? (account.signedIn ? 'Signed in' : 'Sign in to use') : 'Sign-in status unavailable';
     if (account.statusDeferred === true && Number.isFinite(account.statusObservedMs) && account.statusObservedMs >= 0) {
@@ -51,8 +52,8 @@
         const label = account.label || account.name || id;
         row.name.textContent = label; row.check.setAttribute('aria-label', label);
         row.detail.textContent = statusText(account);
-        row.check.checked = allowed(id);
-        row.check.disabled = !trusted() || pending.has(id) || typeof options.onChange !== 'function';
+        row.check.checked = !account.manualOnly && allowed(id);
+        row.check.disabled = !!account.manualOnly || !trusted() || pending.has(id) || typeof options.onChange !== 'function';
         if (row.label !== cursor) root.insertBefore(row.label, cursor);
         cursor = row.label.nextElementSibling;
       }

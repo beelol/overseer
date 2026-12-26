@@ -235,7 +235,15 @@ fn known(conn: &Connection, profile_id: &str) -> Result<bool> {
 pub fn refusal(conn: &Connection, profile_id: &str) -> Result<Option<ProtoError>> {
     let pid = canonical(profile_id);
     let g = group_of(conn, pid)?;
-    let name = words_for(conn, pid);
+    let profile = profile_row(conn, pid)?;
+    if profile.as_ref().is_some_and(|p| p.harness == crate::accounts::RETIRED_GEMINI) {
+        return Ok(Some(
+            ProtoError::new(UNAVAILABLE_CODE, crate::accounts::GEMINI_RETIRED)
+                .with_data(json!({"profile_id": profile_id, "reason": "retired_harness"})),
+        ));
+    }
+    let name = profile.as_ref().map(account_words)
+        .unwrap_or_else(|| crate::account_forget::REMOVED_WORDS.to_string());
     let (code, reason) = if !account_enabled(conn, pid)? {
         (ACCOUNT_OFF_CODE, "account_off")
     } else if !g.enabled {
@@ -447,8 +455,8 @@ pub fn set_agent_accounts(conn: &Connection, task_id: &str, kind: &str, id: &str
     let mut ids = match agent_accounts(conn, task_id)? {
         Some(ids) => ids,
         None => conn
-            .prepare("SELECT id FROM profiles ORDER BY created_ms, id")?
-            .query_map([], |r| r.get::<_, String>(0))?
+            .prepare("SELECT id FROM profiles WHERE harness<>?1 ORDER BY created_ms, id")?
+            .query_map([crate::accounts::RETIRED_GEMINI], |r| r.get::<_, String>(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?
             .into_iter()
             .filter(|p| p != crate::continuity::LOCAL_CODEX_PROFILE)
@@ -705,10 +713,10 @@ pub fn members(conn: &Connection, id: &str) -> Result<Vec<String>> {
     let mut stmt = conn.prepare(
         "SELECT p.id FROM profiles p LEFT JOIN account_group_members m ON m.profile_id=p.id
          LEFT JOIN account_groups g ON g.id=m.group_id
-         WHERE COALESCE(g.id, ?2)=?1 ORDER BY p.created_ms, p.id",
+         WHERE COALESCE(g.id, ?2)=?1 AND p.harness<>?3 ORDER BY p.created_ms, p.id",
     )?;
     let rows = stmt
-        .query_map(params![id, PERSONAL], |r| r.get::<_, String>(0))?
+        .query_map(params![id, PERSONAL, crate::accounts::RETIRED_GEMINI], |r| r.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows
         .into_iter()
@@ -944,6 +952,7 @@ pub fn picker_notice(conn: &Connection, profile_id: &str) -> Result<Option<Strin
     let Some(e) = refusal(conn, profile_id)? else { return Ok(None) };
     Ok(Some(match e.data["reason"].as_str() {
         Some("account_off") => "Off".to_string(),
+        Some("retired_harness") => e.message,
         _ => format!("{} is off", e.data["group"].as_str().unwrap_or("Its group")),
     }))
 }

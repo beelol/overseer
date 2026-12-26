@@ -19,6 +19,8 @@ pub enum AccountStatus {
         email: Option<String>,
         plan: Option<String>,
     },
+    /// Claude Code manages this login and bills outside the subscription pool.
+    ManualOnly,
     /// Said in a typed harness field.
     SignedOut,
     /// No sign-in found, with no typed signed-out field.
@@ -30,7 +32,7 @@ impl AccountStatus {
     /// The `logged_in` value clients see.
     pub fn logged_in(&self) -> Value {
         match self {
-            Self::SignedIn { .. } => json!(true),
+            Self::SignedIn { .. } | Self::ManualOnly => json!(true),
             Self::SignedOut | Self::NotSignedIn => json!(false),
             Self::Unknown => Value::Null,
         }
@@ -75,7 +77,6 @@ impl Harness {
         let reporter: Option<Box<dyn Reporter>> = match profile.harness.as_str() {
             "codex" => Some(Box::new(Codex)),
             "claude" => Some(Box::new(Claude)),
-            "gemini" => Some(Box::new(Gemini)),
             "antigravity" => Some(Box::new(Antigravity)),
             "opencode" => Some(Box::new(OpenCode)),
             _ => None,
@@ -159,7 +160,7 @@ impl Reporter for Codex {
 }
 
 /// Claude Code's last `auth status --json` per profile: when, its sign-in files' digest, the answer.
-static CLAUDE_SIGN_IN_READS: OnceLock<Mutex<HashMap<String, (i64, u64, String)>>> = OnceLock::new();
+static CLAUDE_SIGN_IN_READS: OnceLock<Mutex<HashMap<String, (i64, u64, Value)>>> = OnceLock::new();
 const CLAUDE_SIGN_IN_FRESH_MS: i64 = 30_000;
 
 /// Drops a profile's cached sign-in answer.
@@ -215,7 +216,20 @@ fn claude_sign_in_files(env: &BTreeMap<String, String>) -> u64 {
 
 /// Maps Claude Code's `auth status --json` answer; `record_plan` reads the plan from its account record.
 fn claude_status(parsed: &Value, record_plan: impl FnOnce() -> Option<String>, out: &mut Value) -> AccountStatus {
-    out["method"] = parsed["authMethod"].clone();
+    // Only Claude subscription sessions can supply a plan or authorize automatic selection.
+    let method = parsed["authMethod"].as_str();
+    let key = matches!(method, Some("api_key" | "api-key" | "apiKey" | "apiKeyHelper"));
+    let console = method == Some("console");
+    if !crate::auto_collect::claude_subscription(parsed) {
+        out["method"] = json!(if key { "api-key" } else if console { "console" } else { "other" });
+        if parsed["loggedIn"] == true {
+            out["manual_only"] = json!(true);
+            out["detail"] = json!("Select this Claude Code profile manually. Separate usage charges may apply.");
+            return AccountStatus::ManualOnly;
+        }
+        return if parsed["loggedIn"] == false { AccountStatus::SignedOut } else { AccountStatus::NotSignedIn };
+    }
+    out["method"] = json!("claude.ai");
     let who = ["email", "emailAddress", "accountUuid", "orgId"]
         .iter()
         .filter_map(|k| parsed[*k].as_str())
@@ -224,19 +238,9 @@ fn claude_status(parsed: &Value, record_plan: impl FnOnce() -> Option<String>, o
     if !who.is_empty() {
         out["identity"] = json!({"fingerprint": fingerprint(&who), "plan": parsed["subscriptionType"].clone()});
     }
-    let api_key = parsed["authMethod"].as_str().is_some_and(|m| m.contains("api"));
-    if api_key {
-        out["detail"] = json!("This profile uses an API key. Overseer requires Claude account login.");
-    }
-    if parsed["loggedIn"] == true && !api_key {
-        let email = parsed["email"].as_str().or(parsed["emailAddress"].as_str()).map(str::to_string);
-        let plan = record_plan().or_else(|| crate::auto_collect::bounded_plan(parsed.get("subscriptionType")));
-        AccountStatus::SignedIn { email, plan }
-    } else if parsed["loggedIn"] == false {
-        AccountStatus::SignedOut
-    } else {
-        AccountStatus::NotSignedIn
-    }
+    let email = parsed["email"].as_str().or(parsed["emailAddress"].as_str()).map(str::to_string);
+    let plan = record_plan().or_else(|| crate::auto_collect::bounded_plan(parsed.get("subscriptionType")));
+    AccountStatus::SignedIn { email, plan }
 }
 
 struct Claude;
@@ -251,12 +255,16 @@ impl Reporter for Claude {
             .unwrap()
             .get(id)
             .filter(|(at, was, _)| now() - at < CLAUDE_SIGN_IN_FRESH_MS && *was == files)
-            .map(|(_, _, text)| text.clone());
-        let text = match cached {
-            Some(text) => text,
+            .map(|(_, _, value)| value.clone());
+        let parsed = match cached {
+            Some(value) => value,
             None => {
-                // Exits 1 when signed out; the JSON says which.
-                let (_, text) = run_with_env(p.program, &["auth", "status", "--json"], env)?;
+                let mut value = crate::auto_collect::claude_auth_metadata(p.program, env, p.deadline.saturating_duration_since(Instant::now()))?;
+                // Keep only the fields used here. Never cache arbitrary CLI output or stderr.
+                if let Some(fields) = value.as_object_mut() {
+                    fields.retain(|key, _| matches!(key.as_str(), "loggedIn" | "authMethod" | "apiKeySource"
+                        | "email" | "emailAddress" | "accountUuid" | "orgId" | "subscriptionType"));
+                }
                 // The CLI may have read the old identity just before a sign-in
                 // change. Key its answer to the files observed before launch, so
                 // a change during the read makes the next check probe again.
@@ -264,11 +272,10 @@ impl Reporter for Claude {
                     .get_or_init(Default::default)
                     .lock()
                     .unwrap()
-                    .insert(id.to_string(), (now(), files, text.clone()));
-                text
+                    .insert(id.to_string(), (now(), files, value.clone()));
+                value
             }
         };
-        let parsed: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
         let record_plan = || crate::accounts::claude_json_path(env).and_then(|path| crate::accounts::claude_plan_display(&path));
         let status = claude_status(&parsed, record_plan, out);
         match &status {
@@ -281,29 +288,6 @@ impl Reporter for Claude {
 
     fn reports_signed_out(&self) -> bool {
         true
-    }
-}
-
-struct Gemini;
-
-impl Reporter for Gemini {
-    fn account_status(&self, p: &Probe, out: &mut Value) -> Result<AccountStatus> {
-        let seen = p
-            .env
-            .get("GEMINI_CLI_HOME")
-            .map(|d| crate::accounts::gemini_sign_in(Path::new(d)))
-            .unwrap_or_else(|| json!({"logged_in": false, "detail": "This Gemini account has no folder of its own."}));
-        for key in ["method", "detail"] {
-            out[key] = seen[key].clone();
-        }
-        p.daemon.record_account(&p.profile.id, seen["email"].as_str(), None)?;
-        Ok(match AccountStatus::from_logged_in(&seen["logged_in"]) {
-            AccountStatus::SignedIn { .. } => AccountStatus::SignedIn {
-                email: seen["email"].as_str().map(str::to_string),
-                plan: None,
-            },
-            other => other,
-        })
     }
 }
 
@@ -398,7 +382,9 @@ mod tests {
         );
         let recorded: Value = serde_json::from_str(include_str!("../../fixtures/claude-config/auth-status-signed-out-2.1.332.json")).unwrap();
         assert_eq!(map(recorded), AccountStatus::SignedOut);
-        assert_eq!(map(json!({"loggedIn": true, "authMethod": "api_key"})), AccountStatus::NotSignedIn);
+        assert_eq!(map(json!({"loggedIn": true, "authMethod": "api_key"})), AccountStatus::ManualOnly);
+        assert_eq!(map(json!({"loggedIn": true, "authMethod": "console"})), AccountStatus::ManualOnly);
+        assert_eq!(map(json!({"loggedIn": true})), AccountStatus::ManualOnly);
         assert_eq!(map(json!({"loggedIn": false, "authMethod": "api_key"})), AccountStatus::SignedOut);
         assert_eq!(map(Value::Null), AccountStatus::NotSignedIn);
     }

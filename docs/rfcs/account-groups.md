@@ -73,13 +73,12 @@ use, and to see on every task which account it started on.
   OpenCode (for example Fireworks) are out of scope for now.
 - **Your own choices:** "Continue on another account" and your Yes to an Overseer proposal count as
   your choice.
-- **A usage limit tries the same agent first, then moves down the order**: with Continuity on,
-  Overseer sends the task's next turn to another available account of the same agent inside the
-  allowed set. When every allowed account of that agent is exhausted, it continues on the next agent
-  in the order Codex, Claude Code, Antigravity, then local models, as a handoff in the same task and
-  workspace. It never moves back up the order by itself. With nothing left, or Continuity off, the
-  limit card shows and the task waits.
-- **A sign-out mid-task moves the same way**: when Codex's app server
+- **A usage limit skips other logins with that provider.** With Continuity on, an agent can
+  continue on a later provider in the order Codex, Claude Code, Antigravity, then local models.
+  It keeps the task and workspace. If no eligible provider is available or Continuity is off,
+  the limit card offers a wait for the reset or an explicit account choice. A reviewed Auto goal
+  can also change models on the same account if the limit applies only to its current model.
+- **A sign-out can use another login.** When Codex's app server
   or Claude Code reports in its typed fields that the task's account is signed out, Overseer sends
   the turn to the next signed-in account of the same agent inside the allowed set, with the same
   switch card and thread and no question. An account the task left signed out is not taken again for
@@ -188,13 +187,10 @@ Agents and Overseer use accounts differently, so the rules differ.
 started. Overseer never changes it quietly. Only these change it:
 - **The owner,** by picking another account in the task's harness and account picker. That picker
   offers only accounts whose groups are on, and the next turn runs on the new account.
-- **Overseer, with Continuity on** (this replaces the earlier per-task "Overseer
-  may switch accounts"). Overseer may move any task to another account when the current one fails:
-  on a usage limit, to another account of the same agent; when its account or group is turned off,
-  inside the allowed set.
-  This covers failover, Auto and Continuity. It moves only to accounts in the groups that task is
-  allowed (below), and every switch is recorded in the chat ("Continued on Personal · ChatGPT B:
-  ChatGPT A hit its limit").
+- **Overseer, with Continuity on.** A usage limit may move the task to a different provider.
+  If the account or its group is turned off, another allowed account may take the task.
+  This applies to failover, Auto and Continuity. Moves stay inside the groups allowed for the
+  task. Every switch is recorded in the chat with the destination and reason.
 
 **Overseer picks from the groups you check for it.** Under Overseer's composer is a row of group
 checkboxes ("Use: ☑ Personal ☐ Work"). When a message is sent, the groups checked then are that

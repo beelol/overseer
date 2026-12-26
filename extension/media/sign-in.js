@@ -4,7 +4,8 @@
   const api = acquireVsCodeApi();
   const $ = id => document.getElementById(id);
   const el = (tag, props = {}, children = []) => { const node = Object.assign(document.createElement(tag), props); node.append(...children); return node; };
-  const ACTIONS = { browser: { type: 'choose', device: false }, device: { type: 'choose', device: true }, again: { type: 'again' }, close: { type: 'close' }, switch: { type: 'switch' }, openPage: { type: 'openPage' } };
+  const ACTIONS = { subscription: { type: 'choose', console: false }, console: { type: 'choose', console: true },
+    browser: { type: 'choose', device: false }, device: { type: 'choose', device: true }, again: { type: 'again' }, close: { type: 'close' }, switch: { type: 'switch' }, openPage: { type: 'openPage' } };
 
   function codeField(field) {
     const form = $('sign-in-code');

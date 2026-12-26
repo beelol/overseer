@@ -1213,9 +1213,9 @@ async function activate(context) {
   }
 
   /** One account's own sign-in status, shown on its row as soon as it is read. Whether it is signed in. */
-  async function refreshAccountStatus(profileId) {
+  async function refreshAccountStatus(profileId, fresh = false) {
     try {
-      const now = await client.request('profile.status', { id: profileId });
+      const now = await client.request('profile.status', { id: profileId, ...(fresh ? { fresh: true } : {}) });
       launcher.modelDiscovery.statusChanged(profileId, model.profileStatus.get(profileId), now);
       model.profileStatus.set(profileId, now);
       accounts.refresh();
@@ -1265,11 +1265,11 @@ async function activate(context) {
       requireTrust();
       const repo = await launcher.swarmRepo();
       if (!repo) return;
-      const category = await vscode.window.showInputBox({ title: 'Start swarm: category', placeHolder: 'Backend security' });
+      const category = await vscode.window.showInputBox({ title: 'Start swarm: category', ignoreFocusOut: true, placeHolder: 'Backend security' });
       if (!category) return;
-      const objective = await vscode.window.showInputBox({ title: `Start swarm: ${category}`, placeHolder: 'What should this swarm achieve?' });
+      const objective = await vscode.window.showInputBox({ title: `Start swarm: ${category}`, ignoreFocusOut: true, placeHolder: 'What should this swarm achieve?' });
       if (!objective) return;
-      const backlogText = await vscode.window.showInputBox({ title: `Optional backlog: ${category}`,
+      const backlogText = await vscode.window.showInputBox({ title: `Optional backlog: ${category}`, ignoreFocusOut: true,
         placeHolder: 'Separate existing work items with semicolons, or leave blank' });
       if (backlogText === undefined) return;
       const backlog = backlogText.split(';').map(item => item.trim()).filter(Boolean);
@@ -1281,16 +1281,22 @@ async function activate(context) {
       if (!scope) return;
       const defaults = launcher.defaults();
       let director = directorFromLauncherDefaults(defaults);
-      // Best fit saves no tag. A local Swarm needs one model for the director and worker.
-      const bestFit = director?.profile_id === localChat.PROFILE && !director.model;
-      if (scope.local || (scope.value === 'isolated' && bestFit)) {
-        const choices = localSwarmChoices(await client.request('local.models'));
+      let localWorkerLimit;
+      // Even with a saved model, let the owner choose the worker limit for this run.
+      if (scope.local || (scope.value === 'isolated' && director?.profile_id === localChat.PROFILE)) {
+        const [inventory, limits] = await Promise.all([client.request('local.models'), client.request('agents.limit.get')]);
+        const preferred = director?.profile_id === localChat.PROFILE ? director.model : undefined;
+        const choices = localSwarmChoices(inventory, limits.max_active, preferred);
         if (!choices.length) throw new Error('Start Ollama and install a model with tool calling that fits in memory.');
-        const choice = await vscode.window.showQuickPick(choices, { title: 'Local model for director and worker' });
+        const choice = await vscode.window.showQuickPick(choices, {
+          title: 'Local model and worker limit', ignoreFocusOut: true,
+          placeHolder: 'Auto adjusts the worker limit for battery power'
+        });
         if (!choice) return;
         director = choice.director;
+        localWorkerLimit = choice.localWorkerLimit;
       }
-      const result = await swarmControls.start({ category, objective, backlog, repositories: [repo], director,
+      const result = await swarmControls.start({ category, objective, backlog, repositories: [repo], director, localWorkerLimit,
         source_change_permission: scope.value }, {
         pickAccounts: async readback => {
           const profiles = swarmAccountChoices(await client.request('profile.list'), readback);

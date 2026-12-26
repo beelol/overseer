@@ -1,4 +1,4 @@
-//! The word lists the OpenCode and Gemini bridges still read their errors by. Codex and Claude
+//! The word lists the OpenCode bridge still reads its errors by. Codex and Claude
 //! Code are classified by their typed fields only (adapters.rs); these two
 //! bridges are outside that change and keep their own reading until they get typed sources.
 

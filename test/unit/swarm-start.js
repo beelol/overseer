@@ -53,7 +53,8 @@ const readback = (overrides = {}) => ({
   const input = { category: 'Backend security', objective: 'Audit tenant isolation', repositories: ['/repo'],
     backlog: ['Inspect the authorization contract', 'Reproduce the endpoint behavior'],
     director: { harness: 'claude', profile_id: 'system-claude', model: 'sonnet', effort: 'medium', permission_mode: 'acceptEdits' } };
-  const started = await controls.start(input, ui);
+  const started = await controls.start({ ...input, localWorkerLimit: 2 }, ui);
+  assert.ok(calls.every(([, params]) => !params.policy), 'local worker picks cannot affect cloud starts');
   assert.equal(started.status, 'started');
   assert.equal(asked, 0, 'inherited accounts are not asked for');
   assert.equal(confirmed.length, 1, 'one confirmation, no per-worker question');
@@ -82,21 +83,53 @@ const readback = (overrides = {}) => ({
     model: 'ollama/fixture:4b', permission_mode: 'manual', effort: 'high' });
   assert.deepEqual(local, { harness: 'opencode', profile_id: 'local-ollama', model: 'ollama/fixture:4b' });
   const fits = { tag: 'fixture:4b', installed: true, tools: true, fit: { status: 'fits', bytes: 4294967296 } };
-  const choices = localSwarmChoices({ models: [fits, { ...fits, tag: 'absent', installed: false },
-    { ...fits, tag: 'no-tools', tools: false }, { ...fits, tag: 'large', fit: { status: 'too_big' } }] });
-  assert.equal(choices.length, 1);
-  assert.deepEqual(choices[0].director, local);
+  const inventory = { models: [fits, { ...fits, tag: 'absent', installed: false },
+    { ...fits, tag: 'no-tools', tools: false }, { ...fits, tag: 'large', fit: { status: 'too_big' } }] };
+  const choices = localSwarmChoices(inventory, 4);
+  assert.deepEqual(choices.map(c => c.label), [
+    'fixture:4b · Auto', 'fixture:4b · 1 worker', 'fixture:4b · Up to 2 workers', 'fixture:4b · Up to 3 workers'
+  ]);
+  for (const choice of choices) assert.deepEqual(choice.director, local);
+  const saved = localSwarmChoices({ models: [fits, { ...fits, tag: 'saved:4b' }] }, 3, 'ollama/saved:4b');
+  assert.equal(saved[0].label, 'saved:4b · Auto');
+  assert.equal(saved[2].localWorkerLimit, 2);
+  for (const [slots, limits] of [[1, []], [2, [1]], [4, [1, 2, 3]], [10, [1, 2, 3, 4]]]) {
+    assert.deepEqual(localSwarmChoices(inventory, slots).map(c => c.localWorkerLimit), [undefined, ...limits]);
+  }
   assert.match(choices[0].description, /4.0 GiB/);
   const localDetails = describeReadback(readback({ source_change_permission: 'isolated',
     account_pool: { targets: [local.profile_id], accounts: [{ quota: 'local', label: 'Local models' }] },
-    director: { ...local, state: 'qualified' }, ceiling: { workers: 1, agents_max_active: 4 } }));
-  assert.match(localDetails, /Local only/);
+    director: { ...local, state: 'qualified' }, ceiling: { workers: 1, agents_max_active: 4, automatic: true } }));
+  assert.match(localDetails, /Local only · the Swarm shares one Ollama model/);
+  assert.match(localDetails, /up to 1 worker \(of 4 agents\) · Auto/);
   assert.match(localDetails, /fixture:4b/);
   assert.doesNotMatch(localDetails, /%|usage unknown|1 workers/);
   calls = [];
-  await controls.start({ ...input, director: local, source_change_permission: 'isolated' }, ui);
+  const localInput = { ...input, source_change_permission: 'isolated' };
+  await controls.start({ ...localInput, ...choices[0] }, ui);
+  assert.ok(calls.every(([, p]) => !p.policy), 'Auto leaves the limit to the daemon');
   assert.ok(calls.length === 2 && calls.every(([, p]) => p.allowed_targets?.length === 1 &&
     p.allowed_targets[0] === local.profile_id), 'a local director never inherits other accounts');
+  assert.equal(asked, 0);
+  calls = [];
+  const localPreview = workers => readback({ director: { ...local, state: 'qualified' },
+    source_change_permission: 'isolated', ceiling: { workers, agents_max_active: 4, automatic: false } });
+  const localClient = { request: async (method, params) => {
+    calls.push([method, params]);
+    if (calls.length === 1) return { status: 'readback', readback: localPreview(2), readback_sha256: '1'.repeat(64) };
+    if (calls.length === 2) return { status: 'readback_changed', readback: localPreview(1), readback_sha256: '2'.repeat(64) };
+    return { status: 'started' };
+  } };
+  confirmed = [];
+  const explicit = await new SwarmControls(localClient, () => {}).start({ ...localInput, ...choices[2] }, ui);
+  assert.equal(explicit.status, 'started');
+  assert.equal(calls.length, 3);
+  assert.ok(calls.every(([, p]) => p.policy?.max_workers === 2 && p.director.model === local.model),
+    'a changed preview preserves the model and the requested ceiling');
+  assert.equal(confirmed.length, 2);
+  assert.match(confirmed[0], /up to 2 workers \(of 4 agents\)/);
+  assert.match(confirmed[1], /up to 1 worker \(of 4 agents\)/);
+  assert.doesNotMatch(confirmed[0], /· Auto/);
   assert.equal(asked, 0);
   const busy = readback({ summary: 'Local Swarm needs two free agent slots. 1 free of 2',
     ceiling: { workers: 0, agents_max_active: 2, agents_free: 1 },

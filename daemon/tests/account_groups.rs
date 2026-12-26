@@ -866,12 +866,9 @@ fn ac321_the_use_chip_chooses_where_a_task_starts_and_nothing_more() {
     assert!(l.task(&fresh["result"]["task"]["id"])["account"]["group"] == "Personal", "{fresh}");
 }
 
-/// The owner: with Continuity on, Overseer sends an owner-started task's next turn to
-/// another account of the same agent that is on when its account reaches its usage
-/// limit, and the chat says so; with no account of that agent available (here Claude B is off) it
-/// shows the limit card and waits; with Continuity off it shows the card and waits too.
+/// A second account of the same provider requires an explicit choice on the limit card.
 #[test]
-fn ac315_continuity_sends_an_owner_task_to_a_same_agent_account_or_shows_the_card() {
+fn ac315_quota_blocks_automatic_but_keeps_owner_account_choices() {
     let l = lab();
     let d = &l.d;
     d.call("auto.mode.set", json!({"enabled": false}));
@@ -879,19 +876,23 @@ fn ac315_continuity_sends_an_owner_task_to_a_same_agent_account_or_shows_the_car
     let (work, a) = l.work_account();
     let b = l.account(&work, "Claude B");
     let limit_card = |run: &str| d.events(run).into_iter().any(|e| e["kind"] == "trouble" && e["payload"]["kind"] == "limit");
-    // Continuity on, Claude B available: the next turn goes to Claude B by itself, no card.
+    // A second eligible Claude account should require a manual decision.
     let one = l.start(&a, "write the API");
     let run = run_id(&one["result"]);
     d.wait_done(&run, 30);
     std::fs::write(&l.mode, "ratelimit-reset").unwrap();
     d.call("run.follow_up", json!({"run_id": run, "prompt": "again"}));
-    // The same run takes Claude B (one thread): no successor.
-    until("Overseer sent the next turn to Claude B", 30, || d.runs().into_iter().any(|r| r["id"] == run.as_str() && r["profile_id"] == b.as_str()));
-    assert_eq!(d.runs().iter().filter(|r| r["task_id"] == one["result"]["task"]["id"]).count(), 1, "the same run");
-    assert!(!limit_card(&run), "no card when Overseer moved it");
-    let mut line = String::new();
-    until("the switch line", 15, || { line = d.events(&run).into_iter().find(|e| e["kind"] == "account_switch").map(|e| e["payload"]["line"].as_str().unwrap_or("").to_string()).unwrap_or_default(); !line.is_empty() });
-    assert!(line.starts_with("Continued on Work · Claude B") && line.ends_with("its account reached its usage limit"), "{line}");
+    until("the limit card", 30, || limit_card(&run));
+    assert_eq!(d.run(&run)["profile_id"], a);
+    until("retry on the original account at reset", 10, || d.events(&run).iter().any(|e|
+        e["kind"] == "limit_retry" && e["payload"]["state"] == "scheduled" && e["payload"]["default"] == true));
+    let blocked = reply(d, "run.limit_action", json!({"run_id": run, "action": "continue", "by": "the auto level", "profile": b}));
+    assert_eq!(blocked["error"]["code"], "quota_provider_blocked", "{blocked}");
+    assert_eq!(d.run(&run)["profile_id"], a);
+    std::fs::write(&l.mode, "menubar").unwrap();
+    d.call("run.limit_action", json!({"run_id": run, "action": "continue", "by": "owner", "profile": b}));
+    assert_eq!(d.wait_done(&run, 30)["profile_id"], b);
+    assert_eq!(d.runs().iter().filter(|r| r["task_id"] == one["result"]["task"]["id"]).count(), 1);
     for r in d.runs() { let _ = reply(d, "run.interrupt", json!({"run_id": r["id"]})); }
     // No other account of its group available (Claude B off; Personal's sign-in is on): the card, and nothing moves.
     std::fs::write(&l.mode, "menubar").unwrap();
@@ -1085,10 +1086,12 @@ fn an_agents_ticked_accounts_limit_where_continuity_sends_it() {
     assert!(d.call("account.list", json!({}))["accounts"].as_array().unwrap().iter().any(|x| x["id"] == b.as_str() && x["enabled"] != false), "B stays on");
     let listed = l.task(&task_id)["allowed_accounts"].clone();
     assert!(listed.as_array().unwrap().iter().any(|x| x == c.as_str()) && !listed.as_array().unwrap().iter().any(|x| x == b.as_str()), "{listed}");
-    // A usage limit: Continuity skips B and sends the next turn to C.
+    // The limit card respects the ticked list but waits for the owner to choose.
     std::fs::write(&l.mode, "ratelimit-reset").unwrap();
     d.call("run.follow_up", json!({"run_id": run, "prompt": "again"}));
-    until("Overseer sent the next turn to Claude C", 30, || d.runs().into_iter().any(|r| r["id"] == run.as_str() && r["profile_id"] == c.as_str()));
+    until("limit card offers Claude C", 30, || d.events(&run).into_iter().any(|event|
+        event["kind"] == "trouble" && event["payload"]["choices"]["next"]["profile"] == c.as_str()));
+    assert_eq!(d.run(&run)["profile_id"], a);
     // Another agent still has every account.
     std::fs::write(&l.mode, "menubar").unwrap();
     let two = l.start(&b, "write the docs");

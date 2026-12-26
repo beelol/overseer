@@ -352,8 +352,9 @@
     const na = c && c.new_agents;
     if (!na || !na.default) return;
     if (isLocal(form) && !na.default.local && !form.chosenHere) {
-      const accounts = ((d && d.accounts) || []).filter(a => (a.harnesses || []).includes(na.default.harness));
-      form.harness = na.default.harness; form.account = na.default.profile_id || (accounts.find(a => a.signedIn) || accounts[0] || {}).id; form.model = '';
+      const accounts = ((d && d.accounts) || []).filter(a => !a.manualOnly && (a.harnesses || []).includes(na.default.harness));
+      const preferred = accounts.find(a => a.id === na.default.profile_id);
+      form.harness = na.default.harness; form.account = (preferred || accounts.find(a => a.signedIn) || accounts[0])?.id; form.model = '';
     } else if (!isLocal(form) && na.local_only && T.localChoices(c).pick) {
       offlineLocal(form, false);
     }

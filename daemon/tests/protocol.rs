@@ -107,7 +107,7 @@ fn a_stalled_version_probe_does_not_block_the_agent_picker() {
     let d = Daemon::start(&[
         ("OVERSEER_TEST_AUTO_DISABLED", "1"),
         ("OVERSEER_OPENCODE_PATH", stalled.to_str().unwrap()),
-        ("OVERSEER_GEMINI_PATH", healthy.to_str().unwrap()),
+        ("OVERSEER_CLAUDE_PATH", healthy.to_str().unwrap()),
     ]);
     std::fs::write(slow.path().join("hang-version"), "hang").unwrap();
     let start = Instant::now();
@@ -121,7 +121,7 @@ fn a_stalled_version_probe_does_not_block_the_agent_picker() {
         assert_eq!(row(name)["installed"], true);
         assert_eq!(row(name)["version"], serde_json::Value::Null);
     }
-    assert_eq!(row("gemini")["version"], "0.0.0-fixture", "other providers remain available");
+    assert_eq!(row("claude")["version"], "0.0.0-fixture", "other providers remain available");
     std::fs::remove_file(slow.path().join("hang-version")).unwrap();
     let next = d.call("harness.list", json!({}));
     let recovered: Vec<_> = next.as_array().unwrap().iter().filter(|r| r["harness"].as_str().unwrap().starts_with("opencode")).collect();
@@ -7773,6 +7773,9 @@ fn ac295_auto_root_quota_recovery_uses_frozen_authority_once() {
     assert_eq!(decisions[0]["payload"]["selected_route"]["profile_id"], "system-claude");
     assert_eq!(decisions[0]["payload"]["authority"]["allowed_profiles"],
         json!(["system-claude", "system-codex"]));
+    assert_eq!(decisions[0]["payload"]["authority"]["quota_excluded_providers"], json!(["openai"]));
+    assert_eq!(decisions[0]["payload"]["selection_input"]["work"]["allowed_profiles"],
+        json!(["system-claude"]));
     assert!(decisions[0]["payload"]["selector_version"].as_str()
         .is_some_and(|version| version.starts_with("multi-harness-preflight")));
     let record = d.events(successor).into_iter().find(|event| event["kind"] == "handoff")
@@ -7808,6 +7811,55 @@ fn ac295_auto_root_quota_recovery_uses_frozen_authority_once() {
     assert_eq!(d.runs().iter().filter(|run| run["workspace_id"] == done["workspace_id"]
         && matches!(run["status"].as_str(), Some("running" | "waiting_for_user"))).count(), 0,
         "restart must leave no competing writer in the handed-off workspace");
+}
+
+#[test]
+fn ac295_auto_skips_spare_logins_without_repeating_a_quota_decision() {
+    let temp = tmp();
+    let checkout = repo(&temp.path().join("repo"));
+    let identities = temp.path().join("identities");
+    std::fs::create_dir_all(&identities).unwrap();
+    let d = Daemon::start(&[
+        ("OVERSEER_CODEX_PATH", &fixture("fake-harness/codex-app-fixture.js")),
+        ("OVERSEER_HARNESS_ENV_PASSTHROUGH", "FIXTURE_MODE,FIXTURE_ACCOUNT_IDS_DIR"),
+        ("FIXTURE_MODE", "managed-models"),
+        ("FIXTURE_ACCOUNT_IDS_DIR", identities.to_str().unwrap()),
+        ("OVERSEER_TEST_RETRY_BASE_MS", "100"),
+        ("OVERSEER_TEST_RETRY_CAP_MS", "200"),
+    ]);
+    d.call("settings.set", json!({"values":{"enabled":true,"localFallbackEnabled":false}}));
+    let mut profiles = Vec::new();
+    for name in ["First", "Spare"] {
+        let profile = d.call("profile.create", json!({"name":name, "harness":"codex"}));
+        let id = profile["id"].as_str().unwrap();
+        std::fs::write(identities.join(id), format!("fixture-{name}")).unwrap();
+        std::fs::write(Path::new(profile["home"].as_str().unwrap()).join("codex/auth.json"), "{}").unwrap();
+        profiles.push(id.to_owned());
+    }
+    let started = d.call("auto.start", json!({"work_unit_id":"same-provider-wait",
+        "repo":checkout,"workspace_mode":"worktree","prompt":"simulate quota exhaustion",
+        "title":"Same provider","allowed_profiles":profiles,"min_tier":"general","required_tools":[]}));
+    let first = run_id(&started);
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        d.call("connection.check", json!({}));
+        let events = d.events(&first);
+        if events.iter().filter(|e| e["kind"] == "retry").count() >= 2 {
+            let decisions: Vec<_> = events.iter().filter(|e| e["kind"] == "continuity_decision").collect();
+            assert_eq!(decisions.len(), 1);
+            let payload = &decisions[0]["payload"];
+            assert_eq!(payload["authority"]["quota_excluded_providers"], json!(["openai"]));
+            assert_eq!(payload["selection_input"]["work"]["allowed_profiles"], json!([]));
+            assert!(payload["recovery_target"].is_null());
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "no stable quota wait");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(d.runs().len(), 1);
+    assert_eq!(d.run(&first)["profile_id"], started["run"]["profile_id"]);
+    assert_eq!(d.run(&first)["status"], "waiting_for_connection");
+    d.call("run.interrupt", json!({"run_id":first}));
 }
 
 #[test]
@@ -7857,6 +7909,15 @@ fn ac295_auto_does_not_recover_when_continuity_is_off() {
 
 #[test]
 fn ac295_restart_after_successor_insert_reuses_the_reserved_identity() {
+    restart_after_successor_insert(false);
+}
+
+#[test]
+fn ac295_restart_returns_a_blocked_quota_reservation_to_its_original_thread() {
+    restart_after_successor_insert(true);
+}
+
+fn restart_after_successor_insert(legacy_rotation: bool) {
     let r = tmp();
     let repo = repo(&r.path().join("repo"));
     let gate = r.path().join("handoff-after-insert.gate");
@@ -7869,7 +7930,7 @@ fn ac295_restart_after_successor_insert_reuses_the_reserved_identity() {
         ("OVERSEER_TEST_RETRY_CAP_MS", "200"),
         ("OVERSEER_TEST_HANDOFF_AFTER_INSERT_GATE", gate.to_str().unwrap()),
     ]);
-    d.call("settings.set", json!({"values":{"enabled":false}}));
+    d.call("settings.set", json!({"values":{"enabled":false,"localFallbackEnabled":false}}));
     let started = d.call("auto.start", json!({
         "work_unit_id":"ac295-restart-after-insert","repo":repo,
         "workspace_mode":"worktree","prompt":"simulate quota exhaustion",
@@ -7900,10 +7961,44 @@ fn ac295_restart_after_successor_insert_reuses_the_reserved_identity() {
     let daemon_pid = d.child.as_ref().unwrap().id().to_string();
     let _ = std::process::Command::new("kill").args(["-9", &daemon_pid]).status();
     d.kill9();
+    if legacy_rotation {
+        // Recreate a previous version's durable reservation for a second Codex account.
+        // There is no longer another provider in the reviewed set.
+        let db = rusqlite::Connection::open(d.home.path().join("overseer.sqlite")).unwrap();
+        db.execute("UPDATE continuity_recoveries SET target=json_set(target,
+            '$.harness','codex-app','$.to','openai','$.profile_id','retired-peer') WHERE predecessor=?1",
+            [&first]).unwrap();
+        db.execute("UPDATE runs SET harness='codex-app',profile_id='retired-peer' WHERE id=?1", [&reserved]).unwrap();
+        db.execute("UPDATE events SET payload=json_set(payload,'$.selection_input.work.allowed_profiles',
+            json_array('system-codex')) WHERE seq=(SELECT decision_event_seq FROM auto_root_intents WHERE run_id=?1)",
+            [&first]).unwrap();
+    }
     std::fs::write(&gate, "continue").unwrap();
     d.spawn();
 
     let handoff_deadline = std::time::Instant::now() + Duration::from_secs(20);
+    if legacy_rotation {
+        loop {
+            d.call("connection.check", json!({}));
+            if d.run(&first)["status"] == "waiting_for_connection"
+                && d.run(&reserved)["status"] == "failed" { break; }
+            assert!(std::time::Instant::now() < handoff_deadline, "original wait was not restored");
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        let db = rusqlite::Connection::open(d.home.path().join("overseer.sqlite")).unwrap();
+        let owner: String = db.query_row("SELECT owner_run_id FROM workspaces w JOIN runs r
+            ON r.workspace_id=w.id WHERE r.id=?1", [&first], |row| row.get(0)).unwrap();
+        assert_eq!(owner, first);
+        let held: i64 = db.query_row("SELECT COUNT(*) FROM shared_booking_intents
+            WHERE run_id=?1 AND (slot_held=1 OR writer_held=1)", [&reserved], |row| row.get(0)).unwrap();
+        assert_eq!(held, 0);
+        assert_eq!(d.run(&reserved)["process_generation"], 0);
+        assert_eq!(d.runs().len(), 2);
+        assert_eq!(d.call("continuity.handoffs", json!({}))["handoffs"], json!([]));
+        assert_eq!(d.events(&first).iter().filter(|e| e["payload"]["reason"].as_str()
+            .is_some_and(|text| text.contains("cancelled before launch"))).count(), 1);
+        return;
+    }
     let successor = loop {
         d.call("connection.check", json!({}));
         let rows = d.call("continuity.handoffs", json!({}))["handoffs"].as_array().unwrap().clone();

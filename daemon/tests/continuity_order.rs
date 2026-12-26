@@ -1,5 +1,5 @@
-//! AC-315: at a usage limit with Continuity on, Overseer sends the next turn to another allowed
-//! account of the same agent first, then down the Continuity order: Codex, Claude Code,
+//! AC-315: at a usage limit with Continuity on, Overseer skips other accounts of that
+//! provider and moves down the Continuity order: Codex, Claude Code,
 //! Antigravity, then local models. It never moves back up by itself.
 //!
 //! The limits are each pinned harness's exact usage-limit reply, played by
@@ -168,8 +168,7 @@ fn workspace_of(run: &Value) -> Value {
     run["workspace_id"].clone()
 }
 
-/// A Codex task moves to another Codex account first; with every allowed Codex account exhausted it
-/// continues on Claude Code; with Claude Code exhausted too, on Antigravity. Each move is one
+/// A Codex task skips a healthy second Codex account and continues on Claude Code; with Claude Code exhausted too, on Antigravity. Each move is one
 /// continuation with its chat line, in the same task and workspace, and nothing goes back up.
 #[test]
 fn ac315_a_codex_task_moves_down_the_order_one_step_at_a_time() {
@@ -177,19 +176,8 @@ fn ac315_a_codex_task_moves_down_the_order_one_step_at_a_time() {
     let (run, task) = l.task(CODEX_A, "codex", "down the order");
     let workspace = workspace_of(&l.d.run(&run));
 
-    // A's limit: Codex B, the same agent, first. Claude Code is not started.
+    // B has fresh allowance but is still another account of the same provider.
     l.mode(CODEX_A, "limit");
-    let before = l.starts().len();
-    l.d.call("run.follow_up", json!({"run_id": run, "prompt": "Reply OK again"}));
-    let on_b = l.went_on(&run, CODEX_B);
-    assert_eq!(on_b["harness"], "codex-app");
-    assert_eq!(l.starts_since(before, "claude"), 0, "Claude Code started before Codex B was tried");
-    let first = l.switches(&run);
-    assert_eq!(first.len(), 1, "{first:?}");
-    assert_eq!((&first[0]["reason"], &first[0]["to"]["profile_id"]), (&json!("limit"), &json!(l.id(CODEX_B))));
-
-    // B's limit too, and A's still holds: Claude Code, in the same run and workspace, once.
-    l.mode(CODEX_B, "limit");
     let before = l.starts().len();
     l.d.call("run.follow_up", json!({"run_id": run, "prompt": "Reply OK again"}));
     let on_c = l.went_on(&run, CLAUDE_C);
@@ -197,14 +185,14 @@ fn ac315_a_codex_task_moves_down_the_order_one_step_at_a_time() {
     assert_eq!(l.task_runs(&task).len(), 1, "one thread");
     assert_eq!(workspace_of(&on_c), workspace, "the same workspace");
     let switches = l.switches(&run);
-    assert_eq!(switches.len(), 2, "exactly one more move: {switches:?}");
-    let to_claude = &switches[1];
+    assert_eq!(switches.len(), 1, "the second Codex account was skipped: {switches:?}");
+    let to_claude = &switches[0];
     assert_eq!((&to_claude["reason"], &to_claude["to"]["profile_id"], &to_claude["to"]["harness"]),
         (&json!("limit"), &json!(l.id(CLAUDE_C)), &json!("claude")), "{to_claude}");
     assert!(to_claude["line"].as_str().is_some_and(|line| line.contains("Claude C") && line.ends_with("its account reached its usage limit")), "{to_claude}");
     assert_eq!(l.starts_since(before, "claude"), 1, "one Claude Code turn, no retry loop");
     let codex_since = l.starts_since(before, "codex");
-    assert_eq!(codex_since, 1, "only B's limited turn ran on Codex");
+    assert_eq!(codex_since, 1, "only A's limited turn ran on Codex");
 
     // Claude C's limit: Antigravity, a handoff in the same task and workspace with the reason. The
     // Codex accounts are not taken again: nothing moves back up the order.

@@ -9,7 +9,7 @@
 //! - Continuity on, another account available: Overseer moves its chat there with the Continuity
 //!   switch card, and the turn that failed is sent there once.
 //! - Continuity on, nothing available: "no account is available", with why for each account.
-//! - A usage limit moves the chat the same way.
+//! - A usage limit can only move the chat to a different provider.
 
 mod common;
 #[path = "common/ollama.rs"]
@@ -239,9 +239,10 @@ fn signed_out_with_no_account_available_says_why_for_each() {
 }
 
 #[test]
-fn out_of_usage_moves_the_chat_like_a_sign_out() {
+fn out_of_usage_skips_the_other_claude_account() {
     let l = lab(true);
     let first = l.first_reply();
+    l.d.call("account.set_enabled", json!({"id": l.ids["Work ChatGPT"], "enabled": false}));
     l.mode("Personal Claude", "limit");
     let words = "Summarise the agents";
     l.d.call("overseer.send", json!({"text": words, "surface": "ctl"}));
@@ -250,13 +251,22 @@ fn out_of_usage_moves_the_chat_like_a_sign_out() {
         let id = s["run_id"].as_str()?.to_string();
         (id != first && s["run_status"] == "completed" && s["messages"].as_array().unwrap().iter().filter(|m| m["source"] == "overseer").count() >= 2).then_some(id)
     });
-    assert_eq!(l.hidden(&next)["profile_id"], l.ids["Work Claude"]);
+    assert_eq!(l.hidden(&next)["profile_id"], l.ids["Personal ChatGPT"]);
     let n = l.until("the switch notice", || l.notices().into_iter().find(|m| m["card"]["notice"]["kind"] == "switched"));
-    assert_eq!(n["card"]["notice"]["title"], "Overseer moved its chat to Work · Work Claude", "{n}");
+    assert_eq!(n["card"]["notice"]["title"], "Overseer moved its chat to Personal · Personal ChatGPT", "{n}");
     assert_eq!(n["card"]["notice"]["body"], "your Claude account Personal Claude is out of usage", "{n}");
     assert_eq!(n["card"]["notice"]["data"]["reason"], "limit");
-    assert_eq!(l.starts_on("work-claude").len(), 1);
+    assert!(l.starts_on("work-claude").is_empty());
+    assert_eq!(l.starts_on("personal-chatgpt").len(), 1);
     assert!(l.d.call("run.turns", json!({"run_id": next})).as_array().unwrap()[0]["prompt"].as_str().unwrap().contains(words));
+
+    // A later sign-out can't route the chat through the still-limited provider's spare login.
+    l.mode("Personal ChatGPT", "signed-out");
+    l.d.call("overseer.send", json!({"text":"Which agents are still running?", "surface":"ctl"}));
+    l.until("sign-out notice", || l.notices().into_iter().find(|m|
+        m["card"]["notice"]["run_id"] == next && m["card"]["notice"]["data"]["why"] == "signed_out"));
+    assert_eq!(l.session()["run_id"], next);
+    assert!(l.starts_on("work-claude").is_empty());
     nothing_raw(&l);
 }
 
@@ -340,17 +350,19 @@ fn an_account_left_signed_out_and_still_signed_out_is_named_with_its_sign_in() {
     nothing_raw(&l);
 }
 
-/// The limit Claude Code reported on Personal Claude resets hours later (its recorded reset), so
-/// it is still out of usage when Work Claude reaches its own.
 #[test]
-fn an_account_left_at_its_limit_is_out_of_usage_until_the_reset_it_gave() {
-    let (l, on_work) = chat_left_personal_then_work_fails("limit", "ok", "limit");
-    let n = l.until("the no-account notice", || l.notices().into_iter().find(|m| m["card"]["kind"] == "cannot_answer"));
-    let notice = &n["card"]["notice"];
-    let personal = notice["data"]["accounts"].as_array().unwrap().iter().find(|a| a["account"] == "Personal Claude").cloned();
-    assert_eq!(personal.map(|a| a["why"].clone()), Some(json!("out_of_usage")), "{n}");
-    assert!(notice["title"].as_str().unwrap().contains("Claude account Personal Claude is out of usage"), "{n}");
-    assert_eq!(l.session()["run_id"], on_work.as_str(), "nothing to move to: the chat stays");
+fn a_limit_stays_visible_when_only_another_claude_account_is_available() {
+    let l = lab(true);
+    let first = l.first_reply();
+    for name in ["Personal ChatGPT", "Work ChatGPT"] {
+        l.d.call("account.set_enabled", json!({"id": l.ids[name], "enabled": false}));
+    }
+    l.mode("Personal Claude", "limit");
+    l.d.call("overseer.send", json!({"text": "Summarise the agents", "surface": "ctl"}));
+    let notice = l.until("limit notice", || l.notices().into_iter().find(|m| m["card"]["kind"] == "cannot_answer"));
+    assert_eq!(notice["card"]["notice"]["data"]["why"], "out_of_usage");
+    assert_eq!(l.session()["run_id"], first);
+    assert!(l.starts_on("work-claude").is_empty());
     nothing_raw(&l);
 }
 

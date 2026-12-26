@@ -65,7 +65,7 @@ under `overseer.continuity.*`. The chat still uses the owner's verb for the mome
 | Memory | Read the machine's real memory and decide from it, on every machine, not tuned to the owner's. Cross-platform where practical; on macOS the Rust daemon asks the kernel directly. |
 | Models | Start with the Qwen coder family. |
 | Retry | Keep retrying for **36 hours** at most. |
-| Failover order | At a usage limit: the same agent's other accounts, then Codex, then Claude Code, then Antigravity, then local, never back up by itself (the owner, 2026-12-12; AC-315). When the network drops, Overseer moves the task to the local model by itself; for one provider's outage, the offer follows OpenAI, then Anthropic, then other providers with accounts, then local (AC-84). |
+| Failover order | At a usage limit, an agent skips other logins with that provider and takes the first eligible later provider in the order Codex, Claude Code, Antigravity, then local. When the network drops, Overseer moves the task to the local model by itself; for one provider's outage, the offer follows OpenAI, then Anthropic, then other providers with accounts, then local (AC-84). |
 | Prefetch | Kept as a feature, **on by default** (the owner changed this; it was *off until asked*). It acts only once model downloads are allowed, which stay opt-in, and then keeps a fitting local model downloaded. The one-time offer is made only to an owner who turned prefetch off. |
 | Downloads and Ollama install | Opt-in settings, off by default, offered in the first-use notice. |
 | Permission modes | Carried over on every handoff, never loosened. The OpenCode adapter gains Plan only, Accept edits, Auto and Ask first; until Ask first is verified, such a run waits and offers the move instead. |
@@ -206,8 +206,9 @@ What Overseer does depends on the state, whether Continuity is on, and what the 
 | degraded | the run's provider is fine | nothing; the state is shown | nothing |
 | offline | any run with a pending or network-failed turn | **transition to a local model** that fits; a download happens only if allowed *and* the registry is reachable, so in practice a prefetched or already installed model | wait and retry; offer local models for new agents |
 | offline | no eligible local model (none installed, none fits, downloads off) | wait and retry, and say why no local model was used | wait and retry |
-| back online | local runs | finish the current turn; once the connection and an allowed account's check have held for the steady wait (20 s, doubled after each forced return within the hour, at most 10 minutes), Overseer switches the agent back to its original harness and account, or the next available allowed account; new agents default to online | resume the original harness through its own resume path |
-| usage limit | no allowed account available | **transition to a local model** that fits, when local fallback is on; otherwise the one limit card | the one limit card |
+| back online | local runs | finish the current turn; once the connection and an allowed account's check have held for the steady wait (20 s, doubled after each forced return within the hour, at most 10 minutes), Overseer switches the agent back to its original harness and account, or another allowed account after a network outage. New agents default to online | resume the original harness through its own resume path |
+| usage limit | a later provider is eligible | continue on that provider with the same permissions | the limit card |
+| usage limit | no later provider is eligible | use a fitting local model if local fallback is on, otherwise show the limit card | the limit card |
 
 Two rules hold in every cell:
 
@@ -579,11 +580,10 @@ As built:
 
 ## Overseer's own chat
 
-Overseer's own chat (the run with role `overseer`) follows Continuity like any run (AC-197), with
-one difference: it is not an agent's task, so it is not bound to its agent. When a turn of the
-chat fails because its account is signed out or out of usage (AC-349), Overseer moves the chat to
-the first available account in Continuity's order: accounts of its own agent first, then the
-provider order, any agent. The checks are the ones every move makes (`handoff::why_not`): the
+Overseer's own chat (the run with role `overseer`) follows Continuity (AC-197). After a typed
+sign-out, the chat tries other signed-in accounts of its agent first, then other providers in the
+configured order. At a usage limit it skips all accounts with that provider. A later failure
+cannot send the unanswered turn back through another login while the limit holds. The checks are the ones every move makes (`handoff::why_not`): the
 account and its group are on (AC-323; "Use:" does not apply to Overseer's own model), it is allowed
 for Continuity and Auto, it is signed in, and the chat has not already left it at its limit or
 signed out. The move is a handoff to a successor run (the chat's session follows it), whose first
@@ -646,10 +646,9 @@ again, so on production every later failure showed nothing.
 
 The owner: a local model is always worse than an available cloud account, and is treated that way. A local model is the last resort, and Overseer leaves it by itself.
 
-- **Going local.** Overseer moves an agent to a local model only when no allowed cloud account is
-  available: the connection is lost, or every allowed account is at its usage limit. A usage limit
-  goes local only when local fallback is on; otherwise the task waits on its one limit card (*No
-  allowed account is available*).
+- **Going local.** With local fallback on, an agent can use a local model if the connection
+  drops or it reaches a usage limit and no other eligible provider is available. With local
+  fallback off, the agent waits on its limit card.
 - **Leaving local, with no question.** As soon as an allowed cloud account works again (the
   connection came back, or a limit reset), Overseer switches the agent to it. The connection and
   that account's check must both hold for the **steady wait** without one failure; any failure
@@ -659,8 +658,9 @@ The owner: a local model is always worse than an available cloud account, and is
 - **The current turn finishes first.** A local turn in progress, or a question waiting for the
   owner, is never interrupted; the switch is made when it ends. A run the owner stopped is left
   where it is, and so is a move to a local model the owner made.
-- **Where it goes.** To the run's original harness and account when that one passes its check,
-  otherwise to the next available allowed account through account routing. Switching back is a
+- **Where it goes.** After a usage limit, only the original account can take the agent back
+  automatically once its limit resets. After a network outage, another allowed account can
+  take over if the original account is unavailable. Switching back is a
   handoff (reason `back_online`) whose prompt summarises the local work; when the original
   harness's session still exists, the successor resumes it instead of starting fresh.
 - **What the chat says.** A move to or from a local model looks exactly like an account switch: the task is one agent in the side bar (no *Earlier:* rows) and one chat with
@@ -675,7 +675,7 @@ The owner: a local model is always worse than an available cloud account, and is
   40 s, 80 s …, at most 10 minutes); after an hour on the cloud it is 20 seconds again. The wait is
   kept per task.
 - **Between cloud accounts nothing jumps back.** After a usage-limit switch the agent stays on the
-  account it moved to; the next limit goes to the next available allowed account. An account the
+  account it moved to; the next limit skips other accounts with that provider. An account the
   task left at its limit is available again once the reset time that limit gave has passed (never,
   for a limit that gave none). A move to another provider after it could not be reached stays
   there too.

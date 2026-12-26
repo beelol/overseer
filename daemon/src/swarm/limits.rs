@@ -32,9 +32,6 @@ pub fn set(store: &mut Store, p: &Value) -> Result<Value> {
     if requested_backlog.is_some_and(|n| !(1..=10_000).contains(&n)) {
         bail!("backlog ceiling must be an integer from 1 to 10000");
     }
-    if requested_workers.is_some_and(|n| n > 1) && super::local::is_local_start(store, run)? {
-        bail!("Local Swarm runs one worker at a time");
-    }
     let tx = store.conn.transaction()?;
     let replay: Option<(i64, i64, i64, Option<i64>, Option<i64>, Option<i64>)> = tx
         .query_row(

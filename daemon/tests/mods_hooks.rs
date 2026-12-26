@@ -373,54 +373,6 @@ fn the_app_server_and_serve_transports_call_the_same_hooks_in_order() {
     evidence("hook-order-app-and-serve.json", &record);
 }
 
-/// Gemini (docs/rfcs/gemini-harness.md) takes the same hooks: arguments and environment at
-/// launch, text with the turn, and observed tool results, edits and permission requests.
-#[test]
-fn the_gemini_transport_calls_the_same_hooks_and_takes_their_launch_steps() {
-    let t = tmp();
-    let d = Daemon::start(&[
-        ("OVERSEER_TEST_AUTO_DISABLED", "1"),
-        ("OVERSEER_TEST_FLAGSHIP_DEFAULTS", "off"),
-        ("OVERSEER_GEMINI_PATH", repo_root().join("fixtures/gemini-acp/fake-gemini.js").to_str().unwrap()),
-        ("OVERSEER_TEST_SYSTEM_HOME", t.path().join("sys").to_str().unwrap()),
-    ]);
-    let manifest = logger_manifest() + "\n[[hooks.before_launch]]\naction = \"add_args\"\nharness = [\"gemini\"]\nargs = [\"--include-directories\", \"${file:config.json}\"]\n";
-    let source = write_mod(&t.path().join("hook-logger"), &manifest, &[("config.json", "{\"mcpServers\":{}}\n"), ("log.sh", LOG_SH)]);
-    install(&d, &source);
-    let account = d.call("account.create", json!({"provider": "google", "name": "Gemini"}))["account"].clone();
-    let dir = PathBuf::from(account["home"].as_str().unwrap()).join("gemini/.gemini");
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("settings.json"), r#"{"security":{"auth":{"selectedType":"vertex-ai"}}}"#).unwrap();
-    let r = repo(&t.path().join("repo"));
-    let run = run_id(&d.call("task.create", json!({"repo": r, "harness": "gemini", "profile_id": account["id"], "prompt": "write hooked.txt hooked; say done", "permission_mode": "manual"})));
-    // Answer its permission request for as long as the turn takes (a hang guard only).
-    let until = Instant::now() + gate::HANG_GUARD;
-    while Instant::now() < until && !d.call("mods.hooks", json!({"run_id": run}))["calls"].as_array().unwrap().iter().any(|c| c["hook"] == "agent_end") {
-        let r = d.run(&run);
-        if r["status"] == "waiting_for_user" {
-            if let Some(id) = r["attention"]["request_id"].as_str() {
-                let _ = d.try_call("run.permission", json!({"run_id": run, "request_id": id, "allow": true}));
-            }
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    let calls = calls_until_end(&d, &run);
-    let order = hooks_of(&calls);
-    assert_eq!(&order[..4], &["before_launch", "session_start", "before_message", "turn"], "{order:?}");
-    for hook in ["permission_request", "tool_result", "file_edited", "agent_end"] {
-        assert!(order.iter().any(|h| h == hook), "{hook} was called: {order:?}");
-    }
-    assert!(calls.iter().all(|c| c["status"] == "applied"), "{calls:?}");
-    let received: Vec<Value> = std::fs::read_to_string(dir.join("fixture-requests.jsonl")).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
-    let argv: Vec<String> = received[0]["argv"].as_array().unwrap().iter().map(|a| a.as_str().unwrap().to_string()).collect();
-    let at = argv.iter().position(|a| a == "--include-directories").expect("the mod's argument reached Gemini");
-    assert!(argv[at + 1].ends_with("config.json"));
-    assert_eq!(received[0]["env"]["MODHOOK_GREETING"], "hello", "the mod's environment reached Gemini");
-    let prompt = received.iter().find(|m| m["method"] == "session/prompt").unwrap()["params"]["prompt"][0]["text"].as_str().unwrap().to_string();
-    assert!(prompt.contains("Hook logger: turn text."), "{prompt}");
-    evidence("hook-order-gemini.json", &json!({"order": order}));
-}
-
 #[test]
 fn a_skill_that_declares_claude_code_hooks_is_refused_at_install() {
     use sha2::{Digest, Sha256};

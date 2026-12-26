@@ -104,6 +104,17 @@ function fixture(reply, excludedProfiles = [], enabled = true) {
   assert.match(request.work_unit_id, /^[A-Za-z0-9_-]+$/);
   assert.equal(x.saved.get('overseer.autoPendingStart'), undefined);
 
+  const billed = fixture({ run: { id: 'subscription-only' } });
+  billed.launcher.model.profileStatus.set('p-claude', { logged_in: true, manual_only: true, method: 'api-key' });
+  const manual = billed.launcher.accounts().find(a => a.id === 'p-claude');
+  assert.ok(manual.signedIn && manual.manualOnly);
+  assert.equal(manual.plan, 'API key');
+  await billed.launcher.start(f);
+  assert.deepEqual(billed.calls.find(([m]) => m === 'auto.start')[1].allowed_profiles, ['p-codex', 'p-local']);
+  await billed.launcher.start({ ...f, routing: 'manual', harness: 'claude', account: 'p-claude', manualBilling: true });
+  assert.equal(billed.calls.find(([m]) => m === 'task.create')[1].profile_id, 'p-claude');
+  assert.equal(billed.calls.find(([m]) => m === 'task.create')[1].manual_billing, true);
+
   const restricted = fixture({run:{id:'restricted'}}, ['p-codex']);
   await restricted.launcher.start(f);
   assert.deepEqual(restricted.calls.find(([m])=>m==='auto.start')[1].allowed_profiles,['p-claude','p-local'],'unchecked accounts are excluded from launch');

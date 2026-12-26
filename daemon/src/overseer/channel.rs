@@ -426,7 +426,7 @@ impl Daemon {
                 use std::os::unix::fs::PermissionsExt;
                 std::fs::set_permissions(&acp, std::fs::Permissions::from_mode(0o600))?;
             }
-            env.insert(crate::gemini_bridge::ACP_MCP_ENV.into(), acp.display().to_string());
+            env.insert(crate::acp_bridge::ACP_MCP_ENV.into(), acp.display().to_string());
             return Ok(Vec::new());
         }
         Ok(match super::tool_offer::offer(harness, &server, &tools)? {
