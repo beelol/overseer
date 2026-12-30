@@ -8209,15 +8209,15 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~~
 
-<a id="npm-@isaacs/nonrecursive-glob-match-1.1.0"></a>
+<a id="npm-@isaacs/nonrecursive-glob-match-1.1.14"></a>
 <a id="npm-lru-cache-11.5.3"></a>
 <a id="npm-minipass-7.1.3"></a>
 <a id="npm-path-scurry-3.0.0"></a>
 <a id="npm-sax-1.6.1"></a>
 
-### @isaacs/nonrecursive-glob-match 1.1.0 and 4 more
+### @isaacs/nonrecursive-glob-match 1.1.14 and 4 more
 
-Licence: BlueOak-1.0.0. Packages: @isaacs/nonrecursive-glob-match 1.1.0, lru-cache 11.5.3, minipass 7.1.3, path-scurry 3.0.0, sax 1.6.1.
+Licence: BlueOak-1.0.0. Packages: @isaacs/nonrecursive-glob-match 1.1.14, lru-cache 11.5.3, minipass 7.1.3, path-scurry 3.0.0, sax 1.6.1.
 
 ~~~~text
 # Blue Oak Model License
@@ -10063,11 +10063,11 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~~
 
-<a id="npm-brace-expansion-5.0.12"></a>
+<a id="npm-brace-expansion-5.1.6"></a>
 
-### brace-expansion 5.0.12
+### brace-expansion 5.1.6
 
-Licence: MIT. Packages: brace-expansion 5.0.12.
+Licence: MIT. Packages: brace-expansion 5.1.6.
 
 ~~~~text
 MIT License
@@ -14094,15 +14094,15 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 <a id="npm-lru-cache-5.1.1"></a>
 <a id="npm-minimatch-3.1.5"></a>
 <a id="npm-once-1.4.0"></a>
-<a id="npm-semver-6.3.1"></a>
-<a id="npm-semver-7.8.5"></a>
+<a id="npm-semver-6.3.2"></a>
+<a id="npm-semver-7.8.6"></a>
 <a id="npm-which-2.0.2"></a>
 <a id="npm-wrappy-1.0.2"></a>
 <a id="npm-yallist-3.1.1"></a>
 
 ### isexe 2.0.0 and 8 more
 
-Licence: ISC. Packages: isexe 2.0.0, lru-cache 5.1.1, minimatch 3.1.5, once 1.4.0, semver 6.3.1, semver 7.8.5, which 2.0.2, wrappy 1.0.2, yallist 3.1.1.
+Licence: ISC. Packages: isexe 2.0.0, lru-cache 5.1.1, minimatch 3.1.5, once 1.4.0, semver 6.3.2, semver 7.8.6, which 2.0.2, wrappy 1.0.2, yallist 3.1.1.
 
 ~~~~text
 The ISC License
@@ -15512,11 +15512,11 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ~~~~
 
-<a id="npm-minimatch-11.0.9"></a>
+<a id="npm-minimatch-11.0.31"></a>
 
-### minimatch 11.0.9
+### minimatch 11.0.31
 
-Licence: BlueOak-1.0.0. Packages: minimatch 11.0.9.
+Licence: BlueOak-1.0.0. Packages: minimatch 11.0.31.
 
 ~~~~text
 # Blue Oak Model License
@@ -15760,11 +15760,11 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ~~~~
 
-<a id="npm-node-forge-1.4.4"></a>
+<a id="npm-node-forge-1.6.0"></a>
 
-### node-forge 1.4.4
+### node-forge 1.6.0
 
-Licence: (BSD-3-Clause OR GPL-2.0). Packages: node-forge 1.4.4.
+Licence: (BSD-3-Clause OR GPL-2.0). Packages: node-forge 1.6.0.
 
 ~~~~text
 You may use the Forge project under the terms of either the BSD License or the
@@ -18253,11 +18253,11 @@ If the Work includes a "NOTICE" text file as part of its distribution, then any 
 END OF TERMS AND CONDITIONS
 ~~~~
 
-<a id="npm-ua-parser-js-0.7.41"></a>
+<a id="npm-ua-parser-js-0.7.42"></a>
 
-### ua-parser-js 0.7.41
+### ua-parser-js 0.7.42
 
-Licence: MIT. Packages: ua-parser-js 0.7.41.
+Licence: MIT. Packages: ua-parser-js 0.7.42.
 
 ~~~~text
 MIT License
