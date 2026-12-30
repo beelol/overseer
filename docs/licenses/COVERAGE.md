@@ -401,7 +401,7 @@ it counts licences that are not valid or are deprecated SPDX ids.
 | npm | @expo/ui | 57.0.26 | MIT | [standard text](../../THIRD_PARTY_NOTICES.md#npm-@expo/ui-57.0.26) | [npm](https://www.npmjs.com/package/@expo/ui/v/57.0.26) | ok |
 | npm | @expo/ws-tunnel | 2.1.0 | MIT | [LICENSE](../../THIRD_PARTY_NOTICES.md#npm-@expo/ws-tunnel-2.1.0) | [npm](https://www.npmjs.com/package/@expo/ws-tunnel/v/2.1.0) | ok |
 | npm | @expo/xcpretty | 4.4.7 | MIT | [LICENSE](../../THIRD_PARTY_NOTICES.md#npm-@expo/xcpretty-4.4.7) | [npm](https://www.npmjs.com/package/@expo/xcpretty/v/4.4.7) | ok |
-| npm | @isaacs/nonrecursive-glob-match | 1.1.0 | BlueOak-1.0.0 | [LICENSE.md](../../THIRD_PARTY_NOTICES.md#npm-@isaacs/nonrecursive-glob-match-1.1.0) | [npm](https://www.npmjs.com/package/@isaacs/nonrecursive-glob-match/v/1.1.0) | ok |
+| npm | @isaacs/nonrecursive-glob-match | 1.1.14 | BlueOak-1.0.0 | [LICENSE.md](../../THIRD_PARTY_NOTICES.md#npm-@isaacs/nonrecursive-glob-match-1.1.14) | [npm](https://www.npmjs.com/package/@isaacs/nonrecursive-glob-match/v/1.1.14) | ok |
 | npm | @isaacs/ttlcache | 1.4.1 | ISC | [LICENSE](../../THIRD_PARTY_NOTICES.md#npm-@isaacs/ttlcache-1.4.1) | [npm](https://www.npmjs.com/package/@isaacs/ttlcache/v/1.4.1) | ok |
 | npm | @istanbuljs/load-nyc-config | 1.1.0 | ISC | [LICENSE](../../THIRD_PARTY_NOTICES.md#npm-@istanbuljs/load-nyc-config-1.1.0) | [npm](https://www.npmjs.com/package/@istanbuljs/load-nyc-config/v/1.1.0) | ok |
 | npm | @istanbuljs/schema | 0.1.6 | MIT | [LICENSE](../../THIRD_PARTY_NOTICES.md#npm-@istanbuljs/schema-0.1.6) | [npm](https://www.npmjs.com/package/@istanbuljs/schema/v/0.1.6) | ok |
@@ -546,7 +546,7 @@ it counts licences that are not valid or are deprecated SPDX ids.
 | npm | bplist-creator | 0.1.0 | MIT | [LICENSE](../../THIRD_PARTY_NOTICES.md#npm-bplist-creator-0.1.0) | [npm](https://www.npmjs.com/package/bplist-creator/v/0.1.0) | ok |
 | npm | bplist-parser | 0.3.1 | MIT | [standard text](../../THIRD_PARTY_NOTICES.md#npm-bplist-parser-0.3.1) | [npm](https://www.npmjs.com/package/bplist-parser/v/0.3.1) | ok |
 | npm | brace-expansion | 1.1.21 | MIT | [LICENSE](../../THIRD_PARTY_NOTICES.md#npm-brace-expansion-1.1.21) | [npm](https://www.npmjs.com/package/brace-expansion/v/1.1.21) | ok |
-| npm | brace-expansion | 5.0.12 | MIT | [LICENSE](../../THIRD_PARTY_NOTICES.md#npm-brace-expansion-5.0.12) | [npm](https://www.npmjs.com/package/brace-expansion/v/5.0.12) | ok |
+| npm | brace-expansion | 5.1.6 | MIT | [LICENSE](../../THIRD_PARTY_NOTICES.md#npm-brace-expansion-5.1.6) | [npm](https://www.npmjs.com/package/brace-expansion/v/5.1.6) | ok |
 | npm | braces | 3.0.3 | MIT | [LICENSE](../../THIRD_PARTY_NOTICES.md#npm-braces-3.0.3) | [npm](https://www.npmjs.com/package/braces/v/3.0.3) | ok |
 | npm | browserslist | 4.29.1 | MIT | [LICENSE](../../THIRD_PARTY_NOTICES.md#npm-browserslist-4.29.1) | [npm](https://www.npmjs.com/package/browserslist/v/4.29.1) | ok |
 | npm | bser | 2.1.1 | Apache-2.0 | [standard text](../../THIRD_PARTY_NOTICES.md#npm-bser-2.1.1) | [npm](https://www.npmjs.com/package/bser/v/2.1.1) | ok |
@@ -810,7 +810,7 @@ it counts licences that are not valid or are deprecated SPDX ids.
 | npm | mimic-fn | 1.2.0 | MIT | [license](../../THIRD_PARTY_NOTICES.md#npm-mimic-fn-1.2.0) | [npm](https://www.npmjs.com/package/mimic-fn/v/1.2.0) | ok |
 | npm | mimic-fn | 2.1.0 | MIT | [license](../../THIRD_PARTY_NOTICES.md#npm-mimic-fn-2.1.0) | [npm](https://www.npmjs.com/package/mimic-fn/v/2.1.0) | ok |
 | npm | min-indent | 1.0.1 | MIT | [license](../../THIRD_PARTY_NOTICES.md#npm-min-indent-1.0.1) | [npm](https://www.npmjs.com/package/min-indent/v/1.0.1) | ok |
-| npm | minimatch | 11.0.9 | BlueOak-1.0.0 | [LICENSE.md](../../THIRD_PARTY_NOTICES.md#npm-minimatch-11.0.9) | [npm](https://www.npmjs.com/package/minimatch/v/11.0.9) | ok |
+| npm | minimatch | 11.0.31 | BlueOak-1.0.0 | [LICENSE.md](../../THIRD_PARTY_NOTICES.md#npm-minimatch-11.0.31) | [npm](https://www.npmjs.com/package/minimatch/v/11.0.31) | ok |
 | npm | minimatch | 3.1.5 | ISC | [LICENSE](../../THIRD_PARTY_NOTICES.md#npm-minimatch-3.1.5) | [npm](https://www.npmjs.com/package/minimatch/v/3.1.5) | ok |
 | npm | minipass | 7.1.3 | BlueOak-1.0.0 | [LICENSE.md](../../THIRD_PARTY_NOTICES.md#npm-minipass-7.1.3) | [npm](https://www.npmjs.com/package/minipass/v/7.1.3) | ok |
 | npm | mkdirp | 1.0.4 | MIT | [LICENSE](../../THIRD_PARTY_NOTICES.md#npm-mkdirp-1.0.4) | [npm](https://www.npmjs.com/package/mkdirp/v/1.0.4) | ok |
@@ -822,7 +822,7 @@ it counts licences that are not valid or are deprecated SPDX ids.
 | npm | negotiator | 0.6.3 | MIT | [LICENSE](../../THIRD_PARTY_NOTICES.md#npm-negotiator-0.6.3) | [npm](https://www.npmjs.com/package/negotiator/v/0.6.3) | ok |
 | npm | negotiator | 0.6.4 | MIT | [LICENSE](../../THIRD_PARTY_NOTICES.md#npm-negotiator-0.6.4) | [npm](https://www.npmjs.com/package/negotiator/v/0.6.4) | ok |
 | npm | negotiator | 1.1.0 | MIT | [LICENSE](../../THIRD_PARTY_NOTICES.md#npm-negotiator-1.1.0) | [npm](https://www.npmjs.com/package/negotiator/v/1.1.0) | ok |
-| npm | node-forge | 1.4.4 | (BSD-3-Clause OR GPL-2.0) | [LICENSE](../../THIRD_PARTY_NOTICES.md#npm-node-forge-1.4.4) | [npm](https://www.npmjs.com/package/node-forge/v/1.4.4) | ok |
+| npm | node-forge | 1.6.0 | (BSD-3-Clause OR GPL-2.0) | [LICENSE](../../THIRD_PARTY_NOTICES.md#npm-node-forge-1.6.0) | [npm](https://www.npmjs.com/package/node-forge/v/1.6.0) | ok |
 | npm | node-int64 | 0.4.0 | MIT | [LICENSE](../../THIRD_PARTY_NOTICES.md#npm-node-int64-0.4.0) | [npm](https://www.npmjs.com/package/node-int64/v/0.4.0) | ok |
 | npm | node-releases | 2.0.57 | MIT | [LICENSE](../../THIRD_PARTY_NOTICES.md#npm-node-releases-2.0.57) | [npm](https://www.npmjs.com/package/node-releases/v/2.0.57) | ok |
 | npm | normalize-path | 3.0.0 | MIT | [LICENSE](../../THIRD_PARTY_NOTICES.md#npm-normalize-path-3.0.0) | [npm](https://www.npmjs.com/package/normalize-path/v/3.0.0) | ok |
@@ -909,8 +909,8 @@ it counts licences that are not valid or are deprecated SPDX ids.
 | npm | sax | 1.6.1 | BlueOak-1.0.0 | [LICENSE.md](../../THIRD_PARTY_NOTICES.md#npm-sax-1.6.1) | [npm](https://www.npmjs.com/package/sax/v/1.6.1) | ok |
 | npm | scheduler | 0.27.0 | MIT | [LICENSE](../../THIRD_PARTY_NOTICES.md#npm-scheduler-0.27.0) | [npm](https://www.npmjs.com/package/scheduler/v/0.27.0) | ok |
 | npm | scheduler | 0.28.0 | MIT | [LICENSE](../../THIRD_PARTY_NOTICES.md#npm-scheduler-0.28.0) | [npm](https://www.npmjs.com/package/scheduler/v/0.28.0) | ok |
-| npm | semver | 6.3.1 | ISC | [LICENSE](../../THIRD_PARTY_NOTICES.md#npm-semver-6.3.1) | [npm](https://www.npmjs.com/package/semver/v/6.3.1) | ok |
-| npm | semver | 7.8.5 | ISC | [LICENSE](../../THIRD_PARTY_NOTICES.md#npm-semver-7.8.5) | [npm](https://www.npmjs.com/package/semver/v/7.8.5) | ok |
+| npm | semver | 6.3.2 | ISC | [LICENSE](../../THIRD_PARTY_NOTICES.md#npm-semver-6.3.2) | [npm](https://www.npmjs.com/package/semver/v/6.3.2) | ok |
+| npm | semver | 7.8.6 | ISC | [LICENSE](../../THIRD_PARTY_NOTICES.md#npm-semver-7.8.6) | [npm](https://www.npmjs.com/package/semver/v/7.8.6) | ok |
 | npm | send | 0.19.2 | MIT | [LICENSE](../../THIRD_PARTY_NOTICES.md#npm-send-0.19.2) | [npm](https://www.npmjs.com/package/send/v/0.19.2) | ok |
 | npm | serialize-error | 2.1.0 | MIT | [license](../../THIRD_PARTY_NOTICES.md#npm-serialize-error-2.1.0) | [npm](https://www.npmjs.com/package/serialize-error/v/2.1.0) | ok |
 | npm | serve-static | 1.16.3 | MIT | [LICENSE](../../THIRD_PARTY_NOTICES.md#npm-serve-static-1.16.3) | [npm](https://www.npmjs.com/package/serve-static/v/1.16.3) | ok |
@@ -973,7 +973,7 @@ it counts licences that are not valid or are deprecated SPDX ids.
 | npm | type-fest | 0.7.1 | (MIT OR CC0-1.0) | [license](../../THIRD_PARTY_NOTICES.md#npm-type-fest-0.7.1) | [npm](https://www.npmjs.com/package/type-fest/v/0.7.1) | ok |
 | npm | type-fest | 5.10.0 | (MIT OR CC0-1.0) | [license-cc0](../../THIRD_PARTY_NOTICES.md#npm-type-fest-5.10.0) | [npm](https://www.npmjs.com/package/type-fest/v/5.10.0) | ok |
 | npm | typescript | 6.0.3 | Apache-2.0 | [LICENSE.txt](../../THIRD_PARTY_NOTICES.md#npm-typescript-6.0.3) | [npm](https://www.npmjs.com/package/typescript/v/6.0.3) | ok |
-| npm | ua-parser-js | 0.7.41 | MIT | [license.md](../../THIRD_PARTY_NOTICES.md#npm-ua-parser-js-0.7.41) | [npm](https://www.npmjs.com/package/ua-parser-js/v/0.7.41) | ok |
+| npm | ua-parser-js | 0.7.42 | MIT | [license.md](../../THIRD_PARTY_NOTICES.md#npm-ua-parser-js-0.7.42) | [npm](https://www.npmjs.com/package/ua-parser-js/v/0.7.42) | ok |
 | npm | undici-types | 7.24.6 | MIT | [LICENSE](../../THIRD_PARTY_NOTICES.md#npm-undici-types-7.24.6) | [npm](https://www.npmjs.com/package/undici-types/v/7.24.6) | ok |
 | npm | unicode-canonical-property-names-ecmascript | 2.0.1 | MIT | [LICENSE-MIT.txt](../../THIRD_PARTY_NOTICES.md#npm-unicode-canonical-property-names-ecmascript-2.0.1) | [npm](https://www.npmjs.com/package/unicode-canonical-property-names-ecmascript/v/2.0.1) | ok |
 | npm | unicode-match-property-ecmascript | 2.0.0 | MIT | [LICENSE-MIT.txt](../../THIRD_PARTY_NOTICES.md#npm-unicode-match-property-ecmascript-2.0.0) | [npm](https://www.npmjs.com/package/unicode-match-property-ecmascript/v/2.0.0) | ok |
